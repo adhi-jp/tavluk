@@ -1,4 +1,4 @@
-import type { IBufferRange, ILinkProvider, Terminal } from "@xterm/xterm";
+import type { IBufferRange, ILinkHandler, ILinkProvider, Terminal } from "@xterm/xterm";
 
 const maxLength = 16384;
 const absolute = /^(?:[a-z]:[\\/]|[\\/]|~[\\/])/i;
@@ -14,7 +14,8 @@ export function classifyTarget(text: string): Target {
   if (/^https?:\/\//i.test(text)) {
     if (/\s|\\/.test(text)) return "refused";
     try {
-      return new URL(text).hostname ? "web" : "refused";
+      const url = new URL(text);
+      return url.hostname && !url.username && !url.password ? "web" : "refused";
     } catch {
       return "refused";
     }
@@ -160,6 +161,64 @@ export function findLinks(text: string): TextLink[] {
 export type Cell = { text: string; width: number };
 export type CellLink = TextLink & { range: IBufferRange };
 
+export function bindLinks(terminal: Terminal, show: (target: string) => void,
+                          open: (candidates: string[], row: number, osc: boolean) => void) {
+  type Hit = { candidates: string[]; row: number; osc: boolean };
+  let hovered: Hit | undefined;
+  let viewportY: number;
+  let pressed: Hit | undefined;
+  const hover = (hit: Hit) => {
+    hovered = hit;
+    viewportY = terminal.buffer.active.viewportY;
+    show(hit.candidates[0]!.slice(0, maxLength));
+  };
+  const leave = () => { hovered = undefined; show(""); };
+  const render = terminal.onRender(() => {
+    if (hovered && viewportY !== terminal.buffer.active.viewportY) leave();
+  });
+  const handler: ILinkHandler = {
+    allowNonHttpProtocols: true,
+    activate() {},
+    hover(_, text, range) { hover({ candidates: [text], row: range.start.y, osc: true }); },
+    leave,
+  };
+  terminal.options.linkHandler = handler;
+  terminal.registerLinkProvider(linkProvider(terminal, {
+    hover(link) { hover({ candidates: link.candidates, row: link.range.start.y, osc: false }); },
+    leave,
+  }));
+
+  // Mouse-tracking programs may open the link themselves on mouse down.
+  // Own both halves of a Ctrl+click while leaving ordinary clicks untouched.
+  const element = terminal.element;
+  const down = (event: MouseEvent) => {
+    pressed = !event.button && event.ctrlKey ? hovered : undefined;
+    if (pressed) {
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      terminal.focus();
+    }
+  };
+  const up = (event: MouseEvent) => {
+    if (!pressed || event.button) return;
+    event.stopImmediatePropagation();
+    const hit = hovered;
+    if (event.ctrlKey && hit && pressed.row === hit.row && pressed.osc === hit.osc &&
+        pressed.candidates.length === hit.candidates.length &&
+        pressed.candidates.every((value, i) => value === hit.candidates[i])) {
+      open(hit.candidates, hit.row, hit.osc);
+    }
+    pressed = undefined;
+  };
+  element?.addEventListener("mousedown", down, true);
+  element?.addEventListener("mouseup", up, true);
+  return () => {
+    render.dispose();
+    element?.removeEventListener("mousedown", down, true);
+    element?.removeEventListener("mouseup", up, true);
+  };
+}
+
 export function cellLinks(rows: readonly Cell[][], firstRow: number): CellLink[] {
   let text = "";
   const positions: { x: number; y: number; width: number }[] = [];
@@ -184,41 +243,44 @@ export function cellLinks(rows: readonly Cell[][], firstRow: number): CellLink[]
   });
 }
 
+export function linksOnLine(terminal: Terminal, line: number): CellLink[] {
+  const buffer = terminal.buffer.active;
+  let first = line - 1;
+  while (first > 0 && buffer.getLine(first)?.isWrapped) {
+    first--;
+    if ((line - first) * terminal.cols > maxLength) return [];
+  }
+  const rows: Cell[][] = [];
+  for (let y = first; y < buffer.length; y++) {
+    const row = buffer.getLine(y);
+    if (!row || (y > first && !row.isWrapped)) break;
+    if ((y - first + 1) * terminal.cols > maxLength) return [];
+    const cells: Cell[] = [];
+    for (let x = 0; x < row.length; x++) {
+      const cell = row.getCell(x);
+      if (!cell || !cell.getWidth()) continue;
+      // A wide grapheme may have moved to the next line with an empty
+      // cell left at the right margin. A real space has getChars() == " ".
+      if (x === row.length - 1 && !cell.getChars() && buffer.getLine(y + 1)?.isWrapped) continue;
+      cells.push({ text: cell.getChars(), width: cell.getWidth() });
+    }
+    rows.push(cells);
+  }
+  return cellLinks(rows, first + 1).filter(({ range }) =>
+    range.start.y <= line && line <= range.end.y
+  );
+}
+
 export function linkProvider(terminal: Terminal, handlers: {
-  activate(link: CellLink, event: MouseEvent): void;
   hover?(link: CellLink, event: MouseEvent): void;
   leave?(): void;
 }): ILinkProvider {
   return {
     provideLinks(line, callback) {
-      const buffer = terminal.buffer.active;
-      let first = line - 1;
-      while (first > 0 && buffer.getLine(first)?.isWrapped) {
-        first--;
-        if ((line - first) * terminal.cols > maxLength) return callback(undefined);
-      }
-      const rows: Cell[][] = [];
-      for (let y = first; y < buffer.length; y++) {
-        const row = buffer.getLine(y);
-        if (!row || (y > first && !row.isWrapped)) break;
-        if ((y - first + 1) * terminal.cols > maxLength) return callback(undefined);
-        const cells: Cell[] = [];
-        for (let x = 0; x < row.length; x++) {
-          const cell = row.getCell(x);
-          if (!cell || !cell.getWidth()) continue;
-          // A wide grapheme may have moved to the next line with an empty
-          // cell left at the right margin. A real space has getChars() == " ".
-          if (x === row.length - 1 && !cell.getChars() && buffer.getLine(y + 1)?.isWrapped) continue;
-          cells.push({ text: cell.getChars(), width: cell.getWidth() });
-        }
-        rows.push(cells);
-      }
-      callback(cellLinks(rows, first + 1).filter(({ range }) =>
-        range.start.y <= line && line <= range.end.y
-      ).map(link => ({
+      callback(linksOnLine(terminal, line).map(link => ({
         range: link.range,
         text: link.text,
-        activate(event) { if (event.ctrlKey) handlers.activate(link, event); },
+        activate() {},
         hover(event) { handlers.hover?.(link, event); },
         leave() { handlers.leave?.(); },
       })));

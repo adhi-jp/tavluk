@@ -204,14 +204,8 @@ fn moving_a_maximized_window_keeps_the_normal_size_on_the_new_monitor() {
 }
 
 pub fn open_file(path: &std::path::Path) -> Result<(), String> {
-    use windows::{
-        Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
-        core::{HSTRING, w},
-    };
-    let name = HSTRING::from(path.as_os_str());
     // Only the application's fixed settings path is passed to the file association.
-    let result = unsafe { ShellExecuteW(None, w!("open"), &name, None, None, SW_SHOWNORMAL) };
-    if result.0 as usize > 32 {
+    if crate::open::execute(path.as_os_str()).is_ok() {
         return Ok(());
     }
     std::process::Command::new("notepad.exe")

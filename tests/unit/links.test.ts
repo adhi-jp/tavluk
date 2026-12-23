@@ -1,7 +1,116 @@
 import { expect, test, vi } from "vitest";
 import type { ILink } from "@xterm/xterm";
-import { cellLinks, classifyTarget, findLinks, linkProvider } from "../../src/lib/links";
+import { bindLinks, cellLinks, classifyTarget, findLinks, linkProvider } from "../../src/lib/links";
 import { createTerminal } from "../../src/lib/terminal";
+
+function mouse(type: string, ctrlKey = true, button = 0) {
+  const options = { bubbles: true, cancelable: true, ctrlKey, button };
+  // Node provides EventTarget and Event but no DOM mouse constructor.
+  return typeof MouseEvent === "undefined"
+    ? Object.assign(new Event(type, options), { ctrlKey, button }) as MouseEvent
+    : new MouseEvent(type, options);
+}
+
+function bound() {
+  const terminal = createTerminal();
+  const element = globalThis.document?.createElement("div") ?? new EventTarget();
+  let render!: () => void;
+  Object.defineProperties(terminal, {
+    element: { value: element },
+    onRender: { value: (listener: () => void) => { render = listener; return { dispose() {} }; } },
+  });
+  const focus = vi.spyOn(terminal, "focus").mockImplementation(() => {});
+  const register = vi.spyOn(terminal, "registerLinkProvider");
+  const show = vi.fn(), open = vi.fn();
+  const dispose = bindLinks(terminal, show, open);
+  const handler = terminal.options.linkHandler!;
+  const provider = register.mock.calls[0]![0];
+  const send = (type: string, ctrl = true, button = 0) => element.dispatchEvent(mouse(type, ctrl, button));
+  const range = { start: { x: 4, y: 5 }, end: { x: 10, y: 5 } };
+  const hover = (uri: string, y = 5) => handler.hover!(mouse("mousemove"), uri, { ...range, start: { x: 4, y } });
+  return { terminal, focus, show, open, handler, provider, send, hover, range, render,
+    close() { dispose(); terminal.dispose(); } };
+}
+
+test("only captured Ctrl+left clicks focus and open an OSC 8 destination once", () => {
+  const { handler, show, open, focus, hover, range, send, close } = bound();
+  try {
+    expect(handler.allowNonHttpProtocols).toBe(true);
+    const uri = "file://host/home/u/猫%201.png";
+    hover(uri);
+    expect(show).toHaveBeenCalledWith(uri);
+    expect(send("mousedown", false)).toBe(true);
+    send("mouseup", false);
+    send("mousedown", true, 2);
+    send("mouseup", true, 2);
+    expect(focus).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(send("mousedown")).toBe(false);
+    expect(focus).toHaveBeenCalledOnce();
+    send("mouseup");
+    handler.activate(mouse("click"), uri, range);
+    expect(open).toHaveBeenCalledExactlyOnceWith([uri], 5, true);
+    handler.leave!(mouse("mouseleave"), uri, range);
+    expect(show).toHaveBeenLastCalledWith("");
+  } finally { close(); }
+});
+
+test("a redraw can replace a text link between press and release", async () => {
+  const { terminal, provider, hover, send, open, close } = bound();
+  try {
+    await new Promise<void>(done => terminal.write("saved a.png\r\na.png", done));
+    const link = async (row = 1) =>
+      (await new Promise<ILink[] | undefined>(done => provider.provideLinks(row, done)))![0]!;
+    const first = await link();
+    first.hover!(mouse("mousemove"), first.text);
+    send("mousedown");
+    first.leave!(mouse("mouseleave"), first.text);
+    const next = await link();
+    next.hover!(mouse("mousemove"), next.text);
+    send("mouseup");
+    next.activate(mouse("click"), next.text);
+    expect(open).toHaveBeenCalledExactlyOnceWith(["saved a.png", "a.png"], 1, false);
+    const plain = await link(2);
+    plain.hover!(mouse("mousemove"), plain.text);
+    send("mousedown");
+    hover("a.png", 2);
+    send("mouseup");
+    for (const [uri, y] of [["a.png", 2], ["b.png", 1]] as const) {
+      hover("a.png", 1);
+      send("mousedown");
+      hover(uri, y);
+      send("mouseup");
+    }
+    expect(open).toHaveBeenCalledOnce();
+  } finally { close(); }
+});
+
+test("a render clears a scrolled target unless xterm already hovered again", async () => {
+  const { terminal, hover, render, show, send, open, close } = bound();
+  try {
+    terminal.resize(30, 2);
+    hover("old.png");
+    await new Promise<void>(done => terminal.write("\r\n\r\n", done));
+    render();
+    expect(show).toHaveBeenLastCalledWith("");
+    send("mousedown");
+    send("mouseup");
+    expect(open).not.toHaveBeenCalled();
+    await new Promise<void>(done => terminal.write("\r\n", done));
+    hover("new.png");
+    render();
+    expect(show).toHaveBeenLastCalledWith("new.png");
+  } finally { close(); }
+});
+
+test("web links refuse user names and passwords, including long disguised hosts", () => {
+  for (const url of ["http://name@example.invalid", "https://:pass@example.invalid",
+    "https://github.com" + "a".repeat(5000) + "@evil.example/x"]) {
+    expect(classifyTarget(url)).toBe("refused");
+    expect(findLinks(url)).toEqual([]);
+  }
+  expect(classifyTarget("https://example.invalid/@name")).toBe("web");
+});
 
 test("OSC 8 destinations preserve raw and escaped local spelling", () => {
   for (const path of ["画像 テスト/結果 1.png", "画像%20テスト/結果%201.png", "../a.txt", "file.png:12:3"]) {
@@ -170,20 +279,15 @@ test("inclusive cell ranges count wide graphemes across wrapped rows", () => {
   expect(links[0]?.range).toEqual({ start: {x:5,y:7}, end:{x:1,y:9} });
 });
 
-test("provider uses xterm's wrapped cells and only activates with Ctrl", async () => {
+test("provider uses xterm's wrapped cells", async () => {
   const terminal = createTerminal();
   try {
     terminal.resize(8, 6);
     await new Promise<void>(done => terminal.write("猫 (abc猫/結果 1.png)", done));
-    const activate = vi.fn();
-    const provider = linkProvider(terminal, { activate });
+    const provider = linkProvider(terminal, {});
     const links = await new Promise<ILink[] | undefined>(done => provider.provideLinks(2, done));
     expect(links?.[0]?.text).toBe("abc猫/結果 1.png");
     expect(links?.[0]?.range.start).toEqual({ x: 5, y: 1 });
-    links?.[0]?.activate({ctrlKey:false} as MouseEvent, "");
-    expect(activate).not.toHaveBeenCalled();
-    links?.[0]?.activate({ctrlKey:true} as MouseEvent, "");
-    expect(activate).toHaveBeenCalledOnce();
   } finally {
     terminal.dispose();
   }

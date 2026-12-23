@@ -17,7 +17,7 @@ export const options: ITerminalOptions = {
   reflowCursorLine: true,
   windowOptions: { getWinSizeChars: true, getWinSizePixels: true, getCellSizePixels: true },
   vtExtensions: { kittyKeyboard: false },
-  linkHandler: { activate() {} },
+  linkHandler: { allowNonHttpProtocols: true, activate() {} },
 };
 
 export function createTerminal() {
@@ -60,7 +60,11 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     }
     event.preventDefault();
     if (action === "lf") input.push("\n");
-    if (action === "copy" && terminal.hasSelection()) void ipc.copy(terminal.getSelection()).catch(error);
+    if (action === "copy" && terminal.hasSelection()) {
+      void ipc.copy(terminal.getSelection()).catch(error);
+      // The next Ctrl+C must interrupt the program instead of copying again.
+      terminal.clearSelection();
+    }
     if (action === "paste") {
       input.push(ipc.paste().then(text => {
         if (!text) return event.shiftKey ? "" : "\x16";

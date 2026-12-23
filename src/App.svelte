@@ -3,7 +3,11 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { Workspace } from "./lib/workspace.svelte";
-  import { ipc } from "./lib/ipc";
+  import { ipc, type ImageChange } from "./lib/ipc";
+  import { containing } from "./lib/model";
+  import Preview from "./components/Preview.svelte";
+  import OpenImage from "./components/OpenImage.svelte";
+  import LinkTarget from "./components/LinkTarget.svelte";
   import TabStrip from "./components/TabStrip.svelte";
   import TerminalView from "./components/TerminalView.svelte";
   import StartPane from "./components/StartPane.svelte";
@@ -33,6 +37,7 @@
       }),
       listen<[number, number]>("select-tab", e => ws.activate(...e.payload)),
       listen("notification-failed", ws.notificationError),
+      listen<ImageChange>("image-change", e => ws.previews.change(e.payload)),
     ];
     for (const listener of off) void listener.catch(ws.report);
     window.addEventListener("keydown", ws.key, true);
@@ -59,7 +64,8 @@
 <TabStrip {ws}/>
 <main inert={ws.quitting}>
   {#each ws.sessions.tabs as tab (tab.key.id)}
-    <TerminalView {tab} visible={current === tab} font={ws.font}/>
+    <TerminalView {tab} visible={current === tab} font={ws.font}
+      collapsed={!!containing(ws.layout, tab.key.id)?.collapsed}/>
   {/each}
   {#if ws.active && !current}
     <StartPane {ws} entry={ws.active}/>
@@ -98,6 +104,13 @@
       </div>
     {/if}
   </aside>
+  {#if current?.target}<LinkTarget target={current.target}/>{/if}
 </main>
+{#if ws.picture}
+  {#key ws.picture.info.id}
+    <Preview {ws} picture={ws.picture}/>
+  {/key}
+{/if}
+{#if ws.openingImage}<OpenImage {ws} tab={ws.openingImage}/>{/if}
 {#if ws.creating}<NewTab {ws} group={ws.creating}/>{/if}
 {#if ws.confirm}<Confirm {ws}/>{/if}

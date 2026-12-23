@@ -1,5 +1,9 @@
 <script lang="ts">
   const paths = {
+    refresh: "M20 4v6h-6M20 10a8 8 0 1 0-1 7",
+    image: "M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M17 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
+    pin: "M15 3l6 6-3 1-4 5-1 4-8-8 4-1 5-4zM9 15l-6 6",
+    external: "M13 4h7v7M20 4 9 15M10 5H4v15h15v-6",
     plus: "M12 5v14M5 12h14",
     down: "m6 9 6 6 6-6",
     right: "m9 6 6 6-6 6",

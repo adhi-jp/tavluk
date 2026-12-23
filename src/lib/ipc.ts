@@ -9,8 +9,28 @@ export type Size = { cols: number; rows: number };
 export type Details = { state: Status; kind?: "permission" | "question" | "auth"; msg?: string };
 export type Existing = Details & { key: Key; shell: Shell; modes: string; exited: boolean; code?: number; running?: boolean; cwd?: string };
 export type Total = { key: Key; bytes: number };
+export type Directory = { directory: string; hostname?: string };
+export type Location = Directory & { epoch: number; key: Key; root?: string };
+export type Repository = {
+  kind: "repository"; root: string; branch: string; detached: boolean;
+  upstream: string | null; ahead: number | null; behind: number | null;
+  staged: number; unstaged: number; untracked: number; conflicted: number;
+};
+export type GitReport = Repository | { kind: "noRepository" | "failed" | "timeout"; reason: string };
+export type ImageInfo = { id: string; width: number; height: number; size: number; modified: number };
+export type PreviewImage = { path: string; info: ImageInfo };
+export type ImageChange = ({ kind: "updated" } & ImageInfo) | { kind: "waiting" | "gone"; id: string };
+export type Recent = { images: { path: string; modified: number; size: number }[]; incomplete: boolean };
 
 export const ipc = {
+  git: (location: Location) => invoke<GitReport>("git_status", { location }),
+  recent: (location: Location) => invoke<Recent>("recent_images", { location }),
+  openImage: (location: Location, candidates: string[]) =>
+    invoke<PreviewImage>("open_image", { location, candidates }),
+  closeImage: (id: string) => invoke<void>("close_image", { id }),
+  viewImage: (id: string) => invoke<void>("view_image", { id }),
+  pickImage: () => invoke<string | null>("pick_image"),
+  openWeb: (url: string) => invoke<void>("open_web", { url }),
   acknowledgeClose: (id: number) => invoke<boolean>("acknowledge_close", { id }),
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
   desktop: () => invoke<{ settings: Settings; layout: Layout | null; warning?: string }>("desktop"),

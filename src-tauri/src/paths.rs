@@ -5,6 +5,7 @@ use std::{
     io,
     os::windows::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use windows::{
@@ -47,24 +48,56 @@ fn refused() -> io::Error {
 
 #[derive(Clone)]
 pub struct LocalFiles {
-    pub distributions: Vec<String>,
+    pub distributions: Arc<Distributions>,
     pub local_drive: fn(char) -> bool,
+}
+
+type ListDistributions = fn() -> Result<Vec<String>, String>;
+
+pub struct Distributions {
+    names: Mutex<Vec<String>>,
+    list: Option<ListDistributions>,
 }
 
 impl LocalFiles {
     pub fn new(distributions: Vec<String>) -> Self {
         Self {
-            distributions,
+            distributions: Arc::new(Distributions {
+                names: Mutex::new(distributions),
+                list: None,
+            }),
+            local_drive: local_drive_letter,
+        }
+    }
+
+    pub(crate) fn with_list(list: ListDistributions) -> Self {
+        Self {
+            distributions: Arc::new(Distributions {
+                names: Mutex::default(),
+                list: Some(list),
+            }),
             local_drive: local_drive_letter,
         }
     }
 
     pub fn installed(&self, name: &str) -> bool {
-        valid_part(name)
-            && self
-                .distributions
-                .iter()
-                .any(|d| d.eq_ignore_ascii_case(name))
+        if !valid_part(name) {
+            return false;
+        }
+        let mut names = self.distributions.names.lock().unwrap();
+        let matches = |d: &String| d.eq_ignore_ascii_case(name);
+        if names.iter().any(matches) {
+            return true;
+        }
+        // Only WSL paths need a list. Keep the last successful result shared
+        // with Git and image watchers, and retry misses after a failed probe.
+        if let Some(list) = self.distributions.list
+            && let Ok(updated) = list()
+        {
+            *names = updated;
+            return names.iter().any(matches);
+        }
+        false
     }
 
     // Validate the entire spelling before doing any filesystem lookup. Path::components
@@ -122,9 +155,13 @@ impl LocalFiles {
     }
 
     pub(crate) fn wsl_directory(&self, distro: &str, dir: &str) -> bool {
-        if !self.installed(distro)
-            || distro.starts_with('-')
-            || !dir.starts_with('/')
+        self.installed(distro) && !distro.starts_with('-') && self.linux_directory(dir)
+    }
+
+    pub(crate) fn linux_directory(&self, dir: &str) -> bool {
+        if !dir.starts_with('/')
+            || dir.starts_with("//")
+            || dir.len() > 32767
             || dir.chars().any(char::is_control)
             || dir.split('/').any(|p| p == "..")
         {
@@ -138,6 +175,15 @@ impl LocalFiles {
             return (self.local_drive)(letter.to_ascii_uppercase() as char);
         }
         true
+    }
+
+    pub(crate) fn relative_base(&self, distro: &str, directory: &str) -> io::Result<String> {
+        let path = self.normalize(&linux_to_windows(distro, directory)?)?;
+        match self.open(&path, false, false) {
+            Ok(_) => Ok(directory.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(directory.into()),
+            Err(_) => self.realpath(distro, directory, Instant::now() + Duration::from_secs(5)),
+        }
     }
 
     pub(crate) fn realpath(
@@ -437,6 +483,17 @@ impl Context<'_> {
         }
     }
 
+    pub(crate) fn home_relative(&self, text: &str) -> bool {
+        text.starts_with("~/")
+            || (matches!(self.environment, Environment::Windows) && text.starts_with(r"~\"))
+    }
+
+    pub(crate) fn relative(&self, text: &str) -> bool {
+        self.parse(text).is_ok_and(|value| {
+            !drive_path(&value) && !value.starts_with(['/', '\\']) && !self.home_relative(&value)
+        })
+    }
+
     pub fn windows_path(&self, value: &str, base: &str) -> io::Result<String> {
         if value.is_empty() {
             return Err(refused());
@@ -446,9 +503,7 @@ impl Context<'_> {
         }
         let full = if value.starts_with('/') {
             value.to_owned()
-        } else if (value == "~" || value.starts_with("~/"))
-            && matches!(self.environment, Environment::Wsl(_))
-        {
+        } else if value == "~" || self.home_relative(value) {
             format!("{}{}", self.home.ok_or_else(refused)?, &value[1..])
         } else {
             if matches!(self.environment, Environment::Windows) && value.starts_with('\\') {
@@ -521,6 +576,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_home_paths_accept_both_separators_without_a_base() {
+        let mut ctx = Context {
+            environment: &Environment::Windows,
+            hostname: None,
+            home: Some(r"C:\Users\test"),
+            directory: "",
+            root: None,
+        };
+        for path in [r"~\Pictures\a.png", "~/Pictures/a.png"] {
+            assert!(!ctx.relative(path));
+            assert_eq!(
+                ctx.windows_path(path, "").unwrap(),
+                r"C:\Users\test\Pictures\a.png"
+            );
+        }
+        let wsl = Environment::Wsl("D".into());
+        ctx.environment = &wsl;
+        assert!(ctx.relative(r"~\Pictures\a.png"));
+        assert!(!ctx.relative("~/Pictures/a.png"));
+    }
+
+    #[test]
+    fn distribution_misses_retry_and_update_existing_clones() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        let mut files = LocalFiles::with_list(|| match CALLS.fetch_add(1, Ordering::Relaxed) {
+            0 | 2 => Err("failed".into()),
+            1 => Ok(vec!["First".into()]),
+            3 => Ok(vec!["First".into(), "New".into()]),
+            _ => panic!("unexpected distribution lookup"),
+        });
+        files.local_drive = |letter| letter == 'C';
+        let git = files.clone();
+        let images = files.clone();
+        assert!(files.normalize(r"C:\work").is_ok());
+        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
+        assert!(!files.installed("First"));
+        assert!(files.installed("First"));
+        assert!(git.wsl_directory("first", "/work"));
+        assert!(!images.installed("New"));
+        assert!(git.installed("First"));
+        assert!(files.installed("New"));
+        assert!(images.normalize(r"\\wsl.localhost\New\home\a.png").is_ok());
+        assert!(git.wsl_directory("New", "/work"));
+        assert_eq!(CALLS.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
     fn wsl_url_hosts_keep_their_share_and_decode_the_name() {
         let ctx = Context {
             environment: &Environment::Windows,
@@ -555,8 +658,8 @@ mod tests {
     #[test]
     fn wsl_command_directories_use_linux_names() {
         let files = LocalFiles {
-            distributions: vec!["D".into()],
             local_drive: |d| d == 'C',
+            ..LocalFiles::new(vec!["D".into()])
         };
         for dir in ["/home/u/aux", "/home/u/a:b", r"/mnt/c/abc\def", "/mnt/c"] {
             assert!(files.wsl_directory("D", dir));
@@ -575,8 +678,8 @@ mod tests {
         fs::write(&old, b"before").unwrap();
         fs::write(&new, b"after").unwrap();
         let files = LocalFiles {
-            distributions: vec![],
             local_drive: |d| d == 'C',
+            ..LocalFiles::new(vec![])
         };
         let reader = files.open(&old, true, true).unwrap();
         fs::rename(new, &old).unwrap();

@@ -153,8 +153,31 @@ fn probe(mut cmd: Command) -> Result<Vec<u8>, String> {
 pub fn distributions() -> Result<Vec<String>, String> {
     let mut cmd = wsl();
     cmd.args(["--list", "--quiet"]);
-    let bytes = probe(cmd)?;
-    let list = if bytes.contains(&0) {
+    Ok(list_text(probe(cmd)?)
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+pub(crate) fn default_distribution() -> Option<String> {
+    let mut cmd = wsl();
+    cmd.args(["--list", "--verbose"]);
+    default_name(&list_text(probe(cmd).ok()?)).map(str::to_owned)
+}
+
+fn default_name(list: &str) -> Option<&str> {
+    list.trim_start_matches('\u{feff}')
+        .lines()
+        .find_map(|line| line.trim_start().strip_prefix('*'))
+        .and_then(|line| line.split_whitespace().next())
+        .filter(|name| parse_shell(&format!("wsl:{name}")).is_some())
+}
+
+fn list_text(bytes: Vec<u8>) -> String {
+    if bytes.contains(&0) {
         String::from_utf16_lossy(
             &bytes
                 .as_chunks::<2>()
@@ -166,14 +189,16 @@ pub fn distributions() -> Result<Vec<String>, String> {
         )
     } else {
         String::from_utf8_lossy(&bytes).into_owned()
-    };
-    Ok(list
-        .trim_start_matches('\u{feff}')
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(String::from)
-        .collect())
+    }
+}
+
+#[test]
+fn the_default_distribution_is_marked_independently_of_order_and_language() {
+    let list = "\u{feff}  NAME STATE VERSION\r\n  Other 停止中 2\r\n* Ubuntu-24.04 実行中 2\r\n";
+    let bytes = list.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    assert_eq!(default_name(&list_text(bytes)), Some("Ubuntu-24.04"));
+    assert_eq!(default_name("Other Running 2"), None);
+    assert_eq!(default_name("* --bad Running 2"), None);
 }
 
 impl Profile {
@@ -205,7 +230,8 @@ impl Profile {
             ]);
             probe(cmd)?;
         } else {
-            if dir != "~" && (!Path::new(dir).is_absolute() || !Path::new(dir).is_dir()) {
+            let path = Path::new(dir);
+            if dir != "~" && !(path.is_absolute() && path.is_dir()) {
                 return Err(bad.into());
             }
             if matches!(shell, Shell::Pwsh) && pwsh().is_none() {

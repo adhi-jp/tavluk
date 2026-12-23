@@ -24,8 +24,8 @@ fn run(cmd: &mut Command, success: bool) -> String {
 
 fn files() -> LocalFiles {
     LocalFiles {
-        distributions: vec![],
         local_drive: |letter| letter == 'C',
+        ..LocalFiles::new(vec![])
     }
 }
 
@@ -96,6 +96,50 @@ fn status(service: &Service, env: &Environment, dir: &str) -> Status {
         Report::Repository(result) => *result,
         report => panic!("{report:?}"),
     }
+}
+
+#[test]
+fn embedded_bare_repository_is_not_a_worktree() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = RepositoryDir::new();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    git(&base, &["init"]);
+    let path = base.join("x.git");
+    git(&base, &["init", "--bare", "x.git"]);
+    fs::write(path.join("file.txt"), "before\n").unwrap();
+    git(&path, &["--git-dir=.", "--work-tree=.", "add", "file.txt"]);
+    git(&path, &["--git-dir=.", "config", "core.bare", "false"]);
+    git(&path, &["--git-dir=.", "config", "core.worktree", "."]);
+    git(
+        &path,
+        &[
+            "--git-dir=.",
+            "config",
+            "filter.mark.clean",
+            "cat > filter.called",
+        ],
+    );
+    fs::write(path.join(".gitattributes"), "*.txt filter=mark\n").unwrap();
+    fs::write(path.join("file.txt"), "edited\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path.join("file.txt"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(30))
+        .unwrap();
+    let service = Service::new(files());
+    let dir = path.to_str().unwrap();
+    assert!(matches!(
+        service.query(&Environment::Windows, dir),
+        Report::NoRepository { .. }
+    ));
+    assert!(matches!(
+        service.refresh(&Environment::Windows, dir),
+        Report::NoRepository { .. }
+    ));
+    assert!(!path.join("filter.called").exists());
 }
 
 #[test]

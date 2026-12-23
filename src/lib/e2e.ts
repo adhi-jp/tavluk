@@ -1,5 +1,7 @@
 import type { Workspace } from "./workspace.svelte";
 import type { Launch } from "./model";
+import { findLinks, linksOnLine } from "./links";
+import { upstream } from "./git.svelte";
 
 function api(ws: Workspace) {
   return {
@@ -19,13 +21,32 @@ function api(ws: Workspace) {
           const tab = ws.sessions.get(entry.id);
           return {
             ...entry, state: tab?.state ?? "stopped", kind: tab?.kind, msg: tab?.msg,
-            label: tab?.label ?? "未起動", unread: !!tab?.unread, cwd: tab?.cwd,
+            label: tab?.label ?? "未起動", unread: !!tab?.unread, cwd: tab?.cwd, stale: tab?.stale,
+            git: tab?.git.repo, gitError: tab?.git.reason,
+            upstream: tab?.git.repo && upstream(tab.git.repo),
+            gitLine: document.querySelector("#tab-" + entry.id + " .directory")?.textContent,
+            linkTarget: tab?.target,
             exited: !!tab?.exited, code: tab?.code, busy: !!tab?.busy,
           };
         }),
       }));
     },
     get tabs() { return this.groups.flatMap(g => g.tabs); },
+    get preview() {
+      return ws.picture ? {
+        ...ws.picture, pinned: ws.previews.fixed, width: ws.layout.previewWidth,
+        loaded: !!document.querySelector<HTMLImageElement>("#preview img")?.naturalWidth,
+      } : null;
+    },
+    findLinks,
+    links(id: number, row: number) {
+      const tab = ws.sessions.get(id);
+      const terminal = tab?.display?.terminal;
+      if (!terminal) return [];
+      return linksOnLine(terminal, row).map(link => ({
+        ...link, directory: tab?.history?.at(link.range.start.y).directory,
+      }));
+    },
     open: (launch: Launch) => ws.open(launch),
     repeat: () => ws.repeat(),
     activate: (id: number) => ws.activate(id),

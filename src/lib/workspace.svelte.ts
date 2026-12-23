@@ -1,5 +1,7 @@
 import { tick } from "svelte";
-import { ipc } from "./ipc";
+import { ipc, type Location } from "./ipc";
+import { classifyTarget } from "./links";
+import { Previews } from "./preview.svelte";
 import { Sessions, type Actions, type Tab } from "./sessions.svelte";
 import { next } from "./attention";
 import { defaults, type Settings } from "./settings";
@@ -27,11 +29,13 @@ export class Workspace implements Actions {
   messages = $state<string[]>([]);
   confirm = $state<Confirmation>();
   creating = $state<Group>();
+  openingImage = $state<Tab>();
   editing = $state<Entry | Group>();
   saver?: Saver;
   private nextId = 1;
   private nextGroup = 1;
   private interval?: ReturnType<typeof setInterval>;
+  private gitInterval?: ReturnType<typeof setInterval>;
   private checking = false;
   private noticeFailed = false;
   private notices = new Map<number, { name: string; label: string } | null>();
@@ -44,6 +48,32 @@ export class Workspace implements Actions {
     const message = String(reason);
     if (!this.messages.includes(message)) this.messages.push(message);
   };
+
+  previews = new Previews(this.report);
+  picture = $derived(this.previews.shown(this.layout.active));
+
+  follow(tab: Tab, location: Location, candidates: string[], osc: boolean) {
+    if (this.active?.id !== tab.key.id) return;
+    const target = candidates[0]!;
+    const kind = classifyTarget(target);
+    if (kind === "web") {
+      void ipc.openWeb(target).catch(this.report);
+    } else if (kind === "refused" || (osc && kind === "relative" && /^[a-z][a-z0-9+.-]*:/i.test(target))) {
+      this.report("このリンクは開けません。ローカルの画像か HTTP・HTTPS のリンクを指定してください。");
+    } else {
+      void this.previews.open(location, candidates).catch(this.report);
+    }
+  }
+
+  chooseImage() {
+    if (this.active) this.openingImage = this.sessions.get(this.active.id);
+    if (!this.openingImage) this.report("画像を開くにはタブを開始してください。");
+  }
+
+  closePreview() {
+    if (this.picture) this.previews.close(this.picture);
+    void tick().then(() => this.focus());
+  }
 
   private replaceMessages(previous: string[], current: string[]) {
     this.messages = this.messages.filter(m => !previous.includes(m) || current.includes(m));
@@ -77,6 +107,9 @@ export class Workspace implements Actions {
       await this.sessions.connect();
       this.ready = true;
       this.interval = setInterval(() => { void this.check(); }, 1000);
+      this.gitInterval = setInterval(() => {
+        if (this.active && !this.quitting) this.sessions.get(this.active.id)?.git.interval(this.focused);
+      }, 10000);
     } catch (e) {
       this.report("端末に接続できません。アプリを再起動してください。 " + e);
     }
@@ -105,6 +138,8 @@ export class Workspace implements Actions {
   stop() {
     this.stopped = true;
     clearInterval(this.interval);
+    clearInterval(this.gitInterval);
+    this.previews.stop();
     this.saver?.stop();
     this.sessions.stop();
   }
@@ -177,8 +212,17 @@ export class Workspace implements Actions {
     });
   }
 
-  focus() {
-    if (!this.active || this.editing || this.creating || this.confirm || document.querySelector("dialog[open]")) return;
+  focus(target: "terminal" | "preview" | "imagePath" = "terminal") {
+    if (target === "imagePath" && this.openingImage && !this.confirm) {
+      document.getElementById("image-path")?.focus();
+      return;
+    }
+    if (this.editing || this.creating || this.confirm || this.openingImage || document.querySelector("dialog[open]")) return;
+    if (target === "preview" && this.picture) {
+      document.getElementById("preview")?.focus();
+      return;
+    }
+    if (!this.active) return;
     const tab = this.sessions.get(this.active.id);
     if (tab) tab.display?.terminal.focus();
     else document.getElementById("start")?.focus();
@@ -247,6 +291,7 @@ export class Workspace implements Actions {
     const tab = this.sessions.get(entry.id);
     const accept = () => {
       this.dismiss(entry.id);
+      this.previews.forget(entry.id);
       remove(this.layout, entry.id);
       this.seen();
       if (tab) void this.sessions.close(tab).catch(e => this.report("端末の終了に失敗しました。プロセスを確認してください。 " + e));
@@ -280,13 +325,21 @@ export class Workspace implements Actions {
   }
 
   key = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && this.picture &&
+        document.activeElement?.closest("#preview") && !document.querySelector("dialog[open]")) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.closePreview();
+      return;
+    }
     const key = workspaceKey(e);
     if (key === undefined || !this.ready || this.quitting || this.confirm || this.creating ||
-        this.editing || document.querySelector("dialog[open]")) return;
+        this.editing || this.openingImage || document.querySelector("dialog[open]")) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && (key === "new" || key === "close")) return;
     if (key === "new") this.repeat();
+    else if (key === "image") this.chooseImage();
     else if (key === "close") { if (this.active) this.close(this.active); }
     else if (key === "attention") this.attention();
     else if (key === "reset") this.size = undefined;

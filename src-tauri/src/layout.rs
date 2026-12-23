@@ -42,7 +42,13 @@ pub struct Layout {
     pub groups: Vec<Group>,
     pub active: Option<u32>,
     pub sidebar_width: u32,
+    #[serde(default = "preview_width")]
+    pub preview_width: u32,
     pub window: Option<Bounds>,
+}
+
+fn preview_width() -> u32 {
+    420
 }
 
 impl Layout {
@@ -52,6 +58,7 @@ impl Layout {
         if self.version != 1
             || self.groups.is_empty()
             || !(200..=600).contains(&self.sidebar_width)
+            || !(220..=8192).contains(&self.preview_width)
             || self.window.is_some_and(|w| w.width == 0 || w.height == 0)
         {
             return Err("配置の形式が無効です".into());

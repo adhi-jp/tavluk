@@ -4,11 +4,11 @@ export type Profile = { shell: Shell; directory: string };
 export type Launch = Profile & { command?: string; name?: string };
 export type Entry = Launch & { id: number; name: string };
 export type Group = { id: number; name: string; collapsed: boolean; tabs: Entry[] };
-export type Layout = { version: 1; groups: Group[]; active: number | null; sidebarWidth: number };
+export type Layout = { version: 1; groups: Group[]; active: number | null; sidebarWidth: number; previewWidth: number };
 
 export function initial(): Layout {
   return { version: 1, groups: [{ id: 1, name: "メイン", collapsed: false, tabs: [] }],
-    active: null, sidebarWidth: 280 };
+    active: null, sidebarWidth: 280, previewWidth: 420 };
 }
 
 export function shellName(shell: Shell) {
@@ -92,7 +92,7 @@ export function repeatDirectory({ shell, directory }: Profile, cwd?: string) {
   if (!cwd || /\p{Cc}/u.test(cwd)) return directory;
   // Any program can print a directory report. A server name in it would make
   // Windows connect to that server when the new tab checks the directory.
-  const usable = shell.startsWith("wsl") ? cwd.startsWith("/") : /^[a-z]:[\\/]/i.test(cwd);
+  const usable = shell.startsWith("wsl") ? /^\/(?!\/)/.test(cwd) : /^[a-z]:[\\/]/i.test(cwd);
   return usable ? cwd : directory;
 }
 

@@ -32,7 +32,7 @@ test("workspace chords use physical digit positions and leave Alt, composition a
   expect(workspaceKey({ ...plain, key: "-" })).toBe("smaller");
   expect(workspaceKey({ ...plain, key: "0" })).toBe("reset");
   expect(workspaceKey({ ...ctrl, key: "+" })).toBe("larger");
-  for (const k of ["a", "w", "t"]) {
+  for (const k of ["a", "w", "t", "o"]) {
     expect(workspaceKey({ ...plain, key: k })).toBeUndefined();
     expect(workspaceKey({ ...ctrl, key: k, isComposing: true })).toBeUndefined();
     expect(workspaceKey({ ...ctrl, key: k, altKey: true })).toBeUndefined();
@@ -40,6 +40,7 @@ test("workspace chords use physical digit positions and leave Alt, composition a
   expect(workspaceKey({ ...ctrl, key: "A" })).toBe("attention");
   expect(workspaceKey({ ...ctrl, key: "T" })).toBe("new");
   expect(workspaceKey({ ...ctrl, key: "W" })).toBe("close");
+  expect(workspaceKey({ ...ctrl, key: "O" })).toBe("image");
   expect(shortcut({ ...ctrl, key: "V" }, false)).toBe("paste");
   expect(shortcut({ ...ctrl, key: "C" }, false)).toBe("copy");
 });

@@ -4,8 +4,10 @@ pub mod git;
 pub mod images;
 pub mod layout;
 pub mod notify;
+mod open;
 mod osc;
 pub mod paths;
+mod preview;
 pub mod pty;
 pub mod settings;
 pub mod shell;
@@ -105,6 +107,25 @@ pub fn run() {
     }
     builder
         .plugin(tauri_plugin_dialog::init())
+        .manage(Arc::new(preview::Projects::default()))
+        .register_asynchronous_uri_scheme_protocol("tavluk-image", |ctx, request, responder| {
+            let projects = ctx
+                .app_handle()
+                .state::<Arc<preview::Projects>>()
+                .inner()
+                .clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let id = request.uri().path().strip_prefix('/').unwrap_or("");
+                let response = match projects.images.get() {
+                    Some(images) => images.response(id),
+                    None => tauri::http::Response::builder()
+                        .status(404)
+                        .body(Vec::new())
+                        .unwrap(),
+                };
+                responder.respond(response);
+            });
+        })
         .manage(Mutex::new(window::Requests::default()))
         .on_window_event(window::on_event)
         .setup(move |app| {
@@ -164,6 +185,13 @@ pub fn run() {
             commands::pick_directory,
             commands::validate_profile,
             commands::distributions,
+            commands::git_status,
+            commands::recent_images,
+            commands::open_image,
+            commands::close_image,
+            commands::view_image,
+            commands::pick_image,
+            commands::open_web,
             commands::notify_tab,
             commands::tab_selected,
             commands::acknowledge_close

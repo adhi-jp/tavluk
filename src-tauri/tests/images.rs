@@ -13,8 +13,8 @@ use tavluk_lib::{
 
 fn files() -> LocalFiles {
     LocalFiles {
-        distributions: vec![],
         local_drive: |letter| letter == 'C',
+        ..LocalFiles::new(vec![])
     }
 }
 

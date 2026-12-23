@@ -3,7 +3,7 @@
   import type { Tab } from "../lib/sessions.svelte";
   import type { Display } from "../lib/terminal";
   import type { Font } from "../lib/settings";
-  let { tab, visible, font }: { tab: Tab; visible: boolean; font: Font } = $props();
+  let { tab, visible, font, collapsed }: { tab: Tab; visible: boolean; font: Font; collapsed: boolean } = $props();
   let host: HTMLDivElement;
   let screen = $state.raw<Display>();
 
@@ -14,6 +14,7 @@
   });
 
   $effect(() => { screen?.configure(font); });
+  $effect(() => { tab.git.show(visible, collapsed); });
 
   $effect(() => {
     screen?.show(visible);

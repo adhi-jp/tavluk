@@ -223,6 +223,7 @@ impl Control {
 
 struct Session {
     shell: Shell,
+    distro: Option<String>,
     control: Arc<Control>,
     worker: JoinHandle<Result<(), String>>,
 }
@@ -231,6 +232,19 @@ impl Session {
     fn join(self) -> Result<(), String> {
         self.worker.join().map_err(|_| "端末の終了に失敗しました")?
     }
+}
+
+fn bind_distribution(
+    profile: &mut Profile,
+    default: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    // Bind the default at launch so a later change cannot redirect this tab.
+    if profile.shell == "wsl"
+        && let Some(name) = default()
+    {
+        profile.shell = format!("wsl:{name}");
+    }
+    profile.shell.strip_prefix("wsl:").map(str::to_owned)
 }
 
 #[derive(Default)]
@@ -295,11 +309,33 @@ impl Sessions {
         &self,
         epoch: u32,
         key: Key,
-        profile: Profile,
+        mut profile: Profile,
         size: (i16, i16),
     ) -> Result<(), String> {
+        let distro = bind_distribution(&mut profile, crate::shell::default_distribution);
         let (shell, launch) = profile.launch(&self.resources, key.id)?;
-        self.launch(epoch, key, shell, size, launch)
+        self.register(epoch, key, shell, size, launch, distro)
+    }
+
+    pub(crate) fn environment(
+        &self,
+        epoch: u32,
+        key: Key,
+        require_running: bool,
+    ) -> Result<crate::paths::Environment, String> {
+        use crate::paths::Environment;
+        let registry = self.registry.lock().unwrap();
+        self.control(&registry, epoch, key)?;
+        let session = &registry.sessions[&key.id];
+        if require_running && session.worker.is_finished() {
+            return Err("端末は終了しました".into());
+        }
+        match session.shell {
+            Shell::Wsl => session.distro.clone().map(Environment::Wsl).ok_or_else(|| {
+                "WSL を確認できません。ディストリビューションを指定して開始してください。".into()
+            }),
+            _ => Ok(Environment::Windows),
+        }
     }
 
     pub fn launch(
@@ -309,6 +345,18 @@ impl Sessions {
         shell: Shell,
         size: (i16, i16),
         launch: Launch,
+    ) -> Result<(), String> {
+        self.register(epoch, key, shell, size, launch, None)
+    }
+
+    fn register(
+        &self,
+        epoch: u32,
+        key: Key,
+        shell: Shell,
+        size: (i16, i16),
+        launch: Launch,
+        distro: Option<String>,
     ) -> Result<(), String> {
         let mut registry = self.registry.lock().unwrap();
         self.transport.check(epoch)?;
@@ -338,6 +386,7 @@ impl Sessions {
             key.id,
             Session {
                 shell,
+                distro,
                 control,
                 worker,
             },
@@ -435,6 +484,75 @@ impl Drop for Sessions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::Environment;
+
+    #[test]
+    fn the_launch_distribution_survives_exit_for_images_only() {
+        let app = Sessions::new(PathBuf::new());
+        let epoch = app.attach().epoch;
+        let key = Key {
+            id: 1,
+            generation: epoch,
+        };
+        let mut profile = Profile {
+            shell: "wsl".into(),
+            directory: "~".into(),
+        };
+        let distro = bind_distribution(&mut profile, || Some("First".into()));
+        assert_eq!(profile.shell, "wsl:First");
+        let (shell, launch) = profile.launch(&app.resources, key.id).unwrap();
+        assert!(launch.command.contains(" -d First "));
+        let (finish, wait) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        });
+        let control = Arc::new(Control {
+            key,
+            console: Mutex::new(None),
+            input: Input::default(),
+            transport: app.transport.clone(),
+            closing: AtomicBool::new(false),
+        });
+        app.registry.lock().unwrap().sessions.insert(
+            key.id,
+            Session {
+                shell,
+                distro,
+                control,
+                worker,
+            },
+        );
+        let expected = Environment::Wsl("First".into());
+        assert_eq!(app.environment(epoch, key, true).unwrap(), expected);
+        assert_eq!(app.environment(epoch, key, false).unwrap(), expected);
+        finish.send(()).unwrap();
+        while !app.registry.lock().unwrap().sessions[&key.id]
+            .worker
+            .is_finished()
+        {
+            thread::yield_now();
+        }
+        assert!(app.environment(epoch, key, true).is_err());
+        assert_eq!(app.environment(epoch, key, false).unwrap(), expected);
+        app.close(epoch, key).unwrap();
+        assert!(app.environment(epoch, key, false).is_err());
+    }
+
+    #[test]
+    fn named_and_windows_sessions_do_not_query_the_default() {
+        for (shell, expected) in [("wsl:Named", Some("Named")), ("powershell", None)] {
+            let mut profile = Profile {
+                shell: shell.into(),
+                directory: "~".into(),
+            };
+            assert_eq!(
+                bind_distribution(&mut profile, || panic!()).as_deref(),
+                expected
+            );
+        }
+    }
+
     #[test]
     fn closing_an_absent_session_is_safe_only_in_the_current_epoch() {
         let app = Sessions::new(PathBuf::new());

@@ -8,7 +8,9 @@ use crate::{
 use std::sync::Arc;
 use tauri::{State, async_runtime::spawn_blocking, ipc::Response};
 
+use crate::preview::{Location, Preview, Projects};
 type App<'a> = State<'a, Arc<Sessions>>;
+type ProjectState<'a> = State<'a, Arc<Projects>>;
 
 async fn blocking<T: Send + 'static>(
     task: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -17,9 +19,17 @@ async fn blocking<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn pty_attach(app: App<'_>) -> Result<Attached, String> {
+pub async fn pty_attach(app: App<'_>, projects: ProjectState<'_>) -> Result<Attached, String> {
     let app = app.inner().clone();
-    blocking(move || Ok(app.attach())).await
+    let projects = projects.inner().clone();
+    blocking(move || {
+        let attached = app.attach();
+        if let Some(images) = projects.images.get() {
+            images.clear();
+        }
+        Ok(attached)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -228,6 +238,86 @@ pub async fn validate_profile(profile: Profile) -> Result<(), String> {
 #[tauri::command]
 pub async fn distributions() -> Result<Vec<String>, String> {
     blocking(crate::shell::distributions).await
+}
+
+#[tauri::command]
+pub async fn git_status(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    location: Location,
+) -> Result<crate::git::Report, String> {
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    blocking(move || projects.status(&app, location)).await
+}
+
+#[tauri::command]
+pub async fn recent_images(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    location: Location,
+) -> Result<crate::images::Recent, String> {
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    blocking(move || projects.recent(&app, location)).await
+}
+
+#[tauri::command]
+pub async fn open_image(
+    handle: AppHandle,
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    location: Location,
+    candidates: Vec<String>,
+) -> Result<Preview, String> {
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    blocking(move || projects.open(handle, &app, location, candidates)).await
+}
+
+#[tauri::command]
+pub async fn close_image(projects: ProjectState<'_>, id: String) -> Result<(), String> {
+    let projects = projects.inner().clone();
+    blocking(move || {
+        if let Some(images) = projects.images.get() {
+            images.close(&id);
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn view_image(projects: ProjectState<'_>, id: String) -> Result<(), String> {
+    let projects = projects.inner().clone();
+    blocking(move || {
+        let path = projects
+            .images
+            .get()
+            .and_then(|images| images.viewer_path(&id).ok())
+            .ok_or("画像を開き直し、拡張子を確認してください。")?;
+        crate::open::viewer(&path)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn pick_image(app: AppHandle) -> Result<Option<String>, String> {
+    blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .add_filter("画像", &["png", "jpg", "jpeg", "webp", "gif"])
+            .blocking_pick_file()
+            .and_then(|file| file.into_path().ok())
+            .and_then(|path| path.into_os_string().into_string().ok()))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn open_web(url: String) -> Result<(), String> {
+    blocking(move || crate::open::browser(&url)).await
 }
 
 #[derive(serde::Deserialize)]

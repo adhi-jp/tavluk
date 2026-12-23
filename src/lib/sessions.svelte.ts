@@ -1,14 +1,18 @@
 import { tick } from "svelte";
-import { ipc, type Details, type Existing, type Key, type Shell, type Size, type Status } from "./ipc";
+import { ipc, type Details, type Existing, type Key, type Location, type Shell, type Size, type Status } from "./ipc";
 import { Display } from "./terminal";
 import { InputQueue } from "./input";
 import { Stream, type Receiver, type SessionEvent } from "./stream";
 
 import { label, Output, transition } from "./attention";
-import { directory, type Entry } from "./model";
+import type { Entry } from "./model";
+import { Git } from "./git.svelte";
+import { DirectoryHistory, reported } from "./directory";
+import { bindLinks } from "./links";
 import type { Font } from "./settings";
 
 export interface Actions {
+  follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
   looking(id: number): boolean;
   notify(tab: Tab): void;
   failed(tab: Tab, error: unknown, droppedInput: boolean): void;
@@ -21,7 +25,11 @@ export class Tab implements Receiver {
   exited = $state(false);
   code = $state(0);
   unread = $state(false);
-  cwd = $state("");
+  readonly git: Git;
+  get cwd() { return this.git.directory.directory; }
+  history?: DirectoryHistory;
+  target = $state("");
+  private unbindLinks?: () => void;
   running = $state<boolean>();
   stale = $state(true);
   warning = $state("");
@@ -48,6 +56,9 @@ export class Tab implements Receiver {
               private readonly validated = false, private readonly previousClose?: Promise<void>) {
     this.restored = !!old;
     this.modes = old?.modes ?? "";
+    const last = reported(shell, old?.cwd ?? "");
+    this.stale = !last;
+    this.git = new Git(epoch, key, last ?? { directory: entry?.directory ?? "~" });
     this.input = new InputQueue(epoch, key, ipc.input, this.report, this.restored);
     if (old) {
       this.started = true;
@@ -57,7 +68,6 @@ export class Tab implements Receiver {
       this.exited = old.exited;
       this.code = old.code ?? 0;
       this.running = old.running;
-      this.cwd = directory(old.cwd ?? "");
       if (entry?.command && old.running === undefined) {
         this.warning = "以前のコマンドの実行を確認できません。端末を確認してください。";
       }
@@ -83,6 +93,10 @@ export class Tab implements Receiver {
   mount(host: HTMLElement, font?: Font) {
     const screen = new Display(host, this.input, size => this.resize(size), this.report, font);
     this.display = screen;
+    this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
+    this.unbindLinks = bindLinks(screen.terminal, text => this.target = text, (candidates, row, osc) => {
+      if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc);
+    });
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {
@@ -98,6 +112,7 @@ export class Tab implements Receiver {
         await this.opening;
         this.started = true;
         this.input.start();
+        if (!this.closing && !this.exited) this.git.start();
         if (this.pending && !this.closing && !this.exited) {
           this.deadline = performance.now() + 5000;
           this.timer = setTimeout(() => this.completePrompt(false), 5000);
@@ -114,6 +129,7 @@ export class Tab implements Receiver {
         if (!this.closing) this.actions?.failed(this, error, droppedInput);
       });
     } else if (!this.exited) {
+      this.git.start();
       // Force a redraw even when the new page measured the previous size.
       this.resize({ cols: cols + 1, rows });
       this.resize({ cols, rows });
@@ -146,20 +162,23 @@ export class Tab implements Receiver {
       this.msg = value.msg;
       if (change.unread) this.unread = true;
       if (change.notify) this.actions?.notify(this);
+      this.git.stateChanged();
     } else if ("cwd" in value) {
-      this.cwd = directory(value.cwd);
-      this.stale = !this.cwd;
+      const next = reported(this.shell, value.cwd);
+      if (next) this.git.change(next);
+      this.stale = !next;
     } else if (value.prompt === "A") {
       this.running = false;
       this.stale = true;
+      this.git.request();
       this.completePrompt(this.deadline === undefined || performance.now() < this.deadline);
     } else if (value.prompt === "C") {
       this.running = true;
-      this.stale = true;
     } else if (value.prompt === "D") this.running = false;
   }
 
   exit(code: number) {
+    this.git.stop();
     this.code = code;
     this.exited = true;
     this.input.stop();
@@ -168,6 +187,8 @@ export class Tab implements Receiver {
 
   async close() {
     this.closing = true;
+    this.git.stop();
+    this.unbindLinks?.();
     clearTimeout(this.timer);
     this.input.stop();
     // A retried start can report failure after the first request created the session.
@@ -219,5 +240,6 @@ export class Sessions {
 
   stop() {
     this.stream?.stop();
+    for (const tab of this.tabs) tab.git.stop();
   }
 }

@@ -71,6 +71,7 @@ fn millis(time: SystemTime) -> u64 {
 
 struct Image {
     info: ImageInfo,
+    path: PathBuf,
     bytes: Vec<u8>,
     stamp: Stamp,
 }
@@ -187,7 +188,7 @@ fn decode(decoder: impl ImageDecoder) -> io::Result<()> {
     decoder.read_image(&mut pixels).map_err(io::Error::other)
 }
 
-fn load(file: File, id: String) -> io::Result<Image> {
+fn load(file: File, id: String, path: PathBuf) -> io::Result<Image> {
     let stamp = Stamp::read(file.metadata()?)?;
     if stamp.size > MAX_BYTES {
         return Err(io::Error::other("画像が 64 MiB を超えています"));
@@ -207,7 +208,12 @@ fn load(file: File, id: String) -> io::Result<Image> {
         size: stamp.size,
         modified: millis(stamp.time),
     };
-    Ok(Image { info, bytes, stamp })
+    Ok(Image {
+        info,
+        bytes,
+        stamp,
+        path,
+    })
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -265,7 +271,7 @@ impl Images {
             windows::core::GUID::new().map_err(io::Error::other)?
         );
         let (file, resolved) = self.0.files.checked_open(path, true, true)?;
-        let image = load(file, id.clone())?;
+        let image = load(file, id.clone(), path.to_owned())?;
         let info = image.info.clone();
         let mut open = self.0.open.lock().unwrap();
         // An individual frame decode cannot be interrupted. Keep slow files
@@ -285,6 +291,27 @@ impl Images {
 
     pub fn close(&self, id: &str) {
         self.0.open.lock().unwrap().remove(id);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.open.lock().unwrap().clear();
+    }
+
+    pub(crate) fn viewer_path(&self, id: &str) -> io::Result<PathBuf> {
+        let (path, stamp) = {
+            let open = self.0.open.lock().unwrap();
+            let image = open.get(id).ok_or(io::ErrorKind::NotFound)?;
+            (image.path.clone(), image.stamp)
+        };
+        let (file, resolved) = self.0.files.checked_open(&path, false, true)?;
+        // ShellExecute chooses the application by extension, even for files
+        // that decoded successfully under a different name.
+        if !image_name(&resolved) || stamp != Stamp::read(file.metadata()?)? {
+            return Err(io::Error::other(
+                "画像の更新または拡張子を確認してください。",
+            ));
+        }
+        Ok(resolved)
     }
 
     pub fn response(&self, id: &str) -> Response<Vec<u8>> {
@@ -352,7 +379,7 @@ fn watch(store: Weak<Store>, id: String, mut path: WatchPath, mut stamp: Stamp) 
                 return Ok(None);
             }
             let file = store.files.open(&path.resolved, true, true)?;
-            load(file, id.clone())
+            load(file, id.clone(), path.original.clone())
                 .map(Some)
                 .inspect_err(|_| retry.failed(current, Instant::now()))
         })();
@@ -398,12 +425,36 @@ mod tests {
     use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
     #[test]
+    fn system_viewer_requires_a_live_preview_and_a_safe_extension() {
+        let temp = tempfile::tempdir_in("target").unwrap();
+        let base = std::env::current_dir().unwrap().join(temp.path());
+        let files = LocalFiles {
+            local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
+        };
+        let images = Images::new(files, |_| {});
+        for name in ["猫.png", "猫.cmd"] {
+            let path = base.join(name);
+            image::DynamicImage::new_rgb8(1, 1)
+                .save_with_format(&path, ImageFormat::Png)
+                .unwrap();
+            let image = images.open(&path).unwrap();
+            assert_eq!(images.viewer_path(&image.id).is_ok(), name == "猫.png");
+            fs::write(path, []).unwrap();
+            assert!(images.viewer_path(&image.id).is_err());
+            images.clear();
+            assert!(images.viewer_path(&image.id).is_err());
+            assert_eq!(images.response(&image.id).status(), 404);
+        }
+    }
+
+    #[test]
     fn polls_the_resolved_file_and_refreshes_a_junction() {
         let temp = tempfile::tempdir_in("target").unwrap();
         let base = std::env::current_dir().unwrap().join(temp.path());
         let files = LocalFiles {
-            distributions: vec![],
             local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
         };
         let link = |dir: &str| {
             let output = Command::new("cmd.exe")
@@ -457,8 +508,8 @@ mod tests {
         let temp = tempfile::tempdir_in("target").unwrap();
         let base = std::env::current_dir().unwrap().join(temp.path());
         let files = LocalFiles {
-            distributions: vec![],
             local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
         };
         let now = Instant::now();
         let mut path = WatchPath {
@@ -481,8 +532,8 @@ mod tests {
         let temp = tempfile::tempdir_in("target").unwrap();
         let base = std::env::current_dir().unwrap().join(temp.path());
         let files = LocalFiles {
-            distributions: vec![],
             local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
         };
         let now = Instant::now();
         let mut path = WatchPath {
@@ -537,7 +588,7 @@ pub struct Recent {
     pub incomplete: bool,
 }
 
-fn image_name(path: &Path) -> bool {
+pub(crate) fn image_name(path: &Path) -> bool {
     path.extension()
         .and_then(|s| s.to_str())
         .is_some_and(|ext| {
@@ -710,7 +761,22 @@ pub fn recent(
     environment: &Environment,
     directory: &str,
 ) -> io::Result<Recent> {
-    let end = Instant::now() + SEARCH_TIME;
+    recent_since(files, environment, directory, Instant::now())
+}
+
+pub(crate) fn recent_since(
+    files: &LocalFiles,
+    environment: &Environment,
+    directory: &str,
+    start: Instant,
+) -> io::Result<Recent> {
+    let end = start + SEARCH_TIME;
+    if Instant::now() >= end {
+        return Ok(Recent {
+            images: vec![],
+            incomplete: true,
+        });
+    }
     let since = millis(SystemTime::now()).saturating_sub(DAY);
     let mut result = Recent::default();
     match environment {

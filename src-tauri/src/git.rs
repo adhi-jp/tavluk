@@ -288,12 +288,14 @@ fn git(
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("LC_ALL", "C")
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+        .args(["-c", "safe.bareRepository=explicit"])
         .args(args);
     let output = run(&mut command, deadline).map_err(|e| failed(format!("Git: {e}")))?;
     if output.timed_out {
         Err(timeout())
     } else if !output.status.success() {
         if output.stderr.contains("not a git repository")
+            || output.stderr.contains("cannot use bare repository")
             || output.stderr.contains("must be run in a work tree")
         {
             Err(Report::NoRepository {
@@ -346,13 +348,22 @@ impl Service {
 
     pub fn query(&self, env: &Environment, dir: &str) -> Report {
         let deadline = Instant::now() + LIMIT;
-        let result = directory(&self.files, env, dir)
-            .and_then(|dir| git(env, &dir, &["rev-parse", "--show-toplevel"], deadline))
-            .and_then(|bytes| String::from_utf8(bytes).map_err(failed));
-        match result {
-            Ok(root) => self.submit(env, root.trim_end_matches(['\r', '\n']), deadline),
+        match self.discover(env, dir, deadline) {
+            Ok(root) => self.submit(env, &root, deadline),
             Err(report) => report,
         }
+    }
+
+    pub(crate) fn discover(
+        &self,
+        env: &Environment,
+        dir: &str,
+        deadline: Instant,
+    ) -> Result<String, Report> {
+        directory(&self.files, env, dir)
+            .and_then(|dir| git(env, &dir, &["rev-parse", "--show-toplevel"], deadline))
+            .and_then(|bytes| String::from_utf8(bytes).map_err(failed))
+            .map(|root| root.trim_end_matches(['\r', '\n']).to_owned())
     }
 
     // Once the caller knows the worktree, refresh needs only one invocation.

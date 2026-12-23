@@ -28,12 +28,15 @@ fn replacement_preserves_order_commands_and_window() {
     store.update(layout()).unwrap();
     store.flush(Some(bounds)).unwrap();
     let mut changed = layout();
+    assert_eq!(changed.preview_width, 420);
+    changed.preview_width = 510;
     changed.groups[0].tabs.reverse();
     store.update(changed).unwrap();
     store.flush(None).unwrap();
     let mut loaded = Store::load(path);
     let current = loaded.current.take().unwrap();
     assert_eq!(current.window, Some(bounds));
+    assert_eq!(current.preview_width, 510);
     assert!(current.groups[0].collapsed);
     assert_eq!(current.groups[0].tabs[1].command.as_deref(), Some("ls"));
     assert_eq!(current.active, Some(4));

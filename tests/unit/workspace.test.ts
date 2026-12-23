@@ -9,6 +9,25 @@ beforeEach(() => {
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+test("link destinations are dispatched once with the directory of the printed line", async () => {
+  const ws = new Workspace();
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  const location = tab.git.location({ directory: "C:\\old" });
+  tab.event({ cwd: "C:\\new" });
+  const browser = vi.spyOn(ipc, "openWeb").mockResolvedValue();
+  const image = vi.spyOn(ipc, "openImage").mockReturnValue(new Promise(() => {}));
+  ws.follow(tab, location, ["https://example.invalid/file.png"], true);
+  ws.follow(tab, location, ["unknown:a.png"], true);
+  ws.follow(tab, location, ["file://server/file.png"], true);
+  expect(ws.messages.join("")).toContain("開けません");
+  expect(browser).toHaveBeenCalledExactlyOnceWith("https://example.invalid/file.png");
+  expect(image).toHaveBeenCalledExactlyOnceWith(location, ["file://server/file.png"]);
+  const candidates = ["created output a.png", "output a.png", "a.png"];
+  ws.follow(tab, location, candidates, false);
+  expect(image).toHaveBeenLastCalledWith(location, candidates);
+  expect(image).toHaveBeenCalledTimes(2);
+});
+
 test("repeat uses the source shell's last directory, including from another group's menu", () => {
   const ws = new Workspace();
   ws.settings.new_tab = { shell: "wsl:Ubuntu", directory: "/saved" };

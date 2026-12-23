@@ -119,3 +119,26 @@ test("Ctrl+V uses xterm newline conversion and the current bracketed paste mode"
     term.dispose();
   }
 });
+
+test("copying ends the selection so that the next Ctrl+C reaches the program", async () => {
+  const term = createTerminal();
+  try {
+    const copy = vi.spyOn(ipc, "copy").mockResolvedValue();
+    const attach = vi.spyOn(term, "attachCustomKeyEventHandler");
+    bindInput(term, new InputQueue(1, { id: 1, generation: 1 }, vi.fn(), vi.fn()), vi.fn());
+    const press = attach.mock.calls[0]![0];
+    const key = { type: "keydown", key: "c", ctrlKey: true, preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    // Only an opened terminal has a selection of its own.
+    let selected = "text";
+    vi.spyOn(term, "hasSelection").mockImplementation(() => !!selected);
+    vi.spyOn(term, "getSelection").mockImplementation(() => selected);
+    vi.spyOn(term, "clearSelection").mockImplementation(() => { selected = ""; });
+    expect(press(key)).toBe(false);
+    expect(copy).toHaveBeenCalledExactlyOnceWith("text");
+    expect(press(key)).toBe(true);
+    expect(copy).toHaveBeenCalledOnce();
+  } finally {
+    term.dispose();
+    vi.restoreAllMocks();
+  }
+});

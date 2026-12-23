@@ -19,6 +19,52 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+test("prompts and state changes refresh Git and missing reports keep the last directory", async () => {
+  vi.useFakeTimers();
+  const query = vi.spyOn(ipc, "git").mockResolvedValue({
+    kind: "repository", root: "C:\\work", branch: "main", detached: false, upstream: null,
+    ahead: null, behind: null, staged: 0, unstaged: 0, untracked: 0, conflicted: 0,
+  });
+  const tab = new Tab(2, key, "pwsh", undefined,
+    { id: key.id, name: "A", shell: "pwsh", directory: "C:\\start" });
+  try {
+    tab.git.start();
+    tab.git.show(true, false);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(query.mock.calls[0]![0].directory).toBe("C:\\start");
+    expect(tab.stale).toBe(true);
+    tab.event({ prompt: "A" });
+    tab.event({ cwd: "C:\\work" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(query.mock.calls[1]![0].directory).toBe("C:\\work");
+    expect(query.mock.calls[1]![0].root).toBeUndefined();
+    tab.event({ prompt: "C" });
+    expect(tab.stale).toBe(false);
+    tab.event({ state: "working" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(query.mock.calls[2]![0].root).toBe("C:\\work");
+    tab.event({ prompt: "A" });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(query.mock.calls[3]![0].root).toBeUndefined();
+    expect(query).toHaveBeenCalledTimes(4);
+    expect(tab.stale).toBe(true);
+    tab.event({ cwd: "\\\\host\\share" });
+    expect(tab.cwd).toBe("C:\\work");
+    expect(tab.stale).toBe(true);
+  } finally { tab.git.stop(); vi.useRealTimers(); }
+});
+
+test("an attached tab keeps a usable report while a command is running", () => {
+  const tab = new Tab(3, key, "wsl", {
+    key, shell: "wsl", exited: false, state: "working", modes: "", running: true, cwd: "/work",
+  });
+  expect(tab.cwd).toBe("/work");
+  expect(tab.stale).toBe(false);
+  tab.event({ prompt: "A" });
+  tab.event({ prompt: "C" });
+  expect(tab.stale).toBe(true);
+});
+
 test("new tabs select immediately and drain their own input after independent checks", async () => {
   let release!: () => void;
   vi.mocked(ipc.validate).mockReturnValueOnce(new Promise(resolve => release = resolve));

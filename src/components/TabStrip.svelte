@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { Workspace } from "../lib/workspace.svelte";
-  import { folder, moveGroup, moveTab, type Group, type Entry } from "../lib/model";
+  import { moveGroup, moveTab, type Group, type Entry } from "../lib/model";
+  import GitLine from "./GitLine.svelte";
   import { priority } from "../lib/attention";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
   import { ipc } from "../lib/ipc";
@@ -40,7 +41,12 @@
       { label: "下に移動", disabled: i === (t ? g.tabs : groups).length - 1, run: () => move(i + 2) },
     ];
     if (t) {
-      if (!ws.sessions.get(t.id)) list.unshift({ label: "開始", run: () => ws.start(t) });
+      const tab = ws.sessions.get(t.id);
+      if (tab) list.unshift({ label: "Git の状態を更新", disabled: tab.exited, run: () => {
+        tab.git.request(true);
+        ws.focus();
+      } });
+      else list.unshift({ label: "開始", run: () => ws.start(t) });
       for (const other of groups) {
         if (other !== g) list.push({ label: "移動先　" + other.name, run: () => moveTab(ws.layout, t, other) });
       }
@@ -190,8 +196,6 @@
         {#each group.tabs as entry, ti (entry.id)}
           {@const tab = ws.sessions.get(entry.id)}
           {@const state = tab?.exited ? "exited" : tab?.state ?? "stopped"}
-          {@const path = tab?.cwd || entry.directory}
-          {@const stale = tab && (tab.stale || tab.exited)}
           <div role="treeitem" aria-level="2" aria-selected={ws.active === entry} tabindex="0"
             aria-posinset={ti + 1} aria-setsize={group.tabs.length}
             class="tab row" class:active={ws.active === entry} id={"tab-" + entry.id}
@@ -214,9 +218,11 @@
             <span class="state" title={tab?.msg}>{tab?.label ?? "未起動"}</span>
             <button class="minor close" aria-label={entry.name + " を閉じる"} title="タブを閉じる" tabindex="-1"
               onclick={() => ws.close(entry)}><Icon name="close" size={14}/></button>
-            <span class="directory" title={path}>
-              {folder(path)}{stale ? " ・前回確認時" : ""}
-            </span>
+            {#if tab && !tab.exited}
+              <button class="minor refresh" title="Git の状態を更新" aria-label={entry.name + " の Git の状態を更新"}
+                tabindex="-1" onclick={() => { tab.git.request(true); ws.focus(); }}><Icon name="refresh" size={13}/></button>
+            {/if}
+            <GitLine {tab} {entry}/>
             {#if tab?.restored}<span class="note">以前の画面は失われました</span>{/if}
             {#if tab?.warning}<span class="note" title={tab.warning}>{tab.restored ? 'コマンド要確認' : 'コマンド未実行'}</span>{/if}
           </div>
@@ -229,6 +235,8 @@
     <button class="jump" title="次の要確認タブ (Ctrl+Shift+A)" onclick={() => ws.attention()}>
       <Icon name="attention"/> 次の要確認タブ
     </button>
+    <button title="画像を開く (Ctrl+Shift+O)" aria-label="画像を開く" disabled={!ws.active || !ws.sessions.get(ws.active.id)}
+      onclick={() => ws.chooseImage()}><Icon name="image" size={18}/></button>
     <button title="設定を開く" aria-label="設定を開く" onclick={() => ipc.edit().catch(ws.report)}>
       <Icon name="settings" size={18}/>
     </button>

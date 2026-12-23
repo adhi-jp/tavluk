@@ -45,8 +45,8 @@ fn printed_directory_precedes_root_and_literal_percent_precedes_decoding() {
     let sub = root.join("画像 テスト");
     fs::create_dir(&sub).unwrap();
     let files = LocalFiles {
-        distributions: vec![],
         local_drive: |letter| letter == 'C',
+        ..LocalFiles::new(vec![])
     };
     let cwd = sub.to_str().unwrap();
     let ctx = Context {
@@ -92,8 +92,8 @@ fn printed_directory_precedes_root_and_literal_percent_precedes_decoding() {
 #[test]
 fn refuses_nonlocal_and_special_paths() {
     let files = LocalFiles {
-        distributions: vec!["D".into()],
         local_drive: |letter| letter == 'C',
+        ..LocalFiles::new(vec!["D".into()])
     };
     let ctx = Context {
         directory: "C:\\",
@@ -171,8 +171,8 @@ fn junction_target_is_checked_before_traversal() {
         ..context(&Environment::Windows)
     };
     let files = LocalFiles {
-        distributions: vec![],
         local_drive: |letter| letter != 'Z',
+        ..LocalFiles::new(vec![])
     };
     assert!(files.resolve("link/a.png", &ctx).is_ok());
     let list = recent(
