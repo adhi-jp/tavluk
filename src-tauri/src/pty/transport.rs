@@ -1,0 +1,547 @@
+use crate::{
+    osc::{Event, PrivateModes},
+    status::Details,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{Condvar, Mutex},
+    time::{Duration, Instant},
+};
+
+const PAUSE: u64 = 512 * 1024;
+const RESUME: u64 = 128 * 1024;
+const BATCH: usize = 256 * 1024;
+const HEADER: usize = 13;
+const IDLE: Duration = Duration::from_secs(15);
+const COLLECT: Duration = Duration::from_millis(8);
+const OUTPUT: u8 = 0;
+const EXIT: u8 = 1;
+const EVENT: u8 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Key {
+    pub id: u32,
+    pub generation: u32,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Total {
+    pub key: Key,
+    pub bytes: u64,
+}
+
+#[derive(Serialize)]
+pub struct Screen {
+    #[serde(flatten)]
+    pub status: Details,
+    pub modes: String,
+    pub exited: bool,
+}
+
+enum Frame {
+    Output(VecDeque<u8>),
+    Event(Event),
+    Exit,
+}
+
+#[derive(Default)]
+struct Lane {
+    generation: u32,
+    queue: VecDeque<Frame>,
+    status: Details,
+    modes: PrivateModes,
+    exited: bool,
+    queued: u64,
+    sent: u64,
+    ack: u64,
+    paused: bool,
+}
+
+impl Lane {
+    fn pressure(&mut self) {
+        let outstanding = self.queued + self.sent - self.ack;
+        if outstanding > PAUSE {
+            self.paused = true;
+        }
+        if outstanding < RESUME {
+            self.paused = false;
+        }
+    }
+
+    fn output(&mut self, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        self.queued += data.len() as u64;
+        if let Some(Frame::Output(chunk)) = self.queue.back_mut() {
+            chunk.extend(data);
+        } else {
+            self.queue.push_back(Frame::Output(data.to_vec().into()));
+        }
+    }
+
+    fn take(&mut self, id: u32, batch: &mut Vec<u8>) -> bool {
+        let Some(frame) = self.queue.front_mut() else {
+            return false;
+        };
+        let room = BATCH - batch.len() - HEADER;
+        let (kind, data) = match frame {
+            Frame::Output(data) => {
+                let n = data.len().min(room);
+                self.sent += n as u64;
+                self.queued -= n as u64;
+                let bytes = data.drain(..n).collect::<Vec<_>>();
+                self.modes.feed(&bytes);
+                (OUTPUT, bytes)
+            }
+            Frame::Exit => {
+                self.exited = true;
+                (EXIT, vec![])
+            }
+            Frame::Event(event) => {
+                let data = serde_json::to_vec(&event).unwrap();
+                if data.len() > room {
+                    return false;
+                }
+                if let Event::State(state) = event {
+                    self.status = state.clone();
+                }
+                (EVENT, data)
+            }
+        };
+        if !matches!(frame,Frame::Output(bytes) if !bytes.is_empty()) {
+            self.queue.pop_front();
+        }
+        batch.extend(id.to_le_bytes());
+        batch.extend(self.generation.to_le_bytes());
+        batch.push(kind);
+        batch.extend((data.len() as u32).to_le_bytes());
+        batch.extend(data);
+        true
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    epoch: u32,
+    lanes: BTreeMap<u32, Lane>,
+    turn: u32,
+    last: u32,
+    kept: Vec<u8>,
+    last_answer: Option<Instant>,
+}
+
+impl Inner {
+    fn check(&self, epoch: u32) -> Result<(), String> {
+        if self.epoch != epoch {
+            Err("古いページです".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn lane(&mut self, key: Key) -> Option<&mut Lane> {
+        self.lanes
+            .get_mut(&key.id)
+            .filter(|l| l.generation == key.generation)
+    }
+
+    fn ack(&mut self, totals: &[Total]) {
+        for t in totals {
+            if let Some(lane) = self.lane(t.key)
+                && t.bytes <= lane.sent
+            {
+                lane.ack = lane.ack.max(t.bytes);
+                lane.pressure();
+            }
+        }
+    }
+
+    fn answer_at(&self, now: Instant, idle: Instant) -> Instant {
+        if self.lanes.values().any(|l| !l.queue.is_empty()) {
+            self.last_answer.map_or(now, |last| last + COLLECT)
+        } else {
+            idle
+        }
+    }
+
+    fn batch(&mut self) -> Vec<u8> {
+        self.last = self.last.wrapping_add(1);
+        let mut out = self.last.to_le_bytes().to_vec();
+        let ids: Vec<_> = self
+            .lanes
+            .range(self.turn..)
+            .chain(self.lanes.range(..self.turn))
+            .map(|(&id, _)| id)
+            .collect();
+        'fill: loop {
+            let before = out.len();
+            for &id in &ids {
+                if out.len() + HEADER >= BATCH {
+                    break 'fill;
+                }
+                if self.lanes.get_mut(&id).unwrap().take(id, &mut out) {
+                    self.turn = id.wrapping_add(1);
+                }
+            }
+            if before == out.len() {
+                break;
+            }
+        }
+        self.kept = out.clone();
+        self.last_answer = Some(Instant::now());
+        out
+    }
+}
+
+#[derive(Default)]
+pub struct Transport {
+    inner: Mutex<Inner>,
+    changed: Condvar,
+}
+
+impl Transport {
+    pub fn attach(&self) -> (u32, BTreeMap<u32, Screen>) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.epoch += 1;
+        inner.kept.clear();
+        inner.last = 0;
+        inner.last_answer = None;
+        let screens = inner
+            .lanes
+            .iter_mut()
+            .map(|(&id, l)| {
+                l.sent = 0;
+                l.ack = 0;
+                l.pressure();
+                (
+                    id,
+                    Screen {
+                        status: l.status.clone(),
+                        modes: l.modes.restore(),
+                        exited: l.exited,
+                    },
+                )
+            })
+            .collect();
+        self.changed.notify_all();
+        (inner.epoch, screens)
+    }
+
+    pub fn check(&self, epoch: u32) -> Result<(), String> {
+        self.inner.lock().unwrap().check(epoch)
+    }
+
+    pub(super) fn detach(&self) {
+        self.inner.lock().unwrap().epoch += 1;
+        self.changed.notify_all();
+    }
+
+    pub(super) fn add(&self, key: Key) {
+        self.inner.lock().unwrap().lanes.insert(
+            key.id,
+            Lane {
+                generation: key.generation,
+                ..Default::default()
+            },
+        );
+    }
+
+    pub(super) fn discard(&self, key: Key) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.lane(key).is_some() {
+            inner.lanes.remove(&key.id);
+            self.changed.notify_all();
+        }
+    }
+
+    pub(super) fn publish(&self, key: Key, data: &[u8], events: Vec<(usize, Event)>) {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(l) = inner.lane(key) else { return };
+        let wake = l.queue.is_empty();
+        let mut start = 0;
+        for (offset, event) in events {
+            l.output(&data[start..offset]);
+            l.queue.push_back(Frame::Event(event));
+            start = offset;
+        }
+        l.output(&data[start..]);
+        l.pressure();
+        if wake {
+            self.changed.notify_all();
+        }
+        while inner.lane(key).is_some_and(|l| l.paused) {
+            inner = self.changed.wait(inner).unwrap();
+        }
+    }
+
+    pub(super) fn exit(&self, key: Key, state: Option<Details>) {
+        if let Some(l) = self.inner.lock().unwrap().lane(key) {
+            if let Some(state) = state {
+                l.queue.push_back(Frame::Event(Event::State(state)));
+            }
+            l.queue.push_back(Frame::Exit);
+            self.changed.notify_all();
+        }
+    }
+
+    pub fn ack(&self, epoch: u32, totals: &[Total]) -> Result<(), String> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.check(epoch)?;
+        inner.ack(totals);
+        self.changed.notify_all();
+        Ok(())
+    }
+
+    pub fn poll(&self, epoch: u32, last: u32, totals: &[Total]) -> Result<Vec<u8>, String> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.check(epoch)?;
+        inner.ack(totals);
+        self.changed.notify_all();
+        let deadline = Instant::now() + IDLE;
+        loop {
+            inner.check(epoch)?;
+            // A retry may already have been waiting when another poll took the batch.
+            if last != inner.last {
+                return if last.wrapping_add(1) == inner.last && !inner.kept.is_empty() {
+                    Ok(inner.kept.clone())
+                } else {
+                    Err("出力の受信番号が一致しません".into())
+                };
+            }
+            let now = Instant::now();
+            let until = inner.answer_at(now, deadline);
+            if now >= until {
+                let batch = inner.batch();
+                self.changed.notify_all();
+                return Ok(batch);
+            }
+            inner = self.changed.wait_timeout(inner, until - now).unwrap().0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::status::State;
+    use std::{sync::Arc, thread};
+
+    fn key(id: u32) -> Key {
+        Key { id, generation: 7 }
+    }
+    fn frames(batch: &[u8]) -> Vec<(u32, u8, &[u8])> {
+        assert!(batch.len() <= BATCH);
+        let mut input = &batch[4..];
+        let mut frames = vec![];
+        while !input.is_empty() {
+            let read = |i| u32::from_le_bytes(input[i..i + 4].try_into().unwrap());
+            assert_eq!(read(4), 7);
+            let n = read(9) as usize;
+            frames.push((read(0), input[8], &input[HEADER..HEADER + n]));
+            input = &input[HEADER + n..];
+        }
+        frames
+    }
+
+    #[test]
+    fn collection_window_starts_at_the_previous_answer() {
+        let mut inner = Inner::default();
+        let now = Instant::now();
+        let idle = now + IDLE;
+        assert_eq!(inner.answer_at(now, idle), idle);
+        inner.lanes.entry(1).or_default().output(b"x");
+        assert_eq!(inner.answer_at(now, idle), now);
+        inner.last_answer = Some(now);
+        assert_eq!(inner.answer_at(now + COLLECT / 2, idle), now + COLLECT);
+        assert!(inner.answer_at(now + COLLECT * 2, idle) <= now + COLLECT * 2);
+    }
+
+    #[test]
+    fn attachment_restores_only_the_modes_and_details_already_delivered() {
+        let t = Transport::default();
+        let (epoch, _) = t.attach();
+        t.add(key(1));
+        t.add(key(2));
+        let bytes = b"\x1b[?2004h";
+        let details = Details {
+            state: State::Blocked,
+            kind: Some("auth".into()),
+            msg: Some("猫".into()),
+        };
+        t.publish(key(1), bytes, vec![(bytes.len(), Event::State(details))]);
+        t.poll(epoch, 0, &[]).unwrap();
+        t.publish(
+            key(1),
+            b"\x1bc",
+            vec![(2, Event::State(Details::default()))],
+        );
+        let (next, screens) = t.attach();
+        assert_eq!(
+            serde_json::to_value(&screens[&1]).unwrap(),
+            serde_json::json!({
+                "modes":"\x1b[?2004h", "exited":false, "state":"blocked", "kind":"auth", "msg":"猫"
+            })
+        );
+        assert_eq!(screens[&2].modes, "");
+        assert_eq!(frames(&t.poll(next, 0, &[]).unwrap())[0].2, b"\x1bc");
+        let (_, screens) = t.attach();
+        assert_eq!(screens[&1].modes, "");
+        assert_eq!(screens[&1].status, Details::default());
+    }
+
+    #[test]
+    fn simultaneous_retries_receive_the_same_batch() {
+        let t = Transport::default();
+        let (epoch, _) = t.attach();
+        for id in 1..=2 {
+            t.add(key(id));
+            t.publish(key(id), b"x", vec![]);
+        }
+        t.poll(epoch, 0, &[]).unwrap();
+        thread::scope(|scope| {
+            let poll = |id| {
+                t.poll(
+                    epoch,
+                    1,
+                    &[Total {
+                        key: key(id),
+                        bytes: 1,
+                    }],
+                )
+                .unwrap()
+            };
+            let first = scope.spawn(move || poll(1));
+            let retry = scope.spawn(move || poll(2));
+            // Each poll acknowledges a different byte before releasing the lock to wait.
+            let (guard, timeout) = t
+                .changed
+                .wait_timeout_while(t.inner.lock().unwrap(), Duration::from_secs(2), |inner| {
+                    inner.lanes.values().any(|l| l.ack == 0)
+                })
+                .unwrap();
+            drop(guard);
+            assert!(!timeout.timed_out());
+            t.publish(key(1), &vec![42; BATCH], vec![]);
+            let batch = first.join().unwrap();
+            assert_eq!(batch, retry.join().unwrap());
+            let tail = t.poll(epoch, 2, &[]).unwrap();
+            assert_eq!(
+                [frames(&batch)[0].2, frames(&tail)[0].2].concat(),
+                vec![42; BATCH]
+            );
+        });
+    }
+
+    #[test]
+    fn concurrent_producers_replay_and_resume_byte_for_byte() {
+        let t = Arc::new(Transport::default());
+        let (e, _) = t.attach();
+        let mut producers = vec![];
+        let mut expected = vec![];
+        for id in 0..3 {
+            let t = t.clone();
+            t.add(key(id));
+            let bytes: Vec<_> = (0..PAUSE + 1).map(|n| (n + id as u64) as u8).collect();
+            expected.push(bytes.clone());
+            producers.push(thread::spawn(move || {
+                t.publish(key(id), &bytes, vec![]);
+                t.exit(key(id), Some(State::Done.into()));
+            }));
+        }
+        let mut received = [vec![], vec![], vec![]];
+        let mut last = 0;
+        let mut exits = 0;
+        let mut totals = vec![];
+        while exits < 3 {
+            let batch = t.poll(e, last, &totals).unwrap();
+            assert_eq!(batch, t.poll(e, last, &totals).unwrap());
+            last += 1;
+            for (id, kind, data) in frames(&batch) {
+                let i = id as usize;
+                match kind {
+                    OUTPUT => received[i].extend_from_slice(data),
+                    EXIT => {
+                        assert_eq!(expected[i], received[i]);
+                        exits += 1;
+                    }
+                    EVENT => assert_eq!(data, br#"{"state":"done"}"#),
+                    _ => panic!(),
+                }
+            }
+            totals = received
+                .iter()
+                .enumerate()
+                .map(|(i, b)| Total {
+                    key: key(i as u32),
+                    bytes: b.len() as u64,
+                })
+                .collect();
+            if last > 3 {
+                t.ack(e, &totals).unwrap();
+                t.ack(e, &totals).unwrap();
+                t.ack(
+                    e,
+                    &[Total {
+                        key: key(0),
+                        bytes: 1,
+                    }],
+                )
+                .unwrap();
+            }
+        }
+        for p in producers {
+            p.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn pause_hysteresis_stale_generation_and_epoch_change() {
+        let t = Arc::new(Transport::default());
+        let (e, _) = t.attach();
+        let k = key(1);
+        t.add(k);
+        let producer = t.clone();
+        let join =
+            thread::spawn(move || producer.publish(k, &vec![42; PAUSE as usize + 1], vec![]));
+        let b = t.poll(e, 0, &[]).unwrap();
+        let sent = frames(&b)[0].2.len();
+        let paused = || t.inner.lock().unwrap().lanes[&1].paused;
+        assert!(paused());
+        let b = t.poll(e, 1, &[]).unwrap();
+        let sent = sent + frames(&b)[0].2.len();
+        t.ack(
+            e,
+            &[Total {
+                key: Key {
+                    id: 1,
+                    generation: 8,
+                },
+                bytes: sent as u64,
+            }],
+        )
+        .unwrap();
+        t.ack(
+            e,
+            &[Total {
+                key: k,
+                bytes: PAUSE + 1 - RESUME,
+            }],
+        )
+        .unwrap();
+        assert!(paused());
+        let (next, _) = t.attach();
+        join.join().unwrap();
+        assert!(!paused());
+        assert!(t.ack(e, &[]).is_err());
+        assert!(t.poll(e, 2, &[]).is_err());
+        assert_eq!(
+            frames(&t.poll(next, 0, &[]).unwrap())[0].2.len(),
+            PAUSE as usize + 1 - sent
+        );
+        t.discard(key(1));
+        t.publish(k, b"gone", vec![]);
+        assert!(t.inner.lock().unwrap().lanes.is_empty());
+    }
+}

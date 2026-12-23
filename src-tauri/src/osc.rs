@@ -1,0 +1,289 @@
+use crate::status::{Details, State, Status};
+use serde::Serialize;
+use std::collections::BTreeSet;
+
+const MAX_SEQUENCE: usize = 4096;
+const INTRO: usize = 2;
+const BEL: u8 = 7;
+const ESC: u8 = 27;
+
+// Follow bytes as they leave the queue. The reader can be several batches ahead.
+#[derive(Default)]
+pub struct PrivateModes {
+    changed: BTreeSet<u16>,
+    pending: Vec<u8>,
+}
+
+impl PrivateModes {
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            match (self.pending.as_slice(), b) {
+                (_, ESC) => {
+                    self.pending.clear();
+                    self.pending.push(ESC);
+                    continue;
+                }
+                ([], _) => continue,
+                (b"\x1b", b'c') => self.changed.clear(),
+                (b"\x1b", b'[') | (b"\x1b[", b'?') => {
+                    self.pending.push(b);
+                    continue;
+                }
+                ([ESC, b'[', b'?', ..], b'0'..=b'9' | b';')
+                    if self.pending.len() < MAX_SEQUENCE =>
+                {
+                    self.pending.push(b);
+                    continue;
+                }
+                ([ESC, b'[', b'?', params @ ..], b'h' | b'l') => {
+                    for param in std::str::from_utf8(params).unwrap().split(';') {
+                        let Ok(n) = param.parse::<u16>() else {
+                            continue;
+                        };
+                        match n {
+                            // xterm has one active mouse tracking protocol.
+                            1000 | 1002 | 1003 => {
+                                self.changed.retain(|m| !matches!(m, 1000 | 1002 | 1003))
+                            }
+                            1 | 25 | 1004 | 1006 | 1049 | 2004 => {}
+                            _ => continue,
+                        }
+                        // The cursor starts visible. All other tracked modes start off.
+                        if (b == b'h') != (n == 25) {
+                            self.changed.insert(n);
+                        } else {
+                            self.changed.remove(&n);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            self.pending.clear();
+        }
+    }
+
+    pub fn restore(&self) -> String {
+        let mut sequence = String::new();
+        for n in &self.changed {
+            let op = if *n == 25 { 'l' } else { 'h' };
+            sequence.push_str(&format!("\x1b[?{n}{op}"));
+        }
+        // A batch can end halfway through a private mode sequence.
+        sequence.push_str(std::str::from_utf8(&self.pending).unwrap());
+        sequence
+    }
+}
+
+#[derive(Default)]
+enum Mode {
+    #[default]
+    Plain,
+    Escape,
+    Osc,
+    End,
+    Ignore,
+    IgnoreEnd,
+}
+
+#[derive(Serialize, Debug, PartialEq, Clone)]
+#[serde(rename_all = "lowercase")]
+pub enum Event {
+    Cwd(String),
+    Prompt(char),
+    #[serde(untagged)]
+    State(Details),
+}
+
+#[derive(Default)]
+pub struct Scanner {
+    mode: Mode,
+    body: Vec<u8>,
+    status: Status,
+}
+
+impl Scanner {
+    pub fn feed(
+        &mut self,
+        bytes: &[u8],
+        mut reply: impl FnMut(),
+        mut emit: impl FnMut(usize, Event),
+    ) {
+        use Mode::*;
+        for (i, &b) in bytes.iter().enumerate() {
+            let mut send = |e| emit(i + 1, e);
+            self.mode = match (&self.mode, b) {
+                (Osc, BEL) | (End, b'\\') => {
+                    let terminator = if b == BEL { 1 } else { 2 };
+                    if INTRO + self.body.len() + terminator <= MAX_SEQUENCE {
+                        self.complete(&mut reply, &mut send);
+                    }
+                    Plain
+                }
+                (Osc, ESC) => End,
+                (Osc, 0x18 | 0x1a) => Plain,
+                (Osc, _) => {
+                    if self.body.len() < MAX_SEQUENCE - INTRO {
+                        self.body.push(b);
+                        Osc
+                    } else {
+                        Ignore
+                    }
+                }
+                (Ignore, ESC) => IgnoreEnd,
+                (Ignore, BEL | 0x18 | 0x1a) => Plain,
+                (Ignore, _) => Ignore,
+                (_, ESC) => Escape,
+                (Escape | End | IgnoreEnd, b']') => {
+                    self.body.clear();
+                    Osc
+                }
+                (Escape | End | IgnoreEnd, b'P' | b'_' | b'^' | b'X') => Ignore,
+                (Escape | End | IgnoreEnd, b'c') => {
+                    let previous = self.status.state();
+                    self.status.command();
+                    if previous != State::Unknown {
+                        send(Event::State(Details::default()));
+                    }
+                    Plain
+                }
+                _ => Plain,
+            };
+        }
+    }
+
+    fn complete(&mut self, reply: &mut impl FnMut(), emit: &mut impl FnMut(Event)) {
+        let previous = self.status.details();
+        let body = self.body.as_slice();
+        if body == b"7501;?" {
+            reply();
+        } else if let Some(value) = body.strip_prefix(b"7501;") {
+            self.status.report(value);
+        } else if let Some(path) = body
+            .strip_prefix(b"7;")
+            .or_else(|| body.strip_prefix(b"9;9;"))
+        {
+            if let Ok(path) = std::str::from_utf8(path) {
+                emit(Event::Cwd(path.trim_matches('"').into()));
+            }
+        } else if let Some(mark) = body.strip_prefix(b"133;") {
+            let mark = mark.split(|&b| b == b';').next().unwrap();
+            match mark {
+                b"A" => self.status.end(true),
+                b"C" => self.status.command(),
+                b"B" | b"D" => {}
+                _ => return,
+            }
+            emit(Event::Prompt(mark[0] as char));
+        }
+        let state = self.status.details();
+        if state != previous {
+            emit(Event::State(state));
+        }
+    }
+
+    pub fn exit(&mut self) -> Option<Details> {
+        let previous = self.status.details();
+        self.status.end(false);
+        let state = self.status.details();
+        (state != previous).then_some(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn private_modes_survive_every_split_and_reset_to_defaults() {
+        let bytes = b"\x1b[?25l\x1b[?1;1000;1002;1003;1004;1006;1049;2004;9999h";
+        for i in 0..=bytes.len() {
+            let mut modes = PrivateModes::default();
+            modes.feed(&bytes[..i]);
+            let mut restored = PrivateModes::default();
+            restored.feed(modes.restore().as_bytes());
+            restored.feed(&bytes[i..]);
+            assert_eq!(
+                restored.restore(),
+                "\x1b[?1h\x1b[?25l\x1b[?1003h\x1b[?1004h\x1b[?1006h\x1b[?1049h\x1b[?2004h"
+            );
+            restored.feed(b"\x1b[?25h\x1b[?1;1000;1004;1006;1049;2004l");
+            assert_eq!(restored.restore(), "");
+            restored.feed(b"\x1b[?1002;2004h\x1bc");
+            assert_eq!(restored.restore(), "");
+        }
+    }
+
+    #[test]
+    fn every_split_and_terminator_preserve_bytes_and_events() {
+        let input="猫\x1b]7501;?\x07\x1b]7501;state=done\x1b\\\x1b]7501;state=done\x07\x1b]133;A\x07\x1b]133;C\x07\x1b]7;file:///a%20b\x07\x1b]9;9;\"C:\\猫\"\x07\x1b]7501;state=blocked\x07\x1b[!p\x1bc".as_bytes();
+        for i in 0..=input.len() {
+            let mut s = Scanner::default();
+            let mut replies = 0;
+            let mut events = vec![];
+            let mut raw = vec![];
+            for part in [&input[..i], &input[i..]] {
+                s.feed(part, || replies += 1, |_, e| events.push(e));
+                raw.extend_from_slice(part);
+            }
+            assert_eq!(replies, 1);
+            assert_eq!(raw, input);
+            assert_eq!(
+                events,
+                [
+                    Event::State(State::Done.into()),
+                    Event::Prompt('A'),
+                    Event::Prompt('C'),
+                    Event::State(State::Unknown.into()),
+                    Event::Cwd("file:///a%20b".into()),
+                    Event::Cwd("C:\\猫".into()),
+                    Event::State(State::Blocked.into()),
+                    Event::State(State::Unknown.into())
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn kind_or_message_alone_changes_the_event() {
+        let mut scanner = Scanner::default();
+        let mut events = vec![];
+        for fields in [
+            "kind=auth",
+            "kind=question",
+            "kind=question:msg=YQ",
+            "kind=question:msg=YQ",
+        ] {
+            scanner.feed(
+                format!("\x1b]7501;state=blocked:{fields}\x07").as_bytes(),
+                || panic!(),
+                |_, e| events.push(serde_json::to_value(e).unwrap()),
+            );
+        }
+        assert_eq!(
+            events,
+            [
+                serde_json::json!({"state":"blocked", "kind":"auth"}),
+                serde_json::json!({"state":"blocked", "kind":"question"}),
+                serde_json::json!({"state":"blocked", "kind":"question", "msg":"a"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn unterminated_and_oversized_strings_are_bounded() {
+        let mut s = Scanner::default();
+        let mut events = vec![];
+        for n in [1_000_000, MAX_SEQUENCE + 1, MAX_SEQUENCE] {
+            let mut seq = b"\x1b]7501;state=done:x=".to_vec();
+            seq.resize(n - 2, b'x');
+            seq.extend(b"\x1b\\");
+            for b in seq {
+                s.feed(&[b], || panic!(), |_, e| events.push(e));
+                assert!(s.body.len() <= MAX_SEQUENCE);
+            }
+            assert_eq!(events.len(), usize::from(n == MAX_SEQUENCE));
+        }
+        assert_eq!(s.exit(), None);
+        assert_eq!(s.status.state(), State::Done);
+    }
+}

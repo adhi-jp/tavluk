@@ -1,0 +1,98 @@
+import { ipc, type Details, type Key, type Total } from "./ipc";
+
+const HEADER = 13;
+const RETRY_MS = 100;
+const decoder = new TextDecoder("utf-8", { fatal: true });
+
+export type SessionEvent = Details | { cwd: string } | { prompt: string };
+type Frame = { key: Key } & (
+  | { kind: "output"; bytes: Uint8Array }
+  | { kind: "exit" }
+  | { kind: "event"; value: SessionEvent }
+);
+
+export function decode(buffer: ArrayBuffer) {
+  const view = new DataView(buffer);
+  const u32 = (offset: number) => view.getUint32(offset, true);
+  const batch = u32(0);
+  const frames: Frame[] = [];
+  let offset = 4;
+  while (offset < buffer.byteLength) {
+    const key = { id: u32(offset), generation: u32(offset + 4) };
+    const kind = view.getUint8(offset + 8);
+    const length = u32(offset + 9);
+    offset += HEADER;
+    const bytes = new Uint8Array(buffer, offset, length);
+    offset += length;
+    if (kind === 0) frames.push({ key, kind: "output", bytes });
+    else if (kind === 1 && !length) frames.push({ key, kind: "exit" });
+    else if (kind === 2) frames.push({ key, kind: "event", value: JSON.parse(decoder.decode(bytes)) });
+    else throw new Error("不正な端末データです");
+  }
+  return { batch, frames };
+}
+
+export interface Receiver {
+  key: Key;
+  write(bytes: Uint8Array, done: () => void): void;
+  event(value: SessionEvent): void;
+  exit(): void;
+}
+
+export class Stream {
+  private last = 0;
+  private totals = new Map<number, Total>();
+  private stopped = false;
+
+  constructor(
+    private readonly epoch: number,
+    private readonly receiver: (id: number) => Receiver | undefined,
+    private readonly channel: Pick<typeof ipc, "poll" | "ack"> = ipc,
+  ) {}
+
+  forget(id: number) {
+    this.totals.delete(id);
+  }
+
+  stop() {
+    this.stopped = true;
+  }
+
+  async run(report: (message: string) => void) {
+    while (!this.stopped) {
+      try {
+        await this.poll();
+        report("");
+      } catch (error) {
+        report(String(error));
+        await new Promise(resolve => setTimeout(resolve, RETRY_MS));
+      }
+    }
+  }
+
+  async poll() {
+    const totals = Array.from(this.totals.values());
+    const buffer = await this.channel.poll(this.epoch, this.last, totals);
+    if (this.stopped) return;
+    const { batch, frames } = decode(buffer);
+    for (const frame of frames) {
+      const key = frame.key;
+      const tab = this.receiver(key.id);
+      if (!tab || tab.key.generation !== key.generation) continue;
+      if (frame.kind === "exit") tab.exit();
+      else if (frame.kind === "event") tab.event(frame.value);
+      else {
+        const length = frame.bytes.byteLength;
+        tab.write(frame.bytes, () => {
+          if (this.stopped || this.receiver(key.id) !== tab) return;
+          const bytes = (this.totals.get(key.id)?.bytes ?? 0) + length;
+          const total = { key, bytes };
+          this.totals.set(key.id, total);
+          // A lost acknowledgement is repeated with the next poll.
+          void this.channel.ack(this.epoch, [total]).catch(() => {});
+        });
+      }
+    }
+    this.last = batch;
+  }
+}

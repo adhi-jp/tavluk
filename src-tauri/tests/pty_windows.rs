@@ -1,0 +1,726 @@
+#![cfg(windows)]
+
+use std::{
+    env,
+    io::{self, BufRead, BufReader, Write},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    os::windows::process::CommandExt,
+    path::PathBuf,
+    process::{self, Command, Stdio},
+    sync::Mutex,
+    thread,
+    time::{Duration, Instant},
+};
+use tavluk_lib::{
+    pty::{
+        Sessions,
+        transport::{Key, Total},
+    },
+    shell::{Launch, Shell, encoded},
+    status::REPLY,
+};
+use windows::{
+    Win32::{
+        Foundation::*,
+        System::{Console::*, Diagnostics::ToolHelp::*, Threading::*},
+        UI::WindowsAndMessaging::*,
+    },
+    core::w,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(12);
+const SIZE: (i16, i16) = (100, 30);
+const TAB: Key = Key {
+    id: 1,
+    generation: 1,
+};
+static SERIAL: Mutex<()> = Mutex::new(());
+
+fn resources() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources")
+}
+fn command(command: String) -> Launch {
+    Launch {
+        command,
+        cwd: PathBuf::from(env!("CARGO_MANIFEST_DIR")),
+        env: vec![],
+    }
+}
+
+struct Page {
+    app: Sessions,
+    last: u32,
+    data: Vec<u8>,
+    other: Vec<u8>,
+    exit: bool,
+}
+
+impl Page {
+    fn start(launch: Launch) -> Self {
+        Self::start_as(Shell::PowerShell, launch)
+    }
+
+    fn start_as(shell: Shell, launch: Launch) -> Self {
+        let app = Sessions::new(resources());
+        let epoch = app.attach().epoch;
+        app.launch(epoch, TAB, shell, SIZE, launch).unwrap();
+        Self {
+            app,
+            last: 0,
+            data: vec![],
+            other: vec![],
+            exit: false,
+        }
+    }
+
+    fn next(&mut self) {
+        let bytes = self.app.transport.poll(1, self.last, &[]).unwrap();
+        let read = |i| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+        self.last = read(0);
+        let mut i = 4;
+        while i < bytes.len() {
+            let n = read(i + 9) as usize;
+            if read(i) == TAB.id {
+                assert!(!self.exit);
+                match bytes[i + 8] {
+                    0 => self.data.extend(&bytes[i + 13..i + 13 + n]),
+                    1 => self.exit = true,
+                    2 => {}
+                    _ => panic!(),
+                }
+            } else if bytes[i + 8] == 0 {
+                self.other.extend(&bytes[i + 13..i + 13 + n]);
+            }
+            i += 13 + n;
+        }
+    }
+    fn until(&mut self, needle: &str) {
+        let start = Instant::now();
+        while !self
+            .data
+            .windows(needle.len())
+            .any(|w| w == needle.as_bytes())
+        {
+            assert!(
+                !self.exit && start.elapsed() < TIMEOUT,
+                "missing {needle:?} in {:?}",
+                String::from_utf8_lossy(&self.data[..self.data.len().min(1500)])
+            );
+            self.next();
+        }
+    }
+    fn eof(&mut self) {
+        let start = Instant::now();
+        while !self.exit {
+            assert!(start.elapsed() < TIMEOUT, "missing exit");
+            self.next();
+            self.app
+                .transport
+                .ack(
+                    1,
+                    &[Total {
+                        key: TAB,
+                        bytes: self.data.len() as u64,
+                    }],
+                )
+                .unwrap();
+        }
+    }
+    fn send(&self, data: &[u8], reply: bool) {
+        assert!(self.app.input(1, TAB, data.to_vec(), reply).unwrap());
+    }
+    fn process(&self, name: &str) -> Held {
+        Held::from_output(&self.data, name)
+    }
+}
+
+struct Held(OwnedHandle);
+impl Held {
+    fn from_output(bytes: &[u8], name: &str) -> Self {
+        let data = String::from_utf8_lossy(bytes);
+        let pid = data
+            .split_once(name)
+            .unwrap()
+            .1
+            .split_once(';')
+            .unwrap()
+            .0
+            .parse()
+            .unwrap();
+        // Only open a child identified by its own test output.
+        Held(unsafe {
+            OwnedHandle::from_raw_handle(
+                OpenProcess(
+                    PROCESS_TERMINATE | PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                    false,
+                    pid,
+                )
+                .unwrap()
+                .0,
+            )
+        })
+    }
+    fn alive(&self) -> bool {
+        // Borrow the process handle only for this nonblocking check.
+        unsafe { WaitForSingleObject(HANDLE(self.0.as_raw_handle()), 0) == WAIT_TIMEOUT }
+    }
+}
+impl Drop for Held {
+    fn drop(&mut self) {
+        if self.alive() {
+            // Release even deliberately detached test children on assertion failure.
+            unsafe {
+                let _ = TerminateProcess(HANDLE(self.0.as_raw_handle()), 1);
+                WaitForSingleObject(HANDLE(self.0.as_raw_handle()), 2000);
+            }
+        }
+    }
+}
+
+fn hidden(exe: &str, own_exit: bool) {
+    let script = r#"
+        $p=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep 45'
+        [Console]::WriteLine("ROOT=$PID;CHILD=$($p.Id);READY")
+        [Console]::ReadLine() | Out-Null
+        [Console]::Write('LAST')
+    "#;
+    let mut page = Page::start(command(format!(
+        "{exe} -NoProfile -EncodedCommand {}",
+        encoded(script)
+    )));
+    page.until(";READY");
+    let root = page.process("ROOT=");
+    let child = page.process("CHILD=");
+    assert!(root.alive() && child.alive());
+    if own_exit {
+        page.send(b"go\r", false);
+        page.eof();
+        page.until("LAST");
+    } else {
+        page.app.close(1, TAB).unwrap();
+        page.app.close(1, TAB).unwrap();
+    }
+    assert!(!root.alive() && !child.alive());
+}
+
+#[test]
+fn store_pwsh_hidden_child_ends_with_its_tab_beside_another_store_pwsh() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    // Processes of one Store package share a job, so a second tab is the case that can fail.
+    let mut first = Page::start(command(format!(
+        "pwsh.exe -NoProfile -EncodedCommand {}",
+        encoded("[Console]::WriteLine(\"FIRST=$PID;READY\"); Start-Sleep 45")
+    )));
+    first.until(";READY");
+    let shell = first.process("FIRST=");
+    hidden("pwsh.exe", false);
+    assert!(shell.alive());
+}
+
+#[test]
+fn windows_powershell_hidden_child_ends_on_close_and_shell_exit() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    hidden("powershell.exe", false);
+    hidden("powershell.exe", true);
+}
+
+#[test]
+fn powershell_preserves_profile_prompt_and_exit_values() {
+    profile("powershell.exe");
+}
+
+#[test]
+fn pwsh_preserves_profile_prompt_and_exit_values() {
+    profile("pwsh.exe");
+}
+
+fn profile(exe: &str) {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let script = [
+        r#"
+        function global:prompt { "PROFILE=$?,$LASTEXITCODE" }
+        function global:PSConsoleHostReadLine { 'profile-line' }
+        "#,
+        include_str!("../resources/shell/integration.ps1"),
+        r#"
+        $global:LASTEXITCODE=37
+        Write-Error 'expected' -ErrorAction SilentlyContinue
+        $text=prompt
+        [Console]::Write("$text,$LASTEXITCODE;")
+        $line=PSConsoleHostReadLine
+        [Console]::Write("LINE=$line;")
+        "#,
+    ]
+    .join("\n");
+    let mut page = Page::start(command(format!(
+        "{exe} -NoProfile -EncodedCommand {}",
+        encoded(&script)
+    )));
+    page.eof();
+    page.until("\x1b]133;D;1\x1b\\\x1b]133;A\x1b\\\x1b]9;9;");
+    page.until("PROFILE=False,37,37;");
+    page.until("\x1b]133;C\x1b\\LINE=profile-line;");
+}
+
+#[test]
+fn missing_bundle_reports_filename() {
+    let app = Sessions::new(resources().join("absent"));
+    let e = app.attach().epoch;
+    assert!(
+        app.launch(e, TAB, Shell::PowerShell, SIZE, command("cmd.exe".into()))
+            .unwrap_err()
+            .contains("conpty.dll")
+    );
+}
+
+fn fixture(test: &str, mode: &str) -> Launch {
+    let mut launch = command(format!(
+        r#""{}" --exact {test} --nocapture"#,
+        env::current_exe().unwrap().display()
+    ));
+    launch.env.push(("TAVLUK_CHILD".into(), mode.into()));
+    launch
+}
+
+fn mode() -> String {
+    env::var("TAVLUK_CHILD").unwrap_or_default()
+}
+
+fn query() {
+    // Wait for the parent to answer the host's own startup DA1 request.
+    println!("HOST-READY");
+    io::stdin().read_line(&mut String::new()).unwrap();
+    // These standard handles must refer to the new console even under Cargo redirection.
+    let (input, output) = unsafe {
+        (
+            GetStdHandle(STD_INPUT_HANDLE).unwrap(),
+            GetStdHandle(STD_OUTPUT_HANDLE).unwrap(),
+        )
+    };
+    // Enable VT I/O on the test child's private console.
+    unsafe {
+        SetConsoleMode(
+            output,
+            ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
+        )
+        .unwrap();
+        SetConsoleMode(
+            input,
+            ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT | ENABLE_EXTENDED_FLAGS,
+        )
+        .unwrap();
+    }
+    print!("\x1b]7501;?\x07\x1b[c");
+    io::stdout().flush().unwrap();
+    let mut chars = String::new();
+    let start = Instant::now();
+    let mut resized = false;
+    while start.elapsed() < TIMEOUT && (!resized || !chars.ends_with('犬')) {
+        // Read only when console input is available.
+        if unsafe { WaitForSingleObject(input, 25) } != WAIT_OBJECT_0 {
+            continue;
+        }
+        let mut records = [INPUT_RECORD::default(); 64];
+        let mut n = 0;
+        // The buffer holds all n initialized records returned by the call.
+        unsafe {
+            ReadConsoleInputW(input, &mut records, &mut n).unwrap();
+        }
+        for event in &records[..n as usize] {
+            if event.EventType as u32 == WINDOW_BUFFER_SIZE_EVENT {
+                // The event type identifies the resize record.
+                let size = unsafe { event.Event.WindowBufferSizeEvent.dwSize };
+                if size.X == 83 && size.Y == 22 {
+                    resized = true;
+                    println!("RESIZED");
+                }
+            } else if event.EventType as u32 == KEY_EVENT {
+                // EventType selects the key branch of the union.
+                let key = unsafe { event.Event.KeyEvent };
+                if key.bKeyDown.as_bool() {
+                    // For ReadConsoleInputW the character member contains a UTF-16 code unit.
+                    let c = unsafe { key.uChar.UnicodeChar };
+                    if c != 0 {
+                        chars.push(char::from_u32(c as u32).unwrap());
+                        if chars.ends_with('猫') {
+                            println!("RECEIVED");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut size = CONSOLE_SCREEN_BUFFER_INFO::default();
+    // The console buffer is still attached.
+    unsafe {
+        GetConsoleScreenBufferInfo(output, &mut size).unwrap();
+    }
+    let expected = [REPLY, b"\x1b[?1;2c", "猫犬".as_bytes()].concat();
+    assert_eq!(chars.as_bytes(), expected);
+    println!("ECHO=猫;{}x{};OK", size.dwSize.X, size.dwSize.Y);
+}
+
+#[test]
+fn query_order_echo_resize_and_eof() {
+    if mode() == "query" {
+        query();
+        return;
+    }
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut page = Page::start(fixture("query_order_echo_resize_and_eof", "query"));
+    page.until("HOST-READY");
+    page.send(b"\x1b[?1;2c", true);
+    page.send(b"go\r", false);
+    page.until("\x1b]7501;?\x07\x1b[c");
+    page.send(b"\x1b[?1;2c", true);
+    page.send("猫".as_bytes(), false);
+    page.until("RECEIVED");
+    page.app.resize(1, TAB, 83, 22).unwrap();
+    page.until("RESIZED");
+    if page.data.windows(4).any(|w| w == b"\x1b[6n") {
+        page.send(b"\x1b[1;1R", true);
+    }
+    page.send("犬".as_bytes(), false);
+    let start = Instant::now();
+    page.eof();
+    page.until("ECHO=猫;83x22;OK");
+    assert!(start.elapsed() < Duration::from_secs(2));
+    let epoch = page.app.attach().epoch;
+    assert!(page.app.input(1, TAB, vec![1], false).is_err());
+    assert!(
+        page.app
+            .input(
+                epoch,
+                Key {
+                    generation: 2,
+                    ..TAB
+                },
+                vec![1],
+                false
+            )
+            .is_err()
+    );
+}
+
+fn handles() -> u32 {
+    let mut count = 0;
+    // GetCurrentProcess returns a pseudo handle for this test runner.
+    unsafe {
+        GetProcessHandleCount(GetCurrentProcess(), &mut count).unwrap();
+    }
+    count
+}
+
+fn threads() -> usize {
+    // The snapshot belongs to this function and enumerates thread IDs only.
+    let snapshot = unsafe {
+        OwnedHandle::from_raw_handle(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0).unwrap().0)
+    };
+    let mut entry = THREADENTRY32 {
+        dwSize: std::mem::size_of::<THREADENTRY32>() as u32,
+        ..Default::default()
+    };
+    let mut count = 0;
+    let raw = HANDLE(snapshot.as_raw_handle());
+    // The initialized entry and snapshot outlive enumeration.
+    unsafe {
+        Thread32First(raw, &mut entry).unwrap();
+        loop {
+            if entry.th32OwnerProcessID == GetCurrentProcessId() {
+                count += 1;
+            }
+            if Thread32Next(raw, &mut entry).is_err() {
+                break;
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn close_with_unacknowledged_output_and_blocked_writer() {
+    if mode() == "flood" {
+        println!("ROOT={};READY", process::id());
+        let block = [b'x'; 32768];
+        for _ in 0..256 {
+            io::stdout().write_all(&block).unwrap();
+        }
+        thread::sleep(Duration::from_secs(45));
+        return;
+    }
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut page = Page::start(fixture(
+        "close_with_unacknowledged_output_and_blocked_writer",
+        "flood",
+    ));
+    page.until(";READY");
+    let root = page.process("ROOT=");
+    page.send(&vec![b'a'; 1024 * 1024], false);
+    while page.data.len() <= 512 * 1024 {
+        page.next();
+    }
+    assert!(!page.app.input(1, TAB, vec![1], false).unwrap());
+    let start = Instant::now();
+    page.app.close(1, TAB).unwrap();
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!root.alive());
+    drop(root);
+    let before = handles();
+    let active = threads();
+    for _ in 0..3 {
+        let mut other = Page::start(command("cmd.exe /d /c echo hello".into()));
+        other.eof();
+        other.until("hello");
+        other.app.close(1, TAB).unwrap();
+    }
+    assert!(handles() <= before);
+    assert!(threads() <= active);
+}
+
+#[test]
+fn visible_window_breakaway_and_other_tab_survive() {
+    const TEST: &str = "visible_window_breakaway_and_other_tab_survive";
+    match mode().as_str() {
+        "window" => {
+            let mut helper = Command::new(env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env("TAVLUK_CHILD", "detached")
+                .stdout(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW.0)
+                .spawn()
+                .unwrap();
+            // The built-in STATIC class needs no application-provided window procedure.
+            let hwnd = unsafe {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE::default(),
+                    w!("STATIC"),
+                    w!("Tavluk test"),
+                    WS_VISIBLE | WS_OVERLAPPEDWINDOW,
+                    20,
+                    20,
+                    200,
+                    100,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap()
+            };
+            println!("HELPER={};SHOWN", helper.id());
+            io::stdout().flush().unwrap();
+            let mut msg = MSG::default();
+            let start = Instant::now();
+            while start.elapsed() < Duration::from_secs(45) {
+                // Dispatch messages only for the test window on its creating thread.
+                unsafe {
+                    while PeekMessageW(&mut msg, Some(hwnd), 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            helper.wait().unwrap();
+            return;
+        }
+        "detached" | "other" => {
+            println!("OTHER={};WAIT", process::id());
+            thread::sleep(Duration::from_secs(45));
+            return;
+        }
+        "parent" => {
+            let spawn = |mode: &str, flags: u32| {
+                Command::new(env::current_exe().unwrap())
+                    .args(["--exact", TEST, "--nocapture"])
+                    .env("TAVLUK_CHILD", mode)
+                    .creation_flags(flags)
+                    .spawn()
+                    .unwrap()
+            };
+            let mut child = spawn("detached", (CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW).0);
+            println!("BREAK={};", child.id());
+            let mut window = Command::new(env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env("TAVLUK_CHILD", "window")
+                .creation_flags(CREATE_NO_WINDOW.0)
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            for line in BufReader::new(window.stdout.take().unwrap()).lines() {
+                let line = line.unwrap();
+                if line.contains("HELPER=") {
+                    println!("{line}");
+                    break;
+                }
+            }
+            println!("GUI={};READY", window.id());
+            window.wait().unwrap();
+            child.wait().unwrap();
+            return;
+        }
+        _ => {}
+    }
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut page = Page::start(fixture(TEST, "parent"));
+    page.until(";READY");
+    let detached = page.process("BREAK=");
+    let window = page.process("GUI=");
+    let helper = page.process("HELPER=");
+    let other = Key { id: 2, ..TAB };
+    page.app
+        .launch(1, other, Shell::PowerShell, SIZE, fixture(TEST, "other"))
+        .unwrap();
+    let start = Instant::now();
+    while !page.other.windows(5).any(|w| w == b";WAIT") {
+        assert!(start.elapsed() < TIMEOUT);
+        page.next();
+    }
+    let canary = Held::from_output(&page.other, "OTHER=");
+    while !window_visible(&window) {
+        assert!(start.elapsed() < TIMEOUT);
+        thread::sleep(Duration::from_millis(10));
+    }
+    page.app.close(1, TAB).unwrap();
+    assert!(page.app.input(1, other, b"x".to_vec(), false).unwrap());
+    assert!(window.alive() && detached.alive() && helper.alive() && canary.alive());
+    page.app.shutdown().unwrap();
+    assert!(!canary.alive());
+    assert!(window.alive() && detached.alive() && helper.alive());
+}
+
+fn window_visible(process: &Held) -> bool {
+    // Both the enumerator and the callback run synchronously on this thread.
+    unsafe extern "system" fn check(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+        let mut pid = 0;
+        // The argument points to the live tuple in window_visible.
+        let result = unsafe { &mut *(data.0 as *mut (u32, bool)) };
+        // This HWND is supplied by EnumWindows.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == result.0 && IsWindowVisible(hwnd).as_bool() {
+                result.1 = true;
+            }
+        }
+        windows::core::BOOL(1)
+    }
+    // This open handle identifies the test child.
+    let mut result = (
+        unsafe { GetProcessId(HANDLE(process.0.as_raw_handle())) },
+        false,
+    );
+    // The tuple remains exclusively borrowed for the duration of enumeration.
+    unsafe {
+        EnumWindows(
+            Some(check),
+            LPARAM(std::ptr::from_mut(&mut result) as isize),
+        )
+        .unwrap();
+    }
+    result.1
+}
+
+#[test]
+fn wsl_receives_session_environment() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut launch = Shell::Wsl.launch(&resources(), 1).unwrap();
+    launch.cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let (exe, _) = launch.command.split_once(" --cd ").unwrap();
+    assert!(std::path::Path::new(exe.trim_matches('"')).is_absolute());
+    launch.command = format!(
+        r#"{exe} --cd ~ --exec /bin/sh -c "printf '%s:%s:%s' $TERM_PROGRAM $COLORTERM $TAVLUK_TAB""#
+    );
+    let marker = launch
+        .env
+        .iter()
+        .find(|(k, _)| k == "TAVLUK_TAB")
+        .unwrap()
+        .1
+        .to_string_lossy()
+        .into_owned();
+    let mut page = Page::start_as(Shell::Wsl, launch);
+    page.eof();
+    page.until(&format!("tavluk:truecolor:{marker}"));
+}
+
+#[test]
+fn wsl_bash_preserves_string_hook() {
+    bash_profile(false, false);
+}
+
+#[test]
+fn wsl_bash_preserves_array_hooks() {
+    bash_profile(true, false);
+}
+
+#[test]
+fn wsl_bash_preserves_pre_5_1_hook_and_status() {
+    bash_profile(false, true);
+}
+
+fn bash_profile(array: bool, legacy: bool) {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let hooks = if array {
+        r#"PROMPT_COMMAND=('printf "HOOK=%s;" "$?"' 'printf "SECOND=%s;" "$?"')"#
+    } else {
+        r#"PROMPT_COMMAND='printf "HOOK=%s;" "$?"'"#
+    };
+    let profile = r#"
+        cd "$HOME"
+        HISTFILE=/dev/null
+        T=abc
+        PS0='${T:0:0}'
+        PS1='USER-PROMPT> '
+        trap 'printf "TRAP=%s;" "$?"' ERR
+    "#;
+    std::fs::write(
+        home.path().join(".bash_profile"),
+        format!("{profile}\n{hooks}\n"),
+    )
+    .unwrap();
+
+    // Keep the WSL selector and --init-file argument intact. The translated init path
+    // identifies the test home even if WSL supplies its own HOME.
+    let mut launch = Shell::Wsl.launch(&resources(), TAB.id).unwrap();
+    launch.cwd = home.path().to_owned();
+    let init = home.path().join("integration.bash");
+    let original = include_str!("../resources/shell/integration.bash");
+    let mut script = original.to_owned();
+    if legacy {
+        script = original.replacen("if (( BASH_VERSINFO", "if false && (( BASH_VERSINFO", 1);
+        assert_ne!(script, original);
+    }
+    std::fs::write(&init, format!("export HOME=${{TAVLUK_INIT%/*}}\n{script}")).unwrap();
+    launch
+        .env
+        .iter_mut()
+        .find(|(k, _)| k == "TAVLUK_INIT")
+        .unwrap()
+        .1 = init.into_os_string();
+    let mut page = Page::start_as(Shell::Wsl, launch);
+    page.until("USER-PROMPT>");
+    for (cmd, status) in [("false", 1), ("true", 0)] {
+        page.data.clear();
+        page.send(format!("{cmd}\r").as_bytes(), false);
+        page.until("USER-PROMPT>");
+        let output = String::from_utf8_lossy(&page.data);
+        assert!(
+            output.contains("\x1b]133;C\x07") || output.contains("\x1b]133;C\x1b\\"),
+            "{output:?}"
+        );
+        assert!(!output.contains("T:0:0"), "{output:?}");
+        assert_eq!(output.matches("TRAP=").count(), status, "{output:?}");
+        assert!(
+            output.contains(&format!(
+                "\x1b]133;D;{status}\x1b\\\x1b]133;A\x1b\\\x1b]7;file://"
+            )),
+            "{output:?}"
+        );
+        assert!(output.contains(&format!("HOOK={status};")), "{output:?}");
+        if array {
+            assert!(output.contains(&format!("SECOND={status};")), "{output:?}");
+        }
+    }
+    page.send(b"exit\r", false);
+    page.eof();
+}

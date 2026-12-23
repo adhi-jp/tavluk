@@ -1,0 +1,62 @@
+import { expect, test, vi } from "vitest";
+import { decode, Stream } from "../../src/lib/stream";
+
+function packet(batch: number, frames: [number, number[]][]) {
+  const data = new ArrayBuffer(4 + frames.reduce((n, [, bytes]) => n + 13 + bytes.length, 0));
+  const view = new DataView(data);
+  view.setUint32(0, batch, true);
+  let i = 4;
+  for (const [kind, bytes] of frames) {
+    view.setUint32(i, 300, true);
+    view.setUint32(i + 4, 2, true);
+    view.setUint8(i + 8, kind);
+    view.setUint32(i + 9, bytes.length, true);
+    new Uint8Array(data, i + 13, bytes.length).set(bytes);
+    i += 13 + bytes.length;
+  }
+  return data;
+}
+
+const key = { id: 300, generation: 2 };
+
+test("raw output, UTF-8 events and final exit decode in order", () => {
+  const json = [...new TextEncoder().encode('{"cwd":"猫"}')];
+  const data = packet(17, [[0, [255, 0]], [2, json], [1, []]]);
+  expect(decode(data)).toEqual({ batch: 17, frames: [
+    { key, kind: "output", bytes: Uint8Array.of(255, 0) },
+    { key, kind: "event", value: { cwd: "猫" } },
+    { key, kind: "exit" },
+  ] });
+  expect(() => decode(data.slice(0, -1))).toThrow();
+  expect(() => decode(packet(1, [[7, []]]))).toThrow();
+  expect(decode(packet(18, [])).frames).toEqual([]);
+});
+
+test("a lost response repeats the batch number and lost acknowledgements ride the next poll", async () => {
+  const tasks: (() => void)[] = [];
+  const tab = { key, write: vi.fn((_bytes, done) => tasks.push(done)), event: vi.fn(), exit: vi.fn() };
+  const channel = {
+    ack: vi.fn().mockRejectedValue("lost"),
+    poll: vi.fn().mockRejectedValueOnce("lost")
+      .mockResolvedValueOnce(packet(1, [[0, [1, 2]], [0, [3]]]))
+      .mockResolvedValueOnce(packet(2, [[1, []]])),
+  };
+  const stream = new Stream(5, () => tab, channel);
+  await expect(stream.poll()).rejects.toBe("lost");
+  await stream.poll();
+  expect(channel.ack).not.toHaveBeenCalled();
+  tasks.forEach(done => done());
+  await stream.poll();
+  const totals = [{ key, bytes: 3 }];
+  expect(channel.ack).toHaveBeenLastCalledWith(5, totals);
+  expect(channel.poll.mock.calls).toEqual([[5, 0, []], [5, 0, []], [5, 1, totals]]);
+  expect(tab.exit).toHaveBeenCalledOnce();
+});
+
+test("a stale generation cannot write or close the replacement", async () => {
+  const tab = { key: { ...key, generation: 3 }, write: vi.fn(), event: vi.fn(), exit: vi.fn() };
+  const channel = { ack: vi.fn(), poll: async () => packet(1, [[0, [42]], [1, []]]) };
+  await new Stream(3, () => tab, channel).poll();
+  expect(tab.write).not.toHaveBeenCalled();
+  expect(tab.exit).not.toHaveBeenCalled();
+});

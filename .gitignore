@@ -1,0 +1,17 @@
+# Dependencies and build outputs
+/node_modules/
+/dist/
+/src-tauri/target/
+/src-tauri/gen/schemas/
+
+# Fetched by tools/windows/fetch-conpty.ps1
+/src-tauri/resources/conpty/*.dll
+/src-tauri/resources/conpty/*.exe
+
+# Local environment and agent tooling
+.env
+.env.*
+/.claude/
+/.codex/
+/.agents/
+/skills-lock.json

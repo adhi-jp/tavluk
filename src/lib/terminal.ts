@@ -1,0 +1,143 @@
+import { Terminal, type ITerminalOptions, type IDisposable } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { ipc, type Size } from "./ipc";
+import type { InputQueue } from "./input";
+import { shortcut } from "./keys";
+
+export const options: ITerminalOptions = {
+  allowProposedApi: true,
+  fontFamily: '"Cascadia Mono", Consolas, "BIZ UDGothic", "MS Gothic", "Segoe UI Emoji", monospace',
+  fontSize: 15,
+  rescaleOverlappingGlyphs: true,
+  theme: { background: "#101216", foreground: "#e4e7eb", cursor: "#f4f6f8" },
+  // xterm enables ConPTY reflow at build 21376. The bundled host never repaints.
+  windowsPty: { backend: "conpty", buildNumber: 21376 },
+  reflowCursorLine: true,
+  windowOptions: { getWinSizeChars: true, getWinSizePixels: true, getCellSizePixels: true },
+  vtExtensions: { kittyKeyboard: false },
+  linkHandler: { activate() {} },
+};
+
+export function createTerminal() {
+  const terminal = new Terminal(options);
+  terminal.loadAddon(new UnicodeGraphemesAddon());
+  terminal.unicode.activeVersion = "15-graphemes";
+  return terminal;
+}
+
+// In this xterm release onUserInput fires immediately before onData for keys,
+// composition, paste and mouse events. The public onData omits that flag.
+type InputSource = {
+  _core: { coreService: { onUserInput(listener: () => void): IDisposable } };
+};
+
+export function bindInput(terminal: Terminal, input: InputQueue, error: (reason: unknown) => void) {
+  let user = false;
+  let capture: string | undefined;
+  const source = terminal as unknown as InputSource;
+  source._core.coreService.onUserInput(() => { user = true; });
+  terminal.onData(data => {
+    const reply = !user;
+    user = false;
+    if (capture !== undefined) capture += data;
+    else input.push(data, reply);
+  });
+  terminal.onBinary(data => input.push(Array.from(data, c => c.charCodeAt(0))));
+  terminal.attachCustomKeyEventHandler(event => {
+    if (event.type !== "keydown") return true;
+    const action = shortcut(event, terminal.hasSelection());
+    if (action === "pass") {
+      // Windows treats Ctrl+Alt as AltGr and xterm would discard this chord.
+      if (!event.isComposing && event.keyCode !== 229 && event.altKey && event.ctrlKey &&
+          !event.shiftKey && !event.metaKey && event.key.toLowerCase() === "v") {
+        event.preventDefault();
+        input.push("\x1b\x16");
+        return false;
+      }
+      return true;
+    }
+    event.preventDefault();
+    if (action === "lf") input.push("\n");
+    if (action === "copy") void ipc.copy(terminal.getSelection()).catch(error);
+    if (action === "paste") {
+      input.push(ipc.paste().then(text => {
+        if (!text) return "\x16";
+        // Let xterm do newline conversion, escaping and bracketed paste framing.
+        capture = "";
+        try {
+          terminal.paste(text);
+          return capture;
+        } finally {
+          capture = undefined;
+        }
+      }).catch(reason => { error(reason); return ""; }));
+    }
+    return false;
+  });
+}
+
+export class Display {
+  readonly terminal = createTerminal();
+  private fit = new FitAddon();
+  private gpu?: WebglAddon;
+  private fallback = false;
+  private observer: ResizeObserver;
+  private visible = false;
+
+  constructor(private readonly host: HTMLElement, input: InputQueue,
+              resize: (size: Size) => void, error: (reason: unknown) => void) {
+    this.terminal.loadAddon(this.fit);
+    bindInput(this.terminal, input, error);
+    this.terminal.open(host);
+    if (getComputedStyle(host).visibility === "visible") this.loadRenderer();
+    this.measure();
+    this.terminal.onResize(resize);
+    this.observer = new ResizeObserver(() => {
+      if (this.visible) this.measure();
+    });
+    this.observer.observe(host);
+  }
+
+  private measure() {
+    if (this.host.clientWidth && this.host.clientHeight) this.fit.fit();
+  }
+
+  show(visible: boolean) {
+    this.visible = visible;
+    if (!visible) {
+      this.terminal.blur();
+      this.gpu?.dispose();
+      this.gpu = undefined;
+      return;
+    }
+    this.loadRenderer();
+    this.measure();
+    this.terminal.focus();
+  }
+
+  private loadRenderer() {
+    if (!this.gpu && !this.fallback) {
+      try {
+        const gpu = this.gpu = new WebglAddon();
+        gpu.onContextLoss(() => {
+          this.fallback = true;
+          gpu.dispose();
+          this.gpu = undefined;
+          if (this.visible) this.measure();
+        });
+        this.terminal.loadAddon(gpu);
+      } catch {
+        this.fallback = true;
+        this.gpu?.dispose();
+        this.gpu = undefined;
+      }
+    }
+  }
+
+  dispose() {
+    this.observer.disconnect();
+    this.terminal.dispose();
+  }
+}

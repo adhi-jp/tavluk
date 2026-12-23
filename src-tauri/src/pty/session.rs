@@ -1,0 +1,473 @@
+use super::{
+    conpty::Console,
+    process::Child,
+    transport::{Key, Screen, Transport},
+};
+use crate::{
+    osc::Scanner,
+    shell::{Launch, Shell},
+    status::{Details, REPLY},
+};
+use serde::Serialize;
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fs::File,
+    io::{Read, Write},
+    os::windows::io::AsRawHandle,
+    path::PathBuf,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+use windows::Win32::{
+    Foundation::{HANDLE, WAIT_OBJECT_0},
+    System::{IO::CancelSynchronousIo, Threading::WaitForSingleObject},
+};
+
+const INPUT_LIMIT: usize = 1024 * 1024;
+const READ_SIZE: usize = 64 * 1024;
+const GRACE: Duration = Duration::from_secs(2);
+const TICK: Duration = Duration::from_millis(10);
+
+#[derive(Default)]
+struct Pending {
+    bytes: usize,
+    remaining: usize,
+    deferred: VecDeque<Vec<u8>>,
+    queue: VecDeque<Vec<u8>>,
+    stopped: bool,
+}
+
+#[derive(Default)]
+struct Input {
+    pending: Mutex<Pending>,
+    ready: Condvar,
+}
+
+impl Input {
+    fn push(&self, bytes: Vec<u8>, reply: bool) -> Result<bool, String> {
+        self.chunk(bytes, reply, 0)
+    }
+
+    fn chunk(&self, bytes: Vec<u8>, reply: bool, remaining: usize) -> Result<bool, String> {
+        let mut pending = self.pending.lock().unwrap();
+        if pending.stopped {
+            return Err("端末は終了しました".into());
+        }
+        // The page holds the unsent tail of a paste. Reserve its position before
+        // accepting native replies so they can never land inside the paste.
+        let total = pending.bytes + bytes.len();
+        if reply && total.saturating_add(pending.remaining) > INPUT_LIMIT {
+            return Ok(true);
+        }
+        if total > INPUT_LIMIT {
+            return Ok(false);
+        }
+        pending.bytes = total;
+        if reply && pending.remaining > 0 {
+            pending.deferred.push_back(bytes);
+        } else {
+            pending.queue.push_back(bytes);
+            pending.remaining = remaining;
+            if remaining == 0 {
+                pending.flush_replies();
+            }
+            self.ready.notify_one();
+        }
+        Ok(true)
+    }
+
+    fn run(&self, mut file: File) {
+        loop {
+            let mut pending = self.pending.lock().unwrap();
+            while !pending.stopped && pending.queue.is_empty() {
+                pending = self.ready.wait(pending).unwrap();
+            }
+            if pending.stopped {
+                return;
+            }
+            let data = pending.queue.pop_front().unwrap();
+            drop(pending);
+            if file.write_all(&data).is_err() {
+                self.stop();
+                return;
+            }
+            self.pending.lock().unwrap().bytes -= data.len();
+        }
+    }
+
+    fn stop(&self) {
+        let mut pending = self.pending.lock().unwrap();
+        pending.stopped = true;
+        pending.queue.clear();
+        pending.deferred.clear();
+        self.ready.notify_all();
+    }
+}
+
+impl Pending {
+    fn flush_replies(&mut self) {
+        self.remaining = 0;
+        self.queue.append(&mut self.deferred);
+    }
+}
+
+struct Control {
+    key: Key,
+    console: Mutex<Option<Console>>,
+    input: Input,
+    transport: Arc<Transport>,
+    closing: AtomicBool,
+}
+
+fn cancel<T>(thread: &JoinHandle<T>) {
+    // The JoinHandle keeps this exact worker's thread handle alive.
+    unsafe {
+        let _ = CancelSynchronousIo(HANDLE(thread.as_raw_handle()));
+    }
+}
+
+impl Control {
+    fn read(&self, mut file: File) -> Option<Details> {
+        let mut scanner = Scanner::default();
+        let mut buffer = vec![0; READ_SIZE];
+        while let Ok(n) = file.read(&mut buffer) {
+            if n == 0 {
+                break;
+            }
+            if self.closing.load(Ordering::Acquire) {
+                continue;
+            }
+            let mut events = vec![];
+            scanner.feed(
+                &buffer[..n],
+                || {
+                    let _ = self.input.push(REPLY.to_vec(), true);
+                },
+                |offset, e| events.push((offset, e)),
+            );
+            self.transport.publish(self.key, &buffer[..n], events);
+        }
+        scanner.exit()
+    }
+
+    fn close(&self) {
+        self.input.stop();
+        self.closing.store(true, Ordering::Release);
+        self.transport.discard(self.key);
+    }
+
+    fn close_console(&self) {
+        let console = self.console.lock().unwrap().take();
+        drop(console);
+    }
+
+    fn run(self: Arc<Self>, child: Child, reader: File, writer: File) -> Result<(), String> {
+        let output = self.clone();
+        let read = thread::spawn(move || output.read(reader));
+        let input = self.clone();
+        let write = thread::spawn(move || input.input.run(writer));
+        let exited = |ms| {
+            // The supervisor owns the process handle throughout the wait.
+            unsafe { WaitForSingleObject(HANDLE(child.root.as_raw_handle()), ms) == WAIT_OBJECT_0 }
+        };
+        let closing = || self.closing.load(Ordering::Acquire);
+        while !closing() && !exited(TICK.as_millis() as u32) {}
+        let deadline = Instant::now() + GRACE;
+        let mut closed = false;
+        loop {
+            if closing() && !closed {
+                cancel(&write);
+                self.close_console();
+                closed = true;
+            }
+            if (exited(0) && read.is_finished()) || Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(TICK);
+        }
+        let cleanup = child
+            .finish_job()
+            .map_err(|e| format!("プロセスの終了に失敗しました: {e}"));
+        self.input.stop();
+        self.close_console();
+        // Cancellation can race the worker entering WriteFile. Repeat until it returns.
+        while !write.is_finished() {
+            cancel(&write);
+            thread::sleep(TICK);
+        }
+        write.join().map_err(|_| "端末への書き込みに失敗しました")?;
+        // A normal exit can still be waiting for the page to acknowledge the tail.
+        while !read.is_finished() {
+            if closing() && Instant::now() >= deadline {
+                cancel(&read);
+            }
+            thread::sleep(TICK);
+        }
+        let state = read.join().map_err(|_| "端末の読み取りに失敗しました")?;
+        self.transport.exit(self.key, state);
+        cleanup
+    }
+}
+
+struct Session {
+    shell: Shell,
+    control: Arc<Control>,
+    worker: JoinHandle<Result<(), String>>,
+}
+
+impl Session {
+    fn join(self) -> Result<(), String> {
+        self.worker.join().map_err(|_| "端末の終了に失敗しました")?
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    sessions: BTreeMap<u32, Session>,
+    closing: usize,
+    shutdown: bool,
+}
+
+#[derive(Serialize)]
+pub struct Attached {
+    pub epoch: u32,
+    pub sessions: Vec<Existing>,
+}
+
+#[derive(Serialize)]
+pub struct Existing {
+    pub key: Key,
+    pub shell: Shell,
+    #[serde(flatten)]
+    pub screen: Screen,
+}
+
+pub struct Sessions {
+    resources: PathBuf,
+    pub transport: Arc<Transport>,
+    registry: Mutex<Registry>,
+    finished: Condvar,
+}
+
+impl Sessions {
+    pub fn new(resources: PathBuf) -> Self {
+        Self {
+            resources,
+            transport: Arc::default(),
+            registry: Mutex::default(),
+            finished: Condvar::new(),
+        }
+    }
+
+    pub fn attach(&self) -> Attached {
+        let registry = self.registry.lock().unwrap();
+        let (epoch, mut screens) = self.transport.attach();
+        for session in registry.sessions.values() {
+            let input = &session.control.input;
+            input.pending.lock().unwrap().flush_replies();
+            input.ready.notify_one();
+        }
+        let sessions = registry
+            .sessions
+            .values()
+            .map(|s| Existing {
+                key: s.control.key,
+                shell: s.shell,
+                screen: screens.remove(&s.control.key.id).unwrap(),
+            })
+            .collect();
+        Attached { epoch, sessions }
+    }
+
+    pub fn start(
+        &self,
+        epoch: u32,
+        key: Key,
+        shell: Shell,
+        cols: i16,
+        rows: i16,
+    ) -> Result<(), String> {
+        self.launch(
+            epoch,
+            key,
+            shell,
+            (cols, rows),
+            shell.launch(&self.resources, key.id)?,
+        )
+    }
+
+    pub fn launch(
+        &self,
+        epoch: u32,
+        key: Key,
+        shell: Shell,
+        size: (i16, i16),
+        launch: Launch,
+    ) -> Result<(), String> {
+        let mut registry = self.registry.lock().unwrap();
+        self.transport.check(epoch)?;
+        if registry.shutdown || registry.sessions.contains_key(&key.id) || key.generation != epoch {
+            return Err("この端末は開始できません".into());
+        }
+        let (console, reader, writer) = Console::open(&self.resources, size.0, size.1)?;
+        let child =
+            Child::spawn(&launch, console.handle).map_err(|e| format!("CreateProcessW: {e}"))?;
+        if let Err(e) = console.release() {
+            drop(registry);
+            drop(console);
+            let _ = child.finish_job();
+            return Err(e);
+        }
+        let control = Arc::new(Control {
+            key,
+            console: Mutex::new(Some(console)),
+            input: Input::default(),
+            transport: self.transport.clone(),
+            closing: AtomicBool::new(false),
+        });
+        self.transport.add(key);
+        let supervisor = control.clone();
+        let worker = thread::spawn(move || supervisor.run(child, reader, writer));
+        registry.sessions.insert(
+            key.id,
+            Session {
+                shell,
+                control,
+                worker,
+            },
+        );
+        Ok(())
+    }
+
+    fn control(&self, registry: &Registry, epoch: u32, key: Key) -> Result<Arc<Control>, String> {
+        self.transport.check(epoch)?;
+        registry
+            .sessions
+            .get(&key.id)
+            .filter(|s| s.control.key == key)
+            .map(|s| s.control.clone())
+            .ok_or_else(|| "端末が見つかりません".into())
+    }
+
+    pub fn input(&self, epoch: u32, key: Key, data: Vec<u8>, reply: bool) -> Result<bool, String> {
+        self.input_chunk(epoch, key, data, reply, 0)
+    }
+
+    pub fn input_chunk(
+        &self,
+        epoch: u32,
+        key: Key,
+        data: Vec<u8>,
+        reply: bool,
+        remaining: usize,
+    ) -> Result<bool, String> {
+        let registry = self.registry.lock().unwrap();
+        self.control(&registry, epoch, key)?
+            .input
+            .chunk(data, reply, remaining)
+    }
+
+    pub fn resize(&self, epoch: u32, key: Key, cols: i16, rows: i16) -> Result<(), String> {
+        let control = self.control(&self.registry.lock().unwrap(), epoch, key)?;
+        if let Some(console) = control.console.lock().unwrap().as_ref() {
+            console.resize(cols, rows)?;
+        }
+        Ok(())
+    }
+
+    pub fn close(&self, epoch: u32, key: Key) -> Result<(), String> {
+        let session = {
+            let mut registry = self.registry.lock().unwrap();
+            self.transport.check(epoch)?;
+            let Some(session) = registry.sessions.get(&key.id) else {
+                // The start may have failed or a previous close may have lost its reply.
+                return Ok(());
+            };
+            if session.control.key != key {
+                return Err("端末が見つかりません".into());
+            }
+            session.control.close();
+            registry.closing += 1;
+            registry.sessions.remove(&key.id).unwrap()
+        };
+        let result = session.join();
+        self.registry.lock().unwrap().closing -= 1;
+        self.finished.notify_all();
+        result
+    }
+
+    pub fn shutdown(&self) -> Result<(), String> {
+        let sessions = {
+            let mut registry = self.registry.lock().unwrap();
+            registry.shutdown = true;
+            self.transport.detach();
+            std::mem::take(&mut registry.sessions)
+        };
+        for session in sessions.values() {
+            session.control.close();
+        }
+        let mut result = Ok(());
+        for session in sessions.into_values() {
+            result = result.and(session.join());
+        }
+        let registry = self.registry.lock().unwrap();
+        drop(
+            self.finished
+                .wait_while(registry, |r| r.closing != 0)
+                .unwrap(),
+        );
+        result
+    }
+}
+
+impl Drop for Sessions {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn closing_an_absent_session_is_safe_only_in_the_current_epoch() {
+        let app = Sessions::new(PathBuf::new());
+        let epoch = app.attach().epoch;
+        let key = Key {
+            id: 1,
+            generation: epoch,
+        };
+        app.close(epoch, key).unwrap();
+        app.attach();
+        assert!(app.close(epoch, key).is_err());
+    }
+
+    #[test]
+    fn replies_follow_the_entire_paste_and_share_its_limit() {
+        let input = Input::default();
+        assert!(input.chunk(vec![1], false, INPUT_LIMIT).unwrap());
+        assert!(input.push(vec![2], true).unwrap());
+        assert!(input.chunk(vec![3], false, 1).unwrap());
+        assert!(input.push(vec![4], true).unwrap());
+        assert!(input.chunk(vec![5], false, 0).unwrap());
+        assert_eq!(
+            input.pending.lock().unwrap().queue,
+            [vec![1], vec![3], vec![5], vec![4]]
+        );
+    }
+    #[test]
+    fn full_input_refuses_typing_and_drops_excess_replies() {
+        let input = Input::default();
+        assert!(input.push(vec![1; INPUT_LIMIT - 1], false).unwrap());
+        assert!(input.push(vec![2], true).unwrap());
+        assert!(!input.push(vec![3], false).unwrap());
+        assert!(input.push(vec![4], true).unwrap());
+        assert_eq!(input.pending.lock().unwrap().queue.len(), 2);
+        input.stop();
+        assert!(input.push(vec![5], false).is_err());
+    }
+}
