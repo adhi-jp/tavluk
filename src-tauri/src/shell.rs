@@ -1,3 +1,4 @@
+use crate::paths::LocalFiles;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -201,7 +202,54 @@ fn the_default_distribution_is_marked_independently_of_order_and_language() {
     assert_eq!(default_name("* --bad Running 2"), None);
 }
 
+#[test]
+fn repeated_wsl_directories_obey_the_distribution_and_drive_checks() {
+    let files = LocalFiles {
+        local_drive: |letter| letter == 'C',
+        ..LocalFiles::new(vec!["Test".into()])
+    };
+    let mut profile = Profile {
+        shell: "wsl:Test".into(),
+        directory: "~".into(),
+    };
+    assert!(profile.inherited_directory(&files, "/mnt/c/work").is_some());
+    assert!(profile.inherited_directory(&files, "/mnt/z/work").is_none());
+    profile.shell = "wsl:Other".into();
+    assert!(profile.inherited_directory(&files, "/home/user").is_none());
+}
+
 impl Profile {
+    fn inherited_directory(&self, files: &LocalFiles, dir: &str) -> Option<String> {
+        match parse_shell(&self.shell)? {
+            (Shell::Wsl, name) => {
+                let distro = name.map(str::to_owned).or_else(default_distribution)?;
+                files.wsl_directory(&distro, dir).then(|| dir.to_owned())
+            }
+            _ => {
+                let path = files.normalize(dir).ok()?;
+                let file = files.open(&path, false, true).ok()?;
+                file.metadata()
+                    .ok()?
+                    .is_dir()
+                    .then(|| path.to_string_lossy().into_owned())
+            }
+        }
+    }
+
+    pub fn repeat_directory(self, files: &LocalFiles, dir: &str) -> Result<String, String> {
+        if let Some(directory) = self.inherited_directory(files, dir) {
+            let candidate = Self {
+                shell: self.shell.clone(),
+                directory,
+            };
+            if candidate.validate().is_ok() {
+                return Ok(candidate.directory);
+            }
+        }
+        self.validate()?;
+        Ok(self.directory)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let (shell, distro) = parse_shell(&self.shell).ok_or("シェルを選び直してください。")?;
         let dir = &self.directory;

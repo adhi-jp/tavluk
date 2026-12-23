@@ -9,7 +9,11 @@ done
 unset __tavluk_file
 
 __tavluk_prompt() {
-    local status=$? LC_ALL=C path= byte hex i
+    local status=$? LC_ALL=C path= byte hex i jobs_mark=0
+    # Inspect a copy of the job table so bash still announces completed jobs.
+    if [[ -n $(builtin jobs -pr; builtin jobs -ps) ]]; then
+        jobs_mark=1
+    fi
     for ((i=0; i<${#PWD}; i++)); do
         byte=${PWD:i:1}
         case "$byte" in
@@ -17,7 +21,7 @@ __tavluk_prompt() {
             *) printf -v hex '%%%02X' "'$byte"; path+=$hex ;;
         esac
     done
-    printf '\e]133;D;%d\e\\\e]133;A\e\\\e]7;file://%s%s\e\\' "$status" "$HOSTNAME" "$path"
+    printf '\e]133;D;%d\e\\\e]133;A;jobs=%s\e\\\e]7;file://%s%s\e\\' "$status" "$jobs_mark" "$HOSTNAME" "$path"
     # Array hooks each get the original status. Returning it there runs ERR twice.
     if [[ ${1-} == legacy ]]; then
         return "$status"

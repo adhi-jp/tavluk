@@ -6,7 +6,7 @@ import { Sessions, type Actions, type Tab } from "./sessions.svelte";
 import { next } from "./attention";
 import { defaults, type Settings } from "./settings";
 import { restore, Saver } from "./layout";
-import { containing, entries, initial, neighbour, remove, removeGroup, repeatDirectory, select, shellName,
+import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName,
   type Entry, type Group, type Launch, type Layout } from "./model";
 import { workspaceKey } from "./keys";
 
@@ -37,6 +37,7 @@ export class Workspace implements Actions {
   private interval?: ReturnType<typeof setInterval>;
   private gitInterval?: ReturnType<typeof setInterval>;
   private checking = false;
+  private checkingClose = new Map<Tab, Promise<Set<number>>>();
   private noticeFailed = false;
   private notices = new Map<number, { name: string; label: string } | null>();
   private sending = new Set<number>();
@@ -256,27 +257,30 @@ export class Workspace implements Actions {
   async open(launch: Launch, group = this.current) {
     await ipc.validate({ shell: launch.shell, directory: launch.directory });
     if (!this.layout.groups.includes(group)) throw new Error("グループが削除されました。移動先を選び直してください。");
-    return this.create(launch, group, true);
+    const id = this.create(launch, group, true);
+    if (id === undefined) throw new Error("もう一度「開く」を押してください。");
+    return id;
   }
 
-  private create(launch: Launch, group: Group, validated: boolean) {
-    if (this.quitting) return;
+  private create(launch: Launch, group: Group, validated: boolean, inherited?: string) {
+    if (this.quitting || this.confirm) return;
     const entry = { ...launch, id: this.nextId++, name: launch.name?.trim() || shellName(launch.shell) };
     group.tabs.push(entry);
     this.select(entry.id);
     this.saver?.changed(this.layout);
-    this.sessions.start(entry, undefined, validated);
+    // Keep the layout's reactive entry so the validated directory is saved.
+    this.sessions.start(group.tabs.at(-1)!, undefined, validated, inherited);
     return entry.id;
   }
 
   repeat(group = this.current, source = this.active) {
-    const profile = source ?? this.settings.new_tab;
-    const cwd = source && this.sessions.get(source.id)?.cwd;
-    return this.create({ shell: profile.shell, directory: repeatDirectory(profile, cwd) }, group, false);
+    const { shell, directory } = source ?? this.settings.new_tab;
+    const cwd = source && this.sessions.get(source.id)?.repeatDirectory;
+    return this.create({ shell, directory }, group, false, cwd === directory ? undefined : cwd);
   }
 
   start(entry: Entry, selectTab = true) {
-    if (this.sessions.get(entry.id) || this.quitting) return;
+    if (this.sessions.get(entry.id) || this.quitting || this.confirm) return;
     this.sessions.start(entry);
     if (selectTab) this.select(entry.id);
   }
@@ -287,9 +291,19 @@ export class Workspace implements Actions {
     this.focus();
   }
 
-  close(entry: Entry) {
+  private async background(tabs: Tab[]) {
+    const keys = tabs.map(tab => tab.key);
+    try { return new Set(await ipc.background(this.sessions.epoch, keys)); }
+    catch { return new Set(keys.map(key => key.id)); }
+  }
+
+  async close(entry: Entry) {
+    if (this.quitting || this.confirm) return;
     const tab = this.sessions.get(entry.id);
+    if (tab && this.checkingClose.has(tab)) return;
+    const current = () => this.tabs.some(t => t.id === entry.id) && this.sessions.get(entry.id) === tab;
     const accept = () => {
+      if (!current()) return;
       this.dismiss(entry.id);
       this.previews.forget(entry.id);
       remove(this.layout, entry.id);
@@ -297,13 +311,26 @@ export class Workspace implements Actions {
       if (tab) void this.sessions.close(tab).catch(e => this.report("端末の終了に失敗しました。プロセスを確認してください。 " + e));
       void tick().then(() => this.focus());
     };
-    if (tab?.busy) this.confirm = { message: "「" + entry.name + "」の実行中のプログラムを終了してタブを閉じますか？",
-      action: "終了して閉じる", accept };
+    let work = false;
+    if (tab && !tab.exited && !tab.busy) {
+      const check = this.background([tab]);
+      this.checkingClose.set(tab, check);
+      work = (await check).has(entry.id);
+      if (this.checkingClose.get(tab) !== check) return;
+      this.checkingClose.delete(tab);
+      if (!current()) return;
+    }
+    if (tab && !tab.exited && (tab.busy || work)) this.confirm ??= {
+      message: "「" + entry.name + "」の実行中のプログラムを終了してタブを閉じますか？",
+      action: "終了して閉じる", accept,
+    };
     else accept();
   }
 
-  requestExit(destroy: () => Promise<void>) {
+  async requestExit(destroy: () => Promise<void>) {
     if (this.quitting || this.confirm) return;
+    // Exit covers these tabs even if the user cancels before their checks finish.
+    this.checkingClose.clear();
     const exit = () => {
       this.quitting = true;
       void destroy().catch(e => { this.quitting = false; this.report(e); });
@@ -316,7 +343,13 @@ export class Workspace implements Actions {
         this.confirm = { message: "配置を保存できません。変更を保存せずに終了しますか？", action: "保存せず終了", accept: exit };
       }
     };
-    const count = this.sessions.tabs.filter(tab => tab.busy).length;
+    const tabs = this.sessions.tabs.filter(tab => !tab.exited);
+    this.quitting = true;
+    const work = await this.background(tabs);
+    this.quitting = false;
+    if (this.confirm) return;
+    const count = this.sessions.tabs.filter(tab => !tab.exited &&
+      (tab.busy || !tabs.includes(tab) || work.has(tab.key.id))).length;
     if (count) this.confirm = {
       message: count + " 個のタブでプログラムが実行中です。すべて終了してウィンドウを閉じますか？",
       action: "すべて終了", accept,

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { initial, remove, removeGroup, moveTab, moveGroup, entries, select, directory, folder, repeatDirectory } from "../../src/lib/model";
+import { initial, remove, removeGroup, moveTab, moveGroup, entries, select, directory, folder } from "../../src/lib/model";
 
 function example() {
   const layout = initial();
@@ -54,14 +54,4 @@ test("reported directories are decoded as text only", () => {
   expect(folder(directory("C:\\Work\\日本語\\"))).toBe("日本語");
   expect(directory("file://host/%zz")).toBe("/%zz");
   expect(folder("/")).toBe("/");
-});
-
-test("PowerShell repeats absolute drive paths but never a server's", () => {
-  const profile = { shell: "pwsh" as const, directory: "~" };
-  for (const cwd of ["C:\\Work", "d:/"]) {
-    expect(repeatDirectory(profile, cwd)).toBe(cwd);
-  }
-  for (const cwd of ["C:work", "\\work", "\\\\host\\share\\work", "//host/share", "C:\\a\u0085b"]) {
-    expect(repeatDirectory(profile, cwd)).toBe("~");
-  }
 });

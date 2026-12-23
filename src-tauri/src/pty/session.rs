@@ -16,7 +16,7 @@ use std::{
     os::windows::io::AsRawHandle,
     path::PathBuf,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -119,6 +119,7 @@ struct Control {
     key: Key,
     console: Mutex<Option<Console>>,
     input: Input,
+    scanner: Mutex<Scanner>,
     transport: Arc<Transport>,
     closing: AtomicBool,
 }
@@ -132,7 +133,6 @@ fn cancel<T>(thread: &JoinHandle<T>) {
 
 impl Control {
     fn read(&self, mut file: File) -> Option<Details> {
-        let mut scanner = Scanner::default();
         let mut buffer = vec![0; READ_SIZE];
         while let Ok(n) = file.read(&mut buffer) {
             if n == 0 {
@@ -142,7 +142,7 @@ impl Control {
                 continue;
             }
             let mut events = vec![];
-            scanner.feed(
+            self.scanner.lock().unwrap().feed(
                 &buffer[..n],
                 || {
                     let _ = self.input.push(REPLY.to_vec(), true);
@@ -151,7 +151,7 @@ impl Control {
             );
             self.transport.publish(self.key, &buffer[..n], events);
         }
-        scanner.exit()
+        self.scanner.lock().unwrap().exit()
     }
 
     fn close(&self) {
@@ -165,7 +165,7 @@ impl Control {
         drop(console);
     }
 
-    fn run(self: Arc<Self>, child: Child, reader: File, writer: File) -> Result<(), String> {
+    fn run(self: Arc<Self>, child: Arc<Child>, reader: File, writer: File) -> Result<(), String> {
         let output = self.clone();
         let read = thread::spawn(move || output.read(reader));
         let input = self.clone();
@@ -225,6 +225,7 @@ struct Session {
     shell: Shell,
     distro: Option<String>,
     control: Arc<Control>,
+    child: Weak<Child>,
     worker: JoinHandle<Result<(), String>>,
 }
 
@@ -376,11 +377,14 @@ impl Sessions {
             key,
             console: Mutex::new(Some(console)),
             input: Input::default(),
+            scanner: Mutex::default(),
             transport: self.transport.clone(),
             closing: AtomicBool::new(false),
         });
         self.transport.add(key);
         let supervisor = control.clone();
+        let child = Arc::new(child);
+        let process = Arc::downgrade(&child);
         let worker = thread::spawn(move || supervisor.run(child, reader, writer));
         registry.sessions.insert(
             key.id,
@@ -388,6 +392,7 @@ impl Sessions {
                 shell,
                 distro,
                 control,
+                child: process,
                 worker,
             },
         );
@@ -428,6 +433,21 @@ impl Sessions {
             console.resize(cols, rows)?;
         }
         Ok(())
+    }
+
+    pub fn has_work(&self, epoch: u32, key: Key) -> Result<bool, String> {
+        let registry = self.registry.lock().unwrap();
+        let control = self.control(&registry, epoch, key)?;
+        let session = &registry.sessions[&key.id];
+        if matches!(session.shell, Shell::Wsl) {
+            return Ok(control.scanner.lock().unwrap().jobs);
+        }
+        let child = session.child.upgrade();
+        drop(registry);
+        match child {
+            Some(child) => child.has_work().map_err(|e| e.to_string()),
+            None => Ok(false),
+        }
     }
 
     pub fn close(&self, epoch: u32, key: Key) -> Result<(), String> {
@@ -487,7 +507,7 @@ mod tests {
     use crate::paths::Environment;
 
     #[test]
-    fn the_launch_distribution_survives_exit_for_images_only() {
+    fn wsl_jobs_survive_reload_and_the_distribution_survives_exit_for_images_only() {
         let app = Sessions::new(PathBuf::new());
         let epoch = app.attach().epoch;
         let key = Key {
@@ -511,18 +531,29 @@ mod tests {
             key,
             console: Mutex::new(None),
             input: Input::default(),
+            scanner: Mutex::default(),
             transport: app.transport.clone(),
             closing: AtomicBool::new(false),
         });
+        app.transport.add(key);
+        control
+            .scanner
+            .lock()
+            .unwrap()
+            .feed(b"\x1b]133;A;jobs=1\x07", || panic!(), |_, _| {});
         app.registry.lock().unwrap().sessions.insert(
             key.id,
             Session {
                 shell,
                 distro,
                 control,
+                child: Weak::new(),
                 worker,
             },
         );
+        assert!(app.has_work(epoch, key).unwrap());
+        let epoch = app.attach().epoch;
+        assert!(app.has_work(epoch, key).unwrap());
         let expected = Environment::Wsl("First".into());
         assert_eq!(app.environment(epoch, key, true).unwrap(), expected);
         assert_eq!(app.environment(epoch, key, false).unwrap(), expected);

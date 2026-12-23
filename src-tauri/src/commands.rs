@@ -117,6 +117,19 @@ pub async fn pty_ack(app: App<'_>, epoch: u32, totals: Vec<Total>) -> Result<(),
 }
 
 #[tauri::command]
+pub async fn pty_background(app: App<'_>, epoch: u32, keys: Vec<Key>) -> Result<Vec<u32>, String> {
+    let app = app.inner().clone();
+    blocking(move || {
+        Ok(keys
+            .into_iter()
+            .filter(|&key| app.has_work(epoch, key).unwrap_or(true))
+            .map(|key| key.id)
+            .collect())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn pty_close(app: App<'_>, epoch: u32, key: Key) -> Result<(), String> {
     let app = app.inner().clone();
     blocking(move || app.close(epoch, key)).await
@@ -231,8 +244,25 @@ pub async fn pick_directory(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub async fn validate_profile(profile: Profile) -> Result<(), String> {
-    blocking(move || profile.validate()).await
+pub async fn validate_profile(
+    projects: ProjectState<'_>,
+    profile: Profile,
+    inherited: Option<String>,
+) -> Result<String, String> {
+    let projects = projects.inner().clone();
+    blocking(move || {
+        if let Some(dir) = inherited {
+            let files = if profile.shell.starts_with("wsl") {
+                projects.files()
+            } else {
+                &crate::paths::LocalFiles::new(vec![])
+            };
+            return profile.repeat_directory(files, &dir);
+        }
+        profile.validate()?;
+        Ok(profile.directory)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -42,7 +42,7 @@ const INVALID: &str = "ローカルのフォルダーを指定してください
 const UNSUPPORTED: &str = "このファイルは開けません。PNG、JPEG、WebP、GIF を指定してください。";
 
 impl Projects {
-    fn files(&self) -> &LocalFiles {
+    pub(crate) fn files(&self) -> &LocalFiles {
         self.files
             .get_or_init(|| LocalFiles::with_list(shell::distributions))
     }

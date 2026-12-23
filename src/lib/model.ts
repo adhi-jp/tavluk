@@ -88,14 +88,6 @@ export function directory(raw: string) {
   catch { return path.slice(i); }
 }
 
-export function repeatDirectory({ shell, directory }: Profile, cwd?: string) {
-  if (!cwd || /\p{Cc}/u.test(cwd)) return directory;
-  // Any program can print a directory report. A server name in it would make
-  // Windows connect to that server when the new tab checks the directory.
-  const usable = shell.startsWith("wsl") ? /^\/(?!\/)/.test(cwd) : /^[a-z]:[\\/]/i.test(cwd);
-  return usable ? cwd : directory;
-}
-
 export function folder(path: string) {
   return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 }

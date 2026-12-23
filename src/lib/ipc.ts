@@ -40,7 +40,7 @@ export const ipc = {
   edit: () => invoke<void>("open_settings"),
   distributions: () => invoke<string[]>("distributions"),
   pick: () => invoke<string | null>("pick_directory"),
-  validate: (profile: Profile) => invoke<void>("validate_profile", { profile }),
+  validate: (profile: Profile, inherited?: string) => invoke<string>("validate_profile", { profile, inherited }),
   notice: (id: number, notice: { name: string; label: string } | null) =>
     invoke<void>("notify_tab", { id, notice }),
   attach: () => invoke<{ epoch: number; sessions: Existing[] }>("pty_attach"),
@@ -53,6 +53,7 @@ export const ipc = {
   poll: (epoch: number, lastBatch: number, totals: Total[]) =>
     invoke<ArrayBuffer>("pty_poll", { epoch, lastBatch, totals }),
   ack: (epoch: number, totals: Total[]) => invoke<void>("pty_ack", { epoch, totals }),
+  background: (epoch: number, keys: Key[]) => invoke<number[]>("pty_background", { epoch, keys }),
   close: (epoch: number, key: Key) => invoke<void>("pty_close", { epoch, key }),
   copy: (text: string) => invoke<void>("copy_text", { text }),
   paste: () => invoke<string | null>("paste_text"),

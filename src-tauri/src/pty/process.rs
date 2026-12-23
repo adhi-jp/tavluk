@@ -214,6 +214,12 @@ impl Child {
         }
     }
 
+    pub fn has_work(&self) -> WinResult<bool> {
+        // The open handle keeps the shell's PID reserved even during exit.
+        let shell = unsafe { GetProcessId(raw(&self.root)) };
+        Ok(self.targets()?.into_iter().any(|pid| pid != shell))
+    }
+
     pub fn finish_job(&self) -> WinResult<()> {
         finish_targets(
             Instant::now() + Duration::from_secs(5),

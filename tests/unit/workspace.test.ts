@@ -6,6 +6,7 @@ import { defaults } from "../../src/lib/settings";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+  vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -26,26 +27,6 @@ test("link destinations are dispatched once with the directory of the printed li
   ws.follow(tab, location, candidates, false);
   expect(image).toHaveBeenLastCalledWith(location, candidates);
   expect(image).toHaveBeenCalledTimes(2);
-});
-
-test("repeat uses the source shell's last directory, including from another group's menu", () => {
-  const ws = new Workspace();
-  ws.settings.new_tab = { shell: "wsl:Ubuntu", directory: "/saved" };
-  const id = ws.repeat()!;
-  const source = ws.active!;
-  ws.repeat();
-  expect(ws.active?.directory).toBe("/saved");
-  const tab = ws.sessions.get(id)!;
-  tab.event({ cwd: "file://host/tmp/a%20b" });
-  tab.event({ prompt: "C" });
-  ws.newGroup();
-  ws.editing = undefined;
-  ws.repeat(ws.layout.groups[1], source);
-  expect(ws.active).toMatchObject({ shell: "wsl:Ubuntu", directory: "/tmp/a b" });
-  expect(source.directory).toBe("/saved");
-  ws.sessions.get(ws.active!.id)!.event({ cwd: "/changed" });
-  ws.repeat();
-  expect(ws.active?.directory).toBe("/changed");
 });
 
 test.each([
@@ -129,7 +110,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
     terminal: defaults, new_tab: saved, enabled: true, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
-  vi.spyOn(ipc, "validate").mockRejectedValue("bad path");
+  vi.mocked(ipc.validate).mockRejectedValue("bad path");
   try {
     await ws.attach();
     expect(ws.active?.command).toBe("dir");
@@ -138,6 +119,16 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
     expect(ws.tabs).toHaveLength(1);
     expect(ws.sessions.tabs).toHaveLength(0);
   } finally { ws.stop(); }
+});
+
+test.each(["quitting", "confirm"])("dialog open asks for a retry when %s starts during validation", async reason => {
+  const ws = new Workspace();
+  const opening = ws.open(ws.settings.new_tab);
+  if (reason === "quitting") ws.quitting = true;
+  else ws.confirm = { message: "終了しますか？", action: "終了", accept() {} };
+  await expect(opening).rejects.toThrow("もう一度「開く」を押してください。");
+  expect(ws.tabs).toHaveLength(0);
+  expect(ws.sessions.tabs).toHaveLength(0);
 });
 
 test("notification activation selects before showing the window and leaves the previous tab unread", async () => {
@@ -158,7 +149,6 @@ test("notification activation selects before showing the window and leaves the p
 });
 
 test("focus and visibility control unread state, notifications exclude messages and activation opens a group", async () => {
-  vi.spyOn(ipc, "validate").mockResolvedValue();
   const notice = vi.spyOn(ipc, "notice").mockResolvedValue();
   const ws = new Workspace();
   ws.focused = true;
@@ -191,7 +181,7 @@ test("focus and visibility control unread state, notifications exclude messages 
 });
 
 test("window close counts running sessions once and a prompt tab closes without a question", async () => {
-  vi.spyOn(ipc, "validate").mockResolvedValue();
+  vi.spyOn(ipc, "background").mockResolvedValue([]);
   const ws = new Workspace();
   const destroy = vi.fn().mockResolvedValue(undefined);
   await ws.open({ shell: "pwsh", directory: "~" });
@@ -199,18 +189,164 @@ test("window close counts running sessions once and a prompt tab closes without 
   const prompt = ws.sessions.tabs[0]!;
   prompt.event({ prompt: "A" });
   prompt.event({ state: "shell" });
-  ws.close(ws.tabs[0]!);
+  await ws.close(ws.tabs[0]!);
   expect(ws.confirm).toBeUndefined();
   expect(ws.sessions.tabs).toHaveLength(1);
-  ws.requestExit(destroy);
+  await ws.requestExit(destroy);
   expect(ws.confirm?.message).toContain("1 個");
   ws.confirm?.accept();
   await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
 });
 
+function promptTab(ws: Workspace) {
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  tab.event({ prompt: "A" });
+  return tab;
+}
+
+test.each(["background", "failure", "started"])("a prompt close asks once for %s", async reason => {
+  const ws = new Workspace();
+  const tab = promptTab(ws);
+  const entry = ws.active!;
+  const close = vi.spyOn(ws.sessions, "close");
+  const check = vi.spyOn(ipc, "background").mockResolvedValue(reason === "background" ? [entry.id] : []);
+  if (reason === "failure") check.mockRejectedValue("failed");
+  const pending = ws.close(entry);
+  if (reason === "started") tab.event({ prompt: "C" });
+  await ws.close(entry);
+  await pending;
+  const question = ws.confirm;
+  expect(question?.message).toContain(entry.name);
+  await ws.close(entry);
+  expect(ws.confirm).toBe(question);
+  expect(check).toHaveBeenCalledExactlyOnceWith(0, [tab.key]);
+  expect(close).not.toHaveBeenCalled();
+  question!.accept();
+  expect(close).toHaveBeenCalledExactlyOnceWith(tab);
+  expect(ws.tabs).toHaveLength(0);
+});
+
+test("closing two prompt tabs at once checks and closes each once", async () => {
+  const ws = new Workspace();
+  const a = promptTab(ws), b = promptTab(ws);
+  const check = vi.spyOn(ipc, "background").mockResolvedValue([]);
+  const close = vi.spyOn(ws.sessions, "close");
+  await Promise.all([ws.close(ws.tabs[0]!), ws.close(ws.tabs[1]!)]);
+  expect(check.mock.calls).toEqual([[0, [a.key]], [0, [b.key]]]);
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(ws.tabs).toHaveLength(0);
+  expect(ws.confirm).toBeUndefined();
+});
+
+test.each([true, false])("concurrent checks keep the first question when the second tab has work=%s", async work => {
+  const ws = new Workspace();
+  const a = promptTab(ws), b = promptTab(ws);
+  ws.tabs[0]!.name = "first";
+  vi.spyOn(ipc, "background").mockResolvedValueOnce([a.key.id]).mockResolvedValueOnce(work ? [b.key.id] : []);
+  await Promise.all([ws.close(ws.tabs[0]!), ws.close(ws.tabs[1]!)]);
+  expect(ws.confirm?.message).toContain("first");
+  expect(ws.sessions.get(a.key.id)).toBe(a);
+  expect(ws.sessions.get(b.key.id)).toBe(work ? b : undefined);
+});
+
+test.each([true, false])("exit supersedes a pending tab close with work=%s", async work => {
+  const ws = new Workspace();
+  const tab = promptTab(ws);
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  const close = vi.spyOn(ws.sessions, "close");
+  const check = vi.spyOn(ipc, "background").mockResolvedValueOnce([]).mockResolvedValue(work ? [tab.key.id] : []);
+  await Promise.all([ws.close(ws.active!), ws.requestExit(destroy), ws.requestExit(destroy)]);
+  expect(check).toHaveBeenCalledTimes(2);
+  expect(close).not.toHaveBeenCalled();
+  if (work) {
+    expect(ws.confirm?.message).toContain("1 個");
+    expect(destroy).not.toHaveBeenCalled();
+    ws.confirm!.accept();
+  } else expect(ws.confirm).toBeUndefined();
+  await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
+});
+
+test("a late tab check cannot close the tab after exit is cancelled", async () => {
+  const ws = new Workspace();
+  const tab = promptTab(ws);
+  let finish!: (ids: number[]) => void;
+  vi.spyOn(ipc, "background").mockReturnValueOnce(new Promise(resolve => finish = resolve))
+    .mockResolvedValueOnce([tab.key.id]);
+  const pending = ws.close(ws.active!);
+  await ws.requestExit(vi.fn());
+  expect(ws.confirm?.message).toContain("1 個");
+  ws.confirm = undefined;
+  finish([]);
+  await pending;
+  expect(ws.sessions.get(tab.key.id)).toBe(tab);
+  expect(ws.confirm).toBeUndefined();
+});
+
+test("a tab that exits during a double close is removed once without asking", async () => {
+  const ws = new Workspace();
+  const tab = promptTab(ws);
+  const check = vi.spyOn(ipc, "background").mockResolvedValue([tab.key.id]);
+  const close = vi.spyOn(ws.sessions, "close");
+  const first = ws.close(ws.active!);
+  const second = ws.close(ws.active!);
+  tab.exit(0);
+  await Promise.all([first, second]);
+  expect(check).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(ws.confirm).toBeUndefined();
+  expect(ws.tabs).toHaveLength(0);
+});
+
+test("a late close answer cannot close a replacement session with the same key", async () => {
+  const ws = new Workspace();
+  const tab = promptTab(ws);
+  vi.spyOn(ipc, "background").mockResolvedValue([]);
+  const pending = ws.close(ws.active!);
+  void ws.sessions.close(tab);
+  ws.start(ws.active!);
+  const replacement = ws.sessions.get(tab.key.id);
+  await pending;
+  expect(replacement).not.toBe(tab);
+  expect(ws.sessions.get(tab.key.id)).toBe(replacement);
+  expect(ws.tabs).toHaveLength(1);
+  expect(ws.confirm).toBeUndefined();
+});
+
+test("exit checks all tabs together, counts current work once and blocks new starts", async () => {
+  const ws = new Workspace();
+  const a = promptTab(ws), b = promptTab(ws), c = promptTab(ws), d = promptTab(ws);
+  const check = vi.spyOn(ipc, "background").mockResolvedValue([a.key.id, b.key.id]);
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  const pending = ws.requestExit(destroy);
+  void ws.requestExit(destroy);
+  expect(ws.repeat()).toBeUndefined();
+  b.exit(0);
+  c.event({ prompt: "C" });
+  await pending;
+  expect(check).toHaveBeenCalledExactlyOnceWith(0, [a.key, b.key, c.key, d.key]);
+  expect(ws.confirm?.message).toContain("2 個");
+  expect(ws.repeat()).toBeUndefined();
+  expect(destroy).not.toHaveBeenCalled();
+  ws.confirm!.accept();
+  await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
+});
+
+test("exit asks after a failed check and closes once after a clean retry", async () => {
+  const ws = new Workspace();
+  promptTab(ws);
+  vi.spyOn(ipc, "background").mockRejectedValueOnce("failed").mockResolvedValue([]);
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  await ws.requestExit(destroy);
+  expect(ws.confirm?.message).toContain("1 個");
+  expect(destroy).not.toHaveBeenCalled();
+  ws.confirm = undefined;
+  await Promise.all([ws.requestExit(destroy), ws.requestExit(destroy)]);
+  expect(ws.confirm).toBeUndefined();
+  expect(destroy).toHaveBeenCalledOnce();
+});
+
 test("notification failure is reported once and leaves unread marks intact", async () => {
   const ws = new Workspace();
-  vi.spyOn(ipc, "validate").mockResolvedValue();
   const notify = vi.spyOn(ipc, "notice").mockRejectedValue("disabled");
   await ws.open({ shell: "wsl", directory: "~" });
   const tab = ws.sessions.tabs[0]!;
@@ -225,7 +361,6 @@ test("notification failure is reported once and leaves unread marks intact", asy
 
 test("removing a nonempty group waits for confirmation and does not end its sessions", async () => {
   const ws = new Workspace();
-  vi.spyOn(ipc, "validate").mockResolvedValue();
   await ws.open({ shell: "wsl", directory: "~" });
   const tab = ws.sessions.tabs[0]!;
   ws.newGroup();

@@ -1,5 +1,68 @@
 use std::path::Path;
+use tavluk_lib::paths::LocalFiles;
 use tavluk_lib::shell::{Profile, Shell, parse_shell};
+
+fn files() -> LocalFiles {
+    LocalFiles {
+        local_drive: |letter| letter == 'C',
+        ..LocalFiles::new(vec!["Test".into()])
+    }
+}
+
+#[test]
+fn repeat_accepts_only_existing_local_directories() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let profile = Profile {
+        shell: "powershell".into(),
+        directory: "~".into(),
+    };
+    let repeat = |s: &str| profile.clone().repeat_directory(&files(), s).unwrap();
+    assert_eq!(repeat(dir), dir);
+    for path in [
+        format!(r"{dir}\missing-folder"),
+        format!(r"{dir}\Cargo.toml"),
+        r"Z:\work".into(),
+        r"\\server\share".into(),
+    ] {
+        assert_eq!(repeat(&path), "~");
+    }
+    let denied = LocalFiles {
+        local_drive: |_| false,
+        ..files()
+    };
+    assert_eq!(profile.repeat_directory(&denied, dir).unwrap(), "~");
+}
+
+#[test]
+fn repeat_checks_directory_link_targets_before_validation() {
+    use std::os::windows::fs::symlink_dir;
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let link = base.join("local");
+    let target = base.join("real");
+    std::fs::create_dir(&target).unwrap();
+    if let Err(e) = symlink_dir(&target, &link) {
+        if e.raw_os_error() == Some(1314) {
+            eprintln!("Skipped directory symbolic links: {e}");
+            return;
+        }
+        panic!("{e}");
+    }
+    let profile = Profile {
+        shell: "powershell".into(),
+        directory: "~".into(),
+    };
+    let repeat = |path: &Path| {
+        profile
+            .clone()
+            .repeat_directory(&files(), path.to_str().unwrap())
+            .unwrap()
+    };
+    assert_eq!(repeat(&link), link.to_str().unwrap());
+    let remote = base.join("remote");
+    symlink_dir(r"\\server.invalid\share", &remote).unwrap();
+    assert_eq!(repeat(&remote), "~");
+}
 
 #[test]
 fn explicit_windows_shell_and_directory_are_independent_of_default() {
@@ -83,4 +146,21 @@ fn wsl_checks_a_real_directory_before_launch() {
     profile.validate().unwrap();
     profile.directory = "/dev/null".into();
     assert!(profile.validate().is_err());
+}
+
+#[test]
+fn wsl_repeat_falls_back_for_a_nonlocal_mount_and_missing_directory() {
+    let name = tavluk_lib::shell::distributions().unwrap().remove(0);
+    let files = LocalFiles {
+        local_drive: |_| false,
+        ..LocalFiles::new(vec![name.clone()])
+    };
+    let profile = Profile {
+        shell: format!("wsl:{name}"),
+        directory: "~".into(),
+    };
+    let repeat = |dir: &str| profile.clone().repeat_directory(&files, dir).unwrap();
+    assert_eq!(repeat("/"), "/");
+    assert_eq!(repeat("/mnt/c/Windows"), "~");
+    assert_eq!(repeat("/dev/null/missing"), "~");
 }

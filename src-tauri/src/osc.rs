@@ -99,6 +99,7 @@ pub struct Scanner {
     mode: Mode,
     body: Vec<u8>,
     status: Status,
+    pub jobs: bool,
 }
 
 impl Scanner {
@@ -166,9 +167,19 @@ impl Scanner {
                 emit(Event::Cwd(path.trim_matches('"').into()));
             }
         } else if let Some(mark) = body.strip_prefix(b"133;") {
-            let mark = mark.split(|&b| b == b';').next().unwrap();
+            let mut fields = mark.split(|&b| b == b';');
+            let mark = fields.next().unwrap();
             match mark {
-                b"A" => self.status.end(true),
+                b"A" => {
+                    for field in fields {
+                        match field {
+                            b"jobs=1" => self.jobs = true,
+                            b"jobs=0" => self.jobs = false,
+                            _ => {}
+                        }
+                    }
+                    self.status.end(true);
+                }
                 b"C" => self.status.command(),
                 b"B" | b"D" => {}
                 _ => return,
@@ -240,6 +251,32 @@ mod tests {
                     Event::State(State::Unknown.into())
                 ]
             );
+        }
+    }
+
+    #[test]
+    fn only_explicit_job_reports_change_the_job_state_at_every_split() {
+        for (mark, before, after) in [
+            ("\x1b]133;A;jobs=1\x1b\\", false, true),
+            ("\x1b]133;A\x07", true, true),
+            ("\x1b]133;A\x07", false, false),
+            ("\x1b]133;A;jobs=0\x1b\\", true, false),
+        ] {
+            for i in 0..=mark.len() {
+                let mut scanner = Scanner {
+                    jobs: before,
+                    ..Scanner::default()
+                };
+                let mut events = vec![];
+                for part in [&mark.as_bytes()[..i], &mark.as_bytes()[i..]] {
+                    scanner.feed(part, || panic!(), |_, e| events.push(e));
+                }
+                assert_eq!(scanner.jobs, after);
+                assert_eq!(
+                    events,
+                    [Event::Prompt('A'), Event::State(State::Shell.into())]
+                );
+            }
         }
     }
 

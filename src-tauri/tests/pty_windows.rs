@@ -178,20 +178,30 @@ impl Drop for Held {
 }
 
 fn hidden(exe: &str, own_exit: bool) {
-    let script = r#"
+    let script = [
+        include_str!("../resources/shell/integration.ps1"),
+        r#"
+        prompt
+        [Console]::ReadLine() | Out-Null
         $p=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep 45'
+        prompt
         [Console]::WriteLine("ROOT=$PID;CHILD=$($p.Id);READY")
         [Console]::ReadLine() | Out-Null
         [Console]::Write('LAST')
-    "#;
+    "#,
+    ].join("\n");
     let mut page = Page::start(command(format!(
         "{exe} -NoProfile -EncodedCommand {}",
-        encoded(script)
+        encoded(&script)
     )));
+    page.until("\x1b]133;A");
+    assert!(!page.app.has_work(1, TAB).unwrap());
+    page.send(b"go\r", false);
     page.until(";READY");
     let root = page.process("ROOT=");
     let child = page.process("CHILD=");
     assert!(root.alive() && child.alive());
+    assert!(page.app.has_work(1, TAB).unwrap());
     if own_exit {
         page.send(b"go\r", false);
         page.eof();
@@ -537,7 +547,7 @@ fn visible_window_breakaway_and_other_tab_survive() {
                     .spawn()
                     .unwrap()
             };
-            let mut child = spawn("detached", (CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW).0);
+            let child = spawn("detached", (CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW).0);
             println!("BREAK={};", child.id());
             let mut window = Command::new(env::current_exe().unwrap())
                 .args(["--exact", TEST, "--nocapture"])
@@ -553,15 +563,27 @@ fn visible_window_breakaway_and_other_tab_survive() {
                     break;
                 }
             }
-            println!("GUI={};READY", window.id());
-            window.wait().unwrap();
-            child.wait().unwrap();
+            println!("GUI={};", window.id());
+            // The outer test holds both children after this launcher exits.
+            drop((window, child));
             return;
         }
         _ => {}
     }
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    let mut page = Page::start(fixture(TEST, "parent"));
+    let mut launch = fixture(TEST, "parent");
+    let script = format!(
+        "& $env:TAVLUK_TEST --exact {TEST} --nocapture\n[Console]::WriteLine(';READY')\n[Console]::ReadLine()"
+    );
+    launch.command = format!(
+        "powershell.exe -NoProfile -EncodedCommand {}",
+        encoded(&script)
+    );
+    launch.env.push((
+        "TAVLUK_TEST".into(),
+        env::current_exe().unwrap().into_os_string(),
+    ));
+    let mut page = Page::start(launch);
     page.until(";READY");
     let detached = page.process("BREAK=");
     let window = page.process("GUI=");
@@ -580,6 +602,7 @@ fn visible_window_breakaway_and_other_tab_survive() {
         assert!(start.elapsed() < TIMEOUT);
         thread::sleep(Duration::from_millis(10));
     }
+    assert!(!page.app.has_work(1, TAB).unwrap());
     page.app.close(1, TAB).unwrap();
     assert!(page.app.input(1, other, b"x".to_vec(), false).unwrap());
     assert!(window.alive() && detached.alive() && helper.alive() && canary.alive());
@@ -700,6 +723,8 @@ fn bash_profile(array: bool, legacy: bool) {
         T=abc
         PS0='${T:0:0}'
         PS1='USER-PROMPT> '
+        export LC_ALL=C
+        set -u
         trap 'printf "TRAP=%s;" "$?"' ERR
     "#;
     std::fs::write(
@@ -728,6 +753,7 @@ fn bash_profile(array: bool, legacy: bool) {
         .1 = init.into_os_string();
     let mut page = Page::start_as(Shell::Wsl, launch);
     page.until("USER-PROMPT>");
+    assert!(!page.app.has_work(1, TAB).unwrap());
     for (cmd, status) in [("false", 1), ("true", 0)] {
         page.data.clear();
         page.send(format!("{cmd}\r").as_bytes(), false);
@@ -741,7 +767,7 @@ fn bash_profile(array: bool, legacy: bool) {
         assert_eq!(output.matches("TRAP=").count(), status, "{output:?}");
         assert!(
             output.contains(&format!(
-                "\x1b]133;D;{status}\x1b\\\x1b]133;A\x1b\\\x1b]7;file://"
+                "\x1b]133;D;{status}\x1b\\\x1b]133;A;jobs=0\x1b\\\x1b]7;file://"
             )),
             "{output:?}"
         );
@@ -750,6 +776,26 @@ fn bash_profile(array: bool, legacy: bool) {
             assert!(output.contains(&format!("SECOND={status};")), "{output:?}");
         }
     }
+    for (cmd, jobs, status) in [
+        ("sleep 30 & pid=$!", true, 0),
+        ("kill -STOP \"$pid\"; sleep .1; false", true, 1),
+        ("kill -CONT \"$pid\"; kill \"$pid\"; sleep .1", false, 0),
+        ("sleep .1 & sleep .3", false, 0),
+    ] {
+        page.data.clear();
+        page.send(format!("{cmd}\r").as_bytes(), false);
+        page.until("USER-PROMPT>");
+        let output = String::from_utf8_lossy(&page.data);
+        assert!(
+            output.contains(&format!("\x1b]133;A;jobs={}\x1b\\", u8::from(jobs))),
+            "{output:?}"
+        );
+        assert_eq!(page.app.has_work(1, TAB).unwrap(), jobs, "{output:?}");
+        assert!(output.contains(&format!("HOOK={status};")), "{output:?}");
+        assert_eq!(output.matches("TRAP=").count(), status, "{output:?}");
+    }
+    let output = String::from_utf8_lossy(&page.data);
+    assert_eq!(output.matches("Done").count(), 1, "{output:?}");
     page.send(b"exit\r", false);
     page.eof();
 }

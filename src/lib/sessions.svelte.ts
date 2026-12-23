@@ -27,6 +27,7 @@ export class Tab implements Receiver {
   unread = $state(false);
   readonly git: Git;
   get cwd() { return this.git.directory.directory; }
+  get repeatDirectory() { return this.inherited ?? this.cwd; }
   history?: DirectoryHistory;
   target = $state("");
   private unbindLinks?: () => void;
@@ -53,7 +54,8 @@ export class Tab implements Receiver {
 
   constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
               private readonly entry?: Entry, private readonly actions?: Actions,
-              private readonly validated = false, private readonly previousClose?: Promise<void>) {
+              private readonly validated = false, private readonly previousClose?: Promise<void>,
+              private inherited?: string) {
     this.restored = !!old;
     this.modes = old?.modes ?? "";
     const last = reported(shell, old?.cwd ?? "");
@@ -93,7 +95,10 @@ export class Tab implements Receiver {
   mount(host: HTMLElement, font?: Font) {
     const screen = new Display(host, this.input, size => this.resize(size), this.report, font);
     this.display = screen;
-    this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
+    const trackDirectory = () => {
+      this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
+    };
+    if (this.restored) trackDirectory();
     this.unbindLinks = bindLinks(screen.terminal, text => this.target = text, (candidates, row, osc) => {
       if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc);
     });
@@ -106,8 +111,12 @@ export class Tab implements Receiver {
           await this.previousClose;
           if (this.closing) return;
         }
-        if (!this.validated) await ipc.validate(profile);
+        if (!this.validated) profile.directory = await ipc.validate(profile, this.inherited);
+        this.inherited = undefined;
         if (this.closing) return;
+        if (this.entry) this.entry.directory = profile.directory;
+        this.git.change({ directory: profile.directory });
+        trackDirectory();
         this.opening = ipc.start(this.epoch, this.key, profile, { cols, rows });
         await this.opening;
         this.started = true;
@@ -210,11 +219,11 @@ export class Sessions {
     return this.tabs.find(tab => tab.key.id === id);
   }
 
-  start(entry: Entry, old?: Existing, validated = false) {
+  start(entry: Entry, old?: Existing, validated = false, inherited?: string) {
     if (this.get(entry.id)) return;
     const key = old?.key ?? { id: entry.id, generation: this.epoch };
     this.tabs.push(new Tab(this.epoch, key, entry.shell, old, entry, this.actions, validated,
-      this.closing.get(entry.id)));
+      this.closing.get(entry.id), inherited));
   }
 
   async connect() {

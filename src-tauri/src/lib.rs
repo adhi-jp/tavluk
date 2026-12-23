@@ -175,6 +175,7 @@ pub fn run() {
             commands::pty_resize,
             commands::pty_poll,
             commands::pty_ack,
+            commands::pty_background,
             commands::pty_close,
             commands::copy_text,
             commands::paste_text,

@@ -14,7 +14,7 @@ vi.mock("../../src/lib/terminal", async importOriginal => {
 const key = { id: 7, generation: 2 };
 const host = {} as HTMLElement;
 beforeEach(() => {
-  vi.spyOn(ipc, "validate").mockResolvedValue();
+  vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -65,9 +65,60 @@ test("an attached tab keeps a usable report while a command is running", () => {
   expect(tab.stale).toBe(true);
 });
 
+test.each(["/tmp/a b", "/saved"])("repeat stores only the directory Rust chose (%s) and keeps early input", async used => {
+  let choose!: (directory: string) => void;
+  vi.mocked(ipc.validate).mockReturnValueOnce(new Promise(resolve => choose = resolve));
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const ws = new Workspace();
+  ws.settings.new_tab = { shell: "wsl:Ubuntu", directory: "/saved" };
+  const source = ws.sessions.get(ws.repeat()!)!;
+  const entry = ws.active!;
+  source.event({ cwd: "file://host/tmp/a%20b" });
+  source.event({ prompt: "C" });
+  ws.newGroup();
+  ws.editing = undefined;
+  const id = ws.repeat(ws.layout.groups[1], entry)!;
+  const tab = ws.sessions.get(id)!;
+  const display = tab.mount(host);
+  try {
+    expect(ws.active).toMatchObject({ id, directory: "/saved" });
+    expect(tab.cwd).toBe("/saved");
+    expect(ipc.validate).toHaveBeenCalledExactlyOnceWith(ws.settings.new_tab, "/tmp/a b");
+    tab.input.push("pwd\r");
+    ws.select(entry.id);
+    expect(send).not.toHaveBeenCalled();
+    choose(used);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(0, tab.key, "pwd\r", false, 0));
+    expect(start.mock.calls[0]![2]).toEqual({ shell: "wsl:Ubuntu", directory: used });
+    expect(ws.layout.groups[1]!.tabs[0]!.directory).toBe(used);
+    expect(entry.directory).toBe("/saved");
+    expect(tab.cwd).toBe(used);
+    expect(tab.repeatDirectory).toBe(used);
+    expect(tab.history?.at(1).directory).toBe(used);
+    expect(ws.messages).toEqual([]);
+  } finally { display.dispose(); }
+});
+
+test("two quick repeats both validate the pending directory against the original start directory", async () => {
+  const ws = new Workspace();
+  ws.settings.new_tab = { shell: "wsl", directory: "~" };
+  ws.sessions.get(ws.repeat()!)!.event({ cwd: "/work" });
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  const first = ws.sessions.get(ws.repeat()!)!.mount(host);
+  const second = ws.sessions.get(ws.repeat()!)!.mount(host);
+  try {
+    expect(vi.mocked(ipc.validate).mock.calls).toEqual([
+      [ws.settings.new_tab, "/work"],
+      [ws.settings.new_tab, "/work"],
+    ]);
+    await vi.waitFor(() => expect(ipc.start).toHaveBeenCalledTimes(2));
+  } finally { first.dispose(); second.dispose(); }
+});
+
 test("new tabs select immediately and drain their own input after independent checks", async () => {
   let release!: () => void;
-  vi.mocked(ipc.validate).mockReturnValueOnce(new Promise(resolve => release = resolve));
+  vi.mocked(ipc.validate).mockReturnValueOnce(new Promise(resolve => release = () => resolve("~")));
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
@@ -96,7 +147,7 @@ test("new tabs select immediately and drain their own input after independent ch
 
 test("closing during directory validation prevents the shell from starting", async () => {
   let release!: () => void;
-  const validation = new Promise<void>(resolve => release = resolve);
+  const validation = new Promise<string>(resolve => release = () => resolve("~"));
   vi.mocked(ipc.validate).mockReturnValueOnce(validation);
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
   const ws = new Workspace();
@@ -114,8 +165,9 @@ test("closing during directory validation prevents the shell from starting", asy
 test.each(["validate", "start"] as const)("%s failure drops typing without focusing the retry button", async phase => {
   const focus = vi.fn();
   vi.stubGlobal("document", { getElementById: (id: string) => id === "start" ? { focus } : null, querySelector: () => null });
-  vi.mocked(ipc.validate).mockImplementationOnce(async () => {
+  vi.mocked(ipc.validate).mockImplementationOnce(async profile => {
     if (phase === "validate") throw "invalid";
+    return profile.directory;
   });
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
   if (phase === "start") start.mockRejectedValueOnce("invalid");
