@@ -4,19 +4,31 @@ import { Display } from "./terminal";
 import { InputQueue } from "./input";
 import { Stream, type Receiver, type SessionEvent } from "./stream";
 
-export const names = { powershell: "PowerShell", wsl: "WSL" };
-const labels: Record<Status, string> = {
-  unknown: "状態不明", shell: "シェル", idle: "待機中", working: "作業中",
-  blocked: "入力待ち", done: "完了", error: "失敗",
-};
+import { label, Output, transition } from "./attention";
+import { directory, type Entry } from "./model";
+import type { Font } from "./settings";
+
+export interface Actions {
+  looking(id: number): boolean;
+  notify(tab: Tab): void;
+  failed(tab: Tab, error: unknown, droppedInput: boolean): void;
+}
 
 export class Tab implements Receiver {
   state = $state<Status>("unknown");
   kind = $state<Details["kind"]>();
   msg = $state<string>();
   exited = $state(false);
+  code = $state(0);
+  unread = $state(false);
+  cwd = $state("");
+  running = $state<boolean>();
+  stale = $state(true);
+  warning = $state("");
   error = $state("");
-  label = $derived(this.exited && this.state === "unknown" ? "終了" : labels[this.state]);
+  label = $derived(this.exited ? (this.code ? "終了 (" + this.code + ")" : "終了") : label(this));
+  busy = $derived(!this.exited && (this.running !== false || this.state === "working" ||
+    this.state === "blocked" || this.state === "idle"));
   display?: Display;
   received = 0;
   readonly input: InputQueue;
@@ -26,38 +38,80 @@ export class Tab implements Receiver {
   private closing = false;
   private opening?: Promise<void>;
   private resizing = Promise.resolve();
+  private pending?: string;
+  private deadline?: number;
+  private timer?: ReturnType<typeof setTimeout>;
+  private output = new Output();
 
-  constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing) {
+  constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
+              private readonly entry?: Entry, private readonly actions?: Actions,
+              private readonly validated = false, private readonly previousClose?: Promise<void>) {
     this.restored = !!old;
     this.modes = old?.modes ?? "";
+    this.input = new InputQueue(epoch, key, ipc.input, this.report, this.restored);
     if (old) {
       this.started = true;
-      this.event(old);
+      this.state = old.state;
+      this.kind = old.kind;
+      this.msg = old.msg;
       this.exited = old.exited;
+      this.code = old.code ?? 0;
+      this.running = old.running;
+      this.cwd = directory(old.cwd ?? "");
+      if (entry?.command && old.running === undefined) {
+        this.warning = "以前のコマンドの実行を確認できません。端末を確認してください。";
+      }
+      if (this.exited) this.input.stop();
+    } else if (entry?.command) {
+      this.pending = entry.command;
+      this.input.waitForPrompt();
     }
-    this.input = new InputQueue(epoch, key, ipc.input, this.report, this.restored);
   }
 
   private report = (error: unknown) => {
-    if (!this.closing && !this.exited) this.error = String(error);
+    if (!this.closing && !this.exited) this.error = "端末との通信に失敗しました。接続を確認してください。 " + error;
   };
 
-  mount(host: HTMLElement) {
-    const screen = new Display(host, this.input, size => this.resize(size), this.report);
+  private completePrompt(found: boolean) {
+    if (!this.pending) return;
+    clearTimeout(this.timer);
+    if (!found) this.warning = "プロンプトを確認できず、コマンドを実行しませんでした。必要なら手動で入力してください。";
+    this.input.release(found ? this.pending : undefined);
+    this.pending = undefined;
+  }
+
+  mount(host: HTMLElement, font?: Font) {
+    const screen = new Display(host, this.input, size => this.resize(size), this.report, font);
     this.display = screen;
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {
-      this.opening = ipc.start(this.epoch, this.key, this.shell, { cols, rows }).then(() => {
+      const profile = { shell: this.shell, directory: this.entry?.directory ?? "~" };
+      const start = async () => {
+        if (this.previousClose) {
+          await this.previousClose;
+          if (this.closing) return;
+        }
+        if (!this.validated) await ipc.validate(profile);
+        if (this.closing) return;
+        this.opening = ipc.start(this.epoch, this.key, profile, { cols, rows });
+        await this.opening;
         this.started = true;
         this.input.start();
+        if (this.pending && !this.closing && !this.exited) {
+          this.deadline = performance.now() + 5000;
+          this.timer = setTimeout(() => this.completePrompt(false), 5000);
+        }
         const current = screen.terminal;
         if (current.cols !== cols || current.rows !== rows) {
           this.resize({ cols: current.cols, rows: current.rows });
         }
-      }).catch(error => {
-        this.input.stop();
+      };
+      void start().catch(error => {
+        const droppedInput = this.input.stop();
+        clearTimeout(this.timer);
         this.report(error);
+        if (!this.closing) this.actions?.failed(this, error, droppedInput);
       });
     } else if (!this.exited) {
       // Force a redraw even when the new page measured the previous size.
@@ -76,80 +130,91 @@ export class Tab implements Receiver {
 
   write(bytes: Uint8Array, done: () => void) {
     this.received += bytes.byteLength;
+    // Focus can change halfway through an escape sequence.
+    if (this.state === "unknown" && this.output.printed(bytes) && !this.unread && !this.actions?.looking(this.key.id)) {
+      this.unread = true;
+    }
     this.display!.terminal.write(bytes, done);
   }
 
   event(value: SessionEvent) {
     if ("state" in value) {
+      const change = transition(this.state, value.state, !!this.actions?.looking(this.key.id));
+      if (value.state !== this.state) this.output = new Output();
       this.state = value.state;
       this.kind = value.kind;
       this.msg = value.msg;
-    }
+      if (change.unread) this.unread = true;
+      if (change.notify) this.actions?.notify(this);
+    } else if ("cwd" in value) {
+      this.cwd = directory(value.cwd);
+      this.stale = !this.cwd;
+    } else if (value.prompt === "A") {
+      this.running = false;
+      this.stale = true;
+      this.completePrompt(this.deadline === undefined || performance.now() < this.deadline);
+    } else if (value.prompt === "C") {
+      this.running = true;
+      this.stale = true;
+    } else if (value.prompt === "D") this.running = false;
   }
 
-  exit() {
+  exit(code: number) {
+    this.code = code;
     this.exited = true;
     this.input.stop();
+    this.completePrompt(false);
   }
 
   async close() {
     this.closing = true;
+    clearTimeout(this.timer);
     this.input.stop();
-    await this.opening;
     // A retried start can report failure after the first request created the session.
+    await this.opening?.catch(() => {});
     if (this.restored || this.opening) await ipc.close(this.epoch, this.key);
   }
 }
 
 export class Sessions {
   tabs = $state<Tab[]>([]);
-  active = $state<Tab>();
-  ready = $state(false);
-  error = $state("");
   streamError = $state("");
-  private epoch = 0;
-  private nextId = 1;
+  epoch = 0;
   private stream?: Stream;
+  private closing = new Map<number, Promise<void>>();
 
-  async attach() {
-    try {
-      const { epoch, sessions } = await ipc.attach();
-      this.epoch = epoch;
-      for (const old of sessions) {
-        this.nextId = Math.max(this.nextId, old.key.id + 1);
-        this.tabs.push(new Tab(epoch, old.key, old.shell, old));
-      }
-      this.active = this.tabs[0];
-      await tick();
-      this.stream = new Stream(epoch, id => this.tabs.find(tab => tab.key.id === id));
-      this.ready = true;
-      void this.stream.run(message => { this.streamError = message; });
-    } catch (error) {
-      this.error = String(error);
-    }
+  constructor(private actions: Actions) {}
+
+  get(id: number) {
+    return this.tabs.find(tab => tab.key.id === id);
   }
 
-  add(shell: Shell) {
-    const tab = new Tab(this.epoch, { id: this.nextId++, generation: this.epoch }, shell);
-    this.tabs.push(tab);
-    this.active = tab;
+  start(entry: Entry, old?: Existing, validated = false) {
+    if (this.get(entry.id)) return;
+    const key = old?.key ?? { id: entry.id, generation: this.epoch };
+    this.tabs.push(new Tab(this.epoch, key, entry.shell, old, entry, this.actions, validated,
+      this.closing.get(entry.id)));
   }
 
-  select(tab: Tab) {
-    this.active = tab;
-    tab.display?.terminal.focus();
+  async connect() {
+    await tick();
+    // A retry shares the previous session's key until the page is reloaded.
+    this.stream = new Stream(this.epoch, id => this.closing.has(id) ? undefined : this.get(id));
+    void this.stream.run(message => { this.streamError = message; });
   }
 
   async close(tab: Tab) {
     const i = this.tabs.indexOf(tab);
+    if (i < 0) return;
     this.tabs.splice(i, 1);
-    if (this.active === tab) this.active = this.tabs[i] ?? this.tabs[i - 1];
-    this.stream?.forget(tab.key.id);
-    try {
-      await tab.close();
-    } catch (error) {
-      this.error = String(error);
-    }
+    const id = tab.key.id;
+    this.stream?.forget(id);
+    const close = tab.close();
+    // Closing a waiting retry must not replace the original close.
+    if (this.closing.has(id)) return close;
+    this.closing.set(id, close);
+    try { await close; }
+    finally { this.closing.delete(id); }
   }
 
   stop() {

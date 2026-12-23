@@ -1,5 +1,6 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Tab } from "../../src/lib/sessions.svelte";
+import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc } from "../../src/lib/ipc";
 
 vi.mock("../../src/lib/terminal", async importOriginal => {
@@ -12,7 +13,157 @@ vi.mock("../../src/lib/terminal", async importOriginal => {
 
 const key = { id: 7, generation: 2 };
 const host = {} as HTMLElement;
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => {
+  vi.spyOn(ipc, "validate").mockResolvedValue();
+  vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+test("new tabs select immediately and drain their own input after independent checks", async () => {
+  let release!: () => void;
+  vi.mocked(ipc.validate).mockReturnValueOnce(new Promise(resolve => release = resolve));
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const ws = new Workspace();
+  ws.settings.new_tab.shell = "wsl";
+  const first = ws.repeat()!;
+  expect(ws.active?.id).toBe(first);
+  const slow = ws.sessions.get(first)!;
+  const a = slow.mount(host);
+  slow.input.push("git ");
+  const second = ws.repeat()!;
+  expect(ws.active?.id).toBe(second);
+  const fast = ws.sessions.get(second)!;
+  const b = fast.mount(host);
+  try {
+    fast.input.push("pwd\r");
+    slow.input.push("status\r");
+    await vi.waitFor(() => expect(send.mock.calls).toEqual([[0, fast.key, "pwd\r", false, 0]]));
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(start.mock.calls[0]![1]).toEqual(fast.key);
+    release();
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(0, slow.key, "git status\r", false, 0));
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(ws.active?.id).toBe(second);
+  } finally { a.dispose(); b.dispose(); }
+});
+
+test("closing during directory validation prevents the shell from starting", async () => {
+  let release!: () => void;
+  const validation = new Promise<void>(resolve => release = resolve);
+  vi.mocked(ipc.validate).mockReturnValueOnce(validation);
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const ws = new Workspace();
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  const display = tab.mount(host);
+  try {
+    expect(ipc.validate).toHaveBeenCalledOnce();
+    await ws.sessions.close(tab);
+    release();
+    await validation;
+    expect(start).not.toHaveBeenCalled();
+  } finally { display.dispose(); }
+});
+
+test.each(["validate", "start"] as const)("%s failure drops typing without focusing the retry button", async phase => {
+  const focus = vi.fn();
+  vi.stubGlobal("document", { getElementById: (id: string) => id === "start" ? { focus } : null, querySelector: () => null });
+  vi.mocked(ipc.validate).mockImplementationOnce(async () => {
+    if (phase === "validate") throw "invalid";
+  });
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  if (phase === "start") start.mockRejectedValueOnce("invalid");
+  vi.spyOn(ipc, "close").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const ws = new Workspace();
+  const id = ws.repeat()!;
+  const tab = ws.sessions.get(id)!;
+  const screen = tab.mount(host);
+  try {
+    tab.input.push("discard\r");
+    await vi.waitFor(() => expect(ws.sessions.get(id)).toBeUndefined());
+    expect(focus).not.toHaveBeenCalled();
+    expect(ws.messages[0]).toContain("invalid");
+    expect(start).toHaveBeenCalledTimes(phase === "validate" ? 0 : 1);
+    const entry = ws.active!;
+    ws.repeat();
+    ws.start(entry);
+    expect(ws.active?.id).toBe(id);
+    const retry = ws.sessions.get(id)!;
+    const display = retry.mount(host);
+    try {
+      retry.input.push("retry\r");
+      await vi.waitFor(() => expect(send.mock.calls).toEqual([[0, retry.key, "retry\r", false, 0]]));
+      expect(ipc.validate).toHaveBeenCalledTimes(2);
+    } finally { display.dispose(); }
+  } finally { screen.dispose(); }
+});
+
+test("a retry queues typing and ignores the old exit until the failed session closes", async () => {
+  let finish!: () => void;
+  let deliver!: (data: ArrayBuffer) => void;
+  const close = vi.spyOn(ipc, "close").mockReturnValue(new Promise(resolve => finish = resolve));
+  const poll = vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}))
+    .mockReturnValueOnce(new Promise(resolve => deliver = resolve));
+  const start = vi.spyOn(ipc, "start").mockRejectedValueOnce("failed").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const ws = new Workspace();
+  await ws.sessions.connect();
+  const id = ws.repeat()!;
+  const first = ws.sessions.get(id)!.mount(host);
+  try {
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    ws.start(ws.active!);
+    const retry = ws.sessions.get(id)!;
+    const display = retry.mount(host);
+    try {
+      retry.input.push("queued");
+      const exit = new DataView(new ArrayBuffer(21));
+      exit.setUint32(0, 1, true);
+      exit.setUint32(4, id, true);
+      exit.setUint32(8, retry.key.generation, true);
+      exit.setUint8(12, 1);
+      exit.setUint32(13, 4, true);
+      deliver(exit.buffer);
+      await vi.waitFor(() => expect(poll).toHaveBeenCalledTimes(2));
+      expect(retry.exited).toBe(false);
+      expect(start).toHaveBeenCalledOnce();
+      expect(send).not.toHaveBeenCalled();
+      finish();
+      await vi.waitFor(() => expect(send).toHaveBeenCalledWith(0, retry.key, "queued", false, 0));
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally { display.dispose(); }
+  } finally { ws.stop(); first.dispose(); }
+});
+
+test("starting a group focuses the active terminal after it mounts", async () => {
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  const ws = new Workspace();
+  const group = ws.current;
+  const profile = { shell: "powershell" as const, directory: "~" };
+  group.tabs.push({ ...profile, id: 1, name: "A" }, { ...profile, id: 2, name: "B" });
+  ws.layout.active = 1;
+  const starting = ws.startAll(group);
+  const display = ws.sessions.get(1)!.mount(host);
+  const focus = vi.spyOn(display.terminal, "focus").mockImplementation(() => {});
+  try {
+    await starting;
+    expect(ws.sessions.tabs).toHaveLength(2);
+    expect(ws.active?.id).toBe(1);
+    expect(focus).toHaveBeenCalledOnce();
+  } finally { display.dispose(); }
+});
+
+test("a successful dialog check is not repeated during startup", async () => {
+  const ws = new Workspace();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const id = await ws.open({ shell: "wsl", directory: "~" });
+  const display = ws.sessions.get(id!)!.mount(host);
+  try {
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    expect(ipc.validate).toHaveBeenCalledOnce();
+  } finally { display.dispose(); }
+});
 
 test("the first keys wait for registration", async () => {
   let register!: () => void;
@@ -42,6 +193,7 @@ test("closing waits for a retried start and releases the session even when it wa
   const display = tab.mount(host);
   try {
     tab.input.push("a");
+    await vi.waitFor(() => expect(ipc.start).toHaveBeenCalledOnce());
     const closing = tab.close();
     expect(close).not.toHaveBeenCalled();
     refuse();
@@ -77,4 +229,77 @@ test("attach restores modes before output and replaces details on each state eve
   } finally {
     display.dispose();
   }
+});
+
+test("only the first prompt starts a command, ahead of early typing and never on reattach", async () => {
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const entry = { id: key.id, name: "A", shell: "wsl" as const, directory: "~", command: "ls" };
+  const tab = new Tab(2, key, "wsl", undefined, entry);
+  const display = tab.mount(host);
+  try {
+    tab.input.push("next");
+    tab.input.push("reply", true);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    tab.event({ prompt: "A" });
+    tab.event({ prompt: "A" });
+    await vi.waitFor(() => expect(send.mock.calls.map(c => c[2])).toEqual(["reply", "ls\r", "next"]));
+    const old = new Tab(3, key, "wsl", { key, shell: "wsl", modes: "", state: "shell", exited: false }, entry);
+    old.event({ prompt: "A" });
+    expect(send).toHaveBeenCalledTimes(3);
+  } finally { display.dispose(); }
+});
+
+test("a delayed prompt does not execute the command or lose the user's input", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const tab = new Tab(2, key, "wsl", undefined, { id: 7, name: "A", shell: "wsl", directory: "/", command: "ls" });
+  const display = tab.mount(host);
+  try {
+    tab.input.push("typed");
+    await vi.advanceTimersByTimeAsync(5100);
+    tab.event({ prompt: "A" });
+    expect(tab.warning).toContain("実行しませんでした");
+    expect(send.mock.calls.map(c => c[2])).toEqual(["typed"]);
+  } finally { vi.useRealTimers(); display.dispose(); }
+});
+
+test("only unknown output counts, prompt redraws are quiet, exit shows a nonzero code", async () => {
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  const tab = new Tab(2, key, "powershell");
+  const display = tab.mount(host);
+  const write = (s: string) => new Promise<void>(resolve => tab.write(new TextEncoder().encode(s), resolve));
+  try {
+    expect(tab.busy).toBe(true);
+    tab.event({ prompt: "A" });
+    tab.event({ state: "shell" });
+    expect(tab.busy).toBe(false);
+    await write("\x1b[HPS >");
+    expect(tab.unread).toBe(false);
+    tab.event({ prompt: "C" });
+    tab.event({ state: "unknown" });
+    await write("日本語");
+    expect(tab.unread).toBe(true);
+    expect(tab.busy).toBe(true);
+    tab.exit(12);
+    expect(tab.busy).toBe(false);
+    expect(tab.label).toBe("終了 (12)");
+  } finally { display.dispose(); }
+});
+
+test("a suspended page rejects a late prompt even before its timer can fire", async () => {
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const tab = new Tab(2, key, "wsl", undefined, { id: 7, name: "A", shell: "wsl", directory: "/", command: "ls" });
+  const display = tab.mount(host);
+  try {
+    await vi.waitFor(() => expect(ipc.start).toHaveBeenCalledOnce());
+    await Promise.resolve();
+    clock.mockReturnValue(5100);
+    tab.event({ prompt: "A" });
+    expect(tab.warning).toContain("実行しませんでした");
+    expect(send).not.toHaveBeenCalled();
+  } finally { display.dispose(); }
 });

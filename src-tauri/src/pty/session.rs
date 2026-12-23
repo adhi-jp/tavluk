@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     osc::Scanner,
-    shell::{Launch, Shell},
+    shell::{Launch, Profile, Shell},
     status::{Details, REPLY},
 };
 use serde::Serialize;
@@ -208,7 +208,15 @@ impl Control {
             thread::sleep(TICK);
         }
         let state = read.join().map_err(|_| "端末の読み取りに失敗しました")?;
-        self.transport.exit(self.key, state);
+        let mut code = 0;
+        // The root handle remains ours until the supervisor returns.
+        unsafe {
+            let _ = windows::Win32::System::Threading::GetExitCodeProcess(
+                HANDLE(child.root.as_raw_handle()),
+                &mut code,
+            );
+        }
+        self.transport.exit(self.key, state, code);
         cleanup
     }
 }
@@ -283,21 +291,15 @@ impl Sessions {
         Attached { epoch, sessions }
     }
 
-    pub fn start(
+    pub fn start_profile(
         &self,
         epoch: u32,
         key: Key,
-        shell: Shell,
-        cols: i16,
-        rows: i16,
+        profile: Profile,
+        size: (i16, i16),
     ) -> Result<(), String> {
-        self.launch(
-            epoch,
-            key,
-            shell,
-            (cols, rows),
-            shell.launch(&self.resources, key.id)?,
-        )
+        let (shell, launch) = profile.launch(&self.resources, key.id)?;
+        self.launch(epoch, key, shell, size, launch)
     }
 
     pub fn launch(

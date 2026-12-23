@@ -7,7 +7,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 export type SessionEvent = Details | { cwd: string } | { prompt: string };
 type Frame = { key: Key } & (
   | { kind: "output"; bytes: Uint8Array }
-  | { kind: "exit" }
+  | { kind: "exit"; code: number }
   | { kind: "event"; value: SessionEvent }
 );
 
@@ -25,7 +25,7 @@ export function decode(buffer: ArrayBuffer) {
     const bytes = new Uint8Array(buffer, offset, length);
     offset += length;
     if (kind === 0) frames.push({ key, kind: "output", bytes });
-    else if (kind === 1 && !length) frames.push({ key, kind: "exit" });
+    else if (kind === 1 && length === 4) frames.push({ key, kind: "exit", code: u32(offset - 4) });
     else if (kind === 2) frames.push({ key, kind: "event", value: JSON.parse(decoder.decode(bytes)) });
     else throw new Error("不正な端末データです");
   }
@@ -36,7 +36,7 @@ export interface Receiver {
   key: Key;
   write(bytes: Uint8Array, done: () => void): void;
   event(value: SessionEvent): void;
-  exit(): void;
+  exit(code: number): void;
 }
 
 export class Stream {
@@ -79,7 +79,7 @@ export class Stream {
       const key = frame.key;
       const tab = this.receiver(key.id);
       if (!tab || tab.key.generation !== key.generation) continue;
-      if (frame.kind === "exit") tab.exit();
+      if (frame.kind === "exit") tab.exit(frame.code);
       else if (frame.kind === "event") tab.event(frame.value);
       else {
         const length = frame.bytes.byteLength;

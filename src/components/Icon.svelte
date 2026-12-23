@@ -1,0 +1,32 @@
+<script lang="ts">
+  const paths = {
+    plus: "M12 5v14M5 12h14",
+    down: "m6 9 6 6 6-6",
+    right: "m9 6 6 6-6 6",
+    close: "m6 6 12 12M18 6 6 18",
+    group: "M3 19V5h7l2 3h9v11H3Zm9-8v5m-2.5-2.5h5",
+    folder: "M3 19V5h7l2 3h9v11H3ZM3 11h18",
+    settings: "M4 7h5m4 0h7M4 17h9m4 0h3M9 4v6h4V4zM13 14v6h4v-6z",
+    attention: "M13 6H4m7 6H4m9 6H4M16 8l4 4-4 4",
+    more: "M5 12h.2m6.8 0h.2m6.8 0h.2",
+    terminal: "M4 6l6 6-6 6m9 0h7",
+    start: "M6 4v16l13-8z",
+    unknown: "M9 8a3 3 0 1 1 5 2c-1 1-2 1-2 4m0 4h.1",
+    shell: "M5 6l6 6-6 6m8-1h6",
+    idle: "M9 6v12m6-12v12",
+    working: "M20 12a8 8 0 1 1-8-8",
+    blocked: "M12 2 22 12 12 22 2 12zM12 8v5m0 3h.1",
+    auth: "M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 4v3",
+    question: "M20 11a8 8 0 0 1-8 8H9l-5 3 1-7a8 8 0 1 1 15-4zM10 9a2 2 0 1 1 3 2l-1 1m0 3h.1",
+    done: "m4 12 5 5L20 6",
+    error: "M8 3h8l5 5v8l-5 5H8l-5-5V8zM9 9l6 6m0-6-6 6",
+    exited: "M6 6h12v12H6z",
+    stopped: "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+  };
+  let { name, size = 16 }: { name: keyof typeof paths; size?: number } = $props();
+</script>
+
+<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+  stroke-width={name === "more" ? 3.7 : 1.9} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d={paths[name]} />
+</svg>

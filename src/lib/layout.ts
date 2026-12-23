@@ -1,0 +1,54 @@
+import { ipc } from "./ipc";
+import { entries, initial, shellName, type Layout } from "./model";
+import type { Existing } from "./ipc";
+
+export function restore(saved: Layout | null, sessions: Existing[]) {
+  const layout = saved ?? initial();
+  // A renderer can disappear between native session creation and the layout update.
+  const ids = new Set(entries(layout).map(t => t.id));
+  for (const { key, shell } of sessions) {
+    if (!ids.has(key.id)) {
+      layout.groups[0]!.tabs.push({ id: key.id, shell, directory: "~", name: shellName(shell) });
+      layout.active ??= key.id;
+    }
+  }
+  return layout;
+}
+
+export class Saver {
+  private last = "";
+  private lastError?: string;
+  private writing = Promise.resolve();
+  private timer?: ReturnType<typeof setTimeout>;
+
+  constructor(private epoch: number, private report: (error: unknown) => void) {}
+
+  private send(layout: Layout | null, flush: boolean) {
+    const request = this.writing.then(() => ipc.save(this.epoch, layout, flush));
+    this.writing = request.then(() => {
+      if (flush) this.lastError = undefined;
+    }, error => {
+      this.last = "";
+      const message = String(error);
+      if (message !== this.lastError) this.report(message);
+      this.lastError = message;
+    });
+    return request;
+  }
+
+  changed(layout: Layout) {
+    const value = JSON.stringify(layout);
+    if (value === this.last) return;
+    this.last = value;
+    void this.send(JSON.parse(value), false);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { void this.send(null, true); }, 300);
+  }
+
+  flush(layout?: Layout) {
+    clearTimeout(this.timer);
+    return this.send(layout ? JSON.parse(JSON.stringify(layout)) : null, true);
+  }
+
+  stop() { clearTimeout(this.timer); }
+}

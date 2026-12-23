@@ -4,14 +4,14 @@ import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ipc, type Size } from "./ipc";
 import type { InputQueue } from "./input";
+import { defaults, terminalOptions, type Font } from "./settings";
 import { shortcut } from "./keys";
 
 export const options: ITerminalOptions = {
   allowProposedApi: true,
-  fontFamily: '"Cascadia Mono", Consolas, "BIZ UDGothic", "MS Gothic", "Segoe UI Emoji", monospace',
-  fontSize: 15,
+  ...terminalOptions(defaults),
   rescaleOverlappingGlyphs: true,
-  theme: { background: "#101216", foreground: "#e4e7eb", cursor: "#f4f6f8" },
+  theme: { background: "#10161d", foreground: "#d9e1e8", cursor: "#f4f6f8" },
   // xterm enables ConPTY reflow at build 21376. The bundled host never repaints.
   windowsPty: { backend: "conpty", buildNumber: 21376 },
   reflowCursorLine: true,
@@ -60,10 +60,10 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     }
     event.preventDefault();
     if (action === "lf") input.push("\n");
-    if (action === "copy") void ipc.copy(terminal.getSelection()).catch(error);
+    if (action === "copy" && terminal.hasSelection()) void ipc.copy(terminal.getSelection()).catch(error);
     if (action === "paste") {
       input.push(ipc.paste().then(text => {
-        if (!text) return "\x16";
+        if (!text) return event.shiftKey ? "" : "\x16";
         // Let xterm do newline conversion, escaping and bracketed paste framing.
         capture = "";
         try {
@@ -87,7 +87,8 @@ export class Display {
   private visible = false;
 
   constructor(private readonly host: HTMLElement, input: InputQueue,
-              resize: (size: Size) => void, error: (reason: unknown) => void) {
+              resize: (size: Size) => void, error: (reason: unknown) => void, font = defaults) {
+    this.terminal.options = terminalOptions(font);
     this.terminal.loadAddon(this.fit);
     bindInput(this.terminal, input, error);
     this.terminal.open(host);
@@ -98,6 +99,14 @@ export class Display {
       if (this.visible) this.measure();
     });
     this.observer.observe(host);
+  }
+
+  configure(font: Font) {
+    const options = terminalOptions(font);
+    // xterm discards history immediately when scrollback shrinks.
+    options.scrollback = Math.max(options.scrollback, this.terminal.options.scrollback ?? 0);
+    this.terminal.options = options;
+    this.measure();
   }
 
   private measure() {
@@ -114,7 +123,6 @@ export class Display {
     }
     this.loadRenderer();
     this.measure();
-    this.terminal.focus();
   }
 
   private loadRenderer() {

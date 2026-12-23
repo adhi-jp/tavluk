@@ -1,0 +1,50 @@
+import { expect, test, vi } from "vitest";
+import { ipc } from "../../src/lib/ipc";
+import { restore, Saver } from "../../src/lib/layout";
+import { initial } from "../../src/lib/model";
+
+test("save failures report once until a successful flush or a different error", async () => {
+  const save = vi.spyOn(ipc, "save").mockRejectedValue("disk full");
+  const report = vi.fn();
+  const saver = new Saver(1, report);
+  try {
+    await expect(saver.flush()).rejects.toBe("disk full");
+    save.mockResolvedValueOnce();
+    saver.changed(initial());
+    await expect(saver.flush()).rejects.toBe("disk full");
+    expect(report).toHaveBeenCalledOnce();
+    save.mockRejectedValue("denied");
+    await expect(saver.flush()).rejects.toBe("denied");
+    save.mockResolvedValueOnce();
+    await saver.flush();
+    await expect(saver.flush()).rejects.toBe("denied");
+    expect(report.mock.calls).toEqual([["disk full"], ["denied"], ["denied"]]);
+  } finally { saver.stop(); save.mockRestore(); }
+});
+
+test("layout merges running ids after a page loss without changing saved launch data", () => {
+  const saved = initial();
+  saved.groups[0]!.tabs.push({ id: 2, shell: "wsl:Ubuntu", directory: "/home", name: "作業", command: "ls" });
+  saved.active = 2;
+  const data = restore(saved, [2, 3].map(id => ({ key: { id, generation: 1 }, shell: "wsl", modes: "", state: "shell", exited: false })));
+  expect(data.groups[0]!.tabs).toHaveLength(2);
+  expect(data.groups[0]!.tabs[0]?.command).toBe("ls");
+  expect(data.active).toBe(2);
+});
+
+test("a late save cannot replace a newer arrangement, including on exit", async () => {
+  let release!: () => void;
+  const save = vi.spyOn(ipc, "save").mockResolvedValue().mockReturnValueOnce(new Promise(resolve => release = resolve));
+  const saver = new Saver(1, vi.fn());
+  const layout = initial();
+  saver.changed(layout);
+  layout.sidebarWidth = 302;
+  const final = saver.flush(layout);
+  await Promise.resolve();
+  expect(save.mock.calls).toHaveLength(1);
+  expect(save.mock.calls[0]![1]?.sidebarWidth).toBe(280);
+  release();
+  await final;
+  expect(save).toHaveBeenLastCalledWith(1, layout, true);
+  save.mockRestore();
+});

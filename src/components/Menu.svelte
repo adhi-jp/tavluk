@@ -1,0 +1,36 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import type { Menu } from "../lib/drag";
+  let { menu, dismiss, cancel }: { menu: Menu; dismiss: () => void; cancel: () => void } = $props();
+  let dialog: HTMLDialogElement;
+
+  onMount(() => {
+    dialog.showModal();
+    dialog.style.left = Math.max(6, Math.min(menu.x, innerWidth - dialog.offsetWidth - 6)) + "px";
+    dialog.style.top = Math.max(6, Math.min(menu.y, innerHeight - dialog.offsetHeight - 6)) + "px";
+  });
+
+  function navigate(e: KeyboardEvent) {
+    if (!["ArrowUp", "ArrowDown", "End", "Home"].includes(e.key)) return;
+    e.preventDefault();
+    const buttons = Array.from(dialog.querySelectorAll("button:enabled")) as HTMLButtonElement[];
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const j = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 :
+      (i + (e.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
+    buttons[j]?.focus();
+  }
+</script>
+
+<dialog bind:this={dialog} class="menu" aria-label={menu.name} onclose={dismiss}
+  oncancel={() => { dialog.close(); cancel(); }}
+  onpointerdown={e => { if (e.target === dialog) dialog.close(); }}>
+  <div role="menu" aria-label={menu.name} onkeydown={navigate} tabindex="-1">
+    {#each menu.actions as item}
+      <button role="menuitem" disabled={item.disabled} onclick={() => {
+        dialog.close();
+        dismiss();
+        item.run();
+      }}>{item.label}</button>
+    {/each}
+  </div>
+</dialog>

@@ -16,9 +16,19 @@ test("a held queue keeps typing and replies in order and can be cancelled", asyn
   ]));
   const closed = new InputQueue(2, key, send, vi.fn(), false);
   closed.push("z");
-  closed.stop();
+  expect(closed.stop()).toBe(true);
   closed.start();
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+test("stopping counts typing held for the prompt but ignores terminal replies", () => {
+  const queue = new InputQueue(2, key, vi.fn(), vi.fn(), false);
+  queue.push("reply", true);
+  expect(queue.stop()).toBe(false);
+  const held = new InputQueue(2, key, vi.fn(), vi.fn(), false);
+  held.waitForPrompt();
+  held.push("typed");
+  expect(held.stop()).toBe(true);
 });
 
 test("large pastes reserve the UTF-8 tail without splitting a surrogate pair", async () => {

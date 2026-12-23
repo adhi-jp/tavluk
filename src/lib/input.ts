@@ -9,6 +9,18 @@ type Item = { data: string | number[] | Promise<string>; reply: boolean };
 
 export class InputQueue {
   private items: Item[] = [];
+  private held?: Item[];
+
+  waitForPrompt() {
+    this.held = [];
+  }
+
+  release(command?: string) {
+    const held = this.held;
+    this.held = undefined;
+    if (command) this.push(command + "\r");
+    for (const item of held ?? []) this.push(item.data);
+  }
   private sending = false;
   private stopped = false;
 
@@ -27,18 +39,23 @@ export class InputQueue {
 
   push(data: Item["data"], reply = false) {
     if (this.stopped) return;
-    const last = this.items.at(-1);
+    // The shell may ask for a cursor report before it prints its first prompt.
+    const queue = !reply && this.held ? this.held : this.items;
+    const last = queue.at(-1);
     if (last && last.reply === reply && typeof last.data === "string" && typeof data === "string") {
       last.data += data;
     } else {
-      this.items.push({ data, reply });
+      queue.push({ data, reply });
     }
     if (this.ready && !this.sending) void this.drain();
   }
 
   stop() {
+    const dropped = !!this.held?.length || this.items.some(item => !item.reply);
     this.stopped = true;
+    this.held = undefined;
     this.items = [];
+    return dropped;
   }
 
   private async drain() {

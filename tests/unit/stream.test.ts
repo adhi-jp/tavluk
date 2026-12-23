@@ -21,14 +21,15 @@ const key = { id: 300, generation: 2 };
 
 test("raw output, UTF-8 events and final exit decode in order", () => {
   const json = [...new TextEncoder().encode('{"cwd":"猫"}')];
-  const data = packet(17, [[0, [255, 0]], [2, json], [1, []]]);
+  const data = packet(17, [[0, [255, 0]], [2, json], [1, [0, 0, 0, 0]]]);
   expect(decode(data)).toEqual({ batch: 17, frames: [
     { key, kind: "output", bytes: Uint8Array.of(255, 0) },
     { key, kind: "event", value: { cwd: "猫" } },
-    { key, kind: "exit" },
+    { key, kind: "exit", code: 0 },
   ] });
   expect(() => decode(data.slice(0, -1))).toThrow();
   expect(() => decode(packet(1, [[7, []]]))).toThrow();
+  expect(() => decode(packet(1, [[1, []]]))).toThrow();
   expect(decode(packet(18, [])).frames).toEqual([]);
 });
 
@@ -39,7 +40,7 @@ test("a lost response repeats the batch number and lost acknowledgements ride th
     ack: vi.fn().mockRejectedValue("lost"),
     poll: vi.fn().mockRejectedValueOnce("lost")
       .mockResolvedValueOnce(packet(1, [[0, [1, 2]], [0, [3]]]))
-      .mockResolvedValueOnce(packet(2, [[1, []]])),
+      .mockResolvedValueOnce(packet(2, [[1, [0, 0, 0, 0]]])),
   };
   const stream = new Stream(5, () => tab, channel);
   await expect(stream.poll()).rejects.toBe("lost");
@@ -55,8 +56,12 @@ test("a lost response repeats the batch number and lost acknowledgements ride th
 
 test("a stale generation cannot write or close the replacement", async () => {
   const tab = { key: { ...key, generation: 3 }, write: vi.fn(), event: vi.fn(), exit: vi.fn() };
-  const channel = { ack: vi.fn(), poll: async () => packet(1, [[0, [42]], [1, []]]) };
+  const channel = { ack: vi.fn(), poll: async () => packet(1, [[0, [42]], [1, [0, 0, 0, 0]]]) };
   await new Stream(3, () => tab, channel).poll();
   expect(tab.write).not.toHaveBeenCalled();
   expect(tab.exit).not.toHaveBeenCalled();
+});
+
+test("the exit frame carries the process code", () => {
+  expect(decode(packet(1, [[1, [37, 0, 0, 0]]])).frames).toEqual([{ key, kind: "exit", code: 37 }]);
 });

@@ -1,0 +1,86 @@
+use serde_json::json;
+use std::fs;
+use tavluk_lib::layout::{Bounds, Layout, Store};
+
+fn layout() -> Layout {
+    serde_json::from_value(json!({
+        "version":1,"active":4,"sidebarWidth":285,
+        "groups":[{"id":9,"name":"仕事","collapsed":true,"tabs":[
+            {"id":4,"name":"A","shell":"wsl:Ubuntu","directory":"/tmp/a b","command":"ls"},
+            {"id":2,"name":"B","shell":"powershell","directory":"~"}
+        ]}]
+    }))
+    .unwrap()
+}
+
+#[test]
+fn replacement_preserves_order_commands_and_window() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let path = tmp.path();
+    let mut store = Store::load(path);
+    let bounds = Bounds {
+        x: -1450,
+        y: 50,
+        width: 1000,
+        height: 600,
+        maximized: false,
+    };
+    store.update(layout()).unwrap();
+    store.flush(Some(bounds)).unwrap();
+    let mut changed = layout();
+    changed.groups[0].tabs.reverse();
+    store.update(changed).unwrap();
+    store.flush(None).unwrap();
+    let mut loaded = Store::load(path);
+    let current = loaded.current.take().unwrap();
+    assert_eq!(current.window, Some(bounds));
+    assert!(current.groups[0].collapsed);
+    assert_eq!(current.groups[0].tabs[1].command.as_deref(), Some("ls"));
+    assert_eq!(current.active, Some(4));
+    assert_eq!(fs::read_dir(path).unwrap().count(), 1);
+}
+
+#[test]
+fn corrupt_unsupported_or_inconsistent_files_are_preserved_and_reported() {
+    let mut duplicate = layout();
+    duplicate.groups[0].tabs[0].id = 2;
+    let mut unsupported = layout();
+    unsupported.version += 1;
+    let mut missing = layout();
+    missing.active = Some(99);
+    for bytes in [
+        b"{".to_vec(),
+        serde_json::to_vec(&duplicate).unwrap(),
+        serde_json::to_vec(&unsupported).unwrap(),
+        serde_json::to_vec(&missing).unwrap(),
+    ] {
+        let tmp = tempfile::tempdir_in("target").unwrap();
+        let path = tmp.path().join("layout.json");
+        fs::write(&path, &bytes).unwrap();
+        let mut store = Store::load(tmp.path());
+        assert!(store.current.is_none());
+        assert!(store.warning.is_some());
+        assert!(!path.exists());
+        let backup = fs::read_dir(tmp.path())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        store.update(layout()).unwrap();
+        store.flush(None).unwrap();
+        assert_eq!(fs::read(backup).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn failed_backup_prevents_overwriting_original() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let path = tmp.path().join("layout.json");
+    fs::create_dir(&path).unwrap();
+    let mut store = Store::load(tmp.path());
+    assert!(store.warning.is_some());
+    store.update(layout()).unwrap();
+    assert!(store.flush(None).is_err());
+    assert!(path.is_dir());
+}

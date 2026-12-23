@@ -1,16 +1,75 @@
 mod commands;
+mod files;
 pub mod git;
 pub mod images;
+pub mod layout;
+pub mod notify;
 mod osc;
 pub mod paths;
 pub mod pty;
+pub mod settings;
 pub mod shell;
 pub mod status;
+mod window;
 
 use pty::Sessions;
-use std::sync::Arc;
-use tauri::{Manager, WebviewWindowBuilder, webview::NewWindowResponse};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tauri::{Emitter, Manager, WebviewWindowBuilder, webview::NewWindowResponse};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
+
+struct Desktop {
+    layout: Mutex<layout::Store>,
+    settings: Mutex<settings::Watcher>,
+    notices: Mutex<notify::Notifications>,
+}
+
+impl Desktop {
+    fn new(dir: &std::path::Path, test: bool) -> Self {
+        Self {
+            settings: Mutex::new(settings::Watcher::new(dir)),
+            layout: Mutex::new(layout::Store::load(dir)),
+            notices: Mutex::new(notify::Notifications::new(dir, test)),
+        }
+    }
+
+    fn flush(&self, win: &tauri::WebviewWindow) -> Result<(), String> {
+        let previous = self
+            .layout
+            .lock()
+            .unwrap()
+            .current
+            .as_ref()
+            .and_then(|l| l.window);
+        let bounds = window::capture(win, previous);
+        self.layout.lock().unwrap().flush(bounds)
+    }
+
+    fn notify(
+        &self,
+        app: tauri::AppHandle,
+        id: u32,
+        notice: Option<commands::Notice>,
+    ) -> Result<(), String> {
+        let mut notices = self.notices.lock().unwrap();
+        let error = app.clone();
+        if let Some(n) = notice {
+            notices.show(
+                id,
+                &n.name,
+                &n.label,
+                move |tab| window::activate(&app, tab),
+                move || {
+                    let _ = error.emit("notification-failed", ());
+                },
+            )
+        } else {
+            notices.remove(id).map_err(|e| e.to_string())
+        }
+    }
+}
 
 fn recovery(view: tauri::webview::PlatformWebview) -> windows::core::Result<()> {
     // with_webview invokes this on the controller's apartment.
@@ -37,12 +96,40 @@ fn recovery(view: tauri::webview::PlatformWebview) -> windows::core::Result<()> 
 }
 
 pub fn run() {
-    tauri::Builder::default()
-        .setup(|app| {
+    let data = std::env::var_os("TAVLUK_DATA_DIR").map(PathBuf::from);
+    let mut builder = tauri::Builder::default();
+    if data.is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            window::show(app)
+        }));
+    }
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Mutex::new(window::Requests::default()))
+        .on_window_event(window::on_event)
+        .setup(move |app| {
+            let dir = match &data {
+                Some(path) => path.clone(),
+                None => app.path().app_data_dir()?,
+            };
+            let desktop = Desktop::new(&dir, data.is_some());
+            let bounds = desktop
+                .layout
+                .lock()
+                .unwrap()
+                .current
+                .as_ref()
+                .and_then(|l| l.window);
+            app.manage(Arc::new(desktop));
             app.manage(Arc::new(Sessions::new(
                 app.path().resource_dir()?.join("resources"),
             )));
-            let window = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+            let mut builder = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .visible(false);
+            if data.is_some() {
+                builder = builder.data_directory(dir.join("webview"));
+            }
+            let window = builder
                 .on_new_window(|_, _| NewWindowResponse::Deny)
                 .on_navigation(|url| {
                     matches!(
@@ -51,6 +138,10 @@ pub fn run() {
                     ) || (cfg!(debug_assertions) && url.as_str() == "http://localhost:14207/")
                 })
                 .build()?;
+            if let Some(bounds) = bounds {
+                window::restore(&window, bounds)?;
+            }
+            window.show()?;
             window.with_webview(|view| {
                 recovery(view).expect("WebView2 の復旧処理を登録できません")
             })?;
@@ -65,15 +156,34 @@ pub fn run() {
             commands::pty_ack,
             commands::pty_close,
             commands::copy_text,
-            commands::paste_text
+            commands::paste_text,
+            commands::desktop,
+            commands::save_layout,
+            commands::refresh_settings,
+            commands::open_settings,
+            commands::pick_directory,
+            commands::validate_profile,
+            commands::distributions,
+            commands::notify_tab,
+            commands::tab_selected,
+            commands::acknowledge_close
         ])
         .build(tauri::generate_context!())
         .expect("起動できません")
         .run(|app, event| {
-            if matches!(event, tauri::RunEvent::Exit)
-                && let Err(e) = app.state::<Arc<Sessions>>().shutdown()
-            {
-                eprintln!("{e}");
+            if matches!(event, tauri::RunEvent::Exit) {
+                shell::stop_probes();
+                if let Some(app) = app.try_state::<Arc<Desktop>>() {
+                    if let Err(e) = app.layout.lock().unwrap().flush(None) {
+                        eprintln!("{e}");
+                    }
+                    app.notices.lock().unwrap().clear();
+                }
+                if let Some(sessions) = app.try_state::<Arc<Sessions>>()
+                    && let Err(e) = sessions.shutdown()
+                {
+                    eprintln!("{e}");
+                }
             }
         });
 }

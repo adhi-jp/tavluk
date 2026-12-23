@@ -37,12 +37,18 @@ pub struct Screen {
     pub status: Details,
     pub modes: String,
     pub exited: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub running: Option<bool>,
 }
 
 enum Frame {
     Output(VecDeque<u8>),
     Event(Event),
-    Exit,
+    Exit(u32),
 }
 
 #[derive(Default)]
@@ -52,6 +58,9 @@ struct Lane {
     status: Details,
     modes: PrivateModes,
     exited: bool,
+    code: Option<u32>,
+    cwd: Option<String>,
+    running: Option<bool>,
     queued: u64,
     sent: u64,
     ack: u64,
@@ -95,17 +104,25 @@ impl Lane {
                 self.modes.feed(&bytes);
                 (OUTPUT, bytes)
             }
-            Frame::Exit => {
+            Frame::Exit(code) => {
+                if room < 4 {
+                    return false;
+                }
                 self.exited = true;
-                (EXIT, vec![])
+                self.code = Some(*code);
+                (EXIT, code.to_le_bytes().to_vec())
             }
             Frame::Event(event) => {
                 let data = serde_json::to_vec(&event).unwrap();
                 if data.len() > room {
                     return false;
                 }
-                if let Event::State(state) = event {
-                    self.status = state.clone();
+                match event {
+                    Event::State(state) => self.status = state.clone(),
+                    Event::Prompt('C') => self.running = Some(true),
+                    Event::Prompt('A' | 'D') => self.running = Some(false),
+                    Event::Prompt(_) => {}
+                    Event::Cwd(path) => self.cwd = Some(path.clone()),
                 }
                 (EVENT, data)
             }
@@ -221,6 +238,9 @@ impl Transport {
                         status: l.status.clone(),
                         modes: l.modes.restore(),
                         exited: l.exited,
+                        running: l.running,
+                        cwd: l.cwd.clone(),
+                        code: l.code,
                     },
                 )
             })
@@ -276,12 +296,12 @@ impl Transport {
         }
     }
 
-    pub(super) fn exit(&self, key: Key, state: Option<Details>) {
+    pub(super) fn exit(&self, key: Key, state: Option<Details>, code: u32) {
         if let Some(l) = self.inner.lock().unwrap().lane(key) {
             if let Some(state) = state {
                 l.queue.push_back(Frame::Event(Event::State(state)));
             }
-            l.queue.push_back(Frame::Exit);
+            l.queue.push_back(Frame::Exit(code));
             self.changed.notify_all();
         }
     }
@@ -447,7 +467,7 @@ mod tests {
             expected.push(bytes.clone());
             producers.push(thread::spawn(move || {
                 t.publish(key(id), &bytes, vec![]);
-                t.exit(key(id), Some(State::Done.into()));
+                t.exit(key(id), Some(State::Done.into()), 37);
             }));
         }
         let mut received = [vec![], vec![], vec![]];
@@ -463,6 +483,7 @@ mod tests {
                 match kind {
                     OUTPUT => received[i].extend_from_slice(data),
                     EXIT => {
+                        assert_eq!(data, 37u32.to_le_bytes());
                         assert_eq!(expected[i], received[i]);
                         exits += 1;
                     }

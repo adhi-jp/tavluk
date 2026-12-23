@@ -1,0 +1,186 @@
+use std::{
+    collections::HashMap,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tauri_winrt_notification::{HSTRING, ToastNotification};
+use windows::{
+    Data::Xml::Dom::XmlDocument,
+    Foundation::TypedEventHandler,
+    UI::Notifications::{NotificationSetting, ToastNotificationManager as Manager},
+    Win32::System::Registry::*,
+    core::{IInspectable, Result as WinResult, h},
+};
+
+const APP: &str = "jp.adhi.tavluk";
+const CLASSES: &str = r"Software\Classes\AppUserModelId";
+type Activation = TypedEventHandler<ToastNotification, IInspectable>;
+
+fn register(id: &str, icon: &Path) -> WinResult<()> {
+    let mut key = HKEY::default();
+    let name = HSTRING::from(format!(r"{CLASSES}\{id}"));
+    // The returned per-user key is closed even when one of its values fails.
+    unsafe {
+        RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            &name,
+            None,
+            None,
+            REG_OPTION_NON_VOLATILE,
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
+            None,
+            &mut key,
+            None,
+        )
+        .ok()?;
+        let result = (|| {
+            for (field, value) in [
+                (h!("DisplayName"), HSTRING::from("Tavluk")),
+                (h!("IconUri"), HSTRING::from(icon.as_os_str())),
+            ] {
+                if RegGetValueW(key, None, field, RRF_RT_REG_SZ, None, None, None).is_ok() {
+                    continue;
+                }
+                let bytes: Vec<u8> = value
+                    .iter()
+                    .copied()
+                    .chain([0])
+                    .flat_map(u16::to_le_bytes)
+                    .collect();
+                RegSetValueExW(key, field, None, REG_SZ, Some(&bytes)).ok()?;
+            }
+            Ok(())
+        })();
+        let _ = RegCloseKey(key);
+        result
+    }
+}
+
+pub struct Notifications {
+    id: String,
+    temporary: bool,
+    active: HashMap<u32, ToastNotification>,
+    error: Option<String>,
+}
+
+impl Notifications {
+    pub fn new(dir: &Path, temporary: bool) -> Self {
+        let id = if temporary {
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            format!("{APP}.test.{}.{nonce}", std::process::id())
+        } else {
+            APP.into()
+        };
+        let icon = dir.join("notification.png");
+        let result = (|| {
+            if !icon.exists() {
+                crate::files::replace(&icon, include_bytes!("../icons/128x128.png"))
+                    .map_err(|e| e.to_string())?;
+            }
+            register(&id, &icon).map_err(|e| e.to_string())
+        })();
+        Self {
+            id,
+            temporary,
+            active: HashMap::new(),
+            error: result.err(),
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn remove(&mut self, tab: u32) -> WinResult<()> {
+        if let Some(toast) = self.active.get(&tab) {
+            if let Ok(notifier) = Manager::CreateToastNotifierWithId(&self.id.as_str().into()) {
+                let _ = notifier.Hide(toast);
+            }
+            Manager::History()?.RemoveGroupedTagWithId(
+                &tab.to_string().into(),
+                h!("tabs"),
+                &self.id.as_str().into(),
+            )?;
+            self.active.remove(&tab);
+        }
+        Ok(())
+    }
+
+    pub fn show(
+        &mut self,
+        tab: u32,
+        name: &str,
+        label: &str,
+        activate: impl Fn(u32) + Send + 'static,
+        failed: impl Fn() + Send + 'static,
+    ) -> Result<(), String> {
+        if let Some(e) = &self.error {
+            return Err(e.clone());
+        }
+        let notifier = Manager::CreateToastNotifierWithId(&self.id.as_str().into())
+            .map_err(|e| e.to_string())?;
+        // Windows reports no setting at all until the first toast of a new id was shown.
+        if notifier
+            .Setting()
+            .is_ok_and(|setting| setting != NotificationSetting::Enabled)
+        {
+            return Err("Windows の通知が無効です".into());
+        }
+        let handler = Activation::new(move |_, _| {
+            activate(tab);
+            Ok(())
+        });
+        let result: WinResult<_> = (|| {
+            // The high-level builder only tags progress bars. Use its WinRT type
+            // directly to replace a plain text toast and retain its event handler.
+            let xml = XmlDocument::new()?;
+            xml.LoadXml(h!("<toast><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual></toast>"))?;
+            let lines = xml.GetElementsByTagName(h!("text"))?;
+            lines.Item(0)?.SetInnerText(&name.into())?;
+            lines.Item(1)?.SetInnerText(&label.into())?;
+            let toast = ToastNotification::CreateToastNotification(&xml)?;
+            toast.SetGroup(h!("tabs"))?;
+            toast.SetTag(&tab.to_string().into())?;
+            toast.Activated(&handler)?;
+            toast.Failed(&TypedEventHandler::new(move |_, _| {
+                failed();
+                Ok(())
+            }))?;
+            notifier.Show(&toast)?;
+            self.active.insert(tab, toast);
+            Ok(())
+        })();
+        result.map_err(|e| e.to_string())
+    }
+
+    pub fn clear(&mut self) {
+        self.error = Some("終了中です".into());
+        if let Ok(history) = Manager::History() {
+            let _ = history.ClearWithId(&self.id.as_str().into());
+        }
+        self.active.clear();
+        if self.temporary {
+            for root in [
+                CLASSES,
+                r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings",
+            ] {
+                let key = HSTRING::from(format!(r"{root}\{}", self.id));
+                // Test ids include both a process id and a run-specific timestamp.
+                unsafe {
+                    let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &key);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Notifications {
+    fn drop(&mut self) {
+        if self.temporary {
+            self.clear();
+        }
+    }
+}

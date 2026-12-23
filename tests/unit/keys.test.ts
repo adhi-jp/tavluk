@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { reloadKey, shortcut } from "../../src/lib/keys";
+import { reloadKey, shortcut, workspaceKey } from "../../src/lib/keys";
 
 const key = { key: "Enter", shiftKey: true, ctrlKey: false, altKey: false,
   metaKey: false, isComposing: false, keyCode: 13 };
@@ -20,4 +20,26 @@ test("clipboard chords preserve interrupts and Alt combinations", () => {
   expect(shortcut({ ...paste, ctrlKey: false, altKey: true }, false)).toBe("pass");
   expect(reloadKey({ ...ctrl, key: "r" })).toBe(true);
   expect(reloadKey({ ...key, key: "F5" })).toBe(true);
+});
+
+test("workspace chords use physical digit positions and leave Alt, composition and terminal keys alone", () => {
+  const ctrl = { ...key, ctrlKey: true };
+  expect(workspaceKey({ ...ctrl, key: "!", code: "Digit1" })).toBe(0);
+  expect(workspaceKey({ ...ctrl, key: ")", code: "Digit9" })).toBe(8);
+  expect(workspaceKey({ ...ctrl, key: "Tab" })).toBe("previous");
+  const plain = { ...ctrl, shiftKey: false };
+  expect(workspaceKey({ ...plain, key: "Tab" })).toBe("next");
+  expect(workspaceKey({ ...plain, key: "-" })).toBe("smaller");
+  expect(workspaceKey({ ...plain, key: "0" })).toBe("reset");
+  expect(workspaceKey({ ...ctrl, key: "+" })).toBe("larger");
+  for (const k of ["a", "w", "t"]) {
+    expect(workspaceKey({ ...plain, key: k })).toBeUndefined();
+    expect(workspaceKey({ ...ctrl, key: k, isComposing: true })).toBeUndefined();
+    expect(workspaceKey({ ...ctrl, key: k, altKey: true })).toBeUndefined();
+  }
+  expect(workspaceKey({ ...ctrl, key: "A" })).toBe("attention");
+  expect(workspaceKey({ ...ctrl, key: "T" })).toBe("new");
+  expect(workspaceKey({ ...ctrl, key: "W" })).toBe("close");
+  expect(shortcut({ ...ctrl, key: "V" }, false)).toBe("paste");
+  expect(shortcut({ ...ctrl, key: "C" }, false)).toBe("copy");
 });

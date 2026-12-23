@@ -1,0 +1,302 @@
+import { tick } from "svelte";
+import { ipc } from "./ipc";
+import { Sessions, type Actions, type Tab } from "./sessions.svelte";
+import { next } from "./attention";
+import { defaults, type Settings } from "./settings";
+import { restore, Saver } from "./layout";
+import { containing, entries, initial, neighbour, remove, removeGroup, repeatDirectory, select, shellName,
+  type Entry, type Group, type Launch, type Layout } from "./model";
+import { workspaceKey } from "./keys";
+
+type Confirmation = { message: string; action: string; accept: () => void };
+
+export class Workspace implements Actions {
+  layout = $state<Layout>(initial());
+  settings = $state<Settings>({
+    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, errors: [],
+  });
+  size = $state<number>();
+  font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
+  sessions = new Sessions(this);
+  tabs = $derived(entries(this.layout));
+  active = $derived(this.tabs.find(t => t.id === this.layout.active));
+  current = $derived(containing(this.layout, this.layout.active) ?? this.layout.groups[0]!);
+  ready = $state(false);
+  quitting = $state(false);
+  focused = $state(false);
+  messages = $state<string[]>([]);
+  confirm = $state<Confirmation>();
+  creating = $state<Group>();
+  editing = $state<Entry | Group>();
+  saver?: Saver;
+  private nextId = 1;
+  private nextGroup = 1;
+  private interval?: ReturnType<typeof setInterval>;
+  private checking = false;
+  private noticeFailed = false;
+  private notices = new Map<number, { name: string; label: string } | null>();
+  private sending = new Set<number>();
+  private notified = new Set<number>();
+  private readError?: string;
+  private stopped = false;
+
+  report = (reason: unknown) => {
+    const message = String(reason);
+    if (!this.messages.includes(message)) this.messages.push(message);
+  };
+
+  private replaceMessages(previous: string[], current: string[]) {
+    this.messages = this.messages.filter(m => !previous.includes(m) || current.includes(m));
+    for (const message of current) if (!previous.includes(message)) this.report(message);
+  }
+
+  private apply(settings: Settings) {
+    if (settings.terminal.font_size !== this.settings.terminal.font_size) this.size = undefined;
+    if (!settings.enabled) for (const id of this.notified) this.dismiss(id);
+    this.replaceMessages(this.settings.errors, settings.errors);
+    this.settings = settings;
+  }
+
+  async attach() {
+    try {
+      const attached = await ipc.attach();
+      this.sessions.epoch = attached.epoch;
+      const data = await ipc.desktop();
+      if (this.stopped) return;
+      this.apply(data.settings);
+      if (data.warning) this.report(data.warning);
+      this.layout = restore(data.layout, attached.sessions);
+      for (const g of this.layout.groups) this.nextGroup = Math.max(this.nextGroup, g.id + 1);
+      for (const t of this.tabs) this.nextId = Math.max(this.nextId, t.id + 1);
+      for (const old of attached.sessions) {
+        this.sessions.start(this.tabs.find(t => t.id === old.key.id)!, old);
+        this.notified.add(old.key.id);
+      }
+      this.saver = new Saver(attached.epoch, this.report);
+      this.seen();
+      await this.sessions.connect();
+      this.ready = true;
+      this.interval = setInterval(() => { void this.check(); }, 1000);
+    } catch (e) {
+      this.report("端末に接続できません。アプリを再起動してください。 " + e);
+    }
+  }
+
+  private async check() {
+    if (this.checking || this.quitting || this.stopped) return;
+    this.checking = true;
+    try {
+      await this.saver?.flush().catch(() => {});
+      const updated = await ipc.settings();
+      if (this.readError) {
+        this.replaceMessages([this.readError], []);
+        this.readError = undefined;
+      }
+      if (updated) this.apply(updated);
+    } catch (e) {
+      const message = String(e);
+      if (message !== this.readError) {
+        this.replaceMessages(this.readError ? [this.readError] : [], [message]);
+        this.readError = message;
+      }
+    } finally { this.checking = false; }
+  }
+
+  stop() {
+    this.stopped = true;
+    clearInterval(this.interval);
+    this.saver?.stop();
+    this.sessions.stop();
+  }
+
+  looking(id: number) {
+    return this.focused && this.layout.active === id;
+  }
+
+  seen() {
+    const id = this.layout.active;
+    if (id === null || !this.looking(id)) return;
+    const tab = this.sessions.get(id);
+    if (tab) tab.unread = false;
+    this.dismiss(id);
+  }
+
+  notificationError = () => {
+    if (this.noticeFailed) return;
+    this.noticeFailed = true;
+    this.report("通知を表示できません。Windows の通知設定を確認してください。タブで状態を確認できます。");
+  };
+
+  private notice(id: number, value: { name: string; label: string } | null) {
+    // A fast producer can change state faster than Windows displays toasts.
+    this.notices.set(id, value);
+    if (!this.sending.has(id)) void this.sendNotices(id);
+  }
+
+  private async sendNotices(id: number) {
+    this.sending.add(id);
+    while (this.notices.has(id)) {
+      const value = this.notices.get(id) ?? null;
+      this.notices.delete(id);
+      try { await ipc.notice(id, value); }
+      catch { this.notificationError(); }
+    }
+    this.sending.delete(id);
+  }
+
+  notify(tab: Tab) {
+    const entry = this.tabs.find(t => t.id === tab.key.id);
+    if (!entry || !this.settings.enabled || this.quitting) return;
+    this.notified.add(entry.id);
+    this.notice(entry.id, { name: entry.name, label: tab.label });
+  }
+
+  private dismiss(id: number) {
+    if (this.notified.delete(id)) this.notice(id, null);
+  }
+
+  failed(tab: Tab, error: unknown, droppedInput: boolean) {
+    const entry = this.tabs.find(t => t.id === tab.key.id);
+    this.report((entry?.name ?? "端末") + " を起動できません。シェルと開始フォルダーを確認してください。 " + error);
+    void this.sessions.close(tab).catch(this.report);
+    if (!droppedInput && this.layout.active === tab.key.id) void tick().then(() => this.focus());
+  }
+
+  activate(tab: number, request?: number) {
+    this.select(tab);
+    return ipc.selected(request).catch(this.report);
+  }
+
+  select(id: number, focus = true) {
+    select(this.layout, id);
+    this.seen();
+    void tick().then(() => {
+      if (this.layout.active !== id) return;
+      document.getElementById("tab-" + id)?.scrollIntoView({ block: "nearest" });
+      if (focus) this.focus();
+    });
+  }
+
+  focus() {
+    if (!this.active || this.editing || this.creating || this.confirm || document.querySelector("dialog[open]")) return;
+    const tab = this.sessions.get(this.active.id);
+    if (tab) tab.display?.terminal.focus();
+    else document.getElementById("start")?.focus();
+  }
+
+  attention() {
+    const target = next(this.tabs, this.active, t => this.sessions.get(t.id));
+    if (target) this.select(target.id);
+  }
+
+  newGroup() {
+    const id = this.nextGroup++;
+    this.layout.groups.push({ id, name: "グループ " + id, collapsed: false, tabs: [] });
+    this.editing = this.layout.groups.at(-1);
+  }
+
+  deleteGroup(group: Group) {
+    const to = neighbour(this.layout, group);
+    if (!to) return;
+    const accept = () => {
+      removeGroup(this.layout, group);
+      void tick().then(() => this.focus());
+    };
+    if (group.tabs.length) this.confirm = {
+      message: "「" + group.name + "」の " + group.tabs.length + " 個のタブを「" + to.name + "」に移動してグループを削除しますか？",
+      action: "移動して削除", accept,
+    };
+    else accept();
+  }
+
+  async open(launch: Launch, group = this.current) {
+    await ipc.validate({ shell: launch.shell, directory: launch.directory });
+    if (!this.layout.groups.includes(group)) throw new Error("グループが削除されました。移動先を選び直してください。");
+    return this.create(launch, group, true);
+  }
+
+  private create(launch: Launch, group: Group, validated: boolean) {
+    if (this.quitting) return;
+    const entry = { ...launch, id: this.nextId++, name: launch.name?.trim() || shellName(launch.shell) };
+    group.tabs.push(entry);
+    this.select(entry.id);
+    this.saver?.changed(this.layout);
+    this.sessions.start(entry, undefined, validated);
+    return entry.id;
+  }
+
+  repeat(group = this.current, source = this.active) {
+    const profile = source ?? this.settings.new_tab;
+    const cwd = source && this.sessions.get(source.id)?.cwd;
+    return this.create({ shell: profile.shell, directory: repeatDirectory(profile, cwd) }, group, false);
+  }
+
+  start(entry: Entry, selectTab = true) {
+    if (this.sessions.get(entry.id) || this.quitting) return;
+    this.sessions.start(entry);
+    if (selectTab) this.select(entry.id);
+  }
+
+  async startAll(group: Group) {
+    for (const tab of group.tabs) this.start(tab, false);
+    await tick();
+    this.focus();
+  }
+
+  close(entry: Entry) {
+    const tab = this.sessions.get(entry.id);
+    const accept = () => {
+      this.dismiss(entry.id);
+      remove(this.layout, entry.id);
+      this.seen();
+      if (tab) void this.sessions.close(tab).catch(e => this.report("端末の終了に失敗しました。プロセスを確認してください。 " + e));
+      void tick().then(() => this.focus());
+    };
+    if (tab?.busy) this.confirm = { message: "「" + entry.name + "」の実行中のプログラムを終了してタブを閉じますか？",
+      action: "終了して閉じる", accept };
+    else accept();
+  }
+
+  requestExit(destroy: () => Promise<void>) {
+    if (this.quitting || this.confirm) return;
+    const exit = () => {
+      this.quitting = true;
+      void destroy().catch(e => { this.quitting = false; this.report(e); });
+    };
+    const accept = async () => {
+      this.quitting = true;
+      try { await this.saver?.flush(this.layout); exit(); }
+      catch {
+        this.quitting = false;
+        this.confirm = { message: "配置を保存できません。変更を保存せずに終了しますか？", action: "保存せず終了", accept: exit };
+      }
+    };
+    const count = this.sessions.tabs.filter(tab => tab.busy).length;
+    if (count) this.confirm = {
+      message: count + " 個のタブでプログラムが実行中です。すべて終了してウィンドウを閉じますか？",
+      action: "すべて終了", accept,
+    };
+    else void accept();
+  }
+
+  key = (e: KeyboardEvent) => {
+    const key = workspaceKey(e);
+    if (key === undefined || !this.ready || this.quitting || this.confirm || this.creating ||
+        this.editing || document.querySelector("dialog[open]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat && (key === "new" || key === "close")) return;
+    if (key === "new") this.repeat();
+    else if (key === "close") { if (this.active) this.close(this.active); }
+    else if (key === "attention") this.attention();
+    else if (key === "reset") this.size = undefined;
+    else if (key === "larger" || key === "smaller") {
+      this.size = Math.max(6, Math.min(96, this.font.font_size + (key === "larger" ? 1 : -1)));
+    } else if (this.active) {
+      const i = this.tabs.indexOf(this.active);
+      const index = typeof key === "number" ? key : (i + (key === "next" ? 1 : -1) + this.tabs.length) % this.tabs.length;
+      const tab = this.tabs[index];
+      if (tab) this.select(tab.id);
+    }
+  };
+}

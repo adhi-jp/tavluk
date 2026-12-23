@@ -4,7 +4,35 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { bindInput, createTerminal, Display } from "../../src/lib/terminal";
 import { InputQueue } from "../../src/lib/input";
+import { defaults } from "../../src/lib/settings";
 import { ipc } from "../../src/lib/ipc";
+
+test("live settings can only raise scrollback, while new terminals use the current value", () => {
+  const displays: Display[] = [];
+  try {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("getComputedStyle", () => ({ visibility: "hidden" }));
+    vi.spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+    const make = (scrollback: number) => {
+      const input = new InputQueue(1, { id: displays.length + 1, generation: 1 }, vi.fn(), vi.fn());
+      const display = new Display({} as HTMLElement, input, vi.fn(), vi.fn(), { ...defaults, scrollback });
+      displays.push(display);
+      return display;
+    };
+    const first = make(500);
+    first.configure({ ...defaults, scrollback: 1, font_size: 21 });
+    expect(first.terminal.options.scrollback).toBe(500);
+    expect(first.terminal.options.fontSize).toBe(21);
+    expect(make(1).terminal.options.scrollback).toBe(1);
+    first.configure({ ...defaults, scrollback: 5000 });
+    first.configure(defaults);
+    expect(first.terminal.options.scrollback).toBe(5000);
+  } finally {
+    for (const display of displays) display.dispose();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 test("show measures with the selected renderer and never sends the temporary width", () => {
   const host = { clientWidth: 1300, clientHeight: 700 } as HTMLElement;
@@ -28,6 +56,11 @@ test("show measures with the selected renderer and never sends the temporary wid
     screen.show(true);
     expect(screen.terminal.cols).toBe(145);
     expect(resize).not.toHaveBeenCalled();
+    vi.spyOn(FitAddon.prototype, "proposeDimensions").mockReturnValue({ cols: 94, rows: 24 });
+    screen.configure({ ...defaults, font_size: 19, line_height: 1.2 });
+    expect(screen.terminal.options.fontSize).toBe(19);
+    expect(screen.terminal.options.lineHeight).toBe(1.2);
+    expect(resize).toHaveBeenCalledWith(expect.objectContaining({ cols: 94, rows: 24 }));
   } finally {
     screen?.dispose();
     vi.restoreAllMocks();

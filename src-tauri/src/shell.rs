@@ -3,13 +3,20 @@ use serde::{Deserialize, Serialize};
 use std::{
     env,
     ffi::OsString,
+    os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    process::{Command, Stdio},
+    sync::{
+        RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Shell {
+    Pwsh,
     PowerShell,
     Wsl,
 }
@@ -37,23 +44,220 @@ fn system32() -> PathBuf {
         .join("System32")
 }
 
-fn powershell() -> String {
-    let pwsh = env::var_os("PATH").and_then(|paths| {
+fn pwsh() -> Option<PathBuf> {
+    env::var_os("PATH").and_then(|paths| {
         env::split_paths(&paths)
             .map(|dir| dir.join("pwsh.exe"))
             .find(|file| file.is_absolute() && file.symlink_metadata().is_ok())
-    });
-    let exe = pwsh.unwrap_or_else(|| system32().join(r"WindowsPowerShell\v1.0\powershell.exe"));
-    format!(
+    })
+}
+
+pub fn default_shell() -> &'static str {
+    if pwsh().is_some() {
+        "pwsh"
+    } else {
+        "powershell"
+    }
+}
+
+fn powershell(modern: bool) -> Result<String, String> {
+    let exe = if modern {
+        pwsh().ok_or("pwsh.exe が見つかりません。Windows PowerShell を選んでください。")?
+    } else {
+        system32().join(r"WindowsPowerShell\v1.0\powershell.exe")
+    };
+    Ok(format!(
         r#""{}" -NoLogo -NoExit -EncodedCommand {}"#,
         exe.display(),
         encoded(include_str!("../resources/shell/integration.ps1"))
-    )
+    ))
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Profile {
+    pub shell: String,
+    pub directory: String,
+}
+
+pub fn parse_shell(value: &str) -> Option<(Shell, Option<&str>)> {
+    Some(match value {
+        "pwsh" => (Shell::Pwsh, None),
+        "powershell" => (Shell::PowerShell, None),
+        "wsl" => (Shell::Wsl, None),
+        _ => {
+            let name = value.strip_prefix("wsl:")?;
+            // The characters that WSL allows in a name. wsl.exe does not remove quotes after -d.
+            if name.is_empty()
+                || name.starts_with('-')
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+            {
+                return None;
+            }
+            (Shell::Wsl, Some(name))
+        }
+    })
+}
+
+fn wsl() -> Command {
+    let mut cmd = Command::new(system32().join("wsl.exe"));
+    cmd.creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null());
+    cmd
+}
+
+static PROBES: RwLock<()> = RwLock::new(());
+static EXITING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn stop_probes() {
+    EXITING.store(true, Ordering::Release);
+    // Wait for the probes to reap their own wsl.exe handles before exiting.
+    drop(PROBES.write().unwrap());
+}
+
+fn probe(mut cmd: Command) -> Result<Vec<u8>, String> {
+    let _guard = PROBES.read().unwrap();
+    if EXITING.load(Ordering::Acquire) {
+        return Err("終了中です".into());
+    }
+    let failure =
+        "WSL を確認できません。ディストリビューションと開始フォルダーを確認してください。";
+    let mut child = cmd
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("{failure} ({e})"))?;
+    let deadline = Instant::now() + Duration::from_secs(12);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => {
+                return child
+                    .wait_with_output()
+                    .map(|out| out.stdout)
+                    .map_err(|e| e.to_string());
+            }
+            Ok(Some(_)) => return Err(failure.into()),
+            Ok(None) if !EXITING.load(Ordering::Acquire) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(25))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(failure.into());
+            }
+        }
+    }
+}
+
+pub fn distributions() -> Result<Vec<String>, String> {
+    let mut cmd = wsl();
+    cmd.args(["--list", "--quiet"]);
+    let bytes = probe(cmd)?;
+    let list = if bytes.contains(&0) {
+        String::from_utf16_lossy(
+            &bytes
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(u16::from_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+    Ok(list
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+impl Profile {
+    pub fn validate(&self) -> Result<(), String> {
+        let (shell, distro) = parse_shell(&self.shell).ok_or("シェルを選び直してください。")?;
+        let dir = &self.directory;
+        let bad = "開始フォルダーが見つかりません。絶対パスか ~ を指定してください。";
+        if dir.contains(char::is_control) {
+            return Err(bad.into());
+        }
+        if matches!(shell, Shell::Wsl) {
+            if dir != "~" && !dir.starts_with('/') {
+                return Err(bad.into());
+            }
+            let mut cmd = wsl();
+            if let Some(name) = distro {
+                cmd.args(["-d", name]);
+            }
+            // WSL can silently fall back to another directory when --cd fails.
+            cmd.args([
+                "--cd",
+                "~",
+                "--exec",
+                "/bin/sh",
+                "-c",
+                r#"cd -- "$1""#,
+                "sh",
+                if dir == "~" { "." } else { dir },
+            ]);
+            probe(cmd)?;
+        } else {
+            if dir != "~" && (!Path::new(dir).is_absolute() || !Path::new(dir).is_dir()) {
+                return Err(bad.into());
+            }
+            if matches!(shell, Shell::Pwsh) && pwsh().is_none() {
+                return Err(
+                    "pwsh.exe が見つかりません。Windows PowerShell を選んでください。".into(),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub fn launch(&self, resources: &Path, id: u32) -> Result<(Shell, Launch), String> {
+        let (shell, distro) = parse_shell(&self.shell).ok_or("シェルを選び直してください。")?;
+        let launch = shell.at(resources, id, distro, &self.directory)?;
+        Ok((shell, launch))
+    }
+}
+
+// Quote a single Windows command line argument, including trailing backslashes.
+fn quote(value: &str) -> String {
+    let mut out = String::from("\"");
+    let mut slashes = 0;
+    for c in value.chars() {
+        if c == '\\' {
+            slashes += 1;
+            continue;
+        }
+        if c == '"' {
+            slashes = slashes * 2 + 1;
+        }
+        out.extend(std::iter::repeat_n('\\', slashes));
+        slashes = 0;
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n('\\', slashes * 2));
+    out.push('"');
+    out
 }
 
 impl Shell {
     pub fn launch(self, resources: &Path, id: u32) -> Result<Launch, String> {
-        let cwd = env::home_dir().ok_or("ホームフォルダーが見つかりません")?;
+        self.at(resources, id, None, "~")
+    }
+
+    fn at(
+        self,
+        resources: &Path,
+        id: u32,
+        distro: Option<&str>,
+        directory: &str,
+    ) -> Result<Launch, String> {
+        let mut cwd = env::home_dir().ok_or("ホームフォルダーが見つかりません")?;
         let mut vars = vec![
             ("TERM_PROGRAM".into(), OsString::from("tavluk")),
             ("COLORTERM".into(), OsString::from("truecolor")),
@@ -75,7 +279,12 @@ impl Shell {
         }
         pass.push_str("TERM_PROGRAM/u:COLORTERM/u");
         let command = match self {
-            Self::PowerShell => powershell(),
+            Self::PowerShell | Self::Pwsh => {
+                if directory != "~" {
+                    cwd = directory.into();
+                }
+                powershell(matches!(self, Self::Pwsh))?
+            }
             Self::Wsl => {
                 let nonce = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
@@ -93,8 +302,14 @@ impl Shell {
                 // Omitting -d selects the default distribution. exec replaces the selector
                 // so a non-bash account still gets its own login shell.
                 let exe = system32().join("wsl.exe");
-                let args = r#"--cd ~ --exec /bin/sh -c "login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) exec \"${login:-/bin/sh}\" -l;; esac""#;
-                format!(r#""{}" {args}"#, exe.display())
+                let dist = distro.map(|d| format!(" -d {d}")).unwrap_or_default();
+                let dir = if directory == "~" {
+                    "~".into()
+                } else {
+                    quote(directory)
+                };
+                let args = r#"--exec /bin/sh -c "login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) exec \"${login:-/bin/sh}\" -l;; esac""#;
+                format!(r#""{}"{dist} --cd {dir} {args}"#, exe.display())
             }
         };
         vars.push(("WSLENV".into(), pass.into()));

@@ -16,7 +16,7 @@ use tavluk_lib::{
         Sessions,
         transport::{Key, Total},
     },
-    shell::{Launch, Shell, encoded},
+    shell::{Launch, Profile, Shell, distributions, encoded},
     status::REPLY,
 };
 use windows::{
@@ -643,6 +643,35 @@ fn wsl_receives_session_environment() {
 }
 
 #[test]
+fn named_distribution_starts_in_a_directory_with_a_space() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let distro = distributions().unwrap().remove(0);
+    let dir = tempfile::Builder::new()
+        .prefix("a b")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .unwrap();
+    let path = dir.path().to_str().unwrap();
+    let profile = Profile {
+        shell: format!("wsl:{distro}"),
+        directory: format!(
+            "/mnt/{}{}",
+            path[..1].to_lowercase(),
+            path[2..].replace('\\', "/")
+        ),
+    };
+    profile.validate().unwrap();
+    let (shell, launch) = profile.launch(&resources(), TAB.id).unwrap();
+    let mut page = Page::start_as(shell, launch);
+    page.until("\x1b]133;A");
+    page.data.clear();
+    page.send(b"echo \"[${PWD##*/}]\"\r", false);
+    page.until(&format!(
+        "[{}]",
+        dir.path().file_name().unwrap().to_str().unwrap()
+    ));
+}
+
+#[test]
 fn wsl_bash_preserves_string_hook() {
     bash_profile(false, false);
 }
@@ -723,4 +752,14 @@ fn bash_profile(array: bool, legacy: bool) {
     }
     page.send(b"exit\r", false);
     page.eof();
+}
+
+#[test]
+fn exit_code_survives_reattaching_after_the_exit_frame() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut page = Page::start(command("cmd.exe /d /c exit 37".into()));
+    page.eof();
+    let snapshot = serde_json::to_value(page.app.attach()).unwrap();
+    assert_eq!(snapshot["sessions"][0]["code"], 37);
+    assert_eq!(snapshot["sessions"][0]["exited"], true);
 }
