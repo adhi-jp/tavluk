@@ -1,0 +1,227 @@
+import type { IBufferRange, ILinkProvider, Terminal } from "@xterm/xterm";
+
+const maxLength = 16384;
+const absolute = /^(?:[a-z]:[\\/]|[\\/]|~[\\/])/i;
+const scheme = /^[a-z][a-z0-9+.-]*:/i;
+const extension = /\.(?:png|jpe?g|webp|gif)(?::\d+(?::\d+)?)?(?=$|[.:](?![\p{L}\d_])|(?!\p{ASCII})\p{L}|[\s,!?;*|…。、「」！？，“”‘’\x60)\]}〉》】）"'<>])/giu;
+
+export type Target = "web" | "file" | "relative" | "refused";
+
+// Pass file and path targets unchanged to the resolver. It knows the session
+// hostname, installed distributions and the directory at the time of printing.
+export function classifyTarget(text: string): Target {
+  if (!text || text.length > maxLength || /\p{Cc}/u.test(text)) return "refused";
+  if (/^https?:\/\//i.test(text)) {
+    if (/\s|\\/.test(text)) return "refused";
+    try {
+      return new URL(text).hostname ? "web" : "refused";
+    } catch {
+      return "refused";
+    }
+  }
+  if (/^file:.+/i.test(text)) return "file";
+  if (/^[\\/]{2}/.test(text) && !/^[\\/]{2}wsl(?:\.localhost|\$)[\\/]/i.test(text)) {
+    return "refused";
+  }
+  if (absolute.test(text)) return "file";
+  const label = scheme.exec(text);
+  if (label) {
+    if (/^(?:[a-z]|data|javascript|blob|about):/i.test(text) || text.startsWith("//", label[0].length)) return "refused";
+    if (!/\.(?:png|jpe?g|gif|webp)(?::\d+(?::\d+)?)?$/i.test(text)) return "refused";
+  }
+  return "relative";
+}
+
+export type TextLink = {
+  start: number;
+  end: number;
+  text: string;
+  kind: Exclude<Target, "refused">;
+  candidates: string[];
+};
+
+function stripPunctuation(text: string) {
+  const pairs: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+  const excess: Record<string, number> = {};
+  for (const [close, open] of Object.entries(pairs)) {
+    excess[close] = text.split(close).length - text.split(open).length;
+  }
+  let end = text.length;
+  while (end) {
+    const c = text[end - 1]!;
+    if (pairs[c]) {
+      const count = excess[c] ?? 0;
+      if (count <= 0) break;
+      excess[c] = count - 1;
+    } else if (!/[.,;:!?。、，！？）」】》〉]/.test(c)) break;
+    end--;
+  }
+  return text.slice(0, end);
+}
+
+function pathText(prefix: string, next: string): string {
+  const pairs: Record<string, string> = {
+    '"': '"', "'": "'", ")": "(", "]": "[", "}": "{", ">": "<",
+    "」": "「", "】": "【", "）": "（", "”": "“", "’": "‘", "》": "《",
+  };
+  if (next === String.fromCharCode(96)) pairs[next] = next;
+  const opener = pairs[next];
+  if (opener) {
+    let depth = 1;
+    for (let i = prefix.length - 1; i >= 0; i--) {
+      if (prefix[i] === opener) {
+        if (--depth === 0) return prefix.slice(i + 1);
+      } else if (prefix[i] === next) depth++;
+    }
+  }
+  const value = prefix.split(/[\t\r\n"'<>|*?=「」【】（），。、\x60]/).at(-1)!.trimStart();
+  const anchor = /(?:^|\s)(?=[a-z]:[\\/]|[\\/]|~[\\/]|\.{1,2}[\\/]|file:)/i.exec(value);
+  if (anchor) return value.slice(anchor.index + anchor[0].length);
+  return value.split(": ").at(-1)!;
+}
+
+function pathCandidates(prefix: string, next: string): string[] {
+  const path = pathText(prefix.replace(/^(?:[,;!?)\]}>]|\.(?!\.?[\\/]))+\s*/, ""), next);
+  // A rejected UNC host must not turn into a local path by dropping the host.
+  const rejected = /^[\\/]{2}/.test(path) && classifyTarget(path) === "refused";
+  const skip = rejected ? /^\S*/.exec(path)![0].length : 0;
+  const allowed = (index: number) => index === 0 || /[\s:=(\[{,;'"\x60<>|*@]|[^\x00-\x7f]/.test(prefix[index - 1]!);
+  const base = prefix.length - path.length;
+  const starts = allowed(base) || !/^(?:~[\\/]|\.{1,2}[\\/]|\/|\\\\)/.test(path) ? [0] : [];
+  const labels = /^(?:[a-z][a-z0-9+.-]*:)+/i.exec(path);
+  if (labels && classifyTarget(path) === "relative" && !/\s/.test(path)) {
+    const rest = path.slice(labels[0].length);
+    // Keep timestamps intact and leave explicit paths to the boundary scan.
+    if (!/^\d+:/.test(rest) && !absolute.test(rest) && !/^\.{1,2}[\\/]/.test(rest)) {
+      starts.push(labels[0].length);
+    }
+  }
+  const boundary = /(?<=\s)(?=\S)|(?<![a-z0-9])(?=[a-z]:[\\/])|(?=~[\\/]|\.{1,2}[\\/]|\/|\\\\)|(?<=[^\x00-\x7f])(?=[!-~])(?!\.(?:png|jpe?g|webp|gif)\b)/gi;
+  for (const match of path.matchAll(boundary)) {
+    if (match.index <= skip) continue;
+    if (allowed(base + match.index) || /^[a-z]:[\\/]/i.test(path.slice(match.index))) {
+      starts.push(match.index);
+    }
+  }
+  const kept = starts.length > 64 ? [starts[0]!, ...starts.slice(-63)] : starts;
+  return kept.map(start => path.slice(start)).filter(value => {
+    // A label before a path or log message is separate from a bare timestamped name.
+    const label = scheme.exec(value);
+    if (!label || absolute.test(value)) return true;
+    const rest = value.slice(label[0].length);
+    return !/\s/.test(rest) && !absolute.test(rest) && !/^\.{1,2}[\\/]/.test(rest);
+  });
+}
+
+// Text offsets are UTF-16, end exclusive. Match complete URLs before looking
+// for extensions so that a URL containing an image yields just one link.
+export function findLinks(text: string): TextLink[] {
+  if (text.length > maxLength) return [];
+  const links: TextLink[] = [];
+  let offset = 0;
+  function add(end: number, options: string[]) {
+    const candidates: string[] = [];
+    let first: TextLink | undefined;
+    for (const value of options) {
+      const kind = classifyTarget(value);
+      if (kind === "refused") continue;
+      first ??= { start: end - value.length, end, text: value, kind, candidates };
+      candidates.push(value);
+    }
+    if (first) links.push(first);
+    offset = end;
+  }
+  function pathsUntil(stop: number) {
+    const start = offset;
+    for (const match of text.slice(start, stop).matchAll(extension)) {
+      const end = start + match.index + match[0].length;
+      add(end, pathCandidates(text.slice(offset, end), text[end] ?? ""));
+    }
+  }
+  for (const match of text.matchAll(/(?<![a-z0-9+.-])(?:https?:\/\/[^\s"'<>\x60「」『』【】（）〈〉《》“”‘’、。，！？；：…]+|file:(?=[^\s"'<>\x60]))/gi)) {
+    if (match.index < offset) continue;
+    pathsUntil(match.index);
+    if (/^file:/i.test(match[0])) {
+      const rest = text.slice(match.index);
+      const token = /^[^\s"'<>\x60]+/.exec(rest)![0];
+      const image = /^[^\r\n"'<>\x60]*?\.(?:png|jpe?g|webp|gif)(?::\d+(?::\d+)?)?(?=$|[.:](?![\p{L}\d_])|[\s<>|\x60]|(?![\\/.:_])\p{P}|(?!\p{ASCII})\p{L})/iu.exec(rest);
+      const url = image && !image[0].slice(token.length).includes("://") ? image[0] : stripPunctuation(token);
+      add(match.index + url.length, [url]);
+      continue;
+    }
+    const host = /^https?:\/\/[^/?#]*?[a-z0-9\]](?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/iu.exec(match[0]);
+    const url = stripPunctuation(host?.[0] ?? match[0]);
+    add(match.index + url.length, [url]);
+  }
+  pathsUntil(text.length);
+  return links;
+}
+
+export type Cell = { text: string; width: number };
+export type CellLink = TextLink & { range: IBufferRange };
+
+export function cellLinks(rows: readonly Cell[][], firstRow: number): CellLink[] {
+  let text = "";
+  const positions: { x: number; y: number; width: number }[] = [];
+  for (const [index, row] of rows.entries()) {
+    let x = 1;
+    for (const { text: chars, width } of row) {
+      if (!width) continue;
+      const value = chars || " ";
+      if (text.length + value.length > maxLength) return [];
+      for (let i = 0; i < value.length; i++) positions.push({ x, y: firstRow + index, width });
+      text += value;
+      x += width;
+    }
+  }
+  return findLinks(text).map(link => {
+    const start = positions[link.start]!;
+    const end = positions[link.end - 1]!;
+    return {
+      ...link,
+      range: { start: { x: start.x, y: start.y }, end: { x: end.x + end.width - 1, y: end.y } },
+    };
+  });
+}
+
+export function linkProvider(terminal: Terminal, handlers: {
+  activate(link: CellLink, event: MouseEvent): void;
+  hover?(link: CellLink, event: MouseEvent): void;
+  leave?(): void;
+}): ILinkProvider {
+  return {
+    provideLinks(line, callback) {
+      const buffer = terminal.buffer.active;
+      let first = line - 1;
+      while (first > 0 && buffer.getLine(first)?.isWrapped) {
+        first--;
+        if ((line - first) * terminal.cols > maxLength) return callback(undefined);
+      }
+      const rows: Cell[][] = [];
+      for (let y = first; y < buffer.length; y++) {
+        const row = buffer.getLine(y);
+        if (!row || (y > first && !row.isWrapped)) break;
+        if ((y - first + 1) * terminal.cols > maxLength) return callback(undefined);
+        const cells: Cell[] = [];
+        for (let x = 0; x < row.length; x++) {
+          const cell = row.getCell(x);
+          if (!cell || !cell.getWidth()) continue;
+          // A wide grapheme may have moved to the next line with an empty
+          // cell left at the right margin. A real space has getChars() == " ".
+          if (x === row.length - 1 && !cell.getChars() && buffer.getLine(y + 1)?.isWrapped) continue;
+          cells.push({ text: cell.getChars(), width: cell.getWidth() });
+        }
+        rows.push(cells);
+      }
+      callback(cellLinks(rows, first + 1).filter(({ range }) =>
+        range.start.y <= line && line <= range.end.y
+      ).map(link => ({
+        range: link.range,
+        text: link.text,
+        activate(event) { if (event.ctrlKey) handlers.activate(link, event); },
+        hover(event) { handlers.hover?.(link, event); },
+        leave() { handlers.leave?.(); },
+      })));
+    },
+  };
+}

@@ -1,5 +1,8 @@
 mod commands;
+pub mod git;
+pub mod images;
 mod osc;
+pub mod paths;
 pub mod pty;
 pub mod shell;
 pub mod status;
