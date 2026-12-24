@@ -337,10 +337,11 @@ impl Sessions {
         key: Key,
         mut profile: Profile,
         size: (i16, i16),
+        agent_text: bool,
     ) -> Result<(), String> {
         let distro = bind_distribution(&mut profile, crate::shell::default_distribution);
         let (shell, launch) = profile.launch(&self.resources, key.id)?;
-        self.register(epoch, key, shell, size, launch, distro)
+        self.register(epoch, key, (shell, distro), size, launch, agent_text)
     }
 
     pub(crate) fn environment(
@@ -372,17 +373,17 @@ impl Sessions {
         size: (i16, i16),
         launch: Launch,
     ) -> Result<(), String> {
-        self.register(epoch, key, shell, size, launch, None)
+        self.register(epoch, key, (shell, None), size, launch, true)
     }
 
     fn register(
         &self,
         epoch: u32,
         key: Key,
-        shell: Shell,
+        (shell, distro): (Shell, Option<String>),
         size: (i16, i16),
         mut launch: Launch,
-        distro: Option<String>,
+        agent_text: bool,
     ) -> Result<(), String> {
         let mut registry = self.registry.lock().unwrap();
         self.transport.check(epoch)?;
@@ -390,7 +391,13 @@ impl Sessions {
             return Err("この端末は開始できません".into());
         }
         if let Some((address, bin)) = self.notification_env(key) {
-            launch.notifications(shell, address, bin);
+            launch.notifications(
+                shell,
+                address,
+                bin,
+                agent_text,
+                std::env::var_os("CLAUDE_CODE_PLUGIN_DIRS"),
+            );
         }
         let (console, reader, writer) = Console::open(&self.resources, size.0, size.1)?;
         let child =

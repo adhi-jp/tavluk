@@ -30,6 +30,7 @@ pub struct Settings {
     pub terminal: Terminal,
     pub new_tab: Profile,
     pub enabled: bool,
+    pub agent_text: bool,
     pub errors: Vec<String>,
 }
 
@@ -47,6 +48,7 @@ impl Default for Settings {
                 directory: "~".into(),
             },
             enabled: true,
+            agent_text: true,
             errors: vec![],
         }
     }
@@ -67,6 +69,7 @@ pub fn template() -> String {
 
 [notifications]
 # enabled = true
+# agent_text = true   # 返答・質問・承認の内容を通知に入れる。新しいタブから反映
 "#,
         serde_json::to_string(&FONTS).unwrap(),
         shell::default_shell()
@@ -140,6 +143,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
                     result.new_tab.directory = s.clone()
                 }
                 ("notifications.enabled", Value::Boolean(b)) => result.enabled = *b,
+                ("notifications.agent_text", Value::Boolean(b)) => result.agent_text = *b,
                 _ => result.errors.push(invalid(&key)),
             }
         }

@@ -1,0 +1,4 @@
+{
+  "name": "tavluk",
+  "description": "Passes the last answer of a turn to the Tavluk tab it came from, for the notification."
+}

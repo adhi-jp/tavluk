@@ -12,6 +12,10 @@ if [[ -n ${TAVLUK_BIN-} && :${PATH-}: != *":$TAVLUK_BIN:"* ]]; then
     export PATH=${PATH:+$PATH:}$TAVLUK_BIN
 fi
 
+if [[ -n ${TAVLUK_AGENT_TEXT-} ]] && ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
+    function codex { command codex -c tui.notification_method=osc9 "$@"; }
+fi
+
 __tavluk_prompt() {
     local status=$? LC_ALL=C path= byte hex i jobs_mark=0
     # Inspect a copy of the job table so bash still announces completed jobs.

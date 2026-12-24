@@ -29,6 +29,8 @@ struct Request {
     key: Key,
     title: String,
     text: String,
+    #[serde(default)]
+    answer: bool,
 }
 
 fn instance(name: &HSTRING, first: bool) -> Option<File> {
@@ -63,7 +65,9 @@ fn receive(pipe: &mut File, app: &Weak<Sessions>) -> Result<(), &'static str> {
     })?;
     let request: Request =
         serde_json::from_slice(&bytes[..count]).map_err(|_| "通知の形式を確認してください。")?;
-    let message = Message::new(&request.title, &request.text).ok_or("本文を指定してください。")?;
+    let mut message =
+        Message::new(&request.title, &request.text).ok_or("本文を指定してください。")?;
+    message.answer = request.answer;
     if app
         .upgrade()
         .is_some_and(|app| app.deliver(request.key, message))

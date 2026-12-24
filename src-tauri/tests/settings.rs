@@ -2,6 +2,21 @@ use std::fs;
 use tavluk_lib::settings::{Watcher, parse, template};
 
 #[test]
+fn agent_text_defaults_to_true_and_accepts_only_booleans() {
+    assert!(template().contains("[notifications]\n# enabled = true\n# agent_text = true"));
+    assert!(parse("").agent_text);
+    for value in [true, false] {
+        let s = parse(&format!("[notifications]\nagent_text = {value}"));
+        assert!(s.errors.is_empty());
+        assert_eq!(s.agent_text, value);
+    }
+    let s = parse("[notifications]\nagent_text = 'false'\nenabled = false");
+    assert!(s.agent_text && !s.enabled);
+    assert_eq!(s.errors.len(), 1);
+    assert!(s.errors[0].contains("notifications.agent_text"));
+}
+
+#[test]
 fn invalid_settings_fall_back_independently_and_name_the_key() {
     let s = parse(
         r#"

@@ -1,10 +1,9 @@
 import { tick } from "svelte";
 import { ipc, type Location, type Toast } from "./ipc";
 import { Notices } from "./notices.svelte";
-import type { Message } from "./stream";
 import { classifyTarget } from "./links";
 import { Previews } from "./preview.svelte";
-import { Sessions, type Actions, type Tab } from "./sessions.svelte";
+import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
 import { next } from "./attention";
 import { defaults, type Settings } from "./settings";
 import { restore, Saver } from "./layout";
@@ -17,7 +16,7 @@ type Confirmation = { message: string; action: string; accept: () => void };
 export class Workspace implements Actions {
   layout = $state<Layout>(initial());
   settings = $state<Settings>({
-    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, errors: [],
+    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true, errors: [],
   });
   size = $state<number>();
   font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
@@ -187,16 +186,17 @@ export class Workspace implements Actions {
     this.sending.delete(id);
   }
 
-  notify(tab: Tab, message?: Message) {
+  notify(tab: Tab, notice: Notification) {
     const entry = this.tabs.find(t => t.id === tab.key.id);
     if (!entry) return;
-    const unread = !message || !this.looking(entry.id);
-    const label = message ? message.title ?? "" : tab.label;
-    this.notices.add(entry.id, entry.name, label, message?.text ?? "", unread);
+    const { state, label } = notice;
+    const unread = !this.looking(entry.id);
+    const text = notice.text ?? (this.settings.agent_text ? notice.agentText : undefined);
+    this.notices.add({ tab: entry.id, name: entry.name, label, text: text ?? "", unread, state });
     if (!unread || !this.settings.enabled || this.quitting) return;
-    const text = message?.text ?? this.notices.latestText(entry.id);
+    const body = text ?? this.notices.latestText(entry.id);
     this.notified.add(entry.id);
-    this.notice(entry.id, { lines: [entry.name, label, text ?? ""].filter(Boolean) });
+    this.notice(entry.id, { lines: [entry.name, label, body ?? ""].filter(Boolean) });
   }
 
   private dismiss(id: number) {

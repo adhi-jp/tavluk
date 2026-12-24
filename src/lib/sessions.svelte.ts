@@ -2,19 +2,21 @@ import { tick } from "svelte";
 import { ipc, type Details, type Existing, type Key, type Location, type Shell, type Size, type Status } from "./ipc";
 import { Display } from "./terminal";
 import { InputQueue } from "./input";
-import { Stream, type Message, type Receiver, type SessionEvent } from "./stream";
+import { Stream, type Receiver, type SessionEvent } from "./stream";
 
-import { label, Output, transition } from "./attention";
+import { label, notifies, Output } from "./attention";
 import type { Entry } from "./model";
 import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
 import { bindLinks } from "./links";
 import type { Font } from "./settings";
 
+export type Notification = { state: boolean; label: string; text?: string; agentText?: string };
+
 export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
   looking(id: number): boolean;
-  notify(tab: Tab, message?: Message): void;
+  notify(tab: Tab, notice: Notification): void;
   failed(tab: Tab, error: unknown, droppedInput: boolean): void;
 }
 
@@ -51,6 +53,8 @@ export class Tab implements Receiver {
   private deadline?: number;
   private timer?: ReturnType<typeof setTimeout>;
   private output = new Output();
+  private answer?: string;
+  private waiting?: { notice: Notification; timer: ReturnType<typeof setTimeout> };
 
   constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
               private readonly entry?: Entry, private readonly actions?: Actions,
@@ -162,18 +166,60 @@ export class Tab implements Receiver {
     this.display!.terminal.write(bytes, done);
   }
 
+  // Codex can send the untitled message and its state in either order.
+  private waitForPair(notice: Notification) {
+    this.waiting = { notice, timer: setTimeout(() => this.flushNotice(), 300) };
+  }
+
+  private takeNotice() {
+    const waiting = this.waiting;
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    this.waiting = undefined;
+    return waiting.notice;
+  }
+
+  private flushNotice() {
+    const notice = this.takeNotice();
+    if (notice) this.actions?.notify(this, notice);
+  }
+
   event(value: SessionEvent) {
     if ("state" in value) {
-      const change = transition(this.state, value.state, !!this.actions?.looking(this.key.id));
-      if (value.state !== this.state) this.output = new Output();
+      const notify = notifies(this.state, value.state, !!this.actions?.looking(this.key.id));
+      const answer = this.answer;
+      if (value.state !== this.state) {
+        if (this.waiting?.notice.state) this.flushNotice();
+        this.output = new Output();
+        this.answer = undefined;
+      }
       this.state = value.state;
       this.kind = value.kind;
       this.msg = value.msg;
-      if (change.unread) this.unread = true;
-      if (change.notify) this.actions?.notify(this);
+      if (notify) {
+        this.unread = true;
+        const text = this.takeNotice()?.text;
+        const agentText = value.msg || (value.state === "done" ? answer : undefined);
+        const notice = { state: true, label: label(value), text, agentText };
+        if (text || agentText) this.actions?.notify(this, notice);
+        else this.waitForPair(notice);
+      }
       this.git.stateChanged();
     } else if ("notice" in value) {
-      this.actions?.notify(this, value.notice);
+      const message = value.notice;
+      if (message.answer) {
+        this.answer = message.text;
+        return;
+      }
+      if (!message.title && this.waiting?.notice.state) {
+        this.waiting.notice.text = message.text;
+        this.flushNotice();
+        return;
+      }
+      this.flushNotice();
+      const notice = { state: false, label: message.title ?? "", text: message.text };
+      if (message.title) this.actions?.notify(this, notice);
+      else this.waitForPair(notice);
     } else if ("cwd" in value) {
       const next = reported(this.shell, value.cwd);
       if (next) this.git.change(next);
@@ -196,9 +242,14 @@ export class Tab implements Receiver {
     this.completePrompt(false);
   }
 
+  stop() {
+    this.takeNotice();
+    this.git.stop();
+  }
+
   async close() {
     this.closing = true;
-    this.git.stop();
+    this.stop();
     this.unbindLinks?.();
     clearTimeout(this.timer);
     this.input.stop();
@@ -255,6 +306,6 @@ export class Sessions {
 
   stop() {
     this.stream?.stop();
-    for (const tab of this.tabs) tab.git.stop();
+    for (const tab of this.tabs) tab.stop();
   }
 }

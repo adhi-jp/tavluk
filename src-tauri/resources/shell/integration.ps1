@@ -23,6 +23,28 @@ if (Test-Path Function:PSConsoleHostReadLine) {
     $global:TavlukReadLine = $function:PSConsoleHostReadLine
     function global:PSConsoleHostReadLine {
         $line = & $global:TavlukReadLine @args
+        # A function named codex would lose "--", split "a,b" and pass no piped input.
+        if ($env:TAVLUK_AGENT_TEXT -and $line -like '*codex*') {
+            try {
+                $type = (Get-Command codex -ErrorAction Stop).CommandType
+                if ($type -in 'Application','ExternalScript') {
+                    $errors = $null
+                    $ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$null, [ref]$errors)
+                    if (!$errors) {
+                        $commands = $ast.FindAll({
+                            param($node)
+                            $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'codex'
+                        }, $true) | Sort-Object { $_.Extent.StartOffset } -Descending
+                        $edited = $line
+                        foreach ($command in $commands) {
+                            $end = $command.CommandElements[0].Extent.EndOffset
+                            $edited = $edited.Insert($end, ' -c tui.notification_method=osc9')
+                        }
+                        $line = $edited
+                    }
+                }
+            } catch {}
+        }
         if (-not [string]::IsNullOrWhiteSpace($line)) {
             [Console]::Write("$([char]27)]133;C$([char]27)\")
         }

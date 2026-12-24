@@ -149,7 +149,12 @@ impl Tab {
 fn powershell(shell: Shell) {
     let mut launch = shell.launch(&resources(), TAB.id).unwrap();
     let (exe, _) = launch.command.split_once(" -NoLogo").unwrap();
-    let script = "[Console]::Write('\x1b]9;猫\x07\x1b]777;notify;題;犬;鳥\x1b\\')\ntavluk-notify.exe --title 完了 本文";
+    let script = concat!(
+        "$plugin = ($env:CLAUDE_CODE_PLUGIN_DIRS -split ';')[-1]\n",
+        "if (![IO.File]::Exists(\"$plugin/../../tavluk-notify.exe\")) { exit 1 }\n",
+        "[Console]::Write('\x1b]9;猫\x07\x1b]777;notify;題;犬;鳥\x1b\\')\n",
+        "tavluk-notify.exe --title 完了 本文",
+    );
     launch.command = format!("{exe} -NoProfile -EncodedCommand {}", encoded(script));
     Tab::start(shell, launch).check_shell(false);
 }
@@ -169,7 +174,7 @@ fn wsl_bash_sends_both_sequences_and_the_command_with_or_without_a_terminal() {
     let mut launch = Shell::Wsl.launch(&resources(), TAB.id).unwrap();
     let (exe, _) = launch.command.split_once(" --exec").unwrap();
     launch.command = format!(
-        r#"{exe} --exec /bin/bash -c "source \"$TAVLUK_INIT\"; printf '\e]9;猫\a\e]777;notify;題;犬;鳥\e\\'; tavluk-notify.exe --title 完了 本文; setsid -w tavluk-notify.exe 別端末 </dev/null >/dev/null 2>&1""#
+        r#"{exe} --exec /bin/bash -c "source \"$TAVLUK_INIT\"; test -f \"$CLAUDE_CODE_PLUGIN_DIRS/../../tavluk-notify.exe\" || exit 1; printf '\e]9;猫\a\e]777;notify;題;犬;鳥\e\\'; tavluk-notify.exe --title 完了 本文; setsid -w tavluk-notify.exe 別端末 </dev/null >/dev/null 2>&1""#
     );
     Tab::start(Shell::Wsl, launch).check_shell(true);
 }
@@ -182,7 +187,9 @@ fn help_and_missing_arguments_or_environment_need_no_pipe() {
         .output()
         .unwrap();
     assert!(help.status.success() && help.stderr.is_empty());
-    assert!(String::from_utf8(help.stdout).unwrap().contains("使い方"));
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("使い方"));
+    assert!(!help.contains("--claude-stop"));
     let missing = Command::new(EXE)
         .env_remove("TAVLUK_NOTIFY")
         .arg("猫")
@@ -190,6 +197,72 @@ fn help_and_missing_arguments_or_environment_need_no_pipe() {
         .unwrap();
     assert!(failure(missing).contains("タブ"));
     assert!(failure(client("").args(["--title", "題"]).output().unwrap()).contains("本文"));
+}
+
+fn stop(address: Option<&str>, entry: &str, input: &str) {
+    let mut cmd = Command::new(EXE);
+    if let Some(address) = address {
+        cmd.env("TAVLUK_NOTIFY", address);
+    } else {
+        cmd.env_remove("TAVLUK_NOTIFY");
+    }
+    let mut child = cmd
+        .arg("--claude-stop")
+        .env("CLAUDE_CODE_ENTRYPOINT", entry)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    success(child.wait_with_output().unwrap());
+}
+
+#[test]
+fn only_an_interactive_stop_with_text_sends_one_silent_bounded_answer() {
+    let mut tab = Tab::start(Shell::PowerShell, command("cmd.exe /d /c exit 0"));
+    tab.wait_for_exit();
+    let address = tab.address(TAB);
+    let here = Some(address.as_str());
+    let input =
+        json!({"last_assistant_message": "答え「\"猫\"」\n犬".to_owned() + &"鳥".repeat(35000)})
+            .to_string();
+    for bad in [
+        "",
+        "{",
+        "{}",
+        r#"["本文"]"#,
+        r#"{"last_assistant_message":null}"#,
+        r#"{"last_assistant_message":""}"#,
+        r#"{"last_assistant_message":" \n "}"#,
+        r#"{"last_assistant_message":"本文"} trailing"#,
+    ] {
+        stop(here, "cli", bad);
+    }
+    stop(here, "sdk-cli", &input);
+    stop(None, "cli", &input);
+    stop(Some(&format!("{address}-absent")), "cli", &input);
+    stop(here, "cli", &input);
+    tab.next();
+    let prefix = "答え「\"猫\"」 犬";
+    let expected = prefix.to_owned() + &"鳥".repeat(999 - prefix.chars().count()) + "…";
+    assert_eq!(tab.notices, [json!({"text":expected, "answer":true})]);
+    success(
+        client(&address)
+            .args(["--claude-stop", "本文"])
+            .output()
+            .unwrap(),
+    );
+    tab.next();
+    assert_eq!(tab.notices[1], json!({"text":"--claude-stop 本文"}));
+    tab.app.close(1, TAB).unwrap();
+    stop(here, "cli", &input);
+    assert!(tab.app.transport.attach().1.is_empty());
 }
 
 #[test]

@@ -35,6 +35,7 @@ pub async fn pty_attach(app: App<'_>, projects: ProjectState<'_>) -> Result<Atta
 #[tauri::command]
 pub async fn pty_start(
     app: App<'_>,
+    data: Data<'_>,
     epoch: u32,
     key: Key,
     profile: Profile,
@@ -42,7 +43,12 @@ pub async fn pty_start(
     rows: i16,
 ) -> Result<(), String> {
     let app = app.inner().clone();
-    blocking(move || app.start_profile(epoch, key, profile, (cols, rows))).await
+    let data = data.inner().clone();
+    blocking(move || {
+        let agent_text = data.settings.lock().unwrap().settings().agent_text;
+        app.start_profile(epoch, key, profile, (cols, rows), agent_text)
+    })
+    .await
 }
 
 #[derive(serde::Deserialize)]

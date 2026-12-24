@@ -272,6 +272,194 @@ fn profile(exe: &str) {
     page.until("\x1b]133;C\x1b\\LINE=profile-line;");
 }
 
+fn typed(page: &mut Page, line: &str, expected: &[&str]) {
+    page.data.clear();
+    page.send(format!("{line}\r").as_bytes(), false);
+    page.until("TEST>");
+    let output = String::from_utf8_lossy(&page.data);
+    assert!(output.contains("\x1b]133;C"), "{output:?}");
+    let mut rest = output.as_ref();
+    for part in expected {
+        rest = rest
+            .split_once(part)
+            .unwrap_or_else(|| panic!("missing {part:?} in {output:?}"))
+            .1;
+    }
+}
+
+fn codex_arguments(page: &mut Page, bash: bool) {
+    const OPTION: &str = "ARGS[-c][tui.notification_method=osc9]";
+    typed(
+        page,
+        "codex mcp add NAME -- npx -y PKG",
+        &[&format!("{OPTION}[mcp][add][NAME][--][npx][-y][PKG]!")],
+    );
+    typed(
+        page,
+        r#"codex -i a.png,b.png "a b""#,
+        &[&format!("{OPTION}[-i][a.png,b.png][a b]!")],
+    );
+    typed(
+        page,
+        "echo INPUT | codex pipe",
+        &[&format!("{OPTION}[pipe]!"), "READ[INPUT]"],
+    );
+    let code = if bash { "$?" } else { "$LASTEXITCODE" };
+    typed(
+        page,
+        &format!(r#"codex one; codex two; echo "CODE={code}!""#),
+        &[
+            &format!("{OPTION}[one]!"),
+            &format!("{OPTION}[two]!"),
+            "CODE=37!",
+        ],
+    );
+}
+
+fn powershell_codex(shell: Shell) {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    // Like an npm shim, forward the original argument string to a native program.
+    std::fs::write(
+        dir.path().join("codex.cmd"),
+        r#"@"%TEST_NODE%" "%~dp0args.cjs" %*"#,
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("args.cjs"), r#"
+        const args = process.argv.slice(2);
+        console.log("ARGS" + args.map(a => "[" + a + "]").join("") + "!");
+        if (args.at(-1) === "pipe") console.log("READ[" + require("fs").readFileSync(0, "utf8").trim() + "]");
+        process.exitCode = 37;
+    "#).unwrap();
+    let mut launch = shell.launch(&resources(), TAB.id).unwrap();
+    launch.cwd = dir.path().to_owned();
+    let (exe, _) = launch.command.split_once(" -NoLogo").unwrap();
+    let script = [
+        r#"
+        $env:TEST_NODE = (Get-Command node.exe -ErrorAction Stop).Path
+        $env:Path = $PWD.Path
+        if ((Get-Command codex).Path -ne "$PWD\codex.cmd") { exit 1 }
+        $env:TAVLUK_AGENT_TEXT = '1'
+        function global:prompt { 'TEST> ' }
+        function global:PSConsoleHostReadLine { [Console]::ReadLine() }
+        "#,
+        include_str!("../resources/shell/integration.ps1"),
+    ]
+    .join("\n");
+    launch.command = format!(
+        "{exe} -NoProfile -NoLogo -NoExit -EncodedCommand {}",
+        encoded(&script)
+    );
+    let mut page = Page::start_as(shell, launch);
+    page.until("TEST>");
+    codex_arguments(&mut page, false);
+    typed(
+        &mut page,
+        "do { codex a } while ($(codex b | Out-Host; $false))",
+        &[
+            "ARGS[-c][tui.notification_method=osc9][a]!",
+            "ARGS[-c][tui.notification_method=osc9][b]!",
+        ],
+    );
+    typed(&mut page, "Remove-Item Env:TAVLUK_AGENT_TEXT", &[]);
+    typed(&mut page, "codex plain", &["ARGS[plain]!"]);
+    typed(&mut page, "$env:TAVLUK_AGENT_TEXT = '1'", &[]);
+    typed(
+        &mut page,
+        r#"function Mine { "ALIAS[$($args -join ',')]!" }; Set-Alias codex Mine"#,
+        &[],
+    );
+    typed(&mut page, "codex hello", &["ALIAS[hello]!"]);
+    typed(
+        &mut page,
+        r#"Remove-Item Alias:codex; function codex { "FUNC[$($args -join ',')]!" }"#,
+        &[],
+    );
+    typed(&mut page, "codex hello", &["FUNC[hello]!"]);
+    page.send(b"exit\r", false);
+    page.eof();
+}
+
+#[test]
+fn windows_powershell_codex_preserves_arguments_input_exit_and_own_alias_and_function() {
+    powershell_codex(Shell::PowerShell);
+}
+
+#[test]
+fn pwsh_codex_preserves_arguments_input_exit_and_own_alias_and_function() {
+    powershell_codex(Shell::Pwsh);
+}
+
+fn bash_codex(profile: &str, expected: Option<&str>) {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    std::fs::write(
+        home.path().join("codex"),
+        r#"#!/bin/bash
+printf ARGS
+printf '[%s]' "$@"
+printf '!\n'
+if [[ ${!#} == pipe ]]; then read -r line; printf 'READ[%s]\n' "$line"; fi
+exit 37
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        home.path().join(".bash_profile"),
+        format!(
+            r#"
+        HISTFILE=/dev/null
+        PS1='TEST> '
+        unset TAVLUK_BIN
+        PATH=$HOME
+        [[ $(type -P codex) == "$HOME/codex" ]] || exit 1
+        export TAVLUK_AGENT_TEXT=1
+        {profile}
+    "#
+        ),
+    )
+    .unwrap();
+    let mut launch = Shell::Wsl.launch(&resources(), TAB.id).unwrap();
+    launch.cwd = home.path().to_owned();
+    let init = home.path().join("integration.bash");
+    let script = include_str!("../resources/shell/integration.bash");
+    std::fs::write(&init, format!("export HOME=${{TAVLUK_INIT%/*}}\n{script}")).unwrap();
+    launch
+        .env
+        .iter_mut()
+        .find(|(k, _)| k == "TAVLUK_INIT")
+        .unwrap()
+        .1 = init.into_os_string();
+    let mut page = Page::start_as(Shell::Wsl, launch);
+    page.until("TEST>");
+    if let Some(expected) = expected {
+        typed(&mut page, "codex hello", &[expected]);
+        if profile.starts_with("alias ") {
+            typed(
+                &mut page,
+                r#"unalias codex; echo "TYPE=$(type -t codex)""#,
+                &["TYPE=file"],
+            );
+        }
+    } else {
+        codex_arguments(&mut page, true);
+    }
+    page.send(b"exit\r", false);
+    page.eof();
+}
+
+#[test]
+fn wsl_bash_codex_arguments_and_pipeline_survive() {
+    bash_codex("", None);
+    bash_codex("unset TAVLUK_AGENT_TEXT", Some("ARGS[hello]!"));
+}
+
+#[test]
+fn wsl_bash_leaves_the_users_own_alias_and_function_untouched() {
+    bash_codex("alias codex='echo ALIAS'", Some("ALIAS hello"));
+    bash_codex(r#"function codex { echo FUNC "$@"; }"#, Some("FUNC hello"));
+}
+
 #[test]
 fn missing_bundle_reports_filename() {
     let app = Sessions::new(resources().join("absent"));

@@ -51,6 +51,26 @@ fn run() -> Result<(), String> {
         }
     }
     let text = args.collect::<Vec<_>>().join(" ");
+    send(&title, &text, false)
+}
+
+fn claude_stop() {
+    let Ok(input) = std::io::read_to_string(std::io::stdin()) else {
+        return;
+    };
+    if env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|entry| entry.starts_with("sdk")) {
+        return;
+    }
+    if let Ok(stop) = serde_json::from_str::<serde_json::Value>(&input)
+        && let Some(answer) = stop["last_assistant_message"].as_str()
+    {
+        // One extra character lets Message::new mark a truncated answer.
+        let text: String = answer.chars().take(1001).collect();
+        let _ = send("", &text, true);
+    }
+}
+
+fn send(title: &str, text: &str, answer: bool) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err(EMPTY.into());
     }
@@ -63,10 +83,13 @@ fn run() -> Result<(), String> {
         .filter(|p| p.starts_with(r"\\.\pipe\tavluk-"))
         .ok_or(TAB)?
         .to_owned();
-    let request = serde_json::json!({
+    let mut request = serde_json::json!({
         "id": id, "generation": generation, "title": title, "text": text
-    })
-    .to_string();
+    });
+    if answer {
+        request["answer"] = true.into();
+    }
+    let request = request.to_string();
     if request.len() > 16 * 1024 {
         return Err("通知を短くしてください。".into());
     }
@@ -83,6 +106,10 @@ fn run() -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    if env::args_os().skip(1).eq(["--claude-stop"]) {
+        claude_stop();
+        return ExitCode::SUCCESS;
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {

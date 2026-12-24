@@ -106,6 +106,7 @@ pub fn run() {
     unsafe {
         std::env::remove_var("TAVLUK_NOTIFY");
         std::env::remove_var("TAVLUK_BIN");
+        std::env::remove_var("TAVLUK_AGENT_TEXT");
     }
     let data = std::env::var_os("TAVLUK_DATA_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();

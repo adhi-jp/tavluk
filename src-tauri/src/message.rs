@@ -5,6 +5,8 @@ pub struct Message {
     #[serde(skip_serializing_if = "String::is_empty")]
     title: String,
     text: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub answer: bool,
 }
 
 fn clean(value: &str, limit: usize) -> String {
@@ -25,7 +27,11 @@ impl Message {
         if text.is_empty() {
             text = std::mem::take(&mut title);
         }
-        (!text.is_empty()).then_some(Self { title, text })
+        (!text.is_empty()).then_some(Self {
+            title,
+            text,
+            answer: false,
+        })
     }
 }
 

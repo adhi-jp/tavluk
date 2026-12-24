@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { label, next, priority, transition, Output } from "../../src/lib/attention";
+import { label, next, notifies, priority, Output } from "../../src/lib/attention";
 import type { Status } from "../../src/lib/ipc";
 
 test("only blocked tabs and unread errors or completions need attention", () => {
@@ -25,10 +25,11 @@ test("attention cycles through all ranks in stable sidebar order", () => {
 
 test("a new detail of the same state never causes another notification or mark", () => {
   for (const state of ["done", "error", "blocked"] as const) {
-    expect(transition(state, state, false)).toEqual({ unread: false, notify: false });
-    expect(transition("working", state, true)).toEqual({ unread: false, notify: false });
-    expect(transition("working", state, false)).toEqual({ unread: state !== "blocked", notify: true });
+    expect(notifies(state, state, false)).toBe(false);
+    expect(notifies("working", state, true)).toBe(false);
+    expect(notifies("working", state, false)).toBe(true);
   }
+  for (const state of ["unknown", "shell", "idle", "working"] as const) expect(notifies("done", state, false)).toBe(false);
   expect(label({ state: "blocked", kind: "auth" })).toBe("認証待ち");
   expect(label({ state: "blocked", kind: "question" })).toBe("質問");
 });

@@ -1,7 +1,7 @@
 import type { Profile } from "./model";
 
 export type Font = { scrollback: number; font_size: number; line_height: number; font_families: string[] };
-export type Settings = { terminal: Font; new_tab: Profile; enabled: boolean; errors: string[] };
+export type Settings = { terminal: Font; new_tab: Profile; enabled: boolean; agent_text: boolean; errors: string[] };
 export const defaults: Font = {
   scrollback: 1000, font_size: 15, line_height: 1,
   font_families: ["Cascadia Mono", "Consolas", "BIZ UDGothic", "MS Gothic", "Segoe UI Emoji", "monospace"],

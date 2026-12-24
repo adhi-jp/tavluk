@@ -64,7 +64,7 @@ test("held new and close shortcuts are consumed without repeating", () => {
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
-  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, errors: ["syntax"] };
+  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, agent_text: true, errors: ["syntax"] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings, warning: "layout" });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
@@ -107,7 +107,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ layout, settings: {
-    terminal: defaults, new_tab: saved, enabled: true, errors: [],
+    terminal: defaults, new_tab: saved, enabled: true, agent_text: true, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.mocked(ipc.validate).mockRejectedValue("bad path");
@@ -148,9 +148,11 @@ test("notification activation selects before showing the window and leaves the p
   expect(ws.messages).toEqual([]);
 });
 
-test("focus and visibility control unread state, notifications exclude messages and activation opens a group", async () => {
+test("focus and visibility control unread state, agent text can be disabled and activation opens a group", async () => {
+  vi.useFakeTimers();
   const notice = vi.spyOn(ipc, "notice").mockResolvedValue();
   const ws = new Workspace();
+  ws.settings.agent_text = false;
   ws.focused = true;
   await ws.open({ name: "A", shell: "wsl", directory: "~" });
   const a = ws.sessions.tabs[0]!;
@@ -172,6 +174,8 @@ test("focus and visibility control unread state, notifications exclude messages 
   await ws.open({ shell: "pwsh", directory: "~" }, ws.layout.groups[1]!);
   a.event({ state: "blocked", kind: "auth" });
   a.event({ state: "blocked", kind: "question" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(notice).toHaveBeenLastCalledWith(1, { lines: ["A", "認証待ち"] });
   ws.layout.groups[0]!.collapsed = true;
   ws.attention();
   expect(ws.active?.id).toBe(1);
@@ -346,14 +350,17 @@ test("exit asks after a failed check and closes once after a clean retry", async
 });
 
 test("notification failure is reported once and leaves unread marks intact", async () => {
+  vi.useFakeTimers();
   const ws = new Workspace();
   const notify = vi.spyOn(ipc, "notice").mockRejectedValue("disabled");
   await ws.open({ shell: "wsl", directory: "~" });
   const tab = ws.sessions.tabs[0]!;
   tab.event({ state: "done" });
+  await vi.advanceTimersByTimeAsync(300);
   await vi.waitFor(() => expect(ws.messages).toHaveLength(1));
   ws.messages = [];
   tab.event({ state: "error" });
+  await vi.advanceTimersByTimeAsync(300);
   await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
   expect(ws.messages).toHaveLength(0);
   expect(tab.unread).toBe(true);

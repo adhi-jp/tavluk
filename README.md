@@ -87,7 +87,7 @@ Tavluk は 1 つだけ起動します。もう一度起動すると、開いて�
 
 Codex と Claude Code は、状態を Program Status Protocol（OSC 7501）で端末に送ります。Tavluk が使うのはこの報告だけです。hooks の追加や、エージェントの設定の変更は要りません。手で `codex` や `claude` と入力しても、WSL の中でも同じです。
 
-Tavluk はシェルに `TERM_PROGRAM=tavluk` と `COLORTERM=truecolor` を渡します。WSL へは `WSLENV` を通して渡します。[通知を送るコマンド](#エージェントから通知を送る)のために、`TAVLUK_NOTIFY` と `TAVLUK_BIN` も渡し、`PATH` の末尾に Tavluk のフォルダーを加えます。フォルダーとプロンプトを知るための処理は、起動時に PowerShell と bash に読み込みます。プロファイルや `.bashrc` は書き換えません。
+Tavluk はシェルに `TERM_PROGRAM=tavluk` と `COLORTERM=truecolor` を渡します。WSL へは `WSLENV` を通して渡します。[通知を送るコマンド](#エージェントから通知を送る)のために、`TAVLUK_NOTIFY` と `TAVLUK_BIN` も渡し、`PATH` の末尾に Tavluk のフォルダーを加えます。[返答の内容](#返答や質問の内容)のために、`TAVLUK_AGENT_TEXT` と `CLAUDE_CODE_PLUGIN_DIRS` も渡します。フォルダーとプロンプトを知るための処理は、起動時に PowerShell と bash に読み込みます。プロファイルや `.bashrc` は書き換えません。
 
 ### フォルダーと Git
 
@@ -232,9 +232,27 @@ Codex は、既定の全画面表示ではファイルへのリンクの文字�
 
 見ていないタブが「承認待ち」「質問」「認証待ち」「完了」「エラー」になると、Windows の通知を出します。Tavluk が前面になければ、表示中のタブについても通知します。「質問」から「承認待ち」のように、待ちの種類だけが変わったときは通知しません。
 
-通知に含まれるのは、タブ名と状態、エージェントが送ったメッセージだけです。それ以外の端末の内容は含みません。クリックすると、そのタブを表示します。通知はタブごとに 1 つで、新しいものに置き換わります。まだ見ていないメッセージは、状態の通知に置き換わっても 3 行目に残ります。
+通知に含まれるのは、タブ名、状態、[返答や質問の内容](#返答や質問の内容)、エージェントが送ったメッセージだけです。それ以外の端末の内容は含みません。クリックすると、そのタブを表示します。通知はタブごとに 1 つで、新しいものに置き換わります。内容のない状態の通知には、まだ見ていないメッセージを 3 行目に残します。
 
 止めるには、設定で `[notifications]` の `enabled = false` にします。[通知の一覧](#通知の一覧)には、止めている間も残ります。Windows の設定で Tavluk の通知を切ると、「通知を表示できません」という警告が、最初の通知を出そうとしたときに出ます（起動ごとに 1 回）。
+
+### 返答や質問の内容
+
+Claude Code と Codex の通知には、内容も入ります。設定も、エージェントへの指示も要りません。
+
+| 状態 | 入る内容 |
+|---|---|
+| 完了 | 最後の返答の冒頭 |
+| 質問、承認待ち | 質問文、承認を求めている操作 |
+
+文面はエージェントが書いたままなので、`**` などの Markdown の記号も出ます。Windows の設定によっては、ロック画面にも表示されます。
+
+内容を入れないようにするには、設定で `[notifications]` の `agent_text = false` にします。Codex には、新しく開いたタブから効きます。
+
+Tavluk は、エージェントの設定ファイルや `CLAUDE.md`、`AGENTS.md` を変更しません。代わりに、タブの中だけで次のことをします。
+
+- **Claude Code:** 環境変数 `CLAUDE_CODE_PLUGIN_DIRS` で、Tavluk に付属するプラグインを読み込ませます。返答が終わるたびに、最後の返答を Tavluk に渡すだけのものです。`claude -p` の返答は渡しません。Claude Code 2.1.280 以降が必要です。
+- **Codex:** `codex` と入力して起動すると、`-c tui.notification_method=osc9` を付け加えます。自分で作った `codex` の別名や関数があれば、何もしません。
 
 ### 通知の一覧
 
@@ -256,10 +274,10 @@ tavluk-notify.exe --title "確認" "どちらの案で進めますか"
 
 `--title` は本文より前に書きます。成功すると何も表示せず、終了コードは 0 です。送れないときは 1 で、理由を表示します。題名は 100 文字、本文は 1000 文字までで、超えた分は「…」になります。
 
-エージェントに使わせるには、`CLAUDE.md` や `AGENTS.md` に、たとえば次のように書きます。
+完了と質問は、何もしなくても通知されます。作業の途中でも知らせてほしいときは、そのつど頼むか、`CLAUDE.md` や `AGENTS.md` に、たとえば次のように書きます。
 
 ```text
-作業が終わったとき、または判断が必要なときは、`tavluk-notify.exe --title "題名" "本文"` で知らせる。
+時間のかかるテストの結果が出たら、作業の途中でも `tavluk-notify.exe --title "題名" "本文"` で知らせる。
 ```
 
 確認なしで実行させる設定は、次のとおりです。
@@ -269,12 +287,7 @@ tavluk-notify.exe --title "確認" "どちらの案で進めますか"
 | Claude Code | `settings.json` の `permissions.allow` に `"Bash(tavluk-notify.exe *)"`。Windows の PowerShell ツールなら `"PowerShell(tavluk-notify.exe *)"` |
 | Codex | `~/.codex/rules/default.rules` に `prefix_rule(pattern=["tavluk-notify.exe"], decision="allow")`。サンドボックスの中からは送れないので、この規則がなければ、サンドボックスの外で実行する承認が要ります |
 
-エージェント自身の通知も受け取れます。どちらも、既定の設定では Tavluk に届きません。
-
-| エージェント | 設定 | 届くもの |
-|---|---|---|
-| Claude Code | `settings.json` に `"preferredNotifChannel": "ghostty"` | 通知ツール（PushNotification）で送ったもの。既定のままだと、送信済みと表示されても届きません |
-| Codex | `~/.codex/config.toml` の `[tui]` に `notification_method = "osc9"` | 作業が終わったときの、最後の返答など |
+Claude Code の通知ツール（PushNotification）で送ったものは、既定の設定では、送信済みと表示されても Tavluk に届きません。受け取るには、`settings.json` に `"preferredNotifChannel": "ghostty"` と書きます。ただし、Claude Code 自身の定型の通知も届くようになり、返答や質問の内容が入った通知と置き換わります。このツールを使わないなら、書かないでください。
 
 自分のスクリプトからは、端末に OSC 9（`ESC ] 9 ; 本文 BEL`）か OSC 777（`ESC ] 777 ; notify ; 題名 ; 本文 BEL`）を出力しても送れます。
 
@@ -295,6 +308,7 @@ printf '\e]9;%s\a' "終わりました"
 | `new_tab.shell` | `pwsh`。なければ `powershell` | `pwsh`、`powershell`、`wsl`、`wsl:ディストリビューション名` |
 | `new_tab.directory` | `~` | `~`、Windows の絶対パス、WSL では `/` から始まるパス |
 | `notifications.enabled` | `true` | Windows の通知を出すか |
+| `notifications.agent_text` | `true` | [返答や質問の内容](#返答や質問の内容)を通知に入れるか。`true` に戻したときは、新しく開いたタブから入ります |
 
 `[new_tab]` は、タブが 1 つもないときの新しいタブと、「指定して開く」の初期値に使います。
 
@@ -347,6 +361,9 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 | Codex が「作業中」のまま進まない。Codex は、裏のスレッドの承認や一部の質問を報告しません | タブを開いて、画面で確かめます |
 | WSL のシェルが bash ではない。フォルダーは「前回」のまま変わらず、起動時のコマンドは実行されません。タブを閉じるときは毎回確認が出ます | コマンドは手で入力し、画像は絶対パスで開きます |
 | WSL のシェルが bash ではない、または PowerShell のタブの中で `wsl` を起動したときに、`tavluk-notify.exe` が見つからない | `"$TAVLUK_BIN/tavluk-notify.exe"` で実行します |
+| Claude Code の完了の通知に、返答の内容が出ない | Claude Code を 2.1.280 以降にします。`CLAUDE_CODE_PLUGIN_DIRS` を `.bashrc` などで設定しているなら、元の値を残して書き足します（`export CLAUDE_CODE_PLUGIN_DIRS="$CLAUDE_CODE_PLUGIN_DIRS:自分のフォルダー"`） |
+| Codex の通知に、返答の内容が出ない | PowerShell か bash のタブで `codex` と入力して起動します。スクリプトや、bash 以外の WSL のシェルから起動した Codex には、オプションが付きません |
+| Codex の更新後、`-c` についてのエラーで起動しない | 設定で `agent_text = false` にして、タブを開き直します |
 | 数字だけ、または「数字;」で始まる OSC 9 の本文と、4096 バイトを超える OSC が通知にならない | `tavluk-notify.exe` で送ります |
 | 「コマンド未実行」と出る。5 秒以内にプロンプトを確認できませんでした | 必要なら手で入力します。よく出る場合は、プロファイルの読み込みを短くします |
 | PowerShell のタブで `\\wsl.localhost\…` に移動すると、フォルダーが「前回」のまま変わらず、Git も前のフォルダーの状態のままになる | WSL のリポジトリは WSL のタブで開きます |

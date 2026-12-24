@@ -11,10 +11,8 @@ export function label({ state, kind }: Details) {
   return words[state];
 }
 
-export function transition(before: Status, state: Status, looking: boolean) {
-  const changed = !looking && state !== before;
-  const unread = changed && (state === "done" || state === "error");
-  return { unread, notify: unread || (changed && state === "blocked") };
+export function notifies(before: Status, state: Status, looking: boolean) {
+  return !looking && state !== before && (state === "done" || state === "error" || state === "blocked");
 }
 
 type Signal = { state: Status; unread: boolean };

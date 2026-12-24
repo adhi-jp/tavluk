@@ -4,7 +4,7 @@ const HEADER = 13;
 const RETRY_MS = 100;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-export type Message = { title?: string; text: string };
+export type Message = { title?: string; text: string; answer?: boolean };
 export type SessionEvent = Details | { cwd: string } | { prompt: string } | { notice: Message };
 type Frame = { key: Key } & (
   | { kind: "output"; bytes: Uint8Array }

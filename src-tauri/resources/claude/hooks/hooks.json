@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/../../tavluk-notify.exe",
+            "args": ["--claude-stop"],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

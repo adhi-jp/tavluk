@@ -1,7 +1,7 @@
 import { ipc } from "./ipc";
 
 export type Notice = {
-  id: number; tab: number; name: string; label: string; text: string; time: number; unread: boolean;
+  id: number; tab: number; name: string; label: string; text: string; time: number; unread: boolean; state: boolean;
 };
 
 export class Notices {
@@ -15,9 +15,9 @@ export class Notices {
     this.list = list ?? [];
   }
 
-  add(tab: number, name: string, label: string, text: string, unread: boolean) {
+  add(entry: Omit<Notice, "id" | "time">) {
     const id = (this.list[0]?.id ?? 0) + 1;
-    this.list = [{ id, tab, name, label, text, unread, time: Date.now() }, ...this.list.slice(0, 199)];
+    this.list = [{ ...entry, id, time: Date.now() }, ...this.list.slice(0, 199)];
     void this.save();
   }
 
@@ -32,7 +32,7 @@ export class Notices {
   }
 
   latestText(tab: number) {
-    return this.list.find(n => n.tab === tab && n.unread && n.text)?.text;
+    return this.list.find(n => n.tab === tab && !n.state && n.unread && n.text)?.text;
   }
 
   private async save() {
