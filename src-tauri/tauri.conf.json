@@ -3,7 +3,11 @@
   "productName": "Tavluk",
   "identifier": "app.adhi.tavluk",
   "plugins": {
-    "updater": { "pubkey": "", "endpoints": [], "requireSignedVersion": true }
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhGREE3OEVFNUNFQjEzMzYKUldRMkUrdGM3bmphang3SmlqM2ozRDZFdUlhcTRTR1FxUDZSSXB6U3MyNURaU09jTjdhLzhOOHQK",
+      "endpoints": ["https://github.com/adhi-jp/tavluk/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
+    }
   },
   "build": {
     "beforeDevCommand": "pnpm dev",

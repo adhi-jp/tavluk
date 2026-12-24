@@ -649,6 +649,12 @@ mod tests {
     }
 
     #[test]
+    fn the_shipped_configuration_can_find_updates() {
+        let text = include_str!("../tauri.conf.json");
+        assert!(configured(&serde_json::from_str(text).unwrap()));
+    }
+
+    #[test]
     fn inactive_and_already_installed_releases_do_not_run() {
         let tmp = tempfile::tempdir_in("target").unwrap();
         let dir = tmp.path();

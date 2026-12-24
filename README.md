@@ -532,26 +532,12 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 
 ### 更新を公開する
 
-更新は GitHub Releases で配ります。配布元の URL と公開鍵を設定するまで、自動更新は働きません。最初に 1 回だけ、次の準備をします。
+更新は GitHub Releases で配ります。公開鍵と配布元（`adhi-jp/tavluk`）は、`src-tauri/tauri.conf.json` の `plugins.updater` に設定してあります。
 
-1. 複製のフォルダーで、署名用の鍵を作ります。
+- **秘密鍵**は、パスワードと一緒に、リポジトリの外に控えも作って保管します。**なくすと、配布済みの Tavluk は自動で更新できなくなります。**
+- **リポジトリ**は公開しておきます。Tavluk はログインせずにダウンロードするので、非公開の間は更新が見つかりません。
 
-   ```powershell
-   pnpm tauri signer generate -w 鍵のパス
-   ```
-
-   秘密鍵とパスワードは、リポジトリの外に控えも作って保管します。**なくすと、配布済みの Tavluk は自動で更新できなくなります。**
-
-2. GitHub に**公開**リポジトリを用意します。Tavluk はログインせずにダウンロードするので、非公開のリポジトリからは更新できません。ソースを公開しないなら、リリース専用のリポジトリを分けます。空のリポジトリではリリースを作れないので、README を付けて作ります。
-
-3. `src-tauri/tauri.conf.json` の `plugins.updater` に、公開鍵（`.pub` ファイルの中身）と配布元を書きます。
-
-   ```json
-   "pubkey": "…",
-   "endpoints": ["https://github.com/所有者/リポジトリ/releases/latest/download/latest.json"]
-   ```
-
-最初に配布する版から、この設定を入れておきます。設定のない版は更新を受け取れません。
+自分の配布元に変えるなら、`pnpm tauri signer generate -w 鍵のパス` で鍵を作り、`pubkey`（`.pub` ファイルの中身）と `endpoints` の両方を書き換えます。配布済みの版は、元の鍵と配布元のままです。
 
 公開するたびに、次のことをします。
 
@@ -562,7 +548,7 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 
    ```powershell
    $env:TAURI_SIGNING_PRIVATE_KEY = "秘密鍵ファイルのパス"
-   powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://github.com/所有者/リポジトリ/releases/download/v0.2.0 -Notes "直した内容"
+   powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://github.com/adhi-jp/tavluk/releases/download/v0.2.0 -Notes "直した内容"
    ```
 
    鍵のパスワードは、途中で聞かれたら入力します。
