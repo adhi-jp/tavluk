@@ -4,7 +4,8 @@ use super::{
     transport::{Key, Screen, Transport},
 };
 use crate::{
-    osc::Scanner,
+    message::Message,
+    osc::{Event, Scanner},
     shell::{Launch, Profile, Shell},
     status::{Details, REPLY},
 };
@@ -14,7 +15,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     os::windows::io::AsRawHandle,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
@@ -271,6 +272,7 @@ pub struct Existing {
 
 pub struct Sessions {
     resources: PathBuf,
+    inbox: Option<(String, PathBuf)>,
     pub transport: Arc<Transport>,
     registry: Mutex<Registry>,
     finished: Condvar,
@@ -280,10 +282,33 @@ impl Sessions {
     pub fn new(resources: PathBuf) -> Self {
         Self {
             resources,
+            inbox: None,
             transport: Arc::default(),
             registry: Mutex::default(),
             finished: Condvar::new(),
         }
+    }
+
+    pub fn with_notifications(mut self, bin: PathBuf) -> Arc<Self> {
+        Arc::new_cyclic(|app| {
+            self.inbox = crate::inbox::start(app.clone()).map(|name| (name, bin));
+            self
+        })
+    }
+
+    pub fn notification_env(&self, key: Key) -> Option<(String, &Path)> {
+        let (pipe, bin) = self.inbox.as_ref()?;
+        Some((format!("{},{},{}", key.id, key.generation, pipe), bin))
+    }
+
+    pub(crate) fn deliver(&self, key: Key, message: Message) -> bool {
+        // A newly spawned shell can send before register has added its lane.
+        let registry = self.registry.lock().unwrap();
+        registry
+            .sessions
+            .get(&key.id)
+            .is_some_and(|s| s.control.key == key)
+            && self.transport.event(key, Event::Notice(message))
     }
 
     pub fn attach(&self) -> Attached {
@@ -356,13 +381,16 @@ impl Sessions {
         key: Key,
         shell: Shell,
         size: (i16, i16),
-        launch: Launch,
+        mut launch: Launch,
         distro: Option<String>,
     ) -> Result<(), String> {
         let mut registry = self.registry.lock().unwrap();
         self.transport.check(epoch)?;
         if registry.shutdown || registry.sessions.contains_key(&key.id) || key.generation != epoch {
             return Err("この端末は開始できません".into());
+        }
+        if let Some((address, bin)) = self.notification_env(key) {
+            launch.notifications(shell, address, bin);
         }
         let (console, reader, writer) = Console::open(&self.resources, size.0, size.1)?;
         let child =

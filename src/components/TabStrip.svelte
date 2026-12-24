@@ -11,6 +11,7 @@
 
   let { ws }: { ws: Workspace } = $props();
   let groups = $derived(ws.layout.groups);
+  let bell = $derived("通知の一覧" + (ws.notices.unread ? "（未読 " + ws.notices.unread + " 件）" : ""));
   let menu = $state<Menu>();
   let dragged = $state.raw<Item>();
   let target = $state.raw<Item>();
@@ -46,7 +47,7 @@
         tab.git.request(true);
         ws.focus();
       } });
-      else list.unshift({ label: "開始", run: () => ws.start(t) });
+      else if (ws.sessions.canStart(t)) list.unshift({ label: "開始", run: () => ws.start(t) });
       for (const other of groups) {
         if (other !== g) list.push({ label: "移動先　" + other.name, run: () => moveTab(ws.layout, t, other) });
       }
@@ -54,7 +55,7 @@
     } else {
       list.push(
         { label: g.collapsed ? "展開" : "折りたたむ", run: () => g.collapsed = !g.collapsed },
-        { label: "未起動のタブをすべて開始", disabled: !g.tabs.some(tab => !ws.sessions.get(tab.id)),
+        { label: "未起動のタブをすべて開始", disabled: !g.tabs.some(tab => ws.sessions.canStart(tab)),
           run: () => ws.startAll(g) },
         { label: "グループを削除", disabled: groups.length === 1, run: () => ws.deleteGroup(g) },
       );
@@ -195,7 +196,7 @@
       {#if !group.collapsed}
         {#each group.tabs as entry, ti (entry.id)}
           {@const tab = ws.sessions.get(entry.id)}
-          {@const state = tab?.exited ? "exited" : tab?.state ?? "stopped"}
+          {@const state = entry.kind ? "bell" : tab?.exited ? "exited" : tab?.state ?? "stopped"}
           <div role="treeitem" aria-level="2" aria-selected={ws.active === entry} tabindex="0"
             aria-posinset={ti + 1} aria-setsize={group.tabs.length}
             class="tab row" class:active={ws.active === entry} id={"tab-" + entry.id}
@@ -214,15 +215,15 @@
             {:else}
               <span class="name" title={tab?.msg ?? entry.name}>{entry.name}</span>
             {/if}
-            {#if tab?.unread}<span class="unread" role="img" aria-label="未読"></span>{/if}
-            <span class="state" title={tab?.msg}>{tab?.label ?? "未起動"}</span>
+            {#if tab?.unread || ws.notices.has(entry.id)}<span class="unread" role="img" aria-label="未読"></span>{/if}
+            <span class="state" title={tab?.msg}>{entry.kind ? "未読 " + ws.notices.unread : tab?.label ?? "未起動"}</span>
             <button class="minor close" aria-label={entry.name + " を閉じる"} title="タブを閉じる" tabindex="-1"
               onclick={() => ws.close(entry)}><Icon name="close" size={14}/></button>
             {#if tab && !tab.exited}
               <button class="minor refresh" title="Git の状態を更新" aria-label={entry.name + " の Git の状態を更新"}
                 tabindex="-1" onclick={() => { tab.git.request(true); ws.focus(); }}><Icon name="refresh" size={13}/></button>
             {/if}
-            <GitLine {tab} {entry}/>
+            {#if !entry.kind}<GitLine {tab} {entry}/>{/if}
             {#if tab?.restored}<span class="note">以前の画面は失われました</span>{/if}
             {#if tab?.warning}<span class="note" title={tab.warning}>{tab.restored ? 'コマンド要確認' : 'コマンド未実行'}</span>{/if}
           </div>
@@ -232,8 +233,12 @@
   </div>
 
   <footer>
-    <button class="jump" title="次の要確認タブ (Ctrl+Shift+A)" onclick={() => ws.attention()}>
-      <Icon name="attention"/> 次の要確認タブ
+    <button class="jump" aria-label="次の要確認タブ" title="次の要確認タブ (Ctrl+Shift+A)" onclick={() => ws.attention()}>
+      <Icon name="attention"/> <span>次の要確認タブ</span>
+    </button>
+    <button title={bell} aria-label={bell} disabled={!ws.ready} onclick={() => ws.openNotices()}>
+      <Icon name="bell" size={18}/>
+      {#if ws.notices.unread}<span class="count">{ws.notices.unread}</span>{/if}
     </button>
     <button title="画像を開く (Ctrl+Shift+O)" aria-label="画像を開く" disabled={!ws.active || !ws.sessions.get(ws.active.id)}
       onclick={() => ws.chooseImage()}><Icon name="image" size={18}/></button>

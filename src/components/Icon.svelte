@@ -1,5 +1,6 @@
 <script lang="ts">
   const paths = {
+    bell: "M6 10a6 6 0 0 1 12 0v3l2 4H4l2-4zM10 20a2.5 2.5 0 0 0 4 0M12 2v2",
     refresh: "M20 4v6h-6M20 10a8 8 0 1 0-1 7",
     image: "M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6M17 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0",
     pin: "M15 3l6 6-3 1-4 5-1 4-8-8 4-1 5-4zM9 15l-6 6",

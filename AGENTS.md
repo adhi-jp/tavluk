@@ -3,7 +3,7 @@
 Windows terminal for CLI AI agents: Tauri 2 and Rust behind a Svelte 5 page with xterm.js. User guide: [README.md](README.md).
 
 ## Layout
-- `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment.
+- `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment. `message.rs`, `inbox.rs` and `bin/tavluk-notify.rs`: messages that agents send to the user.
 - `src-tauri/src/paths.rs`: the only gate from terminal text to a file. `git.rs`, `images.rs`, `preview.rs`, `open.rs` build on it.
 - `src/lib/`: page logic without markup, tested in `tests/unit/`. `src/components/`: markup.
 - `src-tauri/resources/shell/`: scripts loaded into the user's PowerShell and bash.
@@ -38,6 +38,9 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - Git also runs in directories that a program printed. Keep the options that stop repository configuration from running commands, and never fetch. One accepted exception: `git status` runs the clean filters of an ordinary repository.
 - The page gets image ids, never file paths to load. Keep the CSP and `capabilities/default.json` minimal.
 - Agent state comes only from OSC 7501. Silence is never "done" or "waiting"; without a report the state is unknown.
+- Messages for the user come only from OSC 9, OSC 777 and the pipe, all through `Message::new`. They are plain text to show and never change the agent state or the "needs the user" count.
+- The pipe names a tab by id and generation. A silent client must not delay others or the exit of the application.
+- The notification list is an ordinary layout entry with `kind: "notices"` and no process: ask `sessions.canStart` before starting anything. Its content stays in memory and is never written to disk.
 - Rust answers `OSC 7501;?` before it publishes the output that held the query. Claude Code stays silent if another reply comes first.
 - Acknowledge every output byte, from xterm's write callback. The reader pauses at 512 KiB unacknowledged, so a missed one freezes the tab.
 - Hidden tabs keep their terminal: it must answer queries. Do not unmount it.

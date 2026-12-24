@@ -16,6 +16,34 @@ const APP: &str = "jp.adhi.tavluk";
 const CLASSES: &str = r"Software\Classes\AppUserModelId";
 type Activation = TypedEventHandler<ToastNotification, IInspectable>;
 
+fn content(lines: &[String]) -> WinResult<XmlDocument> {
+    let xml = XmlDocument::new()?;
+    xml.LoadXml(h!(
+        "<toast><visual><binding template=\"ToastGeneric\"/></visual></toast>"
+    ))?;
+    let binding = xml.GetElementsByTagName(h!("binding"))?.Item(0)?;
+    for line in lines {
+        let text = xml.CreateElement(h!("text"))?;
+        text.SetInnerText(&line.as_str().into())?;
+        binding.AppendChild(&text)?;
+    }
+    Ok(xml)
+}
+
+#[test]
+fn each_line_is_a_separate_literal_text_element() {
+    let lines = ["猫 <&>".into(), "題".into(), "本文".into()];
+    for count in 1..=3 {
+        let xml = content(&lines[..count]).unwrap();
+        let elements = xml.GetElementsByTagName(h!("text")).unwrap();
+        assert_eq!(elements.Length().unwrap() as usize, count);
+        for (i, line) in lines[..count].iter().enumerate() {
+            let text = elements.Item(i as u32).unwrap().InnerText().unwrap();
+            assert_eq!(text.to_string(), *line);
+        }
+    }
+}
+
 fn register(id: &str, icon: &Path) -> WinResult<()> {
     let mut key = HKEY::default();
     let name = HSTRING::from(format!(r"{CLASSES}\{id}"));
@@ -112,11 +140,13 @@ impl Notifications {
     pub fn show(
         &mut self,
         tab: u32,
-        name: &str,
-        label: &str,
+        lines: &[String],
         activate: impl Fn(u32) + Send + 'static,
         failed: impl Fn() + Send + 'static,
     ) -> Result<(), String> {
+        if !(1..=3).contains(&lines.len()) {
+            return Err("通知は 1～3 行で指定してください。".into());
+        }
         if let Some(e) = &self.error {
             return Err(e.clone());
         }
@@ -136,12 +166,7 @@ impl Notifications {
         let result: WinResult<_> = (|| {
             // The high-level builder only tags progress bars. Use its WinRT type
             // directly to replace a plain text toast and retain its event handler.
-            let xml = XmlDocument::new()?;
-            xml.LoadXml(h!("<toast><visual><binding template=\"ToastGeneric\"><text/><text/></binding></visual></toast>"))?;
-            let lines = xml.GetElementsByTagName(h!("text"))?;
-            lines.Item(0)?.SetInnerText(&name.into())?;
-            lines.Item(1)?.SetInnerText(&label.into())?;
-            let toast = ToastNotification::CreateToastNotification(&xml)?;
+            let toast = ToastNotification::CreateToastNotification(&content(lines)?)?;
             toast.SetGroup(h!("tabs"))?;
             toast.SetTag(&tab.to_string().into())?;
             toast.Activated(&handler)?;

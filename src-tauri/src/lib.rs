@@ -2,7 +2,9 @@ mod commands;
 mod files;
 pub mod git;
 pub mod images;
+mod inbox;
 pub mod layout;
+mod message;
 pub mod notify;
 mod open;
 mod osc;
@@ -25,7 +27,8 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler
 struct Desktop {
     layout: Mutex<layout::Store>,
     settings: Mutex<settings::Watcher>,
-    notices: Mutex<notify::Notifications>,
+    toasts: Mutex<notify::Notifications>,
+    notices: Mutex<serde_json::Value>,
 }
 
 impl Desktop {
@@ -33,7 +36,8 @@ impl Desktop {
         Self {
             settings: Mutex::new(settings::Watcher::new(dir)),
             layout: Mutex::new(layout::Store::load(dir)),
-            notices: Mutex::new(notify::Notifications::new(dir, test)),
+            toasts: Mutex::new(notify::Notifications::new(dir, test)),
+            notices: Mutex::default(),
         }
     }
 
@@ -55,20 +59,19 @@ impl Desktop {
         id: u32,
         notice: Option<commands::Notice>,
     ) -> Result<(), String> {
-        let mut notices = self.notices.lock().unwrap();
+        let mut toasts = self.toasts.lock().unwrap();
         let error = app.clone();
         if let Some(n) = notice {
-            notices.show(
+            toasts.show(
                 id,
-                &n.name,
-                &n.label,
+                &n.lines,
                 move |tab| window::activate(&app, tab),
                 move || {
                     let _ = error.emit("notification-failed", ());
                 },
             )
         } else {
-            notices.remove(id).map_err(|e| e.to_string())
+            toasts.remove(id).map_err(|e| e.to_string())
         }
     }
 }
@@ -98,6 +101,12 @@ fn recovery(view: tauri::webview::PlatformWebview) -> windows::core::Result<()> 
 }
 
 pub fn run() {
+    // A nested Tavluk must never fall back to its parent's tab if the pipe fails.
+    // On Windows these changes affect only this process and its future children.
+    unsafe {
+        std::env::remove_var("TAVLUK_NOTIFY");
+        std::env::remove_var("TAVLUK_BIN");
+    }
     let data = std::env::var_os("TAVLUK_DATA_DIR").map(PathBuf::from);
     let mut builder = tauri::Builder::default();
     if data.is_none() {
@@ -142,9 +151,10 @@ pub fn run() {
                 .as_ref()
                 .and_then(|l| l.window);
             app.manage(Arc::new(desktop));
-            app.manage(Arc::new(Sessions::new(
-                app.path().resource_dir()?.join("resources"),
-            )));
+            let sessions = Sessions::new(app.path().resource_dir()?.join("resources"));
+            let mut bin = std::env::current_exe()?;
+            bin.pop();
+            app.manage(sessions.with_notifications(bin));
             let mut builder = WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
                 .visible(false);
             if data.is_some() {
@@ -181,6 +191,7 @@ pub fn run() {
             commands::paste_text,
             commands::desktop,
             commands::save_layout,
+            commands::keep_notices,
             commands::refresh_settings,
             commands::open_settings,
             commands::pick_directory,
@@ -206,7 +217,7 @@ pub fn run() {
                     if let Err(e) = app.layout.lock().unwrap().flush(None) {
                         eprintln!("{e}");
                     }
-                    app.notices.lock().unwrap().clear();
+                    app.toasts.lock().unwrap().clear();
                 }
                 if let Some(sessions) = app.try_state::<Arc<Sessions>>()
                     && let Err(e) = sessions.shutdown()

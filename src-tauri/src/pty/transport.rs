@@ -121,7 +121,7 @@ impl Lane {
                     Event::State(state) => self.status = state.clone(),
                     Event::Prompt('C') => self.running = Some(true),
                     Event::Prompt('A' | 'D') => self.running = Some(false),
-                    Event::Prompt(_) => {}
+                    Event::Prompt(_) | Event::Notice(_) => {}
                     Event::Cwd(path) => self.cwd = Some(path.clone()),
                 }
                 (EVENT, data)
@@ -276,6 +276,16 @@ impl Transport {
         }
     }
 
+    pub(super) fn event(&self, key: Key, event: Event) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(lane) = inner.lane(key) else {
+            return false;
+        };
+        lane.queue.push_back(Frame::Event(event));
+        self.changed.notify_all();
+        true
+    }
+
     pub(super) fn publish(&self, key: Key, data: &[u8], events: Vec<(usize, Event)>) {
         let mut inner = self.inner.lock().unwrap();
         let Some(l) = inner.lane(key) else { return };
@@ -363,6 +373,31 @@ mod tests {
             input = &input[HEADER + n..];
         }
         frames
+    }
+
+    #[test]
+    fn a_notice_for_the_matching_generation_survives_reattachment() {
+        let t = Transport::default();
+        t.attach();
+        t.add(key(1));
+        let notice = Event::Notice(crate::message::Message::new("", "hello").unwrap());
+        assert!(!t.event(key(2), notice.clone()));
+        assert!(!t.event(
+            Key {
+                id: 1,
+                generation: 8
+            },
+            notice.clone()
+        ));
+        assert!(t.event(key(1), notice));
+        let (epoch, _) = t.attach();
+        let batch = t.poll(epoch, 0, &[]).unwrap();
+        assert_eq!(
+            frames(&batch),
+            [(1, EVENT, br#"{"notice":{"text":"hello"}}"#.as_slice())]
+        );
+        let (_, screens) = t.attach();
+        assert_eq!(screens[&1].status, Details::default());
     }
 
     #[test]

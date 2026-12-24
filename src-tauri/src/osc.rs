@@ -1,4 +1,7 @@
-use crate::status::{Details, State, Status};
+use crate::{
+    message::Message,
+    status::{Details, State, Status},
+};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
@@ -90,6 +93,7 @@ enum Mode {
 pub enum Event {
     Cwd(String),
     Prompt(char),
+    Notice(Message),
     #[serde(untagged)]
     State(Details),
 }
@@ -166,6 +170,24 @@ impl Scanner {
             if let Ok(path) = std::str::from_utf8(path) {
                 emit(Event::Cwd(path.trim_matches('"').into()));
             }
+        } else if let Some(text) = body.strip_prefix(b"9;") {
+            // ConEmu uses numeric subcommands, including the directory report above.
+            let field = text.split(|&b| b == b';').next().unwrap();
+            if !field.is_empty() && field.iter().all(u8::is_ascii_digit) {
+                return;
+            }
+            if let Ok(text) = std::str::from_utf8(text)
+                && let Some(message) = Message::new("", text)
+            {
+                emit(Event::Notice(message));
+            }
+        } else if let Some(fields) = body.strip_prefix(b"777;notify;") {
+            if let Ok(fields) = std::str::from_utf8(fields)
+                && let Some((title, text)) = fields.split_once(';')
+                && let Some(message) = Message::new(title, text)
+            {
+                emit(Event::Notice(message));
+            }
         } else if let Some(mark) = body.strip_prefix(b"133;") {
             let mut fields = mark.split(|&b| b == b';');
             let mark = fields.next().unwrap();
@@ -203,6 +225,54 @@ impl Scanner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_survive_every_split_and_terminator_without_changing_state() {
+        use serde_json::json;
+        for end in ["\x07", "\x1b\\"] {
+            let mut bytes = vec![];
+            for body in [
+                b"7501;state=blocked".as_slice(),
+                "9;猫".as_bytes(),
+                b"9;12 cats",
+                "777;notify;題;猫;犬".as_bytes(),
+                "777;notify;完了;".as_bytes(),
+                "9;9;\"C:\\猫\"".as_bytes(),
+                b"9;4;1;50",
+                b"9;12",
+                b"9;",
+                b"9;\xff",
+                b"777;notify;;",
+                b"777;notify;title",
+                b"777;notify;\xff;text",
+                b"777;notify;title;\xff",
+                b"777;other;title;text",
+            ] {
+                bytes.extend(b"\x1b]");
+                bytes.extend(body);
+                bytes.extend(end.as_bytes());
+            }
+            for i in 0..=bytes.len() {
+                let mut scanner = Scanner::default();
+                let mut events = vec![];
+                for part in [&bytes[..i], &bytes[i..]] {
+                    scanner.feed(part, || panic!(), |_, event| events.push(event));
+                }
+                assert_eq!(scanner.status.state(), State::Blocked);
+                assert_eq!(
+                    serde_json::to_value(events).unwrap(),
+                    json!([
+                        {"state":"blocked"},
+                        {"notice":{"text":"猫"}},
+                        {"notice":{"text":"12 cats"}},
+                        {"notice":{"title":"題","text":"猫;犬"}},
+                        {"notice":{"text":"完了"}},
+                        {"cwd":"C:\\猫"}
+                    ])
+                );
+            }
+        }
+    }
 
     #[test]
     fn private_modes_survive_every_split_and_reset_to_defaults() {

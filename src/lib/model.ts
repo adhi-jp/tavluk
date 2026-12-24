@@ -2,7 +2,7 @@ import type { Shell } from "./ipc";
 
 export type Profile = { shell: Shell; directory: string };
 export type Launch = Profile & { command?: string; name?: string };
-export type Entry = Launch & { id: number; name: string };
+export type Entry = Launch & { id: number; name: string; kind?: "notices" };
 export type Group = { id: number; name: string; collapsed: boolean; tabs: Entry[] };
 export type Layout = { version: 1; groups: Group[]; active: number | null; sidebarWidth: number; previewWidth: number };
 

@@ -181,6 +181,7 @@ pub struct Startup {
     settings: Settings,
     layout: Option<Layout>,
     warning: Option<String>,
+    notices: serde_json::Value,
 }
 
 #[tauri::command]
@@ -190,7 +191,21 @@ pub fn desktop(data: Data<'_>) -> Startup {
         settings: data.settings.lock().unwrap().settings(),
         layout: store.current.clone(),
         warning: store.warning.clone(),
+        notices: data.notices.lock().unwrap().clone(),
     }
+}
+
+#[tauri::command]
+pub fn keep_notices(
+    app: App<'_>,
+    data: Data<'_>,
+    epoch: u32,
+    list: serde_json::Value,
+) -> Result<(), String> {
+    let mut notices = data.notices.lock().unwrap();
+    app.transport.check(epoch)?;
+    *notices = list;
+    Ok(())
 }
 
 #[tauri::command]
@@ -352,8 +367,7 @@ pub async fn open_web(url: String) -> Result<(), String> {
 
 #[derive(serde::Deserialize)]
 pub struct Notice {
-    pub name: String,
-    pub label: String,
+    pub lines: Vec<String>,
 }
 
 #[tauri::command]

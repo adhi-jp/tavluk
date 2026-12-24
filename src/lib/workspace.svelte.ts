@@ -1,5 +1,7 @@
 import { tick } from "svelte";
-import { ipc, type Location } from "./ipc";
+import { ipc, type Location, type Toast } from "./ipc";
+import { Notices } from "./notices.svelte";
+import type { Message } from "./stream";
 import { classifyTarget } from "./links";
 import { Previews } from "./preview.svelte";
 import { Sessions, type Actions, type Tab } from "./sessions.svelte";
@@ -20,6 +22,7 @@ export class Workspace implements Actions {
   size = $state<number>();
   font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
   sessions = new Sessions(this);
+  notices = new Notices();
   tabs = $derived(entries(this.layout));
   active = $derived(this.tabs.find(t => t.id === this.layout.active));
   current = $derived(containing(this.layout, this.layout.active) ?? this.layout.groups[0]!);
@@ -39,7 +42,7 @@ export class Workspace implements Actions {
   private checking = false;
   private checkingClose = new Map<Tab, Promise<Set<number>>>();
   private noticeFailed = false;
-  private notices = new Map<number, { name: string; label: string } | null>();
+  private toasts = new Map<number, Toast | null>();
   private sending = new Set<number>();
   private notified = new Set<number>();
   private readError?: string;
@@ -67,6 +70,7 @@ export class Workspace implements Actions {
   }
 
   chooseImage() {
+    if (this.active?.kind === "notices") return;
     if (this.active) this.openingImage = this.sessions.get(this.active.id);
     if (!this.openingImage) this.report("画像を開くにはタブを開始してください。");
   }
@@ -103,6 +107,8 @@ export class Workspace implements Actions {
         this.sessions.start(this.tabs.find(t => t.id === old.key.id)!, old);
         this.notified.add(old.key.id);
       }
+      this.notices.restore(attached.epoch, data.notices);
+      for (const n of this.notices.list) this.nextId = Math.max(this.nextId, n.tab + 1);
       this.saver = new Saver(attached.epoch, this.report);
       this.seen();
       await this.sessions.connect();
@@ -154,6 +160,7 @@ export class Workspace implements Actions {
     if (id === null || !this.looking(id)) return;
     const tab = this.sessions.get(id);
     if (tab) tab.unread = false;
+    this.notices.read(id);
     this.dismiss(id);
   }
 
@@ -163,28 +170,33 @@ export class Workspace implements Actions {
     this.report("通知を表示できません。Windows の通知設定を確認してください。タブで状態を確認できます。");
   };
 
-  private notice(id: number, value: { name: string; label: string } | null) {
+  private notice(id: number, value: Toast | null) {
     // A fast producer can change state faster than Windows displays toasts.
-    this.notices.set(id, value);
+    this.toasts.set(id, value);
     if (!this.sending.has(id)) void this.sendNotices(id);
   }
 
   private async sendNotices(id: number) {
     this.sending.add(id);
-    while (this.notices.has(id)) {
-      const value = this.notices.get(id) ?? null;
-      this.notices.delete(id);
+    while (this.toasts.has(id)) {
+      const value = this.toasts.get(id) ?? null;
+      this.toasts.delete(id);
       try { await ipc.notice(id, value); }
       catch { this.notificationError(); }
     }
     this.sending.delete(id);
   }
 
-  notify(tab: Tab) {
+  notify(tab: Tab, message?: Message) {
     const entry = this.tabs.find(t => t.id === tab.key.id);
-    if (!entry || !this.settings.enabled || this.quitting) return;
+    if (!entry) return;
+    const unread = !message || !this.looking(entry.id);
+    const label = message ? message.title ?? "" : tab.label;
+    this.notices.add(entry.id, entry.name, label, message?.text ?? "", unread);
+    if (!unread || !this.settings.enabled || this.quitting) return;
+    const text = message?.text ?? this.notices.latestText(entry.id);
     this.notified.add(entry.id);
-    this.notice(entry.id, { name: entry.name, label: tab.label });
+    this.notice(entry.id, { lines: [entry.name, label, text ?? ""].filter(Boolean) });
   }
 
   private dismiss(id: number) {
@@ -226,6 +238,7 @@ export class Workspace implements Actions {
     if (!this.active) return;
     const tab = this.sessions.get(this.active.id);
     if (tab) tab.display?.terminal.focus();
+    else if (this.active.kind === "notices") document.getElementById("notices")?.focus();
     else document.getElementById("start")?.focus();
   }
 
@@ -273,14 +286,23 @@ export class Workspace implements Actions {
     return entry.id;
   }
 
+  openNotices() {
+    const existing = this.tabs.find(t => t.kind === "notices");
+    if (existing) return this.select(existing.id);
+    const id = this.nextId++;
+    this.current.tabs.push({ id, kind: "notices", name: "通知", shell: "powershell", directory: "~" });
+    this.select(id);
+  }
+
   repeat(group = this.current, source = this.active) {
+    if (source?.kind === "notices") source = undefined;
     const { shell, directory } = source ?? this.settings.new_tab;
     const cwd = source && this.sessions.get(source.id)?.repeatDirectory;
     return this.create({ shell, directory }, group, false, cwd === directory ? undefined : cwd);
   }
 
   start(entry: Entry, selectTab = true) {
-    if (this.sessions.get(entry.id) || this.quitting || this.confirm) return;
+    if (!this.sessions.canStart(entry) || this.quitting || this.confirm) return;
     this.sessions.start(entry);
     if (selectTab) this.select(entry.id);
   }
@@ -304,6 +326,7 @@ export class Workspace implements Actions {
     const current = () => this.tabs.some(t => t.id === entry.id) && this.sessions.get(entry.id) === tab;
     const accept = () => {
       if (!current()) return;
+      this.notices.read(entry.id);
       this.dismiss(entry.id);
       this.previews.forget(entry.id);
       remove(this.layout, entry.id);

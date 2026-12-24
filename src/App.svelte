@@ -11,6 +11,7 @@
   import TabStrip from "./components/TabStrip.svelte";
   import TerminalView from "./components/TerminalView.svelte";
   import StartPane from "./components/StartPane.svelte";
+  import Notices from "./components/Notices.svelte";
   import NewTab from "./components/NewTab.svelte";
   import Confirm from "./components/Confirm.svelte";
   import Icon from "./components/Icon.svelte";
@@ -67,7 +68,9 @@
     <TerminalView {tab} visible={current === tab} font={ws.font}
       collapsed={!!containing(ws.layout, tab.key.id)?.collapsed}/>
   {/each}
-  {#if ws.active && !current}
+  {#if ws.active?.kind === "notices"}
+    <Notices {ws}/>
+  {:else if ws.active && !current}
     <StartPane {ws} entry={ws.active}/>
   {:else if !ws.active}
     <div class="empty">

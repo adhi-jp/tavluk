@@ -2,7 +2,7 @@ import { tick } from "svelte";
 import { ipc, type Details, type Existing, type Key, type Location, type Shell, type Size, type Status } from "./ipc";
 import { Display } from "./terminal";
 import { InputQueue } from "./input";
-import { Stream, type Receiver, type SessionEvent } from "./stream";
+import { Stream, type Message, type Receiver, type SessionEvent } from "./stream";
 
 import { label, Output, transition } from "./attention";
 import type { Entry } from "./model";
@@ -14,7 +14,7 @@ import type { Font } from "./settings";
 export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
   looking(id: number): boolean;
-  notify(tab: Tab): void;
+  notify(tab: Tab, message?: Message): void;
   failed(tab: Tab, error: unknown, droppedInput: boolean): void;
 }
 
@@ -172,6 +172,8 @@ export class Tab implements Receiver {
       if (change.unread) this.unread = true;
       if (change.notify) this.actions?.notify(this);
       this.git.stateChanged();
+    } else if ("notice" in value) {
+      this.actions?.notify(this, value.notice);
     } else if ("cwd" in value) {
       const next = reported(this.shell, value.cwd);
       if (next) this.git.change(next);
@@ -219,8 +221,12 @@ export class Sessions {
     return this.tabs.find(tab => tab.key.id === id);
   }
 
+  canStart(entry: Entry) {
+    return entry.kind !== "notices" && !this.get(entry.id);
+  }
+
   start(entry: Entry, old?: Existing, validated = false, inherited?: string) {
-    if (this.get(entry.id)) return;
+    if (!this.canStart(entry)) return;
     const key = old?.key ?? { id: entry.id, generation: this.epoch };
     this.tabs.push(new Tab(this.epoch, key, entry.shell, old, entry, this.actions, validated,
       this.closing.get(entry.id), inherited));

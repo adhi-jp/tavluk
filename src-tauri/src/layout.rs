@@ -20,6 +20,8 @@ pub struct Bounds {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tab {
     pub id: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     pub name: String,
     pub shell: String,
     pub directory: String,
@@ -70,6 +72,7 @@ impl Layout {
             for t in &g.tabs {
                 if t.id == 0
                     || !tabs.insert(t.id)
+                    || t.kind.as_deref().is_some_and(|kind| kind != "notices")
                     || t.name.trim().is_empty()
                     || parse_shell(&t.shell).is_none()
                     || t.directory.is_empty()

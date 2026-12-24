@@ -8,6 +8,10 @@ for __tavluk_file in ~/.bash_profile ~/.bash_login ~/.profile; do
 done
 unset __tavluk_file
 
+if [[ -n ${TAVLUK_BIN-} && :${PATH-}: != *":$TAVLUK_BIN:"* ]]; then
+    export PATH=${PATH:+$PATH:}$TAVLUK_BIN
+fi
+
 __tavluk_prompt() {
     local status=$? LC_ALL=C path= byte hex i jobs_mark=0
     # Inspect a copy of the job table so bash still announces completed jobs.

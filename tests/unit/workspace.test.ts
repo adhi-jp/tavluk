@@ -162,7 +162,7 @@ test("focus and visibility control unread state, notifications exclude messages 
   a.event({ state: "working" });
   a.event({ state: "done", msg: "hidden" });
   expect(a.unread).toBe(true);
-  await vi.waitFor(() => expect(notice.mock.calls).toEqual([[1, { name: "A", label: "完了" }]]));
+  await vi.waitFor(() => expect(notice.mock.calls).toEqual([[1, { lines: ["A", "完了"] }]]));
   ws.focused = true;
   ws.seen();
   expect(a.unread).toBe(false);

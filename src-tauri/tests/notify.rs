@@ -5,7 +5,7 @@ use std::{
 use tavluk_lib::notify::Notifications;
 use windows::{UI::Notifications::ToastNotificationManager, core::HSTRING};
 
-fn wait_for(id: &str, expected: Option<&str>) {
+fn wait_for(id: &str, expected: Option<&[String]>) {
     let start = Instant::now();
     let history = ToastNotificationManager::History().unwrap();
     loop {
@@ -13,7 +13,7 @@ fn wait_for(id: &str, expected: Option<&str>) {
         if expected.is_none() && list.Size().unwrap() == 0 {
             return;
         }
-        if let Some(label) = expected
+        if let Some(lines) = expected
             && list.Size().unwrap() == 1
         {
             let toast = list.GetAt(0).unwrap();
@@ -22,12 +22,10 @@ fn wait_for(id: &str, expected: Option<&str>) {
                 .unwrap()
                 .GetElementsByTagName(windows::core::h!("text"))
                 .unwrap();
-            assert_eq!(text.Length().unwrap(), 2);
-            assert_eq!(
-                text.Item(0).unwrap().InnerText().unwrap().to_string(),
-                "猫 <&>"
-            );
-            if text.Item(1).unwrap().InnerText().unwrap() == label {
+            let actual: Vec<_> = (0..text.Length().unwrap())
+                .map(|i| text.Item(i).unwrap().InnerText().unwrap().to_string())
+                .collect();
+            if actual == lines {
                 return;
             }
         }
@@ -43,14 +41,16 @@ fn wait_for(id: &str, expected: Option<&str>) {
 fn windows_toast_history_replacement_removal_and_cleanup() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let mut app = Notifications::new(&tmp.path().canonicalize().unwrap(), true);
-    app.show(5, "猫 <&>", "質問", |_| {}, || {}).unwrap();
-    wait_for(app.id(), Some("質問"));
-    app.show(5, "猫 <&>", "完了", |_| {}, || {}).unwrap();
-    wait_for(app.id(), Some("完了"));
+    let question = ["猫 <&>".into(), "質問".into(), "犬 <&>".into()];
+    let done = ["猫 <&>".into(), "完了".into()];
+    app.show(5, &question, |_| {}, || {}).unwrap();
+    wait_for(app.id(), Some(&question));
+    app.show(5, &done, |_| {}, || {}).unwrap();
+    wait_for(app.id(), Some(&done));
     app.remove(5).unwrap();
     wait_for(app.id(), None);
-    app.show(6, "猫 <&>", "質問", |_| {}, || {}).unwrap();
-    wait_for(app.id(), Some("質問"));
+    app.show(6, &question[..2], |_| {}, || {}).unwrap();
+    wait_for(app.id(), Some(&question[..2]));
     app.clear();
     wait_for(app.id(), None);
 }

@@ -15,13 +15,17 @@ function api(ws: Workspace) {
       });
     },
     get active() { return ws.layout.active; },
+    get notices() {
+      return ws.notices.list.map(({ id, tab, label, text, unread }) => ({ id, tab, label, text, unread }));
+    },
     get groups() {
       return ws.layout.groups.map(group => ({
         ...group, tabs: group.tabs.map(entry => {
           const tab = ws.sessions.get(entry.id);
           return {
-            ...entry, state: tab?.state ?? "stopped", kind: tab?.kind, msg: tab?.msg,
-            label: tab?.label ?? "未起動", unread: !!tab?.unread, cwd: tab?.cwd, stale: tab?.stale,
+            ...entry, state: entry.kind ?? tab?.state ?? "stopped", kind: entry.kind ?? tab?.kind, msg: tab?.msg,
+            label: entry.kind ? String(ws.notices.unread) : tab?.label ?? "未起動",
+            unread: !!tab?.unread || ws.notices.has(entry.id), cwd: tab?.cwd, stale: tab?.stale,
             git: tab?.git.repo, gitError: tab?.git.reason,
             upstream: tab?.git.repo && upstream(tab.git.repo),
             gitLine: document.querySelector("#tab-" + entry.id + " .directory")?.textContent,

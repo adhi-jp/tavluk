@@ -28,6 +28,93 @@ pub struct Launch {
     pub env: Vec<(String, OsString)>,
 }
 
+fn wslenv(inherited: &str) -> String {
+    let owned = [
+        "TERM_PROGRAM",
+        "COLORTERM",
+        "TAVLUK_TAB",
+        "TAVLUK_INIT",
+        "TAVLUK_BIN",
+        "TAVLUK_NOTIFY",
+    ];
+    inherited
+        .split(':')
+        .filter(|entry| {
+            let name = entry.split('/').next().unwrap();
+            !name.is_empty() && !owned.iter().any(|key| name.eq_ignore_ascii_case(key))
+        })
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+impl Launch {
+    pub(crate) fn notifications(&mut self, shell: Shell, address: String, bin: &Path) {
+        self.env.push(("TAVLUK_NOTIFY".into(), address.into()));
+        let pass = match self.env.iter_mut().find(|(k, _)| k == "WSLENV") {
+            Some((_, value)) => value,
+            None => {
+                let inherited = wslenv(&env::var("WSLENV").unwrap_or_default());
+                &mut self.env.push_mut(("WSLENV".into(), inherited.into())).1
+            }
+        };
+        if !pass.is_empty() {
+            pass.push(":");
+        }
+        // A WSL shell started inside a Windows tab needs the folder as well.
+        pass.push("TAVLUK_NOTIFY:TAVLUK_BIN/p");
+        self.env.push(("TAVLUK_BIN".into(), bin.into()));
+        if !matches!(shell, Shell::Wsl) {
+            let mut path = env::var_os("Path").unwrap_or_default();
+            if !path.is_empty() {
+                path.push(";");
+            }
+            path.push(bin);
+            self.env.push(("Path".into(), path));
+        }
+    }
+}
+
+#[test]
+fn notification_variables_cross_wsl_without_translating_the_address() {
+    assert_eq!(
+        wslenv(
+            "A/l:TAVLUK_NOTIFY/p:COLORTERM:TAVLUK_TAB/u:tavluk_bin/w::B:TERM_PROGRAM:TAVLUK_INIT"
+        ),
+        "A/l:B"
+    );
+    let bin = Path::new(r"C:\Program Files\Tavluk");
+    for shell in [Shell::PowerShell, Shell::Wsl] {
+        let mut launch = shell.launch(Path::new("resources"), 3).unwrap();
+        assert!(
+            !launch
+                .env
+                .iter()
+                .any(|(k, _)| k == "TAVLUK_NOTIFY" || k == "TAVLUK_BIN")
+        );
+        launch.notifications(shell, "3,1,pipe".into(), bin);
+        let get = |key| {
+            launch
+                .env
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, v)| v.as_os_str())
+        };
+        assert_eq!(get("TAVLUK_NOTIFY").unwrap(), "3,1,pipe");
+        let pass = get("WSLENV").unwrap().to_str().unwrap();
+        assert_eq!(pass.matches("TAVLUK_NOTIFY").count(), 1);
+        assert!(pass.split(':').any(|s| s == "TAVLUK_NOTIFY"));
+        assert_eq!(get("TAVLUK_BIN").unwrap(), bin);
+        assert!(pass.split(':').any(|s| s == "TAVLUK_BIN/p"));
+        if matches!(shell, Shell::Wsl) {
+            assert!(get("Path").is_none());
+        } else {
+            let inherited = env::var_os("Path").unwrap();
+            let expected = env::split_paths(&inherited).chain([bin.into()]);
+            assert!(env::split_paths(get("Path").unwrap()).eq(expected));
+        }
+    }
+}
+
 pub fn encoded(script: &str) -> String {
     STANDARD.encode(
         script
@@ -336,18 +423,7 @@ impl Shell {
             ("TERM_PROGRAM".into(), OsString::from("tavluk")),
             ("COLORTERM".into(), OsString::from("truecolor")),
         ];
-        let mut pass = env::var("WSLENV")
-            .unwrap_or_default()
-            .split(':')
-            .filter(|key| {
-                !key.is_empty()
-                    && !matches!(
-                        key.split('/').next(),
-                        Some("TERM_PROGRAM" | "COLORTERM" | "TAVLUK_TAB" | "TAVLUK_INIT")
-                    )
-            })
-            .collect::<Vec<_>>()
-            .join(":");
+        let mut pass = wslenv(&env::var("WSLENV").unwrap_or_default());
         if !pass.is_empty() {
             pass.push(':');
         }

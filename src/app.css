@@ -66,8 +66,12 @@ header { border-bottom: 1px solid var(--line); }
 .split button + button { border-left-color: var(--line); border-radius: 0 5px 5px 0; }
 footer { color: var(--secondary); padding-block: 6px; border-top: 1px solid var(--line); }
 .jump { font-size: 12px; }
-nav footer { gap: 2px; }
+nav footer { gap: 2px; container-type: inline-size; }
+nav footer button { flex-shrink: 0; padding-inline: 4px; gap: 3px; }
 nav footer .jump { margin-right: auto; padding-inline: 3px; }
+@container (width < 255px) {
+  .jump span { display: none; }
+}
 #app:has(.preview) nav { max-width: calc(100vw - 400px); }
 .grip { position: absolute; inset: 0 -4px 0 auto; width: 8px; z-index: 2; cursor: ew-resize; touch-action: none; }
 .grip:hover::before, .grip:active::before {
@@ -137,6 +141,23 @@ section { position: absolute; inset: 8px 0 6px 10px; }
 .host { width: 100%; height: 100%; }
 .empty { display: grid; place-items: center; color: var(--secondary); gap: 10px; }
 .empty button { color: var(--text); }
+#notices { inset: 0; overflow-y: auto; padding: 18px; }
+#notices h2 { margin: 0 0 10px 8px; }
+#notices button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding: 7px 9px;
+  gap: 2px;
+  border-bottom-color: var(--line);
+}
+#notices strong { font-weight: 600; }
+#notices p, #notices .source { color: var(--secondary); font-size: 12px; }
+#notices .source { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+#notices time { font-variant-numeric: tabular-nums; }
 kbd { font: 12px "Segoe UI", sans-serif; color: var(--secondary); margin-left: 8px; }
 .start { width: min(420px, 88%); max-height: 90vh; overflow: auto; overflow-wrap: anywhere; }
 h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 18px; font-size: 16px; font-weight: 600; }

@@ -1,4 +1,5 @@
 import type { Layout, Profile } from "./model";
+import type { Notice } from "./notices.svelte";
 import type { Settings } from "./settings";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -9,6 +10,7 @@ export type Size = { cols: number; rows: number };
 export type Details = { state: Status; kind?: "permission" | "question" | "auth"; msg?: string };
 export type Existing = Details & { key: Key; shell: Shell; modes: string; exited: boolean; code?: number; running?: boolean; cwd?: string };
 export type Total = { key: Key; bytes: number };
+export type Toast = { lines: string[] };
 export type Directory = { directory: string; hostname?: string };
 export type Location = Directory & { epoch: number; key: Key; root?: string };
 export type Repository = {
@@ -33,7 +35,7 @@ export const ipc = {
   openWeb: (url: string) => invoke<void>("open_web", { url }),
   acknowledgeClose: (id: number) => invoke<boolean>("acknowledge_close", { id }),
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
-  desktop: () => invoke<{ settings: Settings; layout: Layout | null; warning?: string }>("desktop"),
+  desktop: () => invoke<{ settings: Settings; layout: Layout | null; warning?: string; notices?: Notice[] | null }>("desktop"),
   save: (epoch: number, layout: Layout | null, flush: boolean) =>
     invoke<void>("save_layout", { epoch, layout, flush }),
   settings: () => invoke<Settings | null>("refresh_settings"),
@@ -41,7 +43,8 @@ export const ipc = {
   distributions: () => invoke<string[]>("distributions"),
   pick: () => invoke<string | null>("pick_directory"),
   validate: (profile: Profile, inherited?: string) => invoke<string>("validate_profile", { profile, inherited }),
-  notice: (id: number, notice: { name: string; label: string } | null) =>
+  keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
+  notice: (id: number, notice: Toast | null) =>
     invoke<void>("notify_tab", { id, notice }),
   attach: () => invoke<{ epoch: number; sessions: Existing[] }>("pty_attach"),
   start: (epoch: number, key: Key, profile: Profile, size: Size) =>

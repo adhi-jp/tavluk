@@ -31,6 +31,7 @@ fn replacement_preserves_order_commands_and_window() {
     assert_eq!(changed.preview_width, 420);
     changed.preview_width = 510;
     changed.groups[0].tabs.reverse();
+    changed.groups[0].tabs[0].kind = Some("notices".into());
     store.update(changed).unwrap();
     store.flush(None).unwrap();
     let mut loaded = Store::load(path);
@@ -39,6 +40,15 @@ fn replacement_preserves_order_commands_and_window() {
     assert_eq!(current.preview_width, 510);
     assert!(current.groups[0].collapsed);
     assert_eq!(current.groups[0].tabs[1].command.as_deref(), Some("ls"));
+    let saved: serde_json::Value =
+        serde_json::from_slice(&fs::read(path.join("layout.json")).unwrap()).unwrap();
+    let tabs = &saved["groups"][0]["tabs"];
+    assert_eq!(tabs[0]["kind"], "notices");
+    assert!(tabs[1].get("kind").is_none());
+    assert_eq!(
+        &serde_json::to_value(&current.groups[0].tabs).unwrap(),
+        tabs
+    );
     assert_eq!(current.active, Some(4));
     assert_eq!(fs::read_dir(path).unwrap().count(), 1);
 }
@@ -51,11 +61,14 @@ fn corrupt_unsupported_or_inconsistent_files_are_preserved_and_reported() {
     unsupported.version += 1;
     let mut missing = layout();
     missing.active = Some(99);
+    let mut unknown = serde_json::to_value(layout()).unwrap();
+    unknown["groups"][0]["tabs"][0]["kind"] = json!("unknown");
     for bytes in [
         b"{".to_vec(),
         serde_json::to_vec(&duplicate).unwrap(),
         serde_json::to_vec(&unsupported).unwrap(),
         serde_json::to_vec(&missing).unwrap(),
+        serde_json::to_vec(&unknown).unwrap(),
     ] {
         let tmp = tempfile::tempdir_in("target").unwrap();
         let path = tmp.path().join("layout.json");
