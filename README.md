@@ -293,7 +293,7 @@ Tavluk は、エージェントの設定ファイルや `CLAUDE.md`、`AGENTS.md
 
 2. キーが必要なら、次のどれかで渡します。`tavluk.toml` にキーそのものは書けません。
 
-   - **Tavluk に登録する:** [通知の一覧](#通知の一覧)の「AI のキー」を押し、キーを貼り付けて保存します。Windows の機能で暗号化し、`%APPDATA%\jp.adhi.tavluk\ai-key.bin` に保管します。ほかのパソコンやユーザーでは復号できません。同じユーザーで動くプログラムなら復号できます。
+   - **Tavluk に登録する:** [通知の一覧](#通知の一覧)の「AI のキー」を押し、キーを貼り付けて保存します。Windows の機能で暗号化し、`%APPDATA%\app.adhi.tavluk\ai-key.bin` に保管します。ほかのパソコンやユーザーでは復号できません。同じユーザーで動くプログラムなら復号できます。
    - **環境変数を使う:** 設定に変数の名前を書きます。変数を変えたら、Tavluk を起動し直します。
 
      ```toml
@@ -395,13 +395,13 @@ printf '\e]9;%s\a' "終わりました"
 
 更新の画面が「中止」「再試行」「無視」を聞いて止まったら、Tavluk のファイルを使っているプログラムを終了し、「再試行」を押します。この画面が隠れているときは、Tavluk を起動すると前に出ます。
 
-更新中に電源が切れたあと、Tavluk やタブが開かなくなったら、Tavluk を終了してから `%LOCALAPPDATA%\jp.adhi.tavluk\update\setup.exe` を実行すると直ります。設定とタブの配置は残ります。
+更新中に電源が切れたあと、Tavluk やタブが開かなくなったら、Tavluk を終了してから `%LOCALAPPDATA%\app.adhi.tavluk\update\setup.exe` を実行すると直ります。設定とタブの配置は残ります。
 
 前の版に戻すには、その版のインストーラーを実行します。戻す前の版は自動では適用しませんが、さらに新しい版が出ると適用します。止めるには、設定で `[update]` の `auto = false` にします。確認も適用もしなくなります。`true` に戻すと、30 分以内か次の起動時に確認を再開します。
 
 ## 設定
 
-設定ファイルは `%APPDATA%\jp.adhi.tavluk\tavluk.toml` です。サイドバー右下の設定ボタンで開けます。保存すると、1 秒ほどで反映します。再起動は要りません。
+設定ファイルは `%APPDATA%\app.adhi.tavluk\tavluk.toml` です。サイドバー右下の設定ボタンで開けます。保存すると、1 秒ほどで反映します。再起動は要りません。
 
 | キー | 既定値 | 内容 |
 |---|---|---|
@@ -574,9 +574,9 @@ Tavluk を終了し、Windows の「設定」→「アプリ」→「インス�
 
 | 場所 | 内容 |
 |---|---|
-| `%APPDATA%\jp.adhi.tavluk` | 設定、タブの配置、退避したファイル。入れ直して使うなら残します |
-| `%LOCALAPPDATA%\jp.adhi.tavluk` | WebView2 のデータ、ダウンロードした更新 |
-| レジストリの `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\jp.adhi.tavluk` | 通知に使う名前とアイコン |
+| `%APPDATA%\app.adhi.tavluk` | 設定、タブの配置、退避したファイル。入れ直して使うなら残します |
+| `%LOCALAPPDATA%\app.adhi.tavluk` | WebView2 のデータ、ダウンロードした更新 |
+| レジストリの `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\app.adhi.tavluk` | 通知に使う名前とアイコン |
 | `%LOCALAPPDATA%\tavluk-mirror` | ビルド用の複製（自分でビルドした場合） |
 
 WSL の中と、エージェントの設定には、何も書き込んでいません。
