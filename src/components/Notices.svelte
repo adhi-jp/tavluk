@@ -1,31 +1,34 @@
 <script lang="ts">
+  import { ipc } from "../lib/ipc";
   import type { Workspace } from "../lib/workspace.svelte";
+  import AiKey from "./AiKey.svelte";
   import Icon from "./Icon.svelte";
+  import NoticeEntry from "./NoticeEntry.svelte";
 
   let { ws }: { ws: Workspace } = $props();
+  let editing = $state<{ url: string; stored: boolean }>();
 
-  function when(time: number) {
-    const date = new Date(time);
-    const clock = date.toTimeString().slice(0, 5);
-    return date.toDateString() === new Date().toDateString() ? clock : date.toLocaleDateString("ja-JP") + " " + clock;
+  async function editKey() {
+    const ai = ws.settings.ai;
+    if (!ai?.entered) return;
+    const stored = await ipc.hasAiKey();
+    if (ws.settings.ai?.entered && ws.settings.ai.url === ai.url) editing = { url: ai.url, stored };
   }
 </script>
 
 <section id="notices" aria-labelledby="notices-title" tabindex="-1">
-  <h2 id="notices-title"><Icon name="bell" size={20}/>通知の一覧</h2>
+  <header>
+    <h2 id="notices-title"><Icon name="bell" size={20}/>通知の一覧</h2>
+    {#if ws.settings.ai?.entered}
+      <button onclick={() => editKey().catch(ws.report)}>AI のキー</button>
+    {/if}
+  </header>
   {#each ws.notices.list as notice (notice.id)}
-    {@const entry = ws.tabs.find(t => t.id === notice.tab)}
-    <button disabled={!entry} onclick={() => ws.select(notice.tab)}>
-      <span class="source">
-        {#if notice.unread}<span class="unread" role="img" aria-label="未読"></span>{/if}
-        <time>{when(notice.time)}</time>
-        <bdi>{entry?.name ?? notice.name}</bdi>
-        {#if !entry}<span>閉じたタブ</span>{/if}
-      </span>
-      {#if notice.label}<strong>{notice.label}</strong>{/if}
-      {#if notice.text}<span>{notice.text}</span>{/if}
-    </button>
+    <NoticeEntry {ws} {notice}/>
   {:else}
     <p>通知はありません</p>
   {/each}
 </section>
+{#if editing}
+  <AiKey {ws} url={editing.url} stored={editing.stored} close={() => editing = undefined}/>
+{/if}

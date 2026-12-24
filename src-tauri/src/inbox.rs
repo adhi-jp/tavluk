@@ -65,9 +65,12 @@ fn receive(pipe: &mut File, app: &Weak<Sessions>) -> Result<(), &'static str> {
     })?;
     let request: Request =
         serde_json::from_slice(&bytes[..count]).map_err(|_| "通知の形式を確認してください。")?;
-    let mut message =
-        Message::new(&request.title, &request.text).ok_or("本文を指定してください。")?;
-    message.answer = request.answer;
+    let message = if request.answer {
+        Message::answer(&request.text)
+    } else {
+        Message::new(&request.title, &request.text)
+    }
+    .ok_or("本文を指定してください。")?;
     if app
         .upgrade()
         .is_some_and(|app| app.deliver(request.key, message))

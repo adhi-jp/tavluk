@@ -5,13 +5,14 @@ import { InputQueue } from "./input";
 import { Stream, type Receiver, type SessionEvent } from "./stream";
 
 import { label, notifies, Output } from "./attention";
+import { blocked, tidy, untitled } from "./notice-text";
 import type { Entry } from "./model";
 import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
 import { bindLinks } from "./links";
 import type { Font } from "./settings";
 
-export type Notification = { state: boolean; label: string; text?: string; agentText?: string };
+export type Notification = { state: boolean; label: string; text?: string; agentText?: string; answer?: string };
 
 export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
@@ -181,7 +182,20 @@ export class Tab implements Receiver {
 
   private flushNotice() {
     const notice = this.takeNotice();
-    if (notice) this.actions?.notify(this, notice);
+    if (!notice) return;
+    if (!notice.state && notice.text) Object.assign(notice, untitled(notice.text));
+    this.actions?.notify(this, notice);
+  }
+
+  private join(notice: Notification, text: string, answer?: string) {
+    // With a Stop answer waiting, the message belongs to another program.
+    if (this.state === "done" && !answer) {
+      notice.answer = text;
+      notice.text = tidy(text) || undefined;
+    } else {
+      notice.text = this.state === "blocked" ? blocked(text, true) : text;
+    }
+    this.actions?.notify(this, notice);
   }
 
   event(value: SessionEvent) {
@@ -199,10 +213,14 @@ export class Tab implements Receiver {
       if (notify) {
         this.unread = true;
         const text = this.takeNotice()?.text;
-        const agentText = value.msg || (value.state === "done" ? answer : undefined);
-        const notice = { state: true, label: label(value), text, agentText };
-        if (text || agentText) this.actions?.notify(this, notice);
-        else this.waitForPair(notice);
+        const notice = { state: true, label: label(value) };
+        if (text) this.join(notice, text, answer);
+        else if (value.msg) {
+          const agentText = value.state === "blocked" ? blocked(value.msg, false) : value.msg;
+          this.actions?.notify(this, { ...notice, agentText });
+        } else if (value.state === "done" && answer) {
+          this.actions?.notify(this, { ...notice, answer, agentText: tidy(answer) || undefined });
+        } else this.waitForPair(notice);
       }
       this.git.stateChanged();
     } else if ("notice" in value) {
@@ -212,8 +230,7 @@ export class Tab implements Receiver {
         return;
       }
       if (!message.title && this.waiting?.notice.state) {
-        this.waiting.notice.text = message.text;
-        this.flushNotice();
+        this.join(this.takeNotice()!, message.text, this.answer);
         return;
       }
       this.flushNotice();

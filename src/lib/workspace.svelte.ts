@@ -1,6 +1,7 @@
 import { tick } from "svelte";
 import { ipc, type Location, type Toast } from "./ipc";
-import { Notices } from "./notices.svelte";
+import { generatedLabel, Notices, type Notice } from "./notices.svelte";
+import { tidy } from "./notice-text";
 import { classifyTarget } from "./links";
 import { Previews } from "./preview.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
@@ -16,7 +17,7 @@ type Confirmation = { message: string; action: string; accept: () => void };
 export class Workspace implements Actions {
   layout = $state<Layout>(initial());
   settings = $state<Settings>({
-    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true, errors: [],
+    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true, ai: null, errors: [],
   });
   size = $state<number>();
   font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
@@ -41,6 +42,8 @@ export class Workspace implements Actions {
   private checking = false;
   private checkingClose = new Map<Tab, Promise<Set<number>>>();
   private noticeFailed = false;
+  private writing = new Set<number>();
+  private writingState = { failed: false };
   private toasts = new Map<number, Toast | null>();
   private sending = new Set<number>();
   private notified = new Set<number>();
@@ -85,6 +88,7 @@ export class Workspace implements Actions {
   }
 
   private apply(settings: Settings) {
+    this.writingState = { failed: false };
     if (settings.terminal.font_size !== this.settings.terminal.font_size) this.size = undefined;
     if (!settings.enabled) for (const id of this.notified) this.dismiss(id);
     this.replaceMessages(this.settings.errors, settings.errors);
@@ -194,9 +198,48 @@ export class Workspace implements Actions {
     const text = notice.text ?? (this.settings.agent_text ? notice.agentText : undefined);
     this.notices.add({ tab: entry.id, name: entry.name, label, text: text ?? "", unread, state });
     if (!unread || !this.settings.enabled || this.quitting) return;
-    const body = text ?? this.notices.latestText(entry.id);
-    this.notified.add(entry.id);
-    this.notice(entry.id, { lines: [entry.name, label, body ?? ""].filter(Boolean) });
+    const added = this.notices.list[0]!;
+    if (text && notice.answer && this.settings.ai && this.settings.agent_text && !this.writing.has(entry.id)) {
+      void this.writeNotice(added, notice.answer);
+    } else this.showNotice(added);
+  }
+
+  async saveAiKey(url: string, key: string | null) {
+    await ipc.saveAiKey(url, key);
+    this.writingState = { failed: false };
+  }
+
+  private async writeNotice(entry: Notice, answer: string) {
+    this.writing.add(entry.tab);
+    const state = this.writingState;
+    let generated = "";
+    try {
+      const result = await ipc.writeNotice(answer);
+      if (result !== null) {
+        generated = tidy(result);
+        if (!generated) throw "AI の返答が空です。モデルを確認してください。";
+        this.notices.generated(entry.id, generated);
+        state.failed = false;
+      }
+    } catch (error) {
+      if (state === this.writingState && !state.failed) {
+        state.failed = true;
+        this.report("通知文を生成できませんでした。原文を表示します。 " + error);
+      }
+    } finally {
+      this.writing.delete(entry.tab);
+    }
+    const latest = this.notices.list.find(n => n.tab === entry.tab);
+    if (latest?.id === entry.id && latest.unread && this.settings.enabled && !this.quitting && !this.stopped) {
+      this.showNotice(entry, generated);
+    }
+  }
+
+  private showNotice(entry: Notice, generated?: string) {
+    const label = generated ? generatedLabel : entry.label;
+    const body = generated || entry.text || this.notices.latestText(entry.tab);
+    this.notified.add(entry.tab);
+    this.notice(entry.tab, { lines: [entry.name, label, body ?? ""].filter(Boolean) });
   }
 
   private dismiss(id: number) {

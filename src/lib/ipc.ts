@@ -44,6 +44,9 @@ export const ipc = {
   pick: () => invoke<string | null>("pick_directory"),
   validate: (profile: Profile, inherited?: string) => invoke<string>("validate_profile", { profile, inherited }),
   keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
+  hasAiKey: () => invoke<boolean>("has_ai_key"),
+  saveAiKey: (url: string, key: string | null) => invoke<void>("save_ai_key", { url, key }),
+  writeNotice: (answer: string) => invoke<string | null>("write_notice", { answer }),
   notice: (id: number, notice: Toast | null) =>
     invoke<void>("notify_tab", { id, notice }),
   attach: () => invoke<{ epoch: number; sessions: Existing[] }>("pty_attach"),

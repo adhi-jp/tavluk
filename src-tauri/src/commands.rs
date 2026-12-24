@@ -377,6 +377,31 @@ pub struct Notice {
 }
 
 #[tauri::command]
+pub async fn save_ai_key(data: Data<'_>, url: String, key: Option<String>) -> Result<(), String> {
+    let data = data.inner().clone();
+    blocking(move || {
+        let settings = data.settings.lock().unwrap().settings();
+        data.ai.save(&settings, &url, key.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn has_ai_key(data: Data<'_>) -> bool {
+    data.ai.has_key()
+}
+
+#[tauri::command]
+pub async fn write_notice(data: Data<'_>, answer: String) -> Result<Option<String>, String> {
+    let data = data.inner().clone();
+    blocking(move || {
+        let current = || data.settings.lock().unwrap().settings();
+        data.ai.write(&current(), &answer, current)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn notify_tab(
     app: AppHandle,
     data: Data<'_>,

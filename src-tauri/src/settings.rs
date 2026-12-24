@@ -31,7 +31,39 @@ pub struct Settings {
     pub new_tab: Profile,
     pub enabled: bool,
     pub agent_text: bool,
+    #[serde(serialize_with = "ai_for_page")]
+    pub ai: Option<Ai>,
     pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Ai {
+    pub url: String,
+    pub model: String,
+    pub timeout: u64,
+    pub options: toml::Table,
+    pub key: KeySource,
+}
+
+#[derive(Debug, Clone)]
+pub enum KeySource {
+    Entered,
+    Env(String),
+    Command(Vec<String>),
+}
+
+fn ai_for_page<S: serde::Serializer>(ai: &Option<Ai>, serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Page<'a> {
+        url: &'a str,
+        entered: bool,
+    }
+    ai.as_ref()
+        .map(|ai| Page {
+            url: &ai.url,
+            entered: matches!(ai.key, KeySource::Entered),
+        })
+        .serialize(serializer)
 }
 
 impl Default for Settings {
@@ -49,6 +81,7 @@ impl Default for Settings {
             },
             enabled: true,
             agent_text: true,
+            ai: None,
             errors: vec![],
         }
     }
@@ -70,6 +103,14 @@ pub fn template() -> String {
 [notifications]
 # enabled = true
 # agent_text = true   # 返答・質問・承認の内容を通知に入れる。新しいタブから反映
+
+# [notifications.ai]   # 完了時に返答を下記の接続先に送り、通知文を生成する
+# url = "http://127.0.0.1:11434/v1"
+# model = "qwen3:8b"
+# timeout = 10   # 秒
+# options = {{ reasoning_effort = "none" }}
+# api_key_env = "TAVLUK_AI_KEY"   # 「AI のキー」で入力する代わりに、どちらか一方を指定
+# api_key_command = ["op", "read", "op://Private/AI/credential"]
 "#,
         serde_json::to_string(&FONTS).unwrap(),
         shell::default_shell()
@@ -84,8 +125,90 @@ pub fn parse(text: &str) -> Settings {
     parse_with_previous(text, None)
 }
 
+fn valid_url(text: &str) -> bool {
+    let Some((scheme, rest)) = text.split_once("://") else {
+        return false;
+    };
+    let host = rest.split('/').next().unwrap_or_default();
+    (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        && !host.is_empty()
+        && !host.contains('@')
+        && !text.contains(['\\', '?', '#'])
+        && !text.chars().any(|c| c.is_control() || c.is_whitespace())
+        && tauri::Url::parse(text).is_ok_and(|url| url.has_host())
+}
+
+fn key_source(table: &toml::Table, errors: &mut Vec<String>) -> Option<KeySource> {
+    let mut key = Some(KeySource::Entered);
+    if let Some(value) = table.get("api_key_env") {
+        key = value
+            .as_str()
+            .filter(|s| !s.is_empty() && !s.contains('=') && !s.contains(char::is_control))
+            .map(|name| KeySource::Env(name.into()));
+        if key.is_none() {
+            errors.push(
+                "tavluk.toml の notifications.ai.api_key_env に環境変数名を指定してください。"
+                    .into(),
+            );
+        }
+    }
+    if let Some(value) = table.get("api_key_command") {
+        if table.contains_key("api_key_env") {
+            errors.push("tavluk.toml の notifications.ai.api_key_command と api_key_env はどちらか一方を指定してください。".into());
+            return None;
+        }
+        key = value
+            .as_array()
+            .and_then(|args| args.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+            .filter(|args| {
+                args.first().is_some_and(|s| !s.is_empty())
+                    && !args.iter().any(|s| s.contains('\0'))
+            })
+            .map(|args| KeySource::Command(args.into_iter().map(String::from).collect()));
+        if key.is_none() {
+            errors.push("tavluk.toml の notifications.ai.api_key_command にプログラム名と引数を配列で指定してください。".into());
+        }
+    }
+    key
+}
+
+fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
+    let mut url = None;
+    let mut model = None;
+    let mut timeout = 10;
+    let mut options = toml::Table::new();
+    for (name, value) in table {
+        match (name.as_str(), value) {
+            ("url", Value::String(s)) if valid_url(s) => url = Some(s.trim_end_matches('/').into()),
+            ("model", Value::String(s))
+                if !s.trim().is_empty() && !s.contains(char::is_control) =>
+            {
+                model = Some(s.clone());
+            }
+            ("timeout", Value::Integer(n @ 1..=120)) => timeout = *n as u64,
+            ("options", Value::Table(t)) => options = t.clone(),
+            ("api_key_env" | "api_key_command", _) => (),
+            _ => errors.push(invalid(&format!("notifications.ai.{name}"))),
+        }
+    }
+    if url.is_some() && !table.contains_key("model") {
+        errors.push(invalid("notifications.ai.model"));
+    }
+    if model.is_some() && !table.contains_key("url") {
+        errors.push(invalid("notifications.ai.url"));
+    }
+    Some(Ai {
+        key: key_source(table, errors)?,
+        url: url?,
+        model: model?,
+        timeout,
+        options,
+    })
+}
+
 fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
-    let table = match text.trim_start_matches('\u{feff}').parse::<toml::Table>() {
+    let text = text.trim_start_matches('\u{feff}');
+    let table = match text.parse::<toml::Table>() {
         Ok(t) => t,
         Err(e) => {
             let mut result = previous.cloned().unwrap_or_default();
@@ -94,7 +217,14 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
             } else {
                 "既定値を使います。"
             };
-            result.errors = vec![format!("tavluk.toml の書式を修正してください。{action}{e}")];
+            // A parser excerpt could expose the AI settings to the page.
+            let line = e
+                .span()
+                .map_or(1, |s| text[..s.start].matches('\n').count() + 1);
+            result.errors = vec![format!(
+                "tavluk.toml の {line} 行目（{}）の書式を修正してください。{action}",
+                e.message()
+            )];
             return result;
         }
     };
@@ -144,6 +274,9 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
                 }
                 ("notifications.enabled", Value::Boolean(b)) => result.enabled = *b,
                 ("notifications.agent_text", Value::Boolean(b)) => result.agent_text = *b,
+                ("notifications.ai", Value::Table(t)) => {
+                    result.ai = parse_ai(t, &mut result.errors)
+                }
                 _ => result.errors.push(invalid(&key)),
             }
         }

@@ -64,8 +64,17 @@ fn claude_stop() {
     if let Ok(stop) = serde_json::from_str::<serde_json::Value>(&input)
         && let Some(answer) = stop["last_assistant_message"].as_str()
     {
-        // One extra character lets Message::new mark a truncated answer.
-        let text: String = answer.chars().take(1001).collect();
+        // Count CRLF once. JSON would otherwise expand some controls to six bytes.
+        let text: String = answer
+            .replace("\r\n", "\n")
+            .chars()
+            .take(4001)
+            .map(|c| match c {
+                '\r' | '\n' => '\n',
+                c if c.is_control() => ' ',
+                c => c,
+            })
+            .collect();
         let _ = send("", &text, true);
     }
 }

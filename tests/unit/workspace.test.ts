@@ -64,7 +64,7 @@ test("held new and close shortcuts are consumed without repeating", () => {
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
-  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, agent_text: true, errors: ["syntax"] };
+  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, agent_text: true, ai: null, errors: ["syntax"] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings, warning: "layout" });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
@@ -107,7 +107,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ layout, settings: {
-    terminal: defaults, new_tab: saved, enabled: true, agent_text: true, errors: [],
+    terminal: defaults, new_tab: saved, enabled: true, agent_text: true, ai: null, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.mocked(ipc.validate).mockRejectedValue("bad path");

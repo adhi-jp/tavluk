@@ -1,5 +1,172 @@
+use serde_json::json;
 use std::fs;
-use tavluk_lib::settings::{Watcher, parse, template};
+use tavluk_lib::settings::{KeySource, Watcher, parse, template};
+
+#[test]
+fn only_the_ai_address_and_whether_to_enter_a_key_reach_the_page() {
+    for text in ["", "[notifications]\nenabled = false", &template()] {
+        let settings = parse(text);
+        assert!(settings.errors.is_empty() && settings.ai.is_none());
+        assert!(serde_json::to_value(settings).unwrap()["ai"].is_null());
+    }
+    for skip in ["api_key_env", "api_key_command"] {
+        let example = template()
+            .lines()
+            .filter(|line| !line.contains(skip))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .replace("\n# ", "\n");
+        let example = parse(&example);
+        assert!(example.errors.is_empty());
+        let ai = example.ai.as_ref().unwrap();
+        assert_eq!(ai.url, "http://127.0.0.1:11434/v1");
+        assert_eq!(ai.timeout, 10);
+        assert!(!ai.options.is_empty());
+        assert_eq!(
+            matches!(&ai.key, KeySource::Command(_)),
+            skip == "api_key_env"
+        );
+        let page = serde_json::to_value(&example).unwrap();
+        assert_eq!(page["ai"], json!({"url": ai.url, "entered": false}));
+        for hidden in ["TAVLUK_AI_KEY", "op://", "qwen3", "reasoning_effort"] {
+            assert!(!page.to_string().contains(hidden));
+        }
+    }
+
+    let settings = parse(
+        r#"[notifications.ai]
+url = "https://example.invalid/v1/"
+model = "my-model"
+timeout = 120
+options = { custom = { limit = 20 } }
+key = "not-a-key"
+"#,
+    );
+    assert_eq!(settings.errors.len(), 1);
+    assert!(settings.errors[0].contains("notifications.ai.key"));
+    let ai = settings.ai.as_ref().unwrap();
+    assert_eq!(ai.timeout, 120);
+    assert_eq!(ai.options["custom"]["limit"].as_integer(), Some(20));
+    let page = serde_json::to_value(settings).unwrap();
+    assert_eq!(
+        page["ai"],
+        json!({"url":"https://example.invalid/v1", "entered":true})
+    );
+    for hidden in ["my-model", "custom", "not-a-key"] {
+        assert!(!page.to_string().contains(hidden));
+    }
+    let text = "[notifications.ai]\nmodel = 'my-model' ?";
+    let broken = parse(text);
+    let reason = text.parse::<toml::Table>().unwrap_err();
+    assert!(broken.errors[0].contains(&format!("2 行目（{}）", reason.message())));
+    assert!(!serde_json::to_string(&broken).unwrap().contains("my-model"));
+}
+
+#[test]
+fn an_invalid_or_ambiguous_key_source_disables_ai_without_showing_values() {
+    let read = |fields: &str| {
+        parse(&format!(
+            "[notifications.ai]\nurl = 'http://localhost'\nmodel = 'm'\n{fields}"
+        ))
+    };
+    for (name, values) in [
+        (
+            "api_key_env",
+            &["false", "''", "'hidden=x'", r#""hidden\n""#][..],
+        ),
+        (
+            "api_key_command",
+            &[
+                "'hidden'",
+                "[]",
+                "['', 'hidden']",
+                "['hidden', 1]",
+                r#"["hidden", "a\u0000b"]"#,
+            ][..],
+        ),
+    ] {
+        for value in values {
+            let s = read(&format!("{name} = {value}"));
+            assert!(s.ai.is_none());
+            assert_eq!(s.errors.len(), 1);
+            assert!(s.errors[0].contains(&format!("notifications.ai.{name}")));
+            assert!(!s.errors[0].contains("hidden"));
+        }
+    }
+    let both = read("api_key_command = ['hidden']\napi_key_env = 'hidden'");
+    assert!(both.ai.is_none());
+    assert_eq!(both.errors.len(), 1);
+    assert!(both.errors[0].contains("notifications.ai.api_key_command"));
+    assert!(!both.errors[0].contains("hidden"));
+    let s = read("api_key_command = ['node.exe', 'arg', '']");
+    assert!(s.errors.is_empty());
+    assert!(
+        matches!(s.ai.unwrap().key, KeySource::Command(args) if args == ["node.exe", "arg", ""])
+    );
+}
+
+#[test]
+fn ai_requires_a_base_url_and_model_and_reports_each_bad_field() {
+    let read = |fields: &str| parse(&format!("[notifications.ai]\n{fields}"));
+    for url in [
+        "http://localhost:80",
+        "https://example.invalid/v1",
+        "http://[::1]/v1/",
+    ] {
+        let settings = read(&format!("url = '{url}'\nmodel = 'm'"));
+        assert!(settings.errors.is_empty());
+        assert_eq!(settings.ai.unwrap().timeout, 10);
+    }
+    for url in [
+        "",
+        "http://",
+        "https:///v1",
+        "http:localhost",
+        "ftp://host",
+        "http://user:pw@host",
+        "https://@host",
+        "http://host?x",
+        "http://host/v1#",
+        "http://host path",
+        "http://host:wrong",
+    ] {
+        let settings = read(&format!("url = '{url}'\nmodel = 'm'"));
+        assert!(settings.ai.is_none(), "{url}");
+        assert_eq!(settings.errors.len(), 1);
+        assert!(settings.errors[0].contains("notifications.ai.url"));
+    }
+    for (fields, key) in [
+        ("url = 'http://localhost'", "model"),
+        ("model = 'm'", "url"),
+        ("url = 'http://localhost'\nmodel = ' '", "model"),
+    ] {
+        let settings = read(fields);
+        assert!(settings.ai.is_none());
+        assert!(settings.errors[0].contains(&format!("notifications.ai.{key}")));
+    }
+    let wrong = read("url = 1\nmodel = false\ntimeout = '5'\noptions = []\nother = 1");
+    assert!(wrong.ai.is_none());
+    assert_eq!(wrong.errors.len(), 5);
+    for key in ["url", "model", "timeout", "options", "other"] {
+        assert!(
+            wrong
+                .errors
+                .iter()
+                .any(|e| e.contains(&format!("notifications.ai.{key}")))
+        );
+    }
+    for timeout in [0, 1, 120, 121] {
+        let settings = read(&format!(
+            "url = 'http://localhost'\nmodel = 'm'\ntimeout = {timeout}"
+        ));
+        let valid = (1..=120).contains(&timeout);
+        assert_eq!(settings.errors.is_empty(), valid);
+        assert_eq!(
+            settings.ai.unwrap().timeout,
+            if valid { timeout } else { 10 }
+        );
+    }
+}
 
 #[test]
 fn agent_text_defaults_to_true_and_accepts_only_booleans() {

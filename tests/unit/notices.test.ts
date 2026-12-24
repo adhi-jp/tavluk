@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { render } from "svelte/server";
 import { tick } from "svelte";
+import AiKey from "../../src/components/AiKey.svelte";
 import Notices from "../../src/components/Notices.svelte";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
@@ -15,6 +16,28 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
+const ai = { url: "https://example.invalid/v1", entered: true };
+
+test("only an entered AI key has a button and its dialog offers deletion only for a stored key", () => {
+  const ws = new Workspace();
+  const list = () => render(Notices, { props: { ws } }).body;
+  expect(list()).not.toContain("AI のキー");
+  ws.settings.ai = { ...ai, entered: false };
+  expect(list()).not.toContain("AI のキー");
+  ws.settings.ai = ai;
+  expect(list()).toMatch(/<button[^>]*>AI のキー<\/button>/);
+  for (const stored of [false, true]) {
+    const { body } = render(AiKey, { props: { ws, url: ai.url, stored, close: vi.fn() } });
+    expect(body).toContain("<dialog");
+    expect(body).toContain(ai.url);
+    expect(body).toContain('type="password"');
+    expect(body).toContain('autocomplete="off"');
+    expect(body).toContain("保存");
+    expect(body).toContain("キャンセル");
+    expect(body.includes("削除")).toBe(stored);
+  }
+});
+
 function terminal(ws: Workspace, name = "A") {
   const tab = ws.sessions.get(ws.repeat()!)!;
   ws.active!.name = name;
@@ -24,6 +47,212 @@ function terminal(ws: Workspace, name = "A") {
 const states = [
   ["done", "完了"], ["blocked", "承認待ち"], ["error", "エラー"],
 ] as const;
+
+function done(tab: ReturnType<typeof terminal>, text: string) {
+  tab.event({ state: "working" });
+  tab.event({ notice: { text, answer: true } });
+  tab.event({ state: "done" });
+}
+
+test("only blocked reports and their messages lose approval prefixes, a lone question gets its label", () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  const command = "Bash: `touch **a**`";
+  tab.event({ state: "blocked", msg: "approve " + command });
+  tab.event({ state: "error", msg: "answer: **a**" });
+  tab.event({ state: "blocked", kind: "question", msg: "answer: X" });
+  tab.event({ state: "working" });
+  tab.event({ notice: { text: "Approval requested: " + command } });
+  tab.event({ state: "blocked" });
+  tab.event({ state: "working" });
+  tab.event({ state: "blocked" });
+  tab.event({ notice: { text: "Approval requested: X" } });
+  tab.event({ notice: { title: "題", text: "Question: X" } });
+  tab.event({ notice: { text: "Question: `X`" } });
+  vi.advanceTimersByTime(300);
+  expect(ws.notices.list.map(n => [n.label, n.text]).reverse()).toEqual([
+    ["承認待ち", command], ["エラー", "answer: **a**"], ["質問", "X"], ["承認待ち", command],
+    ["承認待ち", "X"], ["題", "Question: X"], ["質問", "`X`"],
+  ]);
+});
+
+test("the list shows the original at once and later the text of the toast in its place", async () => {
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  ws.settings.ai = ai;
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("**要約**\n" + "🐕".repeat(1000));
+  const answer = "## 結果\n```\n  a\n```\n\n未検証\n" + "猫".repeat(3000);
+  done(tab, answer);
+  expect(write).toHaveBeenCalledExactlyOnceWith(answer);
+  expect(ipc.notice).not.toHaveBeenCalled();
+  const text = "結果\n  a\n未検証\n" + "猫".repeat(988) + "…";
+  expect(ws.notices.list).toMatchObject([{ text, label: "完了", unread: true }]);
+  const body = () => render(Notices, { props: { ws } }).body;
+  expect(body()).toContain("結果\n  a\n未検証");
+  expect(body()).not.toMatch(/完了（AI）|aria-expanded/);
+  await tick();
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了（AI）", "要約\n" + "🐕".repeat(996) + "…"] });
+  expect(ws.notices.list).toMatchObject([{ text, label: "完了", unread: true }]);
+  expect(body()).toMatch(/aria-expanded="false"[^]*完了（AI）<[^]*<\/button>[^]*<button[^>]*>タブを開く<[^]*class="text[^>]*>要約\n🐕/);
+  expect(body()).not.toContain("未検証");
+  expect(ipc.keepNotices).toHaveBeenLastCalledWith(0, ws.notices.list);
+});
+
+test("only an enabled finished answer goes to the AI, including Codex in either order", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(null);
+  done(tab, "**既定**");
+  expect(ipc.notice).toHaveBeenCalledWith(1, { lines: ["A", "完了", "既定"] });
+  ws.settings.ai = ai;
+  ws.settings.agent_text = false;
+  done(tab, "非表示");
+  ws.settings.agent_text = true;
+  ws.settings.enabled = false;
+  done(tab, "通知なし");
+  ws.settings.enabled = true;
+  tab.event({ state: "blocked", msg: "approve Bash: touch a" });
+  tab.event({ state: "error", msg: "失敗" });
+  tab.event({ notice: { text: "**単独**" } });
+  await vi.advanceTimersByTimeAsync(300);
+  tab.event({ state: "done", msg: "**詳細**" });
+  tab.event({ state: "working" });
+  tab.event({ notice: { text: "**別**" } });
+  tab.event({ notice: { text: "返答", answer: true } });
+  tab.event({ state: "done" });
+  expect(ws.notices.list.slice(0, 3).map(n => n.text)).toEqual(["**別**", "**詳細**", "**単独**"]);
+  done(tab, "---\n***");
+  expect(ws.notices.list[0]?.text).toBe("");
+  await tick();
+  expect(write).not.toHaveBeenCalled();
+  tab.event({ state: "working" });
+  tab.event({ notice: { text: "**先**" } });
+  tab.event({ state: "done" });
+  await tick();
+  tab.event({ state: "working" });
+  tab.event({ state: "done" });
+  vi.advanceTimersByTime(299);
+  tab.event({ notice: { text: "`後`" } });
+  await tick();
+  expect(write.mock.calls).toEqual([["**先**"], ["`後`"]]);
+  expect(ws.notices.list.slice(0, 2).map(n => n.text)).toEqual(["後", "先"]);
+  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", "完了", "後"] });
+  expect(ws.messages).toEqual([]);
+});
+
+test("one request at a time per tab lets another tab finish and shows the second original immediately", async () => {
+  const ws = new Workspace();
+  ws.settings.ai = ai;
+  const a = terminal(ws);
+  const b = terminal(ws, "B");
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("生成");
+  done(a, "初回");
+  done(b, "別");
+  done(a, "**次**");
+  expect(write.mock.calls).toEqual([["初回"], ["別"]]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了", "次"] });
+  await tick();
+  expect(vi.mocked(ipc.notice).mock.calls).toEqual([
+    [1, { lines: ["A", "完了", "次"] }], [2, { lines: ["B", "完了（AI）", "生成"] }],
+  ]);
+});
+
+test.each(["seen", "closed", "newer", "disabled"])("a late popup is suppressed when %s", async action => {
+  const ws = new Workspace();
+  ws.settings.ai = ai;
+  const tab = terminal(ws);
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("古い");
+  done(tab, "返答");
+  if (action === "seen") {
+    ws.focused = true;
+    ws.seen();
+    ws.focused = false;
+  } else if (action === "closed") {
+    tab.exit(0);
+    await ws.close(ws.active!);
+  } else if (action === "newer") tab.event({ state: "error", msg: "失敗" });
+  else ws.settings.enabled = false;
+  await tick();
+  expect(write).toHaveBeenCalledExactlyOnceWith("返答");
+  expect(vi.mocked(ipc.notice).mock.calls).toEqual(action === "newer" ? [[1, { lines: ["A", "エラー", "失敗"] }]] : []);
+  expect(ws.notices.list.find(n => n.text === "返答")!.generated).toBe("古い");
+  if (action === "closed") {
+    const { body } = render(Notices, { props: { ws } });
+    expect(body).toContain("閉じたタブ");
+    expect(body).not.toMatch(/<button[^>]* disabled|タブを開く/);
+  }
+});
+
+async function attachedWithAi() {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  ws.settings.ai = ai;
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings: ws.settings });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "save").mockResolvedValue();
+  vi.spyOn(ipc, "settings").mockResolvedValue({ ...ws.settings });
+  await ws.attach();
+  return ws;
+}
+
+test("failure falls back to the original and warns once until success, a settings change or a new key", async () => {
+  const ws = await attachedWithAi();
+  const write = vi.spyOn(ipc, "writeNotice").mockRejectedValue("モデルを確認してください。");
+  try {
+    const tab = terminal(ws);
+    const finish = async () => { done(tab, "**結果**"); await tick(); };
+    await finish();
+    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", "完了", "結果"] });
+    expect(ws.messages).toEqual(["通知文を生成できませんでした。原文を表示します。 モデルを確認してください。"]);
+    ws.messages = [];
+    await finish();
+    expect(ws.messages).toEqual([]);
+    write.mockResolvedValueOnce("要約").mockResolvedValueOnce("---");
+    await finish();
+    await finish();
+    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", "完了", "結果"] });
+    expect(ws.messages[0]).toContain("空");
+    ws.messages = [];
+    await vi.advanceTimersByTimeAsync(1000);
+    await finish();
+    expect(ws.messages).toHaveLength(1);
+    ws.messages = [];
+    vi.spyOn(ipc, "saveAiKey").mockResolvedValue();
+    await ws.saveAiKey(ai.url, "new");
+    await finish();
+    expect(ws.messages).toHaveLength(1);
+    expect(write).toHaveBeenCalledTimes(6);
+  } finally { ws.stop(); }
+});
+
+test.each(["settings", "key"])("an old failure after a change of %s leaves the next warning available", async change => {
+  const ws = await attachedWithAi();
+  let reject!: (reason: string) => void;
+  const write = vi.spyOn(ipc, "writeNotice").mockRejectedValue("新しいエラー")
+    .mockReturnValueOnce(new Promise((_, fail) => reject = fail));
+  try {
+    const tab = terminal(ws);
+    done(tab, "**前**");
+    expect(write).toHaveBeenCalledOnce();
+    if (change === "settings") {
+      vi.mocked(ipc.settings).mockResolvedValueOnce({ ...ws.settings, ai: { ...ai, url: ai.url + "/other" } });
+      await vi.advanceTimersByTimeAsync(1000);
+    } else {
+      vi.spyOn(ipc, "saveAiKey").mockResolvedValue();
+      await ws.saveAiKey(ai.url, "new");
+    }
+    reject("古いエラー");
+    await tick();
+    expect(ws.messages).toEqual([]);
+    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", "完了", "前"] });
+    done(tab, "次");
+    await tick();
+    expect(ws.messages).toEqual(["通知文を生成できませんでした。原文を表示します。 新しいエラー"]);
+  } finally { ws.stop(); }
+});
 
 test.each(states)("an untitled message and %s in one burst give one entry and one toast", async (state, label) => {
   vi.useFakeTimers();
@@ -463,7 +692,7 @@ test("the bell counts unread entries and the list shows plain text, local times 
   expect(html).toContain("新しい名前");
   expect(html).toContain('aria-label="未読"');
   expect(html).toContain("08:05");
-  expect(html).toContain("2026/1/1 23:59");
+  expect(html).toContain(">1/1 23:59<");
   expect(html).toContain("&lt;img");
   expect(html.indexOf("今日")).toBeLessThan(html.indexOf("&lt;img"));
   expect(sidebar()).toContain('aria-label="通知の一覧（未読 2 件）"');
@@ -472,7 +701,7 @@ test("the bell counts unread entries and the list shows plain text, local times 
   expect(ws.notices.unread).toBe(0);
   expect(list()).toContain("閉じたタブ");
   expect(list()).toContain("元の名前");
-  expect(list()).toContain("<button disabled");
+  expect(list()).toMatch(/<button[^>]* disabled/);
   expect(sidebar()).not.toMatch(/未起動|directory|Git の状態を更新/);
 });
 

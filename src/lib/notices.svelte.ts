@@ -1,7 +1,10 @@
 import { ipc } from "./ipc";
 
+export const generatedLabel = "完了（AI）";
+
 export type Notice = {
   id: number; tab: number; name: string; label: string; text: string; time: number; unread: boolean; state: boolean;
+  generated?: string;
 };
 
 export class Notices {
@@ -24,6 +27,11 @@ export class Notices {
   read(tab: number) {
     if (!this.has(tab)) return;
     this.list = this.list.map(n => n.tab === tab && n.unread ? { ...n, unread: false } : n);
+    void this.save();
+  }
+
+  generated(id: number, text: string) {
+    this.list = this.list.map(n => n.id === id ? { ...n, generated: text } : n);
     void this.save();
   }
 

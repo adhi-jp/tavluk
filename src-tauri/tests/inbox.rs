@@ -249,8 +249,8 @@ fn only_an_interactive_stop_with_text_sends_one_silent_bounded_answer() {
     stop(Some(&format!("{address}-absent")), "cli", &input);
     stop(here, "cli", &input);
     tab.next();
-    let prefix = "答え「\"猫\"」 犬";
-    let expected = prefix.to_owned() + &"鳥".repeat(999 - prefix.chars().count()) + "…";
+    let prefix = "答え「\"猫\"」\n犬";
+    let expected = prefix.to_owned() + &"鳥".repeat(3999 - prefix.chars().count()) + "…";
     assert_eq!(tab.notices, [json!({"text":expected, "answer":true})]);
     success(
         client(&address)
@@ -260,6 +260,20 @@ fn only_an_interactive_stop_with_text_sends_one_silent_bounded_answer() {
     );
     tab.next();
     assert_eq!(tab.notices[1], json!({"text":"--claude-stop 本文"}));
+    let emoji = json!({"last_assistant_message": "🐕".repeat(4001)});
+    stop(here, "cli", &emoji.to_string());
+    tab.next();
+    assert_eq!(
+        tab.notices[2],
+        json!({"text":"🐕".repeat(3999) + "…", "answer":true})
+    );
+    let controls = json!({"last_assistant_message": format!("A\r\r\n{}B", "\0".repeat(3996))});
+    stop(here, "cli", &controls.to_string());
+    tab.next();
+    assert_eq!(
+        tab.notices[3],
+        json!({"text":format!("A\n\n{}B", " ".repeat(3996)), "answer":true})
+    );
     tab.app.close(1, TAB).unwrap();
     stop(here, "cli", &input);
     assert!(tab.app.transport.attach().1.is_empty());

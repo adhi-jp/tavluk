@@ -3,7 +3,7 @@
 Windows terminal for CLI AI agents: Tauri 2 and Rust behind a Svelte 5 page with xterm.js. User guide: [README.md](README.md).
 
 ## Layout
-- `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment. `message.rs`, `inbox.rs` and `bin/tavluk-notify.rs`: messages that agents send to the user.
+- `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment. `message.rs`, `inbox.rs` and `bin/tavluk-notify.rs`: messages that agents send to the user. `ai.rs`: notification text written by an AI, and its key.
 - `src-tauri/src/paths.rs`: the only gate from terminal text to a file. `git.rs`, `images.rs`, `preview.rs`, `open.rs` build on it.
 - `src/lib/`: page logic without markup, tested in `tests/unit/`. `src/components/`: markup.
 - `src-tauri/resources/shell/`: scripts loaded into the user's PowerShell and bash.
@@ -35,12 +35,14 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - `tauri` and `tauri-build` are exact in `Cargo.toml`; both lockfiles are committed.
 
 ## Rules that are easy to break
-- Terminal text is untrusted, including directory reports, link targets and agent messages. It must never cause network access or run anything. Check a path with `LocalFiles` before touching it: a server name alone makes Windows connect. Only Ctrl+click opens, and only images and http(s).
+- Terminal text is untrusted, including directory reports, link targets and agent messages. It must never cause network access or run anything. One deliberate exception: with `[notifications.ai]` set, `ai.rs` sends the last answer of a finished turn to that one address. Nothing else is sent, nothing from the text chooses the address, and the reply is only plain text for the notification. Check a path with `LocalFiles` before touching it: a server name alone makes Windows connect. Only Ctrl+click opens, and only images and http(s).
 - Git also runs in directories that a program printed. Keep the options that stop repository configuration from running commands, and never fetch. One accepted exception: `git status` runs the clean filters of an ordinary repository.
 - The page gets image ids, never file paths to load. Keep the CSP and `capabilities/default.json` minimal.
 - Agent state comes only from OSC 7501. Silence is never "done" or "waiting"; without a report the state is unknown.
 - Messages for the user come only from OSC 9, OSC 777 and the pipe, all through `Message::new`. They are plain text to show and never change the agent state or the "needs the user" count.
 - One end of a turn gives one notification. An `answer` from the pipe is not a message: it waits in its tab, is shown only with the next "done", and is forgotten when the state changes, so that an answer refused by a Stop hook of the user never shows. A message without a title and a state without a text wait 300 ms for each other, because Codex sends both in no fixed order. The `msg` of OSC 7501 is the third source of text; `status.rs` checks it.
+- The key for `[notifications.ai]` comes from one of three places: `ai-key.bin` (entered by the user, encrypted with DPAPI, bound to the url), `api_key_env`, `api_key_command`. Never put it as plain text in a settings file or into the Windows Credential Manager. A key never reaches the page, a message or a log, and goes only to the configured address, over https or to this machine. Messages about the command never contain its output.
+- Only answers are tidied as Markdown and sent to the AI. Questions, approvals and messages of other programs are shown as they came and never sent. The list gets the tidied original at once; only the Windows notification waits for the AI, and it says `完了（AI）`. In the list the generated text stands in place of the original until the entry is unfolded, never beside it. A click unfolds an entry that has more to show; any other entry opens its tab.
 - The pipe names a tab by id and generation. A silent client must not delay others or the exit of the application.
 - The notification list is an ordinary layout entry with `kind: "notices"` and no process: ask `sessions.canStart` before starting anything. Its content stays in memory and is never written to disk.
 - Rust answers `OSC 7501;?` before it publishes the output that held the query. Claude Code stays silent if another reply comes first.

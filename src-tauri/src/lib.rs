@@ -1,3 +1,4 @@
+pub mod ai;
 mod commands;
 mod files;
 pub mod git;
@@ -27,6 +28,7 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler
 struct Desktop {
     layout: Mutex<layout::Store>,
     settings: Mutex<settings::Watcher>,
+    ai: ai::Service,
     toasts: Mutex<notify::Notifications>,
     notices: Mutex<serde_json::Value>,
 }
@@ -35,6 +37,7 @@ impl Desktop {
     fn new(dir: &std::path::Path, test: bool) -> Self {
         Self {
             settings: Mutex::new(settings::Watcher::new(dir)),
+            ai: ai::Service::new(dir),
             layout: Mutex::new(layout::Store::load(dir)),
             toasts: Mutex::new(notify::Notifications::new(dir, test)),
             notices: Mutex::default(),
@@ -205,6 +208,9 @@ pub fn run() {
             commands::view_image,
             commands::pick_image,
             commands::open_web,
+            commands::save_ai_key,
+            commands::has_ai_key,
+            commands::write_notice,
             commands::notify_tab,
             commands::tab_selected,
             commands::acknowledge_close
