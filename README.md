@@ -532,9 +532,9 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 
 ### 更新を公開する
 
-配布元の URL と公開鍵を設定するまで、自動更新は働きません。最初に 1 回だけ、次の準備をします。
+更新は GitHub Releases で配ります。配布元の URL と公開鍵を設定するまで、自動更新は働きません。最初に 1 回だけ、次の準備をします。
 
-1. 署名用の鍵を作ります。
+1. 複製のフォルダーで、署名用の鍵を作ります。
 
    ```powershell
    pnpm tauri signer generate -w 鍵のパス
@@ -542,7 +542,14 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 
    秘密鍵とパスワードは、リポジトリの外に控えも作って保管します。**なくすと、配布済みの Tavluk は自動で更新できなくなります。**
 
-2. `src-tauri\tauri.conf.json` の `plugins.updater` に、公開鍵（`.pub` ファイルの中身）を `pubkey`、`latest.json` を置く `https://` の URL を `endpoints` として書きます。
+2. GitHub に**公開**リポジトリを用意します。Tavluk はログインせずにダウンロードするので、非公開のリポジトリからは更新できません。ソースを公開しないなら、リリース専用のリポジトリを分けます。空のリポジトリではリリースを作れないので、README を付けて作ります。
+
+3. `src-tauri/tauri.conf.json` の `plugins.updater` に、公開鍵（`.pub` ファイルの中身）と配布元を書きます。
+
+   ```json
+   "pubkey": "…",
+   "endpoints": ["https://github.com/所有者/リポジトリ/releases/latest/download/latest.json"]
+   ```
 
 最初に配布する版から、この設定を入れておきます。設定のない版は更新を受け取れません。
 
@@ -551,18 +558,18 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 1. `src-tauri/Cargo.toml` の `version` を上げ、`src-tauri` で `cargo update --workspace --offline` を実行して `Cargo.lock` にも反映します。両方をコミットします。
 
    必ず知らせたい更新なら、`[package.metadata.update]` の `important_below` もその版にします。それより古い版を使っている人には、重要な更新として出ます。次の版でも値は戻しません。
-2. 複製に同期し、Windows で作ります。`-BaseUrl` は、インストーラーを置く場所の URL です。`-Notes` は重要な更新で表示する説明です。
+2. 複製に同期し、Windows で作ります。`-BaseUrl` の最後は、次に作るリリースのタグです。`-Notes` は重要な更新で表示する説明です。
 
    ```powershell
    $env:TAURI_SIGNING_PRIVATE_KEY = "秘密鍵ファイルのパス"
-   powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://… -Notes "直した内容"
+   powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://github.com/所有者/リポジトリ/releases/download/v0.2.0 -Notes "直した内容"
    ```
 
    鍵のパスワードは、途中で聞かれたら入力します。
 
-3. `src-tauri\target\release\bundle\update\` の 2 つのファイルを置きます。先にインストーラー、次に `latest.json` です。
+3. GitHub でタグ `v0.2.0` のリリースを下書きとして作り、`src-tauri\target\release\bundle\update\` の 2 つのファイルを添付してから公開します。「Pre-release」にはしません。`latest.json` が最新の版として配られないためです。
 
-公開した版は取り下げられません。`latest.json` を前の版に戻しても、ダウンロード済みの Tavluk には適用されます。問題が見つかったら、直した新しい版を公開します。
+公開した版は取り下げられません。リリースを消しても、ダウンロード済みの Tavluk には適用されます。問題が見つかったら、直した新しい版を公開します。
 
 コードを変更するときの注意は [AGENTS.md](AGENTS.md) にあります。
 
