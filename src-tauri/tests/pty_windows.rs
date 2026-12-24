@@ -1,10 +1,10 @@
 #![cfg(windows)]
 
 use std::{
-    env,
+    env, fs,
     io::{self, BufRead, BufReader, Write},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    os::windows::process::CommandExt,
+    os::windows::process::{ChildExt, CommandExt},
     path::PathBuf,
     process::{self, Command, Stdio},
     sync::Mutex,
@@ -673,6 +673,62 @@ fn close_with_unacknowledged_output_and_blocked_writer() {
     }
     assert!(handles() <= before);
     assert!(threads() <= active);
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetErrorMode() -> u32;
+    fn SetErrorMode(mode: u32) -> u32;
+}
+
+#[test]
+fn a_program_starting_after_the_close_ends_without_an_error_box() {
+    const TEST: &str = "a_program_starting_after_the_close_ends_without_an_error_box";
+    if mode() == "late" {
+        // Cargo can pass on a mode without error boxes. An ordinary program has them.
+        unsafe { SetErrorMode(0) };
+        let mut late = Command::new("cmd.exe")
+            .args(["/d", "/c", "exit 0"])
+            .creation_flags(CREATE_SUSPENDED.0)
+            .spawn()
+            .unwrap();
+        println!("LATE={};READY", late.id());
+        io::stdout().flush().unwrap();
+        // Only a process outside the console outlives it.
+        unsafe { FreeConsole() }.unwrap();
+        fs::write(env::var_os("TAVLUK_TEST").unwrap(), "").unwrap();
+        // If the mode stays, resume nothing: the box would remain on the desktop.
+        let start = Instant::now();
+        while unsafe { GetErrorMode() } == 0 {
+            assert!(start.elapsed() < TIMEOUT);
+            thread::sleep(Duration::from_millis(10));
+        }
+        // The console closes right after that.
+        thread::sleep(Duration::from_secs(1));
+        // The child was created suspended and its thread handle is still open.
+        unsafe { ResumeThread(HANDLE(late.main_thread_handle().as_raw_handle())) };
+        late.wait().unwrap();
+        return;
+    }
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    let mut launch = fixture(TEST, "late");
+    launch.env.push(("TAVLUK_TEST".into(), (&outside).into()));
+    let mut page = Page::start(launch);
+    page.until(";READY");
+    let late = page.process("LATE=");
+    let start = Instant::now();
+    while !outside.exists() {
+        assert!(start.elapsed() < TIMEOUT);
+        thread::sleep(Duration::from_millis(10));
+    }
+    page.app.close(1, TAB).unwrap();
+    let mut code = 0;
+    // The open handle keeps the exit code of the ended child.
+    unsafe { GetExitCodeProcess(HANDLE(late.0.as_raw_handle()), &mut code) }.unwrap();
+    assert!(!late.alive());
+    assert_eq!(code as i32, STATUS_DLL_INIT_FAILED.0);
 }
 
 #[test]

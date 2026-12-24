@@ -19,6 +19,12 @@ use windows::{
     core::{BOOL, PCWSTR, PWSTR, Result as WinResult},
 };
 
+windows::core::link!("ntdll.dll" "system" fn NtSetInformationProcess(process: HANDLE, class: i32, value: *const u32, bytes: u32) -> NTSTATUS);
+const DEFAULT_HARD_ERROR_MODE: i32 = 12;
+// The value of SetErrorMode for no boxes at all, except that a clear bit 0 stands for
+// SEM_FAILCRITICALERRORS here. Zero would switch on boxes that a program had switched off.
+const NO_ERROR_BOXES: u32 = 0x8002;
+
 fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain([0]).collect()
 }
@@ -220,6 +226,28 @@ impl Child {
         Ok(self.targets()?.into_iter().any(|pid| pid != shell))
     }
 
+    /// Call right before the console closes. Windows shows an error box for a program that starts
+    /// without its console, and the box stays after the program has ended. Programs that stay
+    /// because of their window keep their boxes, and so does everything while the tab is in use.
+    pub fn hide_error_boxes(&self) {
+        // Children normally inherit the mode. The second pass finds those started during the first.
+        for _ in 0..2 {
+            for pid in self.targets().unwrap_or_default() {
+                if let Ok(Some(process)) = self.open(pid, PROCESS_SET_INFORMATION) {
+                    // A failure only leaves the box possible. The value is one ULONG.
+                    unsafe {
+                        let _ = NtSetInformationProcess(
+                            raw(&process),
+                            DEFAULT_HARD_ERROR_MODE,
+                            &NO_ERROR_BOXES,
+                            size_of_val(&NO_ERROR_BOXES) as u32,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     pub fn finish_job(&self) -> WinResult<()> {
         finish_targets(
             Instant::now() + Duration::from_secs(5),
@@ -259,25 +287,24 @@ impl Child {
         Ok(members)
     }
 
-    fn terminate(&self, pid: u32, deadline: Instant) -> WinResult<()> {
+    /// Opens a process of this job. None means that it is gone.
+    fn open(&self, pid: u32, access: PROCESS_ACCESS_RIGHTS) -> WinResult<Option<OwnedHandle>> {
+        let access = access | PROCESS_QUERY_LIMITED_INFORMATION;
         // A process may have exited since the job query.
-        let result = unsafe {
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
-                false,
-                pid,
-            )
-        };
-        let process = match result {
+        let process = match unsafe { OpenProcess(access, false, pid) } {
             // This successful OpenProcess transfers one handle.
             Ok(h) => unsafe { OwnedHandle::from_raw_handle(h.0) },
-            Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(()),
+            Err(e) if e.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(None),
             Err(e) => return Err(e),
         };
         let mut member = BOOL::default();
         // Recheck membership on the open handle to guard against PID reuse.
         unsafe { IsProcessInJob(raw(&process), Some(raw(&self.job)), &mut member) }?;
-        if member.as_bool() {
+        Ok(member.as_bool().then_some(process))
+    }
+
+    fn terminate(&self, pid: u32, deadline: Instant) -> WinResult<()> {
+        if let Some(process) = self.open(pid, PROCESS_TERMINATE | PROCESS_SYNCHRONIZE)? {
             // Only an unprotected process in our own job can reach this point.
             let result = unsafe { TerminateProcess(raw(&process), 1) };
             let wait = deadline

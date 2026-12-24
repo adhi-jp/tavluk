@@ -177,11 +177,15 @@ impl Control {
         };
         let closing = || self.closing.load(Ordering::Acquire);
         while !closing() && !exited(TICK.as_millis() as u32) {}
-        let deadline = Instant::now() + GRACE;
+        let mut deadline = Instant::now() + GRACE;
         let mut closed = false;
         loop {
             if closing() && !closed {
                 cancel(&write);
+                let start = Instant::now();
+                child.hide_error_boxes();
+                // The programs keep the whole time for their own clean-up.
+                deadline += start.elapsed();
                 self.close_console();
                 closed = true;
             }
