@@ -3,7 +3,7 @@
   import type { Workspace } from "../lib/workspace.svelte";
   import { moveGroup, moveTab, type Group, type Entry } from "../lib/model";
   import GitLine from "./GitLine.svelte";
-  import { priority } from "../lib/attention";
+  import { label, priority } from "../lib/attention";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
   import { ipc } from "../lib/ipc";
   import Icon from "./Icon.svelte";
@@ -12,6 +12,10 @@
   let { ws }: { ws: Workspace } = $props();
   let groups = $derived(ws.layout.groups);
   let bell = $derived("通知の一覧" + (ws.notices.unread ? "（未読 " + ws.notices.unread + " 件）" : ""));
+  const next = $derived(ws.nextAttention);
+  const nextTab = $derived(next && ws.sessions.get(next.id));
+  const nextLabel = $derived(nextTab && label(nextTab));
+  const jumpLabel = $derived(next && nextLabel ? "次の要確認タブ：" + next.name + "（" + nextLabel + "）" : "次の要確認タブ");
   let menu = $state<Menu>();
   let dragged = $state.raw<Item>();
   let target = $state.raw<Item>();
@@ -233,8 +237,14 @@
   </div>
 
   <footer>
-    <button class="jump" aria-label="次の要確認タブ" title="次の要確認タブ (Ctrl+Shift+A)" onclick={() => ws.attention()}>
-      <Icon name="attention"/> <span>次の要確認タブ</span>
+    <button class="jump" aria-label={jumpLabel} title={jumpLabel + " (Ctrl+Shift+A)"}
+      data-state={nextTab?.state} disabled={!next} onclick={() => ws.attention()}>
+      <Icon name="attention"/>
+      {#if next}
+        <span class="jump-target"><bdi>{next.name}</bdi><span class="state">{nextLabel}</span></span>
+      {:else}
+        <span class="jump-empty">次の要確認タブ</span>
+      {/if}
     </button>
     <button title={bell} aria-label={bell} disabled={!ws.ready} onclick={() => ws.openNotices()}>
       <Icon name="bell" size={18}/>

@@ -12,12 +12,17 @@ import { DirectoryHistory, reported } from "./directory";
 import { bindLinks } from "./links";
 import type { Font } from "./settings";
 
-export type Notification = { state: boolean; label: string; text?: string; agentText?: string; answer?: string };
+export type Notification = {
+  state: boolean; label: string; text?: string; agentText?: string; answer?: string;
+  seen?: boolean; focused?: boolean;
+};
 
 export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
+  focused: boolean;
   looking(id: number): boolean;
   notify(tab: Tab, notice: Notification): void;
+  stateChanged(tab: Tab): void;
   failed(tab: Tab, error: unknown, droppedInput: boolean): void;
 }
 
@@ -27,7 +32,9 @@ export class Tab implements Receiver {
   msg = $state<string>();
   exited = $state(false);
   code = $state(0);
-  unread = $state(false);
+  outputUnread = $state(false);
+  stateNotice = $state<number | "pending">();
+  unread = $derived(this.outputUnread || this.stateNotice !== undefined);
   readonly git: Git;
   get cwd() { return this.git.directory.directory; }
   get repeatDirectory() { return this.inherited ?? this.cwd; }
@@ -55,7 +62,7 @@ export class Tab implements Receiver {
   private timer?: ReturnType<typeof setTimeout>;
   private output = new Output();
   private answer?: string;
-  private waiting?: { notice: Notification; timer: ReturnType<typeof setTimeout> };
+  private waiting?: { notice: Notification; pairOnly: boolean; timer: ReturnType<typeof setTimeout> };
 
   constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
               private readonly entry?: Entry, private readonly actions?: Actions,
@@ -161,15 +168,24 @@ export class Tab implements Receiver {
   write(bytes: Uint8Array, done: () => void) {
     this.received += bytes.byteLength;
     // Focus can change halfway through an escape sequence.
-    if (this.state === "unknown" && this.output.printed(bytes) && !this.unread && !this.actions?.looking(this.key.id)) {
-      this.unread = true;
+    if (this.state === "unknown" && this.output.printed(bytes) && !this.outputUnread && !this.actions?.looking(this.key.id)) {
+      this.outputUnread = true;
     }
     this.display!.terminal.write(bytes, done);
   }
 
+  seen() {
+    this.outputUnread = false;
+    this.stateNotice = undefined;
+    if (this.waiting) this.waiting.notice.seen = true;
+  }
+
   // Codex can send the untitled message and its state in either order.
   private waitForPair(notice: Notification) {
-    this.waiting = { notice, timer: setTimeout(() => this.flushNotice(), 300) };
+    if (this.actions?.looking(this.key.id)) notice.seen = true;
+    // A completion already in view is useful only to identify a trailing reply.
+    const pairOnly = notice.state && !!notice.seen;
+    this.waiting = { notice, pairOnly, timer: setTimeout(() => this.flushNotice(), 300) };
   }
 
   private takeNotice() {
@@ -181,8 +197,9 @@ export class Tab implements Receiver {
   }
 
   private flushNotice() {
+    const pairOnly = this.waiting?.pairOnly;
     const notice = this.takeNotice();
-    if (!notice) return;
+    if (!notice || pairOnly) return;
     if (!notice.state && notice.text) Object.assign(notice, untitled(notice.text));
     this.actions?.notify(this, notice);
   }
@@ -202,7 +219,10 @@ export class Tab implements Receiver {
     if ("state" in value) {
       const notify = notifies(this.state, value.state, !!this.actions?.looking(this.key.id));
       const answer = this.answer;
-      if (value.state !== this.state) {
+      const changed = value.state !== this.state;
+      if (changed) {
+        // A pending report still belongs in history, but can no longer alert.
+        this.stateNotice = undefined;
         if (this.waiting?.notice.state) this.flushNotice();
         this.output = new Output();
         this.answer = undefined;
@@ -210,11 +230,15 @@ export class Tab implements Receiver {
       this.state = value.state;
       this.kind = value.kind;
       this.msg = value.msg;
-      if (notify) {
-        this.unread = true;
-        const text = this.takeNotice()?.text;
-        const notice = { state: true, label: label(value) };
-        if (text) this.join(notice, text, answer);
+      const splitAnswer = changed && value.state === "done" && !value.msg && !answer;
+      if (notify || splitAnswer) {
+        // A message already read cannot replace the new report's own text.
+        if (this.waiting?.notice.seen && (value.msg || (value.state === "done" && answer))) this.flushNotice();
+        if (notify) this.stateNotice = "pending";
+        const message = this.takeNotice();
+        const notice = { state: true, label: label(value), focused: this.actions?.focused,
+          seen: !notify || (splitAnswer && message?.seen) };
+        if (message?.text) this.join(notice, message.text, answer);
         else if (value.msg) {
           const agentText = value.state === "blocked" ? blocked(value.msg, false) : value.msg;
           this.actions?.notify(this, { ...notice, agentText });
@@ -222,6 +246,7 @@ export class Tab implements Receiver {
           this.actions?.notify(this, { ...notice, answer, agentText: tidy(answer) || undefined });
         } else this.waitForPair(notice);
       }
+      if (changed) this.actions?.stateChanged(this);
       this.git.stateChanged();
     } else if ("notice" in value) {
       const message = value.notice;
@@ -255,6 +280,10 @@ export class Tab implements Receiver {
     this.git.stop();
     this.code = code;
     this.exited = true;
+    if (this.state === "blocked") {
+      this.stateNotice = undefined;
+      this.actions?.stateChanged(this);
+    }
     this.input.stop();
     this.completePrompt(false);
   }

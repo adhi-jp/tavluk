@@ -3,24 +3,32 @@ import { label, next, notifies, priority, Output } from "../../src/lib/attention
 import type { Status } from "../../src/lib/ipc";
 
 test("only blocked tabs and unread errors or completions need attention", () => {
-  expect(priority({ state: "blocked", unread: false })).toBe(3);
+  expect(priority({ state: "blocked" })).toBe(3);
+  expect(priority({ state: "blocked", stateNotice: 1, exited: true })).toBe(0);
   for (const state of ["unknown", "working", "shell", "idle"] as const) {
-    expect(priority({ state, unread: true })).toBe(0);
+    expect(priority({ state, stateNotice: 1 })).toBe(0);
   }
   for (const state of ["done", "error"] as const) {
-    expect(priority({ state, unread: false })).toBe(0);
-    expect(priority({ state, unread: true })).toBeGreaterThan(0);
+    expect(priority({ state })).toBe(0);
+    expect(priority({ state, stateNotice: "pending" })).toBeGreaterThan(0);
+    expect(priority({ state, stateNotice: 1, exited: true })).toBeGreaterThan(0);
   }
 });
 
 test("attention cycles through all ranks in stable sidebar order", () => {
-  const signal = (state: Status, unread = true) => ({ state, unread });
+  const signal = (state: Status, unread = true) => ({ state, stateNotice: unread ? 1 : undefined });
   const tabs = [signal("blocked", false), signal("done"), signal("error"), signal("blocked", false), signal("unknown")];
-  const go = (i: number) => tabs.indexOf(next(tabs, tabs[i], t => t)!);
+  const visited = new Set<typeof tabs[number]>();
+  const go = (i: number) => {
+    if (!priority(tabs[i])) visited.clear();
+    else visited.add(tabs[i]!);
+    return tabs.indexOf(next(tabs, tabs[i], t => t, t => visited.has(t))!);
+  };
   expect([go(-1), go(0), go(3), go(2), go(1), go(4)]).toEqual([0, 3, 2, 1, 0, 0]);
   tabs[2] = signal("error", false);
   expect([go(4), go(0), go(3), go(1), go(0)]).toEqual([0, 3, 1, 0, 3]);
-  expect(next([tabs[4]!], undefined, t => t)).toBeUndefined();
+  expect(next([tabs[4]!], undefined, t => t, () => false)).toBeUndefined();
+  expect(next([tabs[0]!], tabs[0], t => t, () => false)).toBeUndefined();
 });
 
 test("a new detail of the same state never causes another notification or mark", () => {

@@ -20,13 +20,16 @@ export class Notices {
 
   add(entry: Omit<Notice, "id" | "time">) {
     const id = (this.list[0]?.id ?? 0) + 1;
-    this.list = [{ ...entry, id, time: Date.now() }, ...this.list.slice(0, 199)];
+    const added = { ...entry, id, time: Date.now() };
+    this.list = [added, ...this.list.slice(0, 199)];
     void this.save();
+    return added;
   }
 
-  read(tab: number) {
-    if (!this.has(tab)) return;
-    this.list = this.list.map(n => n.tab === tab && n.unread ? { ...n, unread: false } : n);
+  read(tab?: number) {
+    const matches = (n: Notice) => n.unread && (tab === undefined || n.tab === tab);
+    if (!this.list.some(matches)) return;
+    this.list = this.list.map(n => matches(n) ? { ...n, unread: false } : n);
     void this.save();
   }
 

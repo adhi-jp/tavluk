@@ -1,11 +1,12 @@
 import { tick } from "svelte";
-import { ipc, type Location, type Toast } from "./ipc";
+import { SvelteSet } from "svelte/reactivity";
+import { ipc, type Location, type Status, type Toast } from "./ipc";
 import { generatedLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
 import { classifyTarget } from "./links";
 import { Previews } from "./preview.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
-import { next } from "./attention";
+import { label, matchesState, next } from "./attention";
 import { defaults, type Settings } from "./settings";
 import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName,
@@ -25,6 +26,8 @@ export class Workspace implements Actions {
   notices = new Notices();
   tabs = $derived(entries(this.layout));
   active = $derived(this.tabs.find(t => t.id === this.layout.active));
+  private visited = new SvelteSet<number>();
+  nextAttention = $derived(next(this.tabs, this.active, t => this.sessions.get(t.id), t => this.visited.has(t.id)));
   current = $derived(containing(this.layout, this.layout.active) ?? this.layout.groups[0]!);
   ready = $state(false);
   quitting = $state(false);
@@ -45,8 +48,9 @@ export class Workspace implements Actions {
   private writing = new Set<number>();
   private writingState = { failed: false };
   private toasts = new Map<number, Toast | null>();
-  private sending = new Set<number>();
-  private notified = new Set<number>();
+  // If a queued state is cancelled, only an unseen message may stay in Windows.
+  private sending = new Map<number, "message" | "remove" | "empty">();
+  private notified = new Map<number, Status | "message">();
   private readError?: string;
   private stopped = false;
 
@@ -90,7 +94,7 @@ export class Workspace implements Actions {
   private apply(settings: Settings) {
     this.writingState = { failed: false };
     if (settings.terminal.font_size !== this.settings.terminal.font_size) this.size = undefined;
-    if (!settings.enabled) for (const id of this.notified) this.dismiss(id);
+    if (!settings.enabled) for (const id of this.notified.keys()) this.dismiss(id);
     this.replaceMessages(this.settings.errors, settings.errors);
     this.settings = settings;
   }
@@ -106,11 +110,19 @@ export class Workspace implements Actions {
       this.layout = restore(data.layout, attached.sessions);
       for (const g of this.layout.groups) this.nextGroup = Math.max(this.nextGroup, g.id + 1);
       for (const t of this.tabs) this.nextId = Math.max(this.nextId, t.id + 1);
-      for (const old of attached.sessions) {
-        this.sessions.start(this.tabs.find(t => t.id === old.key.id)!, old);
-        this.notified.add(old.key.id);
-      }
       this.notices.restore(attached.epoch, data.notices);
+      for (const old of attached.sessions) {
+        const id = old.key.id;
+        this.sessions.start(this.tabs.find(t => t.id === id)!, old);
+        const state = this.notices.list.find(n => n.tab === id && n.state);
+        const latest = this.notices.list.find(n => n.tab === id);
+        // A later message can replace a completion, but never a request or error.
+        this.notified.set(id, "message");
+        if (state?.unread && matchesState(old.state, state.label) && !(old.exited && old.state === "blocked")) {
+          this.sessions.get(id)!.stateNotice = state.id;
+          if (old.state !== "done" || latest === state) this.notified.set(id, old.state);
+        }
+      }
       for (const n of this.notices.list) this.nextId = Math.max(this.nextId, n.tab + 1);
       this.saver = new Saver(attached.epoch, this.report);
       this.seen();
@@ -161,10 +173,25 @@ export class Workspace implements Actions {
   seen() {
     const id = this.layout.active;
     if (id === null || !this.looking(id)) return;
-    const tab = this.sessions.get(id);
-    if (tab) tab.unread = false;
+    this.sessions.get(id)?.seen();
     this.notices.read(id);
     this.dismiss(id);
+  }
+
+  readAllNotices() {
+    // A recorded result can outlive its entry in the bounded history.
+    for (const tab of this.sessions.tabs) {
+      if (typeof tab.stateNotice === "number") tab.stateNotice = undefined;
+    }
+    for (const id of this.notified.keys()) this.dismiss(id);
+    this.notices.read();
+  }
+
+  stateChanged(tab: Tab) {
+    const id = tab.key.id;
+    this.visited.delete(id);
+    const owner = this.notified.get(id);
+    if (owner && owner !== "message" && (owner !== tab.state || tab.exited)) this.cancelState(id);
   }
 
   notificationError = () => {
@@ -180,12 +207,21 @@ export class Workspace implements Actions {
   }
 
   private async sendNotices(id: number) {
-    this.sending.add(id);
     while (this.toasts.has(id)) {
       const value = this.toasts.get(id) ?? null;
       this.toasts.delete(id);
+      const owner = this.notified.get(id);
+      if (value && owner === "done" && this.focused) {
+        this.cancelState(id);
+        continue;
+      }
+      this.sending.set(id, !value ? "empty" : owner === "message" ? "message" : "remove");
       try { await ipc.notice(id, value); }
-      catch { this.notificationError(); }
+      catch {
+        this.sending.set(id, "empty");
+        if (!this.toasts.has(id)) this.notified.delete(id);
+        this.notificationError();
+      }
     }
     this.sending.delete(id);
   }
@@ -194,14 +230,20 @@ export class Workspace implements Actions {
     const entry = this.tabs.find(t => t.id === tab.key.id);
     if (!entry) return;
     const { state, label } = notice;
-    const unread = !this.looking(entry.id);
+    const unread = !notice.seen && !this.looking(entry.id);
     const text = notice.text ?? (this.settings.agent_text ? notice.agentText : undefined);
-    this.notices.add({ tab: entry.id, name: entry.name, label, text: text ?? "", unread, state });
+    const added = this.notices.add({ tab: entry.id, name: entry.name, label, text: text ?? "", unread, state });
+    if (state) {
+      if (tab.stateNotice !== "pending") return;
+      tab.stateNotice = unread ? added.id : undefined;
+    }
     if (!unread || !this.settings.enabled || this.quitting) return;
-    const added = this.notices.list[0]!;
+    const owner = this.notified.get(entry.id);
+    if (!state && (owner === "blocked" || owner === "error")) return;
+    const quiet = state && tab.state === "done" && (notice.focused || this.focused);
     if (text && notice.answer && this.settings.ai && this.settings.agent_text && !this.writing.has(entry.id)) {
-      void this.writeNotice(added, notice.answer);
-    } else this.showNotice(added);
+      void this.writeNotice(added, notice.answer, quiet);
+    } else if (!quiet) this.showNotice(tab, added);
   }
 
   async saveAiKey(url: string, key: string | null) {
@@ -209,7 +251,7 @@ export class Workspace implements Actions {
     this.writingState = { failed: false };
   }
 
-  private async writeNotice(entry: Notice, answer: string) {
+  private async writeNotice(entry: Notice, answer: string, quiet: boolean) {
     this.writing.add(entry.tab);
     const state = this.writingState;
     let generated = "";
@@ -229,21 +271,32 @@ export class Workspace implements Actions {
     } finally {
       this.writing.delete(entry.tab);
     }
-    const latest = this.notices.list.find(n => n.tab === entry.tab);
-    if (latest?.id === entry.id && latest.unread && this.settings.enabled && !this.quitting && !this.stopped) {
-      this.showNotice(entry, generated);
+    if (quiet || this.focused || !this.settings.enabled || this.quitting || this.stopped) return;
+    const tab = this.sessions.get(entry.tab);
+    if (tab?.stateNotice === entry.id && this.notices.list.find(n => n.tab === entry.tab)?.id === entry.id) {
+      this.showNotice(tab, entry, generated);
     }
   }
 
-  private showNotice(entry: Notice, generated?: string) {
-    const label = generated ? generatedLabel : entry.label;
+  private showNotice(tab: Tab, entry: Notice, generated?: string) {
+    const title = generated ? generatedLabel : entry.state ? label(tab) : entry.label;
     const body = generated || entry.text || this.notices.latestText(entry.tab);
-    this.notified.add(entry.tab);
-    this.notice(entry.tab, { lines: [entry.name, label, body ?? ""].filter(Boolean) });
+    this.notified.set(entry.tab, entry.state ? tab.state : "message");
+    this.notice(entry.tab, { lines: [entry.name, title, body ?? ""].filter(Boolean) });
+  }
+
+  private cancelState(id: number) {
+    if (this.sending.get(id) !== "message") return this.dismiss(id);
+    this.toasts.delete(id);
+    this.notified.set(id, "message");
   }
 
   private dismiss(id: number) {
-    if (this.notified.delete(id)) this.notice(id, null);
+    if (!this.notified.delete(id)) return;
+    const prior = this.sending.get(id);
+    if (prior === "message") this.sending.set(id, "remove");
+    if (prior === "empty") this.toasts.delete(id);
+    else this.notice(id, null);
   }
 
   failed(tab: Tab, error: unknown, droppedInput: boolean) {
@@ -259,6 +312,11 @@ export class Workspace implements Actions {
   }
 
   select(id: number, focus = true) {
+    this.visited.clear();
+    this.showTab(id, focus);
+  }
+
+  private showTab(id: number, focus: boolean) {
     select(this.layout, id);
     this.seen();
     void tick().then(() => {
@@ -286,8 +344,12 @@ export class Workspace implements Actions {
   }
 
   attention() {
-    const target = next(this.tabs, this.active, t => this.sessions.get(t.id));
-    if (target) this.select(target.id);
+    const target = this.nextAttention;
+    if (!target) return;
+    if (this.visited.has(target.id)) this.visited.clear();
+    else if (this.active) this.visited.add(this.active.id);
+    this.visited.add(target.id);
+    this.showTab(target.id, true);
   }
 
   newGroup() {
@@ -372,6 +434,7 @@ export class Workspace implements Actions {
       this.notices.read(entry.id);
       this.dismiss(entry.id);
       this.previews.forget(entry.id);
+      this.visited.delete(entry.id);
       remove(this.layout, entry.id);
       this.seen();
       if (tab) void this.sessions.close(tab).catch(e => this.report("端末の終了に失敗しました。プロセスを確認してください。 " + e));

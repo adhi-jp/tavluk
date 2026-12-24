@@ -1,33 +1,35 @@
 import type { Details, Status } from "./ipc";
 
+const waits = { permission: "承認待ち", auth: "認証待ち", question: "質問" };
 const words = { unknown: "不明", shell: "シェル", idle: "待機", working: "作業中",
-  blocked: "承認待ち", done: "完了", error: "エラー" };
+  blocked: waits.permission, done: "完了", error: "エラー" };
 
 export function label({ state, kind }: Details) {
-  if (state === "blocked") {
-    if (kind === "auth") return "認証待ち";
-    if (kind === "question") return "質問";
-  }
-  return words[state];
+  return state === "blocked" && kind ? waits[kind] : words[state];
+}
+
+// History keeps the first label even if the kind of a live wait changes.
+export function matchesState(state: Status, title: string) {
+  return state === "blocked" ? Object.values(waits).includes(title) : title === words[state];
 }
 
 export function notifies(before: Status, state: Status, looking: boolean) {
   return !looking && state !== before && (state === "done" || state === "error" || state === "blocked");
 }
 
-type Signal = { state: Status; unread: boolean };
+type Signal = { state: Status; stateNotice?: number | "pending"; exited?: boolean };
 export function priority(tab?: Signal) {
-  if (tab?.state === "blocked") return 3;
-  if (!tab?.unread) return 0;
+  if (tab?.state === "blocked") return tab.exited ? 0 : 3;
+  if (tab?.stateNotice === undefined) return 0;
   return tab.state === "error" ? 2 : tab.state === "done" ? 1 : 0;
 }
 
-export function next<T>(tabs: T[], current: T | undefined, signal: (t: T) => Signal | undefined) {
-  const ranked = tabs.map(tab => ({ tab, rank: priority(signal(tab)) }))
+export function next<T>(tabs: T[], current: T | undefined, signal: (t: T) => Signal | undefined,
+                        visited: (t: T) => boolean) {
+  const ranked = tabs.filter(tab => tab !== current).map(tab => ({ tab, rank: priority(signal(tab)) }))
     .filter(item => item.rank > 0)
     .sort((a, b) => b.rank - a.rank);
-  const index = ranked.findIndex(item => item.tab === current);
-  return (ranked[index + 1] ?? ranked[0])?.tab;
+  return (ranked.find(item => !visited(item.tab)) ?? ranked[0])?.tab;
 }
 
 // A status query or an OSC report alone isn't printable output. Carry escape

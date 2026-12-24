@@ -135,7 +135,7 @@ test("notification activation selects before showing the window and leaves the p
   const ws = new Workspace();
   const target = ws.repeat()!;
   const old = ws.repeat()!;
-  for (const tab of ws.sessions.tabs) tab.unread = true;
+  for (const tab of ws.sessions.tabs) tab.outputUnread = true;
   vi.spyOn(ipc, "selected").mockImplementation(async request => {
     expect(request).toBe(12);
     expect(ws.layout.active).toBe(target);
@@ -146,6 +146,41 @@ test("notification activation selects before showing the window and leaves the p
   expect(ws.sessions.get(target)?.unread).toBe(false);
   expect(ws.sessions.get(old)?.unread).toBe(true);
   expect(ws.messages).toEqual([]);
+});
+
+test("attention starts at the manual selection, follows new waits and skips exited or resolved ones", () => {
+  vi.spyOn(ipc, "keepNotices").mockResolvedValue();
+  const ws = new Workspace();
+  ws.ready = ws.focused = true;
+  ws.settings.enabled = false;
+  const start = () => ws.sessions.get(ws.repeat()!)!;
+  const a = start(), b = start(), error = start(), result = start();
+  ws.openNotices();
+  a.event({ state: "blocked", msg: "確認" });
+  b.event({ state: "blocked", msg: "質問" });
+  error.event({ state: "error", msg: "失敗" });
+  result.event({ state: "done", msg: "結果" });
+  ws.select(a.key.id);
+  expect(ws.nextAttention?.id).toBe(b.key.id);
+  ws.key({ key: "A", ctrlKey: true, shiftKey: true, preventDefault() {}, stopPropagation() {} } as KeyboardEvent);
+  expect(ws.active?.id).toBe(b.key.id);
+  expect(ws.nextAttention?.id).toBe(error.key.id);
+  a.event({ state: "working" });
+  a.event({ state: "blocked", msg: "もう一度" });
+  const jump = () => {
+    const target = ws.nextAttention;
+    ws.attention();
+    expect(ws.active).toBe(target);
+    return target?.id;
+  };
+  expect([jump(), jump(), jump(), jump()]).toEqual([1, 3, 4, 1]);
+  ws.openNotices();
+  expect([jump(), jump()]).toEqual([1, 2]);
+  a.exit(0);
+  expect(ws.nextAttention).toBeUndefined();
+  b.event({ state: "working" });
+  ws.openNotices();
+  expect(ws.nextAttention).toBeUndefined();
 });
 
 test("focus and visibility control unread state, agent text can be disabled and activation opens a group", async () => {
@@ -175,7 +210,8 @@ test("focus and visibility control unread state, agent text can be disabled and 
   a.event({ state: "blocked", kind: "auth" });
   a.event({ state: "blocked", kind: "question" });
   await vi.advanceTimersByTimeAsync(300);
-  expect(notice).toHaveBeenLastCalledWith(1, { lines: ["A", "認証待ち"] });
+  expect(notice).toHaveBeenLastCalledWith(1, { lines: ["A", "質問"] });
+  expect(ws.notices.list[0]?.label).toBe("認証待ち");
   ws.layout.groups[0]!.collapsed = true;
   ws.attention();
   expect(ws.active?.id).toBe(1);
