@@ -350,7 +350,9 @@ fn a_paused_reader_does_not_delay_the_reply_or_lose_the_notice() {
 
 #[test]
 fn only_a_complete_json_message_within_the_limit_is_accepted() {
-    let tab = Tab::start(Shell::PowerShell, command("cmd.exe /d /c exit 0"));
+    let mut tab = Tab::start(Shell::PowerShell, command("cmd.exe /d /c exit 0"));
+    // Closing the tab while the program still starts makes Windows show an error box.
+    tab.wait_for_exit();
     let address = tab.address(TAB);
     let name = address.rsplit_once(',').unwrap().1;
     let mut full = json!({"id":TAB.id, "generation":TAB.generation, "title":"", "text":"猫"})
