@@ -6,7 +6,7 @@ use std::{
     mem::size_of,
     os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::CommandExt,
+        process::{ChildExt, CommandExt},
     },
     process::{Child, Command, ExitStatus, Stdio},
     sync::{Mutex, mpsc},
@@ -15,7 +15,7 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HANDLE,
-    System::{Diagnostics::ToolHelp::*, JobObjects::*, Threading::*},
+    System::{JobObjects::*, Threading::*},
 };
 
 const LIMIT: Duration = Duration::from_secs(15);
@@ -118,8 +118,7 @@ fn raw(handle: &impl AsRawHandle) -> HANDLE {
 }
 
 fn contain(child: &Child) -> windows::core::Result<OwnedHandle> {
-    // Command closes the primary thread handle. Recover just the suspended
-    // child's thread and verify ownership again on the opened handle.
+    // The child was created suspended, so that it cannot start others outside the job.
     unsafe {
         let job = OwnedHandle::from_raw_handle(CreateJobObjectW(None, None)?.0);
         let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -131,32 +130,10 @@ fn contain(child: &Child) -> windows::core::Result<OwnedHandle> {
             size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
         )?;
         AssignProcessToJobObject(raw(&job), raw(child))?;
-        let snapshot =
-            OwnedHandle::from_raw_handle(CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)?.0);
-        let mut entry = THREADENTRY32 {
-            dwSize: size_of::<THREADENTRY32>() as u32,
-            ..Default::default()
-        };
-        Thread32First(raw(&snapshot), &mut entry)?;
-        loop {
-            if entry.th32OwnerProcessID == child.id() {
-                let handle = OwnedHandle::from_raw_handle(
-                    OpenThread(
-                        THREAD_SUSPEND_RESUME | THREAD_QUERY_LIMITED_INFORMATION,
-                        false,
-                        entry.th32ThreadID,
-                    )?
-                    .0,
-                );
-                if GetProcessIdOfThread(raw(&handle)) == child.id() {
-                    if ResumeThread(raw(&handle)) == u32::MAX {
-                        return Err(windows::core::Error::from_thread());
-                    }
-                    return Ok(job);
-                }
-            }
-            Thread32Next(raw(&snapshot), &mut entry)?;
+        if ResumeThread(raw(&child.main_thread_handle())) == u32::MAX {
+            return Err(windows::core::Error::from_thread());
         }
+        Ok(job)
     }
 }
 
