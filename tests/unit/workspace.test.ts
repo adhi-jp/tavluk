@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, test, vi, expect } from "vitest";
+import { Window } from "@tauri-apps/api/window";
+import { render } from "svelte/server";
+import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc } from "../../src/lib/ipc";
+import { Saver } from "../../src/lib/layout";
 import { initial } from "../../src/lib/model";
 import { defaults } from "../../src/lib/settings";
 
@@ -64,9 +68,9 @@ test("held new and close shortcuts are consumed without repeating", () => {
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
-  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, agent_text: true, ai: null, errors: ["syntax"] };
+  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, agent_text: true, auto_update: true, ai: null, errors: ["syntax"] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings, warning: "layout" });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings, warning: "layout", update: null });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();
   const read = vi.spyOn(ipc, "settings").mockResolvedValue(settings);
@@ -99,6 +103,59 @@ test("settings messages clear on repair and dismissed errors wait for recovery o
   } finally { ws.stop(); }
 });
 
+test("the sidebar restores an update, replaces it on an event and follows the setting", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const sidebar = () => render(TabStrip, { props: { ws } }).body;
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings: ws.settings,
+    update: { version: "0.2.0", important: false, notes: "ordinary notes", problem: null } });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "save").mockResolvedValue();
+  vi.spyOn(ipc, "settings").mockResolvedValueOnce({ ...ws.settings, auto_update: false })
+    .mockResolvedValueOnce({ ...ws.settings, auto_update: true });
+  try {
+    expect(sidebar()).not.toContain("再起動して更新");
+    await ws.attach();
+    const ordinary = sidebar();
+    expect(ordinary).toContain('aria-live="polite"');
+    expect(ordinary).toContain("0.2.0 に更新できます");
+    expect(ordinary).toContain("次の起動時に適用します");
+    expect(ordinary).toContain("再起動して更新");
+    expect(ordinary).not.toContain("ordinary notes");
+    ws.pendingUpdate = { version: "0.3.0", important: true, notes: "line one\n<b>two</b>", problem: null };
+    const important = sidebar();
+    expect(important).not.toContain("0.2.0");
+    expect(important).toContain("重要な更新 0.3.0");
+    expect(important).toContain("line one\n&lt;b>two&lt;/b>");
+    expect(important).toContain("次の起動時に適用します");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sidebar()).not.toContain("再起動して更新");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sidebar()).toContain("重要な更新 0.3.0");
+    ws.pendingUpdate = { version: "0.3.0", important: true, notes: "repair", problem: "更新に失敗しました。" };
+    const problem = sidebar();
+    expect(problem).toContain("更新に失敗しました。");
+    expect(problem).not.toContain("次の起動時に適用します");
+    expect(problem).toContain("再起動して更新");
+  } finally { ws.stop(); }
+});
+
+test("an update event received before desktop answers wins", async () => {
+  const ws = new Workspace();
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "desktop").mockImplementation(async () => {
+    ws.pendingUpdate = { version: "0.3.0", important: false, notes: "", problem: null };
+    return { layout: null, settings: ws.settings,
+      update: { version: "0.2.0", important: true, notes: "old", problem: null } };
+  });
+  try {
+    await ws.attach();
+    expect(ws.update).toEqual({ version: "0.3.0", important: false, notes: "", problem: null });
+  } finally { ws.stop(); }
+});
+
 test("a restored layout is inert and a rejected dialog entry does not create a tab", async () => {
   const ws = new Workspace();
   const layout = initial();
@@ -106,8 +163,8 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.groups[0]!.tabs.push(saved);
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout, settings: {
-    terminal: defaults, new_tab: saved, enabled: true, agent_text: true, ai: null, errors: [],
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout, update: null, settings: {
+    terminal: defaults, new_tab: saved, enabled: true, agent_text: true, auto_update: true, ai: null, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.mocked(ipc.validate).mockRejectedValue("bad path");
@@ -243,6 +300,102 @@ function promptTab(ws: Workspace) {
   tab.event({ prompt: "A" });
   return tab;
 }
+
+test("restart skips the question for ended and unstarted tabs and never destroys the window", async () => {
+  const ws = new Workspace();
+  promptTab(ws).exit(0);
+  ws.current.tabs.push({ id: 2, name: "A", shell: "pwsh", directory: "~" });
+  vi.spyOn(ipc, "background").mockResolvedValue([]);
+  const destroy = vi.spyOn(Window.prototype, "destroy").mockResolvedValue();
+  const restart = vi.spyOn(ipc, "restartToUpdate").mockResolvedValue();
+  await Promise.all([ws.restartToUpdate(), ws.restartToUpdate()]);
+  expect(ws.confirm).toBeUndefined();
+  expect(restart).toHaveBeenCalledExactlyOnceWith();
+  expect(destroy).not.toHaveBeenCalled();
+});
+
+test("cancelling a restart at an idle prompt keeps the session and saves nothing", async () => {
+  const ws = new Workspace();
+  const tab = promptTab(ws);
+  ws.saver = new Saver(1, ws.report);
+  vi.spyOn(ipc, "background").mockResolvedValue([]);
+  const save = vi.spyOn(ipc, "save").mockResolvedValue();
+  const restart = vi.spyOn(ipc, "restartToUpdate").mockResolvedValue();
+  await ws.restartToUpdate();
+  expect(ws.confirm?.message).toBe("開いているタブをすべて終了して更新しますか？");
+  expect(ws.confirm?.action).toBe("終了して更新");
+  ws.confirm = undefined;
+  expect(ws.quitting).toBe(false);
+  expect(ws.sessions.get(tab.key.id)).toBe(tab);
+  expect(save).not.toHaveBeenCalled();
+  expect(restart).not.toHaveBeenCalled();
+});
+
+test("restart counts foreground and background work once and waits for the layout to be saved", async () => {
+  const ws = new Workspace();
+  const a = promptTab(ws), b = promptTab(ws), c = promptTab(ws);
+  promptTab(ws);
+  a.event({ prompt: "C" });
+  c.event({ prompt: "C" });
+  vi.spyOn(ipc, "background").mockResolvedValue([a.key.id, b.key.id]);
+  const restart = vi.spyOn(ipc, "restartToUpdate").mockResolvedValue();
+  ws.saver = new Saver(1, ws.report);
+  let saved!: () => void;
+  const save = vi.spyOn(ipc, "save").mockReturnValue(new Promise(resolve => saved = resolve));
+  await ws.restartToUpdate();
+  expect(ws.confirm?.message).toBe("3 個のタブでプログラムが実行中です。開いているタブをすべて終了して更新しますか？");
+  expect(ws.confirm?.action).toBe("終了して更新");
+  expect(save).not.toHaveBeenCalled();
+  ws.confirm!.accept();
+  await vi.waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ active: 4 }), true));
+  expect(restart).not.toHaveBeenCalled();
+  saved();
+  await vi.waitFor(() => expect(restart).toHaveBeenCalledExactlyOnceWith());
+});
+
+test("restart asks again before discarding unsaved changes", async () => {
+  const ws = new Workspace();
+  promptTab(ws);
+  ws.saver = new Saver(1, ws.report);
+  vi.spyOn(ipc, "background").mockResolvedValue([]);
+  vi.spyOn(ipc, "save").mockRejectedValue("failed");
+  const restart = vi.spyOn(ipc, "restartToUpdate").mockResolvedValue();
+  await ws.restartToUpdate();
+  await ws.confirm!.accept();
+  expect(ws.confirm?.message).toBe("配置を保存できません。変更を保存せずに更新しますか？");
+  expect(ws.confirm?.action).toBe("保存せず更新");
+  expect(restart).not.toHaveBeenCalled();
+  ws.confirm!.accept();
+  expect(restart).toHaveBeenCalledExactlyOnceWith();
+});
+
+test("a rejected restart reports the reason and leaves the page usable", async () => {
+  const ws = new Workspace();
+  vi.spyOn(ipc, "background").mockResolvedValue([]);
+  vi.spyOn(ipc, "restartToUpdate").mockRejectedValue("更新ファイルを確認できません。");
+  await ws.restartToUpdate();
+  await vi.waitFor(() => expect(ws.quitting).toBe(false));
+  expect(ws.messages).toEqual(["更新ファイルを確認できません。"]);
+  expect(ws.repeat()).toBe(1);
+});
+
+test("window close keeps its questions for running programs and a failed save", async () => {
+  const ws = new Workspace();
+  ws.repeat();
+  ws.saver = new Saver(1, ws.report);
+  vi.spyOn(ipc, "background").mockResolvedValue([]);
+  vi.spyOn(ipc, "save").mockRejectedValue("failed");
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  await ws.requestExit(destroy);
+  expect(ws.confirm?.message).toBe("1 個のタブでプログラムが実行中です。すべて終了してウィンドウを閉じますか？");
+  expect(ws.confirm?.action).toBe("すべて終了");
+  await ws.confirm!.accept();
+  expect(ws.confirm?.message).toBe("配置を保存できません。変更を保存せずに終了しますか？");
+  expect(ws.confirm?.action).toBe("保存せず終了");
+  expect(destroy).not.toHaveBeenCalled();
+  ws.confirm!.accept();
+  expect(destroy).toHaveBeenCalledOnce();
+});
 
 test.each(["background", "failure", "started"])("a prompt close asks once for %s", async reason => {
   const ws = new Workspace();

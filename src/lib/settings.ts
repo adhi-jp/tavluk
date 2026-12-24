@@ -2,7 +2,7 @@ import type { Profile } from "./model";
 
 export type Font = { scrollback: number; font_size: number; line_height: number; font_families: string[] };
 export type Settings = {
-  terminal: Font; new_tab: Profile; enabled: boolean; agent_text: boolean;
+  terminal: Font; new_tab: Profile; enabled: boolean; agent_text: boolean; auto_update: boolean;
   ai: { url: string; entered: boolean } | null; errors: string[];
 };
 export const defaults: Font = {

@@ -7,6 +7,7 @@
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
   import { ipc } from "../lib/ipc";
   import Icon from "./Icon.svelte";
+  import Update from "./Update.svelte";
   import Context from "./Menu.svelte";
 
   let { ws }: { ws: Workspace } = $props();
@@ -235,6 +236,8 @@
       {/if}
     {/each}
   </div>
+
+  <Update {ws}/>
 
   <footer>
     <button class="jump" aria-label={jumpLabel} title={jumpLabel + " (Ctrl+Shift+A)"}

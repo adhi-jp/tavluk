@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { ipc, type Location, type Status, type Toast } from "./ipc";
+import { ipc, type Location, type Status, type Toast, type Update } from "./ipc";
 import { generatedLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
 import { classifyTarget } from "./links";
@@ -18,7 +18,8 @@ type Confirmation = { message: string; action: string; accept: () => void };
 export class Workspace implements Actions {
   layout = $state<Layout>(initial());
   settings = $state<Settings>({
-    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true, ai: null, errors: [],
+    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true,
+    auto_update: true, ai: null, errors: [],
   });
   size = $state<number>();
   font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
@@ -30,6 +31,8 @@ export class Workspace implements Actions {
   nextAttention = $derived(next(this.tabs, this.active, t => this.sessions.get(t.id), t => this.visited.has(t.id)));
   current = $derived(containing(this.layout, this.layout.active) ?? this.layout.groups[0]!);
   ready = $state(false);
+  pendingUpdate = $state.raw<Update | null>(null);
+  update = $derived(this.ready && this.settings.auto_update ? this.pendingUpdate : null);
   quitting = $state(false);
   focused = $state(false);
   messages = $state<string[]>([]);
@@ -106,6 +109,8 @@ export class Workspace implements Actions {
       const data = await ipc.desktop();
       if (this.stopped) return;
       this.apply(data.settings);
+      // An event may have already superseded the desktop snapshot.
+      this.pendingUpdate ??= data.update;
       if (data.warning) this.report(data.warning);
       this.layout = restore(data.layout, attached.sessions);
       for (const g of this.layout.groups) this.nextGroup = Math.max(this.nextGroup, g.id + 1);
@@ -456,20 +461,27 @@ export class Workspace implements Actions {
     else accept();
   }
 
-  async requestExit(destroy: () => Promise<void>) {
+  restartToUpdate() {
+    return this.requestExit(ipc.restartToUpdate, true);
+  }
+
+  async requestExit(finish: () => Promise<void>, update = false) {
     if (this.quitting || this.confirm) return;
     // Exit covers these tabs even if the user cancels before their checks finish.
     this.checkingClose.clear();
     const exit = () => {
       this.quitting = true;
-      void destroy().catch(e => { this.quitting = false; this.report(e); });
+      void finish().catch(e => { this.quitting = false; this.report(e); });
     };
     const accept = async () => {
       this.quitting = true;
       try { await this.saver?.flush(this.layout); exit(); }
       catch {
         this.quitting = false;
-        this.confirm = { message: "配置を保存できません。変更を保存せずに終了しますか？", action: "保存せず終了", accept: exit };
+        this.confirm = {
+          message: update ? "配置を保存できません。変更を保存せずに更新しますか？" : "配置を保存できません。変更を保存せずに終了しますか？",
+          action: update ? "保存せず更新" : "保存せず終了", accept: exit,
+        };
       }
     };
     const tabs = this.sessions.tabs.filter(tab => !tab.exited);
@@ -477,13 +489,15 @@ export class Workspace implements Actions {
     const work = await this.background(tabs);
     this.quitting = false;
     if (this.confirm) return;
-    const count = this.sessions.tabs.filter(tab => !tab.exited &&
-      (tab.busy || !tabs.includes(tab) || work.has(tab.key.id))).length;
-    if (count) this.confirm = {
-      message: count + " 個のタブでプログラムが実行中です。すべて終了してウィンドウを閉じますか？",
-      action: "すべて終了", accept,
-    };
-    else void accept();
+    const open = this.sessions.tabs.filter(tab => !tab.exited);
+    const count = open.filter(tab => tab.busy || !tabs.includes(tab) || work.has(tab.key.id)).length;
+    if (count || (update && open.length)) {
+      const running = count ? count + " 個のタブでプログラムが実行中です。" : "";
+      this.confirm = {
+        message: running + (update ? "開いているタブをすべて終了して更新しますか？" : "すべて終了してウィンドウを閉じますか？"),
+        action: update ? "終了して更新" : "すべて終了", accept,
+      };
+    } else void accept();
   }
 
   key = (e: KeyboardEvent) => {

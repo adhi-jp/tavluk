@@ -15,6 +15,7 @@ pub mod pty;
 pub mod settings;
 pub mod shell;
 pub mod status;
+pub mod update;
 mod window;
 
 use pty::Sessions;
@@ -31,16 +32,18 @@ struct Desktop {
     ai: ai::Service,
     toasts: Mutex<notify::Notifications>,
     notices: Mutex<serde_json::Value>,
+    update: Option<update::Service>,
 }
 
 impl Desktop {
-    fn new(dir: &std::path::Path, test: bool) -> Self {
+    fn new(dir: &std::path::Path, test: bool, identifier: &str) -> Self {
         Self {
             settings: Mutex::new(settings::Watcher::new(dir)),
             ai: ai::Service::new(dir),
             layout: Mutex::new(layout::Store::load(dir)),
-            toasts: Mutex::new(notify::Notifications::new(dir, test)),
+            toasts: Mutex::new(notify::Notifications::new(dir, test, identifier)),
             notices: Mutex::default(),
+            update: None,
         }
     }
 
@@ -112,11 +115,16 @@ pub fn run() {
         std::env::remove_var("TAVLUK_AGENT_TEXT");
     }
     let data = std::env::var_os("TAVLUK_DATA_DIR").map(PathBuf::from);
+    let context = tauri::generate_context!();
+    let updates = data.is_none() && update::configured(context.config());
     let mut builder = tauri::Builder::default();
     if data.is_none() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
             window::show(app)
         }));
+    }
+    if updates {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
     builder
         .plugin(tauri_plugin_dialog::init())
@@ -146,7 +154,11 @@ pub fn run() {
                 Some(path) => path.clone(),
                 None => app.path().app_data_dir()?,
             };
-            let desktop = Desktop::new(&dir, data.is_some());
+            let mut desktop = Desktop::new(&dir, data.is_some(), &app.config().identifier);
+            if updates {
+                let auto = desktop.settings.lock().unwrap().settings().auto_update;
+                desktop.update = update::Service::start(app.handle(), auto);
+            }
             let bounds = desktop
                 .layout
                 .lock()
@@ -180,6 +192,7 @@ pub fn run() {
             window.with_webview(|view| {
                 recovery(view).expect("WebView2 の復旧処理を登録できません")
             })?;
+            update::check_loop(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -194,6 +207,7 @@ pub fn run() {
             commands::copy_text,
             commands::paste_text,
             commands::desktop,
+            commands::restart_to_update,
             commands::save_layout,
             commands::keep_notices,
             commands::refresh_settings,
@@ -215,7 +229,7 @@ pub fn run() {
             commands::tab_selected,
             commands::acknowledge_close
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("起動できません")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {

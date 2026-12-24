@@ -3,7 +3,7 @@
 Windows terminal for CLI AI agents: Tauri 2 and Rust behind a Svelte 5 page with xterm.js. User guide: [README.md](README.md).
 
 ## Layout
-- `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment. `message.rs`, `inbox.rs` and `bin/tavluk-notify.rs`: messages that agents send to the user. `ai.rs`: notification text written by an AI, and its key.
+- `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment. `message.rs`, `inbox.rs` and `bin/tavluk-notify.rs`: messages that agents send to the user. `ai.rs`: notification text written by an AI, and its key. `update.rs`: automatic updates.
 - `src-tauri/src/paths.rs`: the only gate from terminal text to a file. `git.rs`, `images.rs`, `preview.rs`, `open.rs` build on it.
 - `src/lib/`: page logic without markup, tested in `tests/unit/`. `src/components/`: markup.
 - `src-tauri/resources/shell/`: scripts loaded into the user's PowerShell and bash.
@@ -21,7 +21,7 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 | WSL or Windows, repository root | `pnpm run check`, `pnpm test`, `pnpm run build` |
 | WSL or Windows, `src-tauri/` | `cargo fmt --check` |
 | Windows only, `src-tauri/` | `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
-| Windows only, repository root | `pnpm tauri build` (NSIS installer) |
+| Windows only, repository root | `pnpm tauri build` (NSIS installer), `tools/windows/release.ps1` (signed update; needs the signing key) |
 
 - Run `pnpm run build` before clippy and the Rust tests: Tauri embeds `dist` at compile time.
 - `cargo test` needs the ConPTY files, both PowerShell versions, `node.exe` on `PATH`, and WSL with bash and git. Report what you could not run.
@@ -33,6 +33,7 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - `@xterm/*` is one beta set. Change all packages together, never to a range. The code uses the private `_core.coreService.onUserInput`; check it, and have a person type Japanese into both agents after every update.
 - ConPTY: version and SHA-256 in `fetch-conpty.ps1` change together. Never fall back to the ConPTY in Windows: Claude Code then stops reporting its state without any error.
 - `tauri` and `tauri-build` are exact in `Cargo.toml`; both lockfiles are committed.
+- `src-tauri/windows/installer.nsh` relies on names in the installer template of `@tauri-apps/cli`. After changing that package, update a separately named build from one version to the next, on a PC with Defender: Windows Sandbox has none, and it reads each new file.
 
 ## Rules that are easy to break
 - Terminal text is untrusted, including directory reports, link targets and agent messages. It must never cause network access or run anything. One deliberate exception: with `[notifications.ai]` set, `ai.rs` sends the last answer of a finished turn to that one address. Nothing else is sent, nothing from the text chooses the address, and the reply is only plain text for the notification. Check a path with `LocalFiles` before touching it: a server name alone makes Windows connect. Only Ctrl+click opens, and only images and http(s).
@@ -41,6 +42,10 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - Agent state comes only from OSC 7501. Silence is never "done" or "waiting"; without a report the state is unknown.
 - Messages for the user come only from OSC 9, OSC 777 and the pipe, all through `Message::new`. They are plain text to show and never change the agent state or the "needs the user" count.
 - One end of a turn gives one notification. An `answer` from the pipe is not a message: it waits in its tab, is shown only with the next "done", and is forgotten when the state changes, so that an answer refused by a Stop hook of the user never shows. A message without a title and a state without a text wait 300 ms for each other, because Codex sends both in no fixed order. The `msg` of OSC 7501 is the third source of text; `status.rs` checks it.
+- An update never closes or restarts Tavluk by itself. It is applied in one place: `setup`, before the window. The button is an ordinary restart after the question about open tabs.
+- Each release is tried once by itself. Never delete the staged update: it stops repetition, keeps away a version the user went back from, and is the installer for a repair. An installation is complete when the registry names its version, not when the new `tavluk.exe` runs.
+- The installer replaces `tavluk.exe` in one step and every other file in place: with one of those in use it stops half-way. Ask the Restart Manager about all files first. A program that only reads `update\setup.exe` is no running installer. A start that meets the running installer exits at once: it holds `tavluk.exe`.
+- `important_below` in `Cargo.toml` is a threshold and never goes down. The version stands only in `Cargo.toml` and `Cargo.lock`.
 - The key for `[notifications.ai]` comes from one of three places: `ai-key.bin` (entered by the user, encrypted with DPAPI, bound to the url), `api_key_env`, `api_key_command`. Never put it as plain text in a settings file or into the Windows Credential Manager. A key never reaches the page, a message or a log, and goes only to the configured address, over https or to this machine. Messages about the command never contain its output.
 - Only answers are tidied as Markdown and sent to the AI. Questions, approvals and messages of other programs are shown as they came and never sent. The list gets the tidied original at once; only the Windows notification waits for the AI, and it says `完了（AI）`. In the list the generated text stands in place of the original until the entry is unfolded, never beside it. Keep expansion and navigation separate. A late summary must never change the action of the tab button.
 - Keep live waits separate from history. Reading history never resolves a wait or acknowledges unrelated terminal output. A completion stays in the app if Tavluk has focus at the report or at delivery. Never replay it on blur. Withdraw obsolete state notifications and keep ordinary messages from replacing an outstanding wait or error on Windows.

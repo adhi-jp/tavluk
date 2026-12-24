@@ -12,7 +12,6 @@ use windows::{
     core::{IInspectable, Result as WinResult, h},
 };
 
-const APP: &str = "jp.adhi.tavluk";
 const CLASSES: &str = r"Software\Classes\AppUserModelId";
 type Activation = TypedEventHandler<ToastNotification, IInspectable>;
 
@@ -92,15 +91,15 @@ pub struct Notifications {
 }
 
 impl Notifications {
-    pub fn new(dir: &Path, temporary: bool) -> Self {
+    pub fn new(dir: &Path, temporary: bool, app: &str) -> Self {
         let id = if temporary {
             let nonce = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
-            format!("{APP}.test.{}.{nonce}", std::process::id())
+            format!("{app}.test.{}.{nonce}", std::process::id())
         } else {
-            APP.into()
+            app.into()
         };
         let icon = dir.join("notification.png");
         let result = (|| {

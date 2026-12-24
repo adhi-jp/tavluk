@@ -169,6 +169,22 @@ fn ai_requires_a_base_url_and_model_and_reports_each_bad_field() {
 }
 
 #[test]
+fn automatic_updates_default_to_on_and_accept_only_booleans() {
+    assert!(template().contains("[update]\n# auto = true"));
+    for text in ["", &template(), "[update]\nauto = true"] {
+        let settings = parse(text);
+        assert!(settings.auto_update && settings.errors.is_empty());
+    }
+    let off = parse("[update]\nauto = false");
+    assert!(off.errors.is_empty());
+    assert_eq!(serde_json::to_value(off).unwrap()["auto_update"], false);
+    let wrong = parse("[update]\nauto = 'false'");
+    assert!(wrong.auto_update);
+    assert_eq!(wrong.errors.len(), 1);
+    assert!(wrong.errors[0].contains("update.auto"));
+}
+
+#[test]
 fn agent_text_defaults_to_true_and_accepts_only_booleans() {
     assert!(template().contains("[notifications]\n# enabled = true\n# agent_text = true"));
     assert!(parse("").agent_text);
@@ -256,6 +272,7 @@ fn invalid_utf8_is_preserved_and_reported() {
     fs::write(tmp.path().join("tavluk.toml"), [255, 254]).unwrap();
     let mut watcher = Watcher::new(tmp.path());
     let settings = watcher.settings();
+    assert!(!settings.auto_update);
     assert!(settings.errors.iter().any(|e| e.contains("tavluk.toml")));
     assert_eq!(fs::read_to_string(&watcher.path).unwrap(), template());
     assert!(watcher.refresh().unwrap().is_none());
@@ -277,6 +294,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     fs::write(&path, "[terminal").unwrap();
     let mut watcher = Watcher::new(tmp.path());
     let initial = watcher.settings();
+    assert!(!initial.auto_update);
     assert_eq!(initial.terminal.scrollback, 1000);
     assert!(initial.errors[0].contains("既定値"));
     fs::write(
@@ -288,6 +306,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     for text in ["[terminal]\nscrollback =", "["] {
         fs::write(&path, text).unwrap();
         let s = watcher.refresh().unwrap().unwrap();
+        assert!(s.auto_update);
         assert_eq!(s.terminal.scrollback, 5000);
         assert!(!s.enabled);
         assert_eq!(s.errors.len(), 1);
@@ -297,6 +316,10 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     let s = watcher.refresh().unwrap().unwrap();
     assert_eq!(s.terminal.scrollback, 1);
     assert!(s.enabled && s.errors.is_empty());
+    fs::write(&path, "[update]\nauto = false").unwrap();
+    assert!(!watcher.refresh().unwrap().unwrap().auto_update);
+    fs::write(&path, "[update").unwrap();
+    assert!(!watcher.refresh().unwrap().unwrap().auto_update);
 }
 
 #[test]

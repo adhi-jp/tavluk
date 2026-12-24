@@ -40,7 +40,12 @@ fn wait_for(id: &str, expected: Option<&[String]>) {
 #[test]
 fn windows_toast_history_replacement_removal_and_cleanup() {
     let tmp = tempfile::tempdir_in("target").unwrap();
-    let mut app = Notifications::new(&tmp.path().canonicalize().unwrap(), true);
+    let mut app = Notifications::new(
+        &tmp.path().canonicalize().unwrap(),
+        true,
+        "jp.adhi.toasttest",
+    );
+    assert!(app.id().starts_with("jp.adhi.toasttest.test."));
     let question = ["猫 <&>".into(), "質問".into(), "犬 <&>".into()];
     let done = ["猫 <&>".into(), "完了".into()];
     app.show(5, &question, |_| {}, || {}).unwrap();

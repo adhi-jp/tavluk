@@ -31,6 +31,7 @@ pub struct Settings {
     pub new_tab: Profile,
     pub enabled: bool,
     pub agent_text: bool,
+    pub auto_update: bool,
     #[serde(serialize_with = "ai_for_page")]
     pub ai: Option<Ai>,
     pub errors: Vec<String>,
@@ -81,6 +82,7 @@ impl Default for Settings {
             },
             enabled: true,
             agent_text: true,
+            auto_update: true,
             ai: None,
             errors: vec![],
         }
@@ -99,6 +101,9 @@ pub fn template() -> String {
 [new_tab]
 # shell = "{}"   # pwsh / powershell / wsl / wsl:Ubuntu
 # directory = '~'   # ホーム、Windows の絶対パス、または WSL の / から始まるパス
+
+[update]
+# auto = true   # 更新を自動でダウンロードし、次の起動時に適用
 
 [notifications]
 # enabled = true
@@ -215,7 +220,8 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
             let action = if previous.is_some() {
                 "現在の設定を使い続けます。"
             } else {
-                "既定値を使います。"
+                result.auto_update = false;
+                "自動更新を停止し、ほかは既定値を使います。"
             };
             // A parser excerpt could expose the AI settings to the page.
             let line = e
@@ -231,10 +237,12 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
     let mut result = Settings::default();
     let terminal = &mut result.terminal;
     for (section, values) in &table {
-        let Some(values) = values
-            .as_table()
-            .filter(|_| matches!(section.as_str(), "terminal" | "new_tab" | "notifications"))
-        else {
+        let Some(values) = values.as_table().filter(|_| {
+            matches!(
+                section.as_str(),
+                "terminal" | "new_tab" | "notifications" | "update"
+            )
+        }) else {
             result.errors.push(invalid(section));
             continue;
         };
@@ -274,6 +282,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
                 }
                 ("notifications.enabled", Value::Boolean(b)) => result.enabled = *b,
                 ("notifications.agent_text", Value::Boolean(b)) => result.agent_text = *b,
+                ("update.auto", Value::Boolean(b)) => result.auto_update = *b,
                 ("notifications.ai", Value::Table(t)) => {
                     result.ai = parse_ai(t, &mut result.errors)
                 }
@@ -322,6 +331,7 @@ impl Watcher {
                 })
         };
         if let Err(e) = create(&watcher.path) {
+            watcher.settings.auto_update = false;
             watcher.settings.errors.push(e);
         } else if let Err(e) = watcher.refresh() {
             match crate::files::preserve(&watcher.path, e) {
@@ -333,6 +343,7 @@ impl Watcher {
                 }
                 Err(e) => watcher.settings.errors.push(e),
             }
+            watcher.settings.auto_update = false;
         }
         watcher
     }

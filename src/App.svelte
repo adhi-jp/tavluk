@@ -3,7 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { Workspace } from "./lib/workspace.svelte";
-  import { ipc, type ImageChange } from "./lib/ipc";
+  import { ipc, type ImageChange, type Update } from "./lib/ipc";
   import { containing } from "./lib/model";
   import Preview from "./components/Preview.svelte";
   import OpenImage from "./components/OpenImage.svelte";
@@ -39,11 +39,12 @@
       listen<[number, number]>("select-tab", e => ws.activate(...e.payload)),
       listen("notification-failed", ws.notificationError),
       listen<ImageChange>("image-change", e => ws.previews.change(e.payload)),
+      listen<Update>("update", e => ws.pendingUpdate = e.payload),
     ];
-    for (const listener of off) void listener.catch(ws.report);
+    const registered = Promise.all(off.map(listener => listener.catch(ws.report)));
     window.addEventListener("keydown", ws.key, true);
     focus();
-    void ws.attach().then(async () => {
+    void registered.then(() => ws.attach()).then(async () => {
       await tick();
       ws.focus();
       if (import.meta.env.MODE === "e2e") {

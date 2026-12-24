@@ -185,6 +185,7 @@ pub fn tab_selected(app: AppHandle, id: Option<u32>) {
 #[derive(serde::Serialize)]
 pub struct Startup {
     settings: Settings,
+    update: Option<crate::update::Card>,
     layout: Option<Layout>,
     warning: Option<String>,
     notices: serde_json::Value,
@@ -195,10 +196,19 @@ pub fn desktop(data: Data<'_>) -> Startup {
     let store = data.layout.lock().unwrap();
     Startup {
         settings: data.settings.lock().unwrap().settings(),
+        update: data.update.as_ref().and_then(|service| service.card()),
         layout: store.current.clone(),
         warning: store.warning.clone(),
         notices: data.notices.lock().unwrap().clone(),
     }
+}
+
+#[tauri::command]
+pub async fn restart_to_update(app: AppHandle, data: Data<'_>) -> Result<(), String> {
+    let data = data.inner().clone();
+    spawn_blocking(move || crate::update::restart(&app, &data))
+        .await
+        .map_err(|_| "更新を開始できません。もう一度お試しください。")?
 }
 
 #[tauri::command]
