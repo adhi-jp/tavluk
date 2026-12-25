@@ -640,13 +640,13 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 
 ### 更新を公開する
 
-[GitHub Actions](.github/workflows/release.yml) で Windows x64 版を作ります。**`main` への push と `main` での手動実行は検査とビルドまでです。新しい安定版タグを push すると、署名の承認と検査を経て GitHub Releases に公開されます。**
+[GitHub Actions](.github/workflows/release.yml) で Windows x64 版を作ります。`main` への push と `main` での手動実行は検査とビルドまでです。**新しい安定版タグを push すると、検査に合格したインストーラーに自動で署名し、GitHub Releases に公開します。GitHub 画面での承認は不要です。**
 
 #### 初回の設定
 
 1. 配布元は公開リポジトリ [adhi-jp/tavluk](https://github.com/adhi-jp/tavluk) です。Tavluk はログインせずに更新を取得します。ソースを公開する前に、履歴を含めて公開範囲を確認してください。
 2. GitHub の Settings → Rules → Rulesets でタグ `v*` を保護します。作成できる人をリリース担当者に限り、更新と削除を禁止します。`main` とワークフローへの変更もレビューしてください。
-3. Settings → Environments で [Environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) `release` を作ります。Deployment branches and tags は **Selected branches and tags** とし、種類が **Tag** の `v*` だけを追加します。Required reviewers にリリース担当者を指定します。1人で承認する場合は Prevent self-review をオフにします。
+3. Settings → Environments で [Environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) `release` を作ります。Deployment branches and tags は **Selected branches and tags** とし、種類が **Tag** の `v*` だけを追加します。**Required reviewers** はオフにします。
 4. 保護を設定してから、次の2つを **`release` の Environment secrets** に登録します。リポジトリや組織の同名の Secret は使いません。
 
    | 名前 | 値 |
@@ -662,14 +662,14 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 
 1. `src-tauri/Cargo.toml` の `version` を決め、`src-tauri` で `cargo update --workspace --offline` を実行し、`Cargo.lock` と一緒にコミットします。配布済みの版より大きな値にします。重要な更新は `[package.metadata.update]` の `important_below` もその版にします。それより古い版に通知されます。以後は値を下げません。
 2. `main` に反映し、Actions の **Build and release Windows x64** で検査結果と `windows-x64` 成果物を確認します。手動で試す場合は Run workflow で `main` を選びます。CI は WSL の実環境やデスクトップを必要とするテストを除くため、公開前に Windows で上記の全テストも実行してください。
-3. 確認したコミットに `v数字.数字.数字` 形式のタグを付け、そのタグだけを push します。以下は HEAD が確認済みの `0.2.0` の場合です。注釈の件名は重要な更新の説明に使います（最大500文字）。
+3. タグが指すコミットのワークフローが動くため、タグを付ける前に公開対象のコミットとワークフローの内容を確認します。そのコミットに `v数字.数字.数字` 形式のタグを付け、そのタグだけを push します。以下は HEAD が確認済みの `0.2.0` の場合です。注釈の件名は重要な更新の説明に使います（最大500文字）。
 
    ```sh
    git tag -a v0.2.0 HEAD -m "伝言を取り消した後、すぐに再取得できるようにしました"
    git push origin refs/tags/v0.2.0
    ```
 
-4. タグの実行では、版と `main` の履歴を確認し、再度ビルドします。Actions の Review deployments でタグのコミット、ワークフロー、検査結果を確認してから `release` を承認します。タグ先のワークフローが動くため、タグ名だけで判断しないでください。
+4. GitHub Actions がタグとアプリの版の一致、対象のコミットが `main` の履歴に含まれることを確認し、再度ビルドして検査します。
 5. 署名専用ジョブで、検査したインストーラーに版番号付きの署名を付け、組み込みの公開鍵で検証します。公開権限は別のジョブだけが持ちます。下書きにインストーラーと `latest.json` を添付し、両方のハッシュを照合してから正式版として公開します。公開後はログインせずに [最新の更新情報](https://github.com/adhi-jp/tavluk/releases/latest/download/latest.json) と記載のファイルを取得できることを確認してください。
 
 同じタグの下書きや公開済みの版があると処理は止まります。アップロード失敗で残った未公開の下書きは、内容を確認して破棄してから元の実行を再試行します。公開した版はダウンロード済みの端末から取り消せません。問題を修正して新しい版を公開してください。
