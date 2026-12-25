@@ -129,6 +129,8 @@ The Git state is updated when the prompt returns, when the folder or the state o
 
 `↑` and `↓` compare with the upstream information in your local repository. Tavluk does not run `git fetch`, so changes on the remote do not appear until you fetch yourself.
 
+Do not enter a folder from an unknown source, such as an unpacked archive, in a tab: Tavluk runs `git status` there automatically, and the settings of a repository in it can make Git start a program or contact an outside server.
+
 To see the reason for 「古い情報」 (outdated) or 「Git 取得不可」 (Git unavailable), place the pointer on it. If the update does not finish within 15 seconds, it is canceled. It is not tried again until you show the tab again, press 「↻」, or move to another folder.
 
 ## Keys and mouse
