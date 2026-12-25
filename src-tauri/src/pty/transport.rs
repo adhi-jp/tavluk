@@ -90,14 +90,14 @@ impl Lane {
         }
     }
 
-    fn take(&mut self, id: u32, batch: &mut Vec<u8>) -> bool {
+    fn take(&mut self, id: u32, batch: &mut Vec<u8>, output_limit: usize) -> bool {
         let Some(frame) = self.queue.front_mut() else {
             return false;
         };
         let room = BATCH - batch.len() - HEADER;
         let (kind, data) = match frame {
             Frame::Output(data) => {
-                let n = data.len().min(room);
+                let n = data.len().min(room).min(output_limit);
                 self.sent += n as u64;
                 self.queued -= n as u64;
                 let bytes = data.drain(..n).collect::<Vec<_>>();
@@ -190,21 +190,33 @@ impl Inner {
             .lanes
             .range(self.turn..)
             .chain(self.lanes.range(..self.turn))
+            .filter(|(_, lane)| !lane.queue.is_empty())
             .map(|(&id, _)| id)
             .collect();
+        let mut first_pass = true;
         'fill: loop {
             let before = out.len();
-            for &id in &ids {
-                if out.len() + HEADER >= BATCH {
+            for (index, &id) in ids.iter().enumerate() {
+                let room = BATCH - out.len();
+                if room <= HEADER {
                     break 'fill;
                 }
-                if self.lanes.get_mut(&id).unwrap().take(id, &mut out) {
+                // Give each waiting tab a share before spending the rest of the batch.
+                // Recalculate after whole events and tabs that use less than their share.
+                let output_limit = if first_pass {
+                    (room / (ids.len() - index)).saturating_sub(HEADER).max(1)
+                } else {
+                    usize::MAX
+                };
+                let lane = self.lanes.get_mut(&id).unwrap();
+                if lane.take(id, &mut out, output_limit) {
                     self.turn = id.wrapping_add(1);
                 }
             }
             if before == out.len() {
                 break;
             }
+            first_pass = false;
         }
         self.kept = out.clone();
         self.last_answer = Some(Instant::now());
@@ -549,6 +561,32 @@ mod tests {
         }
         for p in producers {
             p.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn an_echo_and_twelve_busy_tabs_all_make_progress_in_the_first_batch() {
+        const ECHO_TAB: u32 = 13;
+        let t = Transport::default();
+        let (epoch, _) = t.attach();
+        let flood = vec![b'x'; 512 * 1024];
+        let echo = b"echo\n";
+        for id in 1..=ECHO_TAB {
+            t.add(key(id));
+            let data: &[u8] = if id == ECHO_TAB { echo } else { &flood };
+            t.publish(key(id), data, vec![]);
+        }
+
+        let batch = t.poll(epoch, 0, &[]).unwrap();
+        let output = frames(&batch);
+        assert!(output.contains(&(ECHO_TAB, OUTPUT, &echo[..])));
+        for id in 1..=ECHO_TAB {
+            assert!(
+                output
+                    .iter()
+                    .any(|&(tab, kind, bytes)| tab == id && kind == OUTPUT && !bytes.is_empty()),
+                "tab {id}"
+            );
         }
     }
 
