@@ -4,10 +4,11 @@ Windows terminal for CLI AI agents: Tauri 2 and Rust behind a Svelte 5 page with
 
 ## Layout
 - `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment. `message.rs`, `inbox.rs` and `bin/tavluk-notify.rs`: messages that agents send to the user. `ai.rs`: notification text written by an AI, and its key. `update.rs`: automatic updates.
+- `src-tauri/src/messages/`: messages that agents in different tabs send each other. `desk.rs` holds every rule and does no input or output, `mod.rs` the pipe and the threads. `bin/tavluk-agent.rs`: MCP server and hooks that run in the tabs. `holders.rs`: which programs use a file.
 - `src-tauri/src/paths.rs`: the only gate from terminal text to a file. `git.rs`, `images.rs`, `preview.rs`, `open.rs` build on it.
 - `src/lib/`: page logic without markup, tested in `tests/unit/`. `src/components/`: markup.
 - `src-tauri/resources/shell/`: scripts loaded into the user's PowerShell and bash.
-- `src-tauri/resources/claude/`: plugin that Claude Code loads in our tabs through `CLAUDE_CODE_PLUGIN_DIRS`. Its Stop hook starts `tavluk-notify.exe --claude-stop` by a path relative to the plugin: keep both in the same places in the installer.
+- `src-tauri/resources/claude/`: plugin that Claude Code loads in our tabs through `CLAUDE_CODE_PLUGIN_DIRS`. Its Stop hook starts `tavluk-notify.exe --claude-stop` by a path relative to the plugin: keep both in the same places in the installer. The same holds for `resources/claude-messages/` and `tavluk-agent.exe`, loaded only with `[agents] messages` on.
 
 ## Working copy
 - The WSL checkout is the source. `tools/windows/sync.sh` copies it to `%LOCALAPPDATA%\tavluk-mirror` and prints the path. Each sync overwrites the mirror and deletes extra files: never edit there, and copy back a lockfile that changed there.
@@ -39,6 +40,10 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - Terminal text is untrusted, including directory reports, link targets and agent messages. It must never cause network access or run anything. One deliberate exception: with `[notifications.ai]` set, `ai.rs` sends the last answer of a finished turn to that one address. Nothing else is sent, nothing from the text chooses the address, and the reply is only plain text for the notification. Check a path with `LocalFiles` before touching it: a server name alone makes Windows connect. Only Ctrl+click opens, and only images and http(s).
 - Git also runs in directories that a program printed. Keep the options that stop repository configuration from running commands, and never fetch. One accepted exception: `git status` runs the clean filters of an ordinary repository.
 - The page gets image ids, never file paths to load. Keep the CSP and `capabilities/default.json` minimal.
+- With `[agents] messages` on, a message starts a turn of the receiving agent. This is the one automatic start of paid work, and the user chose it with that setting. Keep its limits: 10 messages per tab after the last Enter of the user, where only the first answer to a question is free; one call per resting hook of Claude Code and per finished turn of Codex; none after Esc, an error or a question, and none into a conversation that is not on the screen. Only accepted input of the user refills the 10; a reply of the terminal never does.
+- A message goes only through `tavluk-agent.exe` and its pipe, never through the terminal: nothing is typed into a tab. Its text reaches the other agent marked as not from the user, and the page as plain text. It is no notification and changes neither the agent state nor the "needs the user" count.
+- A tab proves itself with a random token that ends with the shell. The rules live in `desk.rs` under a set clock: change a rule there with a test that fails without it, and keep files, pipes and locks out of it.
+- `tavluk-agent.exe` lives as long as the agent, and a running one blocks an update. It must end within a second when Tavluk closes its pipe, also with a full stdout or a running `codex queue`. Create the next pipe instance before the present one can close.
 - Agent state comes only from OSC 7501. Silence is never "done" or "waiting"; without a report the state is unknown.
 - Messages for the user come only from OSC 9, OSC 777 and the pipe, all through `Message::new`. They are plain text to show and never change the agent state or the "needs the user" count.
 - One end of a turn gives one notification. An `answer` from the pipe is not a message: it waits in its tab, is shown only with the next "done", and is forgotten when the state changes, so that an answer refused by a Stop hook of the user never shows. A message without a title and a state without a text wait 300 ms for each other, because Codex sends both in no fixed order. The `msg` of OSC 7501 is the third source of text; `status.rs` checks it.
@@ -57,7 +62,7 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - Input belongs to the tab and generation of the key press, also when a paste is still being read. Never look up the active tab later.
 - Processes are created suspended, assigned to the tab's job, then resumed. The job allows breakaway and does not kill on handle close. Closing ends its members except programs with a visible window and their children. Never search for processes by name.
 - Nothing starts by itself after a restart. A reload of the page attaches to running sessions and starts none.
-- `codex` typed in a tab gets `-c tui.notification_method=osc9`. In PowerShell the option is written into the typed line: a function loses `--`, splits `a,b` and passes no piped input.
+- `codex` typed in a tab gets `-c tui.notification_method=osc9` with `agent_text` on, and `-c mcp_servers.tavluk=…` with messages on, except for `exec` and `review`. In PowerShell the option is written into the typed line: a function loses `--`, splits `a,b` and passes no piped input.
 - Shell scripts keep the user's prompt, hooks and exit status. Never write to the user's shell or agent configuration.
 - Installed copies may already have `layout.json` and `tavluk.toml` files: new layout fields need a serde default, and an unreadable file is renamed, not overwritten.
 - Interface text is Japanese, short, and says what to do. Update README.md when behaviour changes.
