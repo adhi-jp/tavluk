@@ -252,11 +252,11 @@ fn queue(exe: &Path, thread: &str) -> bool {
     let mut child = running.take().unwrap();
     if !done {
         let _ = child.kill();
-        drop(running);
-        let _ = child.wait();
-        return false;
     }
-    child.wait().is_ok_and(|status| status.success())
+    drop(running);
+    let _ = child.wait();
+    // Once started, queue may have handed over the turn even if it fails.
+    true
 }
 
 fn wakes(receive: mpsc::Receiver<u64>) {
@@ -275,10 +275,14 @@ fn wakes(receive: mpsc::Receiver<u64>) {
             } else {
                 Duration::ZERO
             };
-            if let Ok(next) = receive.recv_timeout(wait) {
-                id = next;
-                until = Instant::now() + Duration::from_secs(60);
-                continue;
+            match receive.recv_timeout(wait) {
+                Ok(next) => {
+                    id = next;
+                    until = Instant::now() + Duration::from_secs(60);
+                    continue;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if found.is_err() && Instant::now() < until {
                 continue;

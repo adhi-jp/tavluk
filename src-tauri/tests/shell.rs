@@ -288,12 +288,13 @@ exec 9>"$main"
 meta fail fail >&9; echo >&9
 send 9
 queued 9 fail
-expect woken 9 0
+# Once started, queue may have handed over the turn before failing or timing out.
+expect woken 9 1
 exec 9>"$main"
 meta hang hang >&9; echo >&9
 send 10
 queued 10 hang
-expect woken 10 0
+expect woken 10 1
 stopped "$child"
 
 exec 10>"$other"

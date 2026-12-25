@@ -27,8 +27,9 @@ deliver() {
     done
     # A newer wake supersedes a search, but a queue command still owes a result.
     trap '' USR1
-    if [[ -n $thread ]] && timeout --foreground -s KILL 10 "$agent" go "$id" "$thread" &&
-        timeout --foreground -s KILL 10 "$codex" queue --thread "$thread" --message "$notice"; then
+    if [[ -n $thread ]] && timeout --foreground -s KILL 10 "$agent" go "$id" "$thread"; then
+        # Once attempted, queue may have handed over the turn even if it fails.
+        timeout --foreground -s KILL 10 "$codex" queue --thread "$thread" --message "$notice" || :
         ok=1
     fi
     timeout --foreground -s KILL 10 "$agent" woken "$id" "$ok"

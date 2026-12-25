@@ -749,14 +749,15 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
     link.send(json!({"wake":9}));
     let mut pipe = go(&mut server, 9, "fail");
     pipe.send(json!({"go":true}));
-    done(&mut server, 9, false);
+    // A started queue command might have handed over a turn before failing or timing out.
     queued(dir, "fail");
+    done(&mut server, 9, true);
     hold(json!(["main", "hang", "hang"]));
     link.send(json!({"wake":10}));
     let mut pipe = go(&mut server, 10, "hang");
     pipe.send(json!({"go":true}));
     let command = Running::open(&queued(dir, "hang"));
-    done(&mut server, 10, false);
+    done(&mut server, 10, true);
     command.stopped();
 
     hold(json!(["other", "old", "old"]));
