@@ -7,7 +7,7 @@ use std::{
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use toml::Value;
 
@@ -140,7 +140,7 @@ fn invalid(key: &str) -> String {
 }
 
 pub fn parse(text: &str) -> Settings {
-    parse_with_previous(text, None)
+    parse_with_previous(text, None, false).0
 }
 
 fn valid_url(text: &str) -> bool {
@@ -224,7 +224,7 @@ fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
     })
 }
 
-fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
+fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) -> (Settings, bool) {
     let text = text.trim_start_matches('\u{feff}');
     let table = match text.parse::<toml::Table>() {
         Ok(t) => t,
@@ -244,7 +244,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
                 "tavluk.toml の {line} 行目（{}）の書式を修正してください。{action}",
                 e.message()
             )];
-            return result;
+            return (result, false);
         }
     };
     let mut result = Settings::default();
@@ -322,12 +322,41 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
         result.errors.push(invalid("new_tab.directory"));
         p.directory = "~".into();
     }
-    result
+    // A prefix ending on a line boundary can be valid TOML. Don't let
+    // missing keys start downloads, change new agent sessions or disconnect
+    // live ones. Explicit settings (especially "off") take effect at once.
+    let mut retry = false;
+    if let Some(old) = previous.filter(|_| saving) {
+        let missing =
+            |section: &str, key: &str| table.get(section).and_then(|t| t.get(key)).is_none();
+        for (section, key, value, prior) in [
+            ("update", "auto", &mut result.auto_update, old.auto_update),
+            ("agents", "auto_send", &mut result.auto_send, old.auto_send),
+            (
+                "notifications",
+                "agent_text",
+                &mut result.agent_text,
+                old.agent_text,
+            ),
+            ("notifications", "enabled", &mut result.enabled, old.enabled),
+        ] {
+            if *value != prior && missing(section, key) {
+                *value = prior;
+                retry = true;
+            }
+        }
+        if result.messages != old.messages && missing("agents", "messages") {
+            result.messages = old.messages;
+            retry = true;
+        }
+    }
+    (result, retry)
 }
 
 pub struct Watcher {
     pub path: PathBuf,
     stamp: Option<(SystemTime, u64)>,
+    retry_at: Option<Instant>,
     settings: Settings,
 }
 
@@ -336,6 +365,7 @@ impl Watcher {
         Self {
             path: dir.join("tavluk.toml"),
             stamp: None,
+            retry_at: None,
             settings: Settings {
                 // Wait for a complete settings file before checking for updates.
                 auto_update: false,
@@ -399,7 +429,8 @@ impl Watcher {
         let meta = fs::metadata(&self.path).map_err(error)?;
         let modified = meta.modified().map_err(error)?;
         let stamp = Some((modified, meta.len()));
-        if self.stamp == stamp {
+        let changed = self.stamp != stamp;
+        if !changed && self.retry_at.is_none_or(|at| Instant::now() < at) {
             return Ok(None);
         }
         let text = fs::read_to_string(&self.path).map_err(error)?;
@@ -413,8 +444,15 @@ impl Watcher {
         {
             return Ok(None);
         }
-        self.settings = parse_with_previous(&text, self.stamp.map(|_| &self.settings));
+        // The message service checks every 500 ms. Even a deliberate
+        // removal should take effect by the next check.
+        const GRACE: Duration = Duration::from_millis(250);
+        let saving = changed && !modified.elapsed().is_ok_and(|age| age >= GRACE);
+        let (settings, retry) =
+            parse_with_previous(&text, self.stamp.map(|_| &self.settings), saving);
+        self.settings = settings;
         self.stamp = stamp;
+        self.retry_at = retry.then(|| Instant::now() + GRACE);
         Ok(Some(self.settings()))
     }
 }

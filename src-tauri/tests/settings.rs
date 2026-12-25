@@ -344,6 +344,49 @@ fn truncating_settings_during_a_save_does_not_resume_updates() {
     assert!(watcher.refresh().unwrap().unwrap().auto_update);
 }
 
+fn stable_file(path: &std::path::Path, text: &str) {
+    use std::time::{Duration, SystemTime};
+    fs::write(path, text).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(2))
+        .unwrap();
+}
+
+#[test]
+fn a_partial_save_can_look_like_a_valid_reset_to_defaults() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let path = tmp.path().join("tavluk.toml");
+    let prefix = "[terminal]\nfont_size = 19\n";
+    let complete = "[update]\nauto = false\n[agents]\nmessages = 'group'\nauto_send = false";
+    fs::write(&path, complete).unwrap();
+    let mut watcher = Watcher::new(tmp.path());
+    fs::write(&path, prefix).unwrap();
+    let pending = watcher.refresh().unwrap().unwrap();
+    assert_eq!(pending.terminal.font_size, 19);
+    assert!(!pending.auto_update && !pending.auto_send);
+    assert_eq!(pending.messages, Setting::Group);
+
+    fs::write(&path, format!("{prefix}{complete}")).unwrap();
+    watcher.refresh().unwrap();
+    assert!(!watcher.settings().auto_update);
+    assert_eq!(watcher.settings().messages, Setting::Group);
+
+    fs::write(&path, "[agents]\nmessages = 'off'").unwrap();
+    let off = watcher.refresh().unwrap().unwrap();
+    assert_eq!(off.messages, Setting::Off);
+    assert!(!off.auto_update);
+
+    // A deliberate removal must take effect without another write.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let settings = watcher.refresh().unwrap().unwrap();
+    assert!(settings.auto_update && settings.auto_send);
+    assert_eq!(settings.messages, Setting::Off);
+    assert!(watcher.refresh().unwrap().is_none());
+}
+
 #[test]
 fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     let tmp = tempfile::tempdir_in("target").unwrap();
@@ -354,11 +397,10 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     assert!(!initial.auto_update);
     assert_eq!(initial.terminal.scrollback, 1000);
     assert!(initial.errors[0].contains("既定値"));
-    fs::write(
+    stable_file(
         &path,
         "[terminal]\nscrollback = 5000\n[notifications]\nenabled = false\n[agents]\nmessages = 'group'",
-    )
-    .unwrap();
+    );
     assert!(watcher.refresh().unwrap().unwrap().errors.is_empty());
     for text in ["[terminal]\nscrollback =", "["] {
         fs::write(&path, text).unwrap();
@@ -370,7 +412,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
         assert_eq!(s.errors.len(), 1);
         assert!(s.errors[0].contains("現在の設定"));
     }
-    fs::write(&path, "[terminal]\nscrollback = 1").unwrap();
+    stable_file(&path, "[terminal]\nscrollback = 1");
     let s = watcher.refresh().unwrap().unwrap();
     assert_eq!(s.terminal.scrollback, 1);
     assert_eq!(s.messages, Setting::Off);
