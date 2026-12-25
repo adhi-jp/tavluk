@@ -469,7 +469,10 @@ impl Service {
                 return Ok(());
             }
             "use" => {
-                self.change(|room, now| room.desk.use_session(token, session()?, now))?;
+                let tool_use_id = field(request, "tool_use_id").ok();
+                self.change(|room, now| {
+                    room.desk.use_session(token, session()?, tool_use_id, now)
+                })?;
                 json!({})
             }
             "go" => {
@@ -584,7 +587,10 @@ fn caller(
     link: Option<u64>,
 ) -> Result<Caller<'_>, &'static str> {
     match field(request, "agent")? {
-        "claude" => Ok(Caller::Claude(link)),
+        "claude" => Ok(Caller::Claude {
+            link,
+            tool_use_id: field(request, "tool_use_id").ok(),
+        }),
         "codex" => Ok(Caller::Codex {
             thread: field(request, "thread")?,
             started,
@@ -652,9 +658,11 @@ fn a_hook_checks_for_work_when_its_pipe_is_ready() {
                 clock: String::new(),
             },
         };
-        room.desk
-            .call("1", Caller::Claude(None), send, now)
-            .unwrap();
+        let caller = || Caller::Claude {
+            link: None,
+            tool_use_id: None,
+        };
+        room.desk.call("1", caller(), send, now).unwrap();
         room.collect(now);
         assert!(room.desk.resting(hook));
         assert!(room.take(target).is_none());
@@ -669,11 +677,7 @@ fn a_hook_checks_for_work_when_its_pipe_is_ready() {
             4 => room.desk.sweep(Setting::Off, BTreeMap::new(), now),
             5 => {
                 let read = Tool::Read { wait_seconds: 0 };
-                let Reply::Read(id, _) = room
-                    .desk
-                    .call("2", Caller::Claude(None), read, now)
-                    .unwrap()
-                else {
+                let Reply::Read(id, _) = room.desk.call("2", caller(), read, now).unwrap() else {
                     panic!()
                 };
                 room.desk.settle(id);

@@ -442,6 +442,60 @@ fn overlapping_links_keep_the_new_servers_wake_pipe() {
 }
 
 #[test]
+fn claude_calls_from_before_clear_cannot_act_in_the_new_conversation() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let mut claude = Client::new(&b, "mcp claude");
+    let reply = claude.replies();
+    let before = |session: &str, tool_id: &str| {
+        let mut hook = Client::new(&b, "use");
+        hook.send(json!({"session_id":session,"tool_use_id":tool_id}));
+        hook.exit(0, TIMEOUT);
+    };
+    for name in [READ, SEND, LIST] {
+        before("old", name);
+    }
+    claude.call(1, READ, json!({"wait_seconds":100}));
+    let peer = other(&a, "now");
+    let sender = agents(&b)[0]["to"].clone();
+    let mut clear = Client::new(&b, "rest");
+    clear.send(json!({"hook_event_name":"SessionStart","source":"clear","session_id":"new"}));
+    // The old wait ends only once the new session is in effect.
+    assert_eq!(reply(1)["isError"], true);
+    send(&a, &peer["to"], "for the new conversation");
+    let mut invoke = |id: u64, name: &str, args: Value, tool_id: &str| {
+        claude.send(
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+                "name":name,"arguments":args,"_meta":{"claudecode/toolUseId":tool_id}
+            }}),
+        );
+        reply(id)
+    };
+    let read = invoke(2, READ, json!({}), READ);
+    let send = invoke(3, SEND, json!({"to":sender,"text":"late"}), SEND);
+    let list = invoke(4, LIST, json!({}), LIST);
+    for result in [read, send, list] {
+        assert_eq!(result["isError"], true, "{result}");
+        assert!(
+            result["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("conversation")
+        );
+    }
+    let page = tabs.service.page();
+    assert_eq!(page["list"].as_array().unwrap().len(), 1);
+    assert_eq!(page["list"][0]["state"], "unread");
+    before("new", "new-read");
+    let result = invoke(5, READ, json!({}), "new-read");
+    assert_eq!(result["isError"], false);
+    let content: Value =
+        serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(content["messages"][0]["text"], "for the new conversation");
+}
+
+#[test]
 fn both_reads_wait_and_cancellation_and_a_new_session_release_them() {
     let tabs = Tabs::new();
     let a = tabs.open(1);

@@ -355,6 +355,12 @@ enum Call {
 
 type Calls = Arc<Mutex<HashMap<Value, Call>>>;
 
+fn tool_use_id(request: &mut Value, id: &Value) {
+    if let Some(id) = id.as_str().filter(|id| !id.is_empty()) {
+        request["tool_use_id"] = id.into();
+    }
+}
+
 fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
     let mut request = json!({
         "op":"call","agent":agent,"tool":params["name"],
@@ -370,6 +376,8 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
         request["thread"] = meta["threadId"].clone();
     } else if agent == "none" {
         return tool_answer(&id, Err(MAIN_ONLY));
+    } else {
+        tool_use_id(&mut request, &params["_meta"]["claudecode/toolUseId"]);
     }
 
     let mut pending = calls.lock().unwrap();
@@ -533,7 +541,9 @@ fn hook(mode: &str) {
         return;
     };
     if mode == "use" {
-        if let Some(mut pipe) = connect(json!({"op":"use","session":session}))
+        let mut request = json!({"op":"use","session":session});
+        tool_use_id(&mut request, &event["tool_use_id"]);
+        if let Some(mut pipe) = connect(request)
             && let Ok(reply) = line(&mut pipe)
         {
             if reply == json!({}) {

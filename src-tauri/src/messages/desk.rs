@@ -7,6 +7,7 @@ use std::{
 };
 
 const HISTORY: usize = 200;
+const TOOL_USES: usize = 64;
 const BUDGET: usize = 10;
 const INBOX: usize = 20;
 const TEXT: usize = 4000;
@@ -63,7 +64,10 @@ pub enum Source {
 }
 
 pub enum Caller<'a> {
-    Claude(Option<u64>),
+    Claude {
+        link: Option<u64>,
+        tool_use_id: Option<&'a str>,
+    },
     Codex {
         thread: &'a str,
         started: Instant,
@@ -253,6 +257,12 @@ enum LinkState {
     Suspended,
 }
 
+struct ToolUse {
+    id: String,
+    // Reuse across conversations makes the id inconclusive.
+    session: Option<String>,
+}
+
 struct Tab {
     token: String,
     folder: String,
@@ -270,6 +280,8 @@ struct Tab {
     /// Calls through this serial no longer promise delivery after an interruption.
     interrupted_through: u64,
     session: Option<String>,
+    // A delayed Claude call can arrive even after the shell prompt.
+    tool_uses: Vec<ToolUse>,
     agent: Option<Agent>,
     /// The last registered or foreground program comes last.
     links: Vec<(u64, Kind, LinkState)>,
@@ -324,6 +336,7 @@ impl Tab {
             last_rest: 0,
             interrupted_through: 0,
             session: None,
+            tool_uses: Vec::new(),
             agent: None,
             links: Vec::new(),
             paused: false,
@@ -432,6 +445,23 @@ impl Tab {
             self.after_switch = AfterSwitch::Ready;
             self.session = Some(session.into());
         }
+    }
+
+    fn remember_use(&mut self, id: &str, session: &str) {
+        if let Some(i) = self.tool_uses.iter().position(|u| u.id == id) {
+            if self.tool_uses[i].session.as_deref() != Some(session) {
+                self.tool_uses[i].session = None;
+            }
+            self.tool_uses[i..].rotate_left(1);
+            return;
+        }
+        if self.tool_uses.len() == TOOL_USES {
+            self.tool_uses.remove(0);
+        }
+        self.tool_uses.push(ToolUse {
+            id: id.into(),
+            session: Some(session.into()),
+        });
     }
 
     fn attempt(&mut self) -> Option<&mut Attempt> {
@@ -722,11 +752,20 @@ impl Desk {
         self.refresh(now);
     }
 
-    pub fn use_session(&mut self, token: &str, session: &str, now: Instant) -> Result<(), String> {
+    pub fn use_session(
+        &mut self,
+        token: &str,
+        session: &str,
+        tool_use_id: Option<&str>,
+        now: Instant,
+    ) -> Result<(), String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
         tab.make_room(Kind::Claude)?;
         tab.change_session(session);
+        if let Some(id) = tool_use_id {
+            tab.remember_use(id, session);
+        }
         self.refresh(now);
         Ok(())
     }
@@ -765,7 +804,7 @@ impl Desk {
                 _ => return Err(ENDED.into()),
             }
         }
-        self.use_session(token, session, now)?;
+        self.use_session(token, session, None, now)?;
         let id = self.next();
         let tab = self.tabs.get_mut(&key).unwrap();
         if source == Source::Startup && different {
@@ -827,7 +866,18 @@ impl Desk {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
         let (kind, link, session) = match caller {
-            Caller::Claude(link) => (Kind::Claude, link, None),
+            Caller::Claude { link, tool_use_id } => {
+                if let Some(id) = tool_use_id
+                    && let Some(used) = tab.tool_uses.iter().find(|u| u.id == id)
+                    && used.session.is_some()
+                    && used.session != tab.session
+                {
+                    return Err(
+                        "This tool call belongs to another Claude Code conversation.".into(),
+                    );
+                }
+                (Kind::Claude, link, None)
+            }
             Caller::Codex {
                 thread,
                 started,

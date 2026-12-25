@@ -304,6 +304,37 @@ fn discovery_handshake_tools_and_acknowledgements() {
 }
 
 #[test]
+fn claude_tool_use_forwards_only_nonempty_string_ids_from_both_sources() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp claude");
+    let _link = server.expect(json!({"op":"link","agent":"claude"}));
+    let reply = client.replies();
+    for id in [json!("toolu_1"), json!(""), json!(42), Value::Null] {
+        let mut hook = server.start("use");
+        hook.send(json!({"session_id":"s","tool_use_id":id}));
+        let mut used = json!({"op":"use","session":"s"});
+        let mut called = json!({"op":"call","agent":"claude","tool":"list_tab_agents","args":{}});
+        if id == "toolu_1" {
+            used["tool_use_id"] = id.clone();
+            called["tool_use_id"] = id.clone();
+        }
+        let mut pipe = server.expect(used);
+        pipe.send(json!({}));
+        pipe.closed();
+        hook.exit(0, 5000);
+        client.request(
+            1,
+            "tools/call",
+            json!({"name":"list_tab_agents","_meta":{"claudecode/toolUseId":id}}),
+        );
+        let mut call = server.expect(called);
+        call.send(json!({"result":{"agents":[]}}));
+        assert_eq!(reply()["result"]["isError"], false);
+        call.got();
+    }
+}
+
+#[test]
 fn overlapping_calls_cancel_only_the_pending_connection() {
     let mut server = Server::new();
     let mut client = server.start("mcp codex");

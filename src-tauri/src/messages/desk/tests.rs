@@ -5,6 +5,10 @@ use State::*;
 const A: &str = "one";
 const B: &str = "two";
 
+fn claude(link: Option<u64>, tool_use_id: Option<&str>) -> Caller<'_> {
+    Caller::Claude { link, tool_use_id }
+}
+
 fn key(token: &str) -> Key {
     Key {
         id: if token == A { 1 } else { 2 },
@@ -51,7 +55,7 @@ impl Pair {
             p.d.open(key(t), t.into(), p.now);
             p.d.link(t, kind, p.now).unwrap();
             if kind == Claude {
-                p.d.use_session(t, t, p.now).unwrap();
+                p.d.use_session(t, t, None, p.now).unwrap();
             }
         }
         p
@@ -73,7 +77,7 @@ impl Pair {
         let tab = &self.d.tabs[&key(t)];
         let session = tab.session.clone();
         let caller = match tab.agent.as_ref().unwrap().kind {
-            Claude => Caller::Claude(None),
+            Claude => claude(None, None),
             Codex => Caller::Codex {
                 thread: session.as_deref().unwrap_or(t),
                 started: self.now,
@@ -250,8 +254,7 @@ fn send_only_to_another_live_agent() {
     assert!(p.send(B, "m01", "x").is_err());
     p.d.prompt(&key(B), p.now);
     assert!(p.list(A)["note"].as_str().unwrap().contains("no other"));
-    p.d.call(B, Caller::Claude(None), Tool::List, p.now)
-        .unwrap();
+    p.d.call(B, claude(None, None), Tool::List, p.now).unwrap();
     assert_eq!(p.list(A)["agents"][0]["to"], "a3");
     assert!(p.send(B, "m1", "x").is_err());
     assert!(p.send(A, "a2", "x").is_err());
@@ -535,7 +538,7 @@ fn read_replaced_session_ends_wait_and_keeps_sent_private() {
         p.post(A, "a2");
         let w = p.wait(A);
         match kind {
-            Claude => p.d.use_session(A, "clear", p.now).unwrap(),
+            Claude => p.d.use_session(A, "clear", None, p.now).unwrap(),
             Codex => {
                 let caller = Caller::Codex {
                     thread: "new",
@@ -550,6 +553,67 @@ fn read_replaced_session_ends_wait_and_keeps_sent_private() {
         p.d.close(&key(B), p.now);
         assert_eq!(p.take(A)["sent"], json!([]));
     }
+}
+
+#[test]
+fn claude_tool_use_rejects_an_old_call_before_it_changes_links_or_reads() {
+    let mut p = Pair::new(Claude, Claude);
+    let old = p.d.tabs[&key(B)].links[0].0;
+    p.d.use_session(B, B, Some("old"), p.now).unwrap();
+    let late = || claude(Some(old), Some("old"));
+    p.d.prompt(&key(B), p.now);
+    assert!(p.d.call(B, late(), Tool::List, p.now).is_err());
+    assert_eq!(p.list(A)["agents"], json!([]));
+    let current = p.d.link(B, Claude, p.now).unwrap();
+    p.d.use_session(B, "new", Some("current"), p.now).unwrap();
+    let wait = p.wait(B);
+    let read = Tool::Read { wait_seconds: 100 };
+    assert!(p.d.call(B, late(), read, p.now).is_err());
+    assert_eq!(p.poll(B, wait), Reply::Wait(wait));
+    assert_eq!(p.d.tabs[&key(B)].link(Claude), Some(current));
+    p.post(A, "a3");
+    let Reply::Read(id, v) = p.poll(B, wait) else {
+        panic!()
+    };
+    assert_eq!(v["messages"][0]["id"], "m1");
+    p.d.settle(id);
+    assert_ne!(p.list(A)["agents"][0]["arrives"], "now");
+}
+
+#[test]
+fn claude_tool_use_is_local_to_the_tab_and_reused_ids_can_be_ambiguous() {
+    let mut p = Pair::new(Claude, Claude);
+    let call = || claude(None, Some("shared"));
+    p.d.use_session(A, A, Some("shared"), p.now).unwrap();
+    p.d.use_session(B, B, Some("shared"), p.now).unwrap();
+    p.d.use_session(B, "new", None, p.now).unwrap();
+    assert!(p.d.call(B, call(), Tool::List, p.now).is_err());
+    assert!(p.d.call(A, call(), Tool::List, p.now).is_ok());
+    p.d.use_session(B, "new", Some("shared"), p.now).unwrap();
+    p.d.use_session(B, "third", None, p.now).unwrap();
+    assert!(p.d.call(B, call(), Tool::List, p.now).is_ok());
+    p.d.close(&key(A), p.now);
+    p.d.open(key(A), A.into(), p.now);
+    assert!(p.d.call(A, call(), Tool::List, p.now).is_ok());
+}
+
+#[test]
+fn claude_tool_use_keeps_the_last_64_distinct_ids() {
+    let mut p = Pair::new(Claude, Claude);
+    for i in 0..64 {
+        p.d.use_session(B, B, Some(&i.to_string()), p.now).unwrap();
+    }
+    p.d.use_session(B, B, Some("63"), p.now).unwrap();
+    p.d.use_session(B, "new", None, p.now).unwrap();
+    let allowed = |p: &mut Pair, id| p.d.call(B, claude(None, id), Tool::List, p.now).is_ok();
+    assert!(!allowed(&mut p, Some("0")));
+    assert!(!allowed(&mut p, Some("63")));
+    p.d.use_session(B, "new", Some("64"), p.now).unwrap();
+    assert!(allowed(&mut p, Some("0")));
+    assert!(!allowed(&mut p, Some("1")));
+    assert!(allowed(&mut p, Some("64")));
+    assert!(allowed(&mut p, Some("unseen")));
+    assert!(allowed(&mut p, None));
 }
 
 #[test]
@@ -589,11 +653,10 @@ fn read_answers_stay_with_the_asking_session_even_on_undo() {
 fn read_unknown_asking_session_does_not_bind_the_answer() {
     let mut p = Pair::new(Claude, Claude);
     p.d.prompt(&key(A), p.now);
-    p.d.call(A, Caller::Claude(None), Tool::List, p.now)
-        .unwrap();
+    p.d.call(A, claude(None, None), Tool::List, p.now).unwrap();
     p.post(A, "a2");
     p.take(B);
-    p.d.use_session(A, "new", p.now).unwrap();
+    p.d.use_session(A, "new", None, p.now).unwrap();
     p.post(B, "m1");
     assert_eq!(p.take(A)["messages"][0]["id"], "m2");
 }
@@ -842,11 +905,11 @@ fn sweep_off_ends_waits_hooks_and_tokens_until_reopened() {
         assert!(!p.d.valid(token));
         assert_eq!(p.d.link(token, Claude, p.now).unwrap_err(), "off");
         assert_eq!(
-            p.d.call(token, Caller::Claude(None), Tool::List, p.now)
+            p.d.call(token, claude(None, None), Tool::List, p.now)
                 .unwrap_err(),
             "off"
         );
-        assert!(p.d.use_session(token, "test", p.now).is_err());
+        assert!(p.d.use_session(token, "test", None, p.now).is_err());
         assert!(p.d.rest(token, "test", Source::Startup, p.now).is_err());
         assert!(p.d.go(token, h, "test", p.now).is_err());
         assert!(p.d.woken(token, h, false, p.now).is_err());
@@ -890,7 +953,7 @@ fn sweep_between_send_lookup_go_and_result() {
                     0 => {
                         let result = p.d.call(
                             A,
-                            Caller::Claude(None),
+                            claude(None, None),
                             Tool::Send {
                                 to: "a2",
                                 text: "x",
@@ -1031,7 +1094,7 @@ fn a_late_claude_stop_cannot_restore_the_previous_conversation() {
         let hook = match source {
             Some(source) => Some(p.d.rest(B, "next", source, p.now).unwrap()),
             None => {
-                p.d.use_session(B, "next", p.now).unwrap();
+                p.d.use_session(B, "next", None, p.now).unwrap();
                 None
             }
         };
@@ -1059,7 +1122,7 @@ fn a_stop_from_the_new_session_can_follow_an_early_work_report() {
         let mut p = Pair::new(Claude, Claude);
         p.state(B, Working);
         if tool_first {
-            p.d.use_session(B, "next", p.now).unwrap();
+            p.d.use_session(B, "next", None, p.now).unwrap();
         }
         let start = p.d.rest(B, "next", source, p.now).unwrap();
         p.post(A, "a2");
@@ -1122,7 +1185,7 @@ fn claude_replaced_or_refused_stop_cannot_wake() {
     p.d.gone(first, p.now);
     assert_eq!(p.wake().target, Target::Hook(second));
     let h = p.rest(B, Source::Stop);
-    p.d.use_session(B, "other", p.now).unwrap();
+    p.d.use_session(B, "other", None, p.now).unwrap();
     p.post(A, "a2");
     assert!(!p.d.resting(h));
     assert!(p.calls().is_empty());
@@ -1260,7 +1323,7 @@ fn a_program_continued_after_a_prompt_is_called_again() {
         assert_eq!(p.list(A)["agents"], json!([]));
         p.state(B, Working);
         let caller = match kind {
-            Claude => Caller::Claude(None),
+            Claude => claude(None, None),
             Codex => Caller::Codex {
                 thread: B,
                 started: p.now,
@@ -1643,7 +1706,7 @@ fn overlapping_links_wait_for_a_tool_call_from_the_new_program() {
         p.state(B, Done);
         let new = p.d.link(B, second, p.now).unwrap();
         let caller = |now| match second {
-            Claude => Caller::Claude(Some(new)),
+            Claude => claude(Some(new), None),
             Codex => Caller::Codex {
                 thread: "next",
                 started: now,
@@ -1924,7 +1987,7 @@ fn overlap_a_refused_call_from_a_suspended_program_still_blocks_automatic_calls(
     p.d.prompt(&key(B), p.now);
     p.d.link(B, Codex, p.now).unwrap();
     p.state(B, Working);
-    let caller = Caller::Claude(Some(old));
+    let caller = claude(Some(old), None);
     assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
     assert_eq!(p.list(A)["agents"][0]["agent"], "Codex");
     assert_eq!(p.post(A, "a3")["arrives"], "needs_user");
@@ -1973,7 +2036,7 @@ fn a_program_started_in_the_same_line_takes_over_from_one_that_ended() {
 fn a_claude_hook_can_come_before_the_link_after_a_codex_in_the_same_line() {
     let mut p = Pair::new(Claude, Codex);
     assert!(p.d.rest(B, B, Source::Startup, p.now).is_err());
-    assert!(p.d.use_session(B, B, p.now).is_err());
+    assert!(p.d.use_session(B, B, None, p.now).is_err());
     let link = p.d.tabs[&key(B)].links[0].0;
     p.d.unlink(link, p.now);
     let hook = p.rest(B, Source::Startup);
@@ -2254,7 +2317,7 @@ fn sequence(seed: u64) {
         let kind = kinds[side];
         let session = rng.one(&[t, t, "new"]);
         let caller = match kind {
-            Claude => Caller::Claude(None),
+            Claude => claude(None, None),
             Codex => Caller::Codex {
                 thread: session,
                 started: p.now,
@@ -2384,7 +2447,7 @@ fn sequence(seed: u64) {
                 assert!(!p.d.resting(hook));
             }
             51 => {
-                let _ = p.d.use_session(t, session, p.now);
+                let _ = p.d.use_session(t, session, None, p.now);
             }
             52 => {
                 if lookup {
