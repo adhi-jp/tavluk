@@ -439,157 +439,6 @@ fn watch(store: Weak<Store>, id: String, mut path: WatchPath, mut stamp: Stamp) 
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::{os::windows::process::CommandExt, process::Command};
-    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
-
-    #[test]
-    fn system_viewer_requires_a_live_preview_and_a_safe_extension() {
-        let temp = tempfile::tempdir_in("target").unwrap();
-        let base = std::env::current_dir().unwrap().join(temp.path());
-        let files = LocalFiles {
-            local_drive: |letter| letter == 'C',
-            ..LocalFiles::new(vec![])
-        };
-        let images = Images::new(files, |_| {});
-        for name in ["猫.png", "猫.cmd"] {
-            let path = base.join(name);
-            image::DynamicImage::new_rgb8(1, 1)
-                .save_with_format(&path, ImageFormat::Png)
-                .unwrap();
-            let image = images.open(&path).unwrap();
-            assert_eq!(images.viewer_path(&image.id).is_ok(), name == "猫.png");
-            fs::write(path, []).unwrap();
-            assert!(images.viewer_path(&image.id).is_err());
-            images.clear();
-            assert!(images.viewer_path(&image.id).is_err());
-            assert_eq!(images.response(&image.id).status(), 404);
-        }
-    }
-
-    #[test]
-    fn polls_the_resolved_file_and_refreshes_a_junction() {
-        let temp = tempfile::tempdir_in("target").unwrap();
-        let base = std::env::current_dir().unwrap().join(temp.path());
-        let files = LocalFiles {
-            local_drive: |letter| letter == 'C',
-            ..LocalFiles::new(vec![])
-        };
-        let link = |dir: &str| {
-            let output = Command::new("cmd.exe")
-                .creation_flags(CREATE_NO_WINDOW.0)
-                .args(["/d", "/c", "mklink", "/j", "latest"])
-                .arg(base.join(dir))
-                .current_dir(&base)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-        };
-        // A junction change must be noticed even if both paths name the same file.
-        fs::create_dir(base.join("first")).unwrap();
-        fs::create_dir(base.join("second")).unwrap();
-        fs::write(base.join("first/a.png"), b"image").unwrap();
-        fs::hard_link(base.join("first/a.png"), base.join("second/a.png")).unwrap();
-        link("first");
-        let original = base.join("latest").join("a.png");
-        let (_, resolved) = files.checked_open(&original, true, true).unwrap();
-        let now = Instant::now();
-        let mut path = WatchPath {
-            original,
-            resolved,
-            refresh: now + LINK_REFRESH,
-            missing: false,
-        };
-        fs::remove_dir(base.join("latest")).unwrap();
-        link("second");
-        let (before, changed) = path.poll(&files, now + Duration::from_secs(1)).unwrap();
-        assert!(!changed);
-        let now = now + LINK_REFRESH;
-        let (after, changed) = path.poll(&files, now).unwrap();
-        assert!(changed && before == after);
-        assert_eq!(path.resolved, base.join("second/a.png"));
-
-        fs::write(base.join("new"), b"replacement").unwrap();
-        fs::rename(base.join("new"), &path.original).unwrap();
-        let (replaced, changed) = path.poll(&files, now + Duration::from_secs(1)).unwrap();
-        assert!(!changed && replaced != after);
-    }
-
-    #[test]
-    fn failed_refresh_keeps_the_target_until_it_disappears() {
-        let temp = tempfile::tempdir_in("target").unwrap();
-        let base = std::env::current_dir().unwrap().join(temp.path());
-        let files = LocalFiles {
-            local_drive: |letter| letter == 'C',
-            ..LocalFiles::new(vec![])
-        };
-        let now = Instant::now();
-        let mut path = WatchPath {
-            original: base.join("latest.png"),
-            resolved: base.join("old.png"),
-            refresh: now,
-            missing: false,
-        };
-        fs::write(&path.resolved, b"old").unwrap();
-        assert!(!path.poll(&files, now).unwrap().1);
-        fs::write(&path.original, b"new").unwrap();
-        assert!(!path.poll(&files, now + Duration::from_secs(1)).unwrap().1);
-        fs::remove_file(&path.resolved).unwrap();
-        assert!(path.poll(&files, now + Duration::from_secs(2)).unwrap().1);
-        assert_eq!(path.resolved, path.original);
-    }
-
-    #[test]
-    fn missing_target_refreshes_once_then_waits_for_the_interval() {
-        let temp = tempfile::tempdir_in("target").unwrap();
-        let base = std::env::current_dir().unwrap().join(temp.path());
-        let files = LocalFiles {
-            local_drive: |letter| letter == 'C',
-            ..LocalFiles::new(vec![])
-        };
-        let now = Instant::now();
-        let mut path = WatchPath {
-            original: base.join("latest.png"),
-            resolved: base.join("old.png"),
-            refresh: now + LINK_REFRESH,
-            missing: false,
-        };
-        let gone = now + Duration::from_secs(1);
-        assert!(path.poll(&files, gone).is_err());
-        assert_eq!(path.refresh, gone + LINK_REFRESH);
-        fs::write(&path.original, b"new").unwrap();
-        assert!(path.poll(&files, gone + Duration::from_secs(1)).is_err());
-        assert!(path.poll(&files, now + LINK_REFRESH).is_err());
-        assert!(path.poll(&files, gone + LINK_REFRESH).unwrap().1);
-        assert_eq!(path.resolved, path.original);
-    }
-
-    #[test]
-    fn failed_stamp_has_finite_backoff_and_changes_retry_immediately() {
-        let mut retry = Retry::default();
-        let stamp = Stamp {
-            time: UNIX_EPOCH,
-            size: 3,
-            identity: None,
-        };
-        let mut now = Instant::now();
-        for delay in [1, 2, 4, 8] {
-            assert!(retry.due(stamp, now));
-            retry.failed(stamp, now);
-            now += Duration::from_secs(delay);
-            assert!(!retry.due(stamp, now - Duration::from_millis(1)));
-        }
-        retry.failed(stamp, now);
-        assert!(!retry.due(stamp, now + Duration::from_secs(3600)));
-        let changed = Stamp { size: 4, ..stamp };
-        assert!(retry.due(changed, now));
-        retry.failed(changed, now);
-        assert!(retry.due(changed, now + Duration::from_secs(1)));
-    }
-}
-
 #[derive(Debug, Serialize)]
 pub struct RecentImage {
     pub path: PathBuf,
@@ -811,4 +660,155 @@ pub(crate) fn recent_since(
         },
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::windows::process::CommandExt, process::Command};
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    #[test]
+    fn system_viewer_requires_a_live_preview_and_a_safe_extension() {
+        let temp = tempfile::tempdir_in("target").unwrap();
+        let base = std::env::current_dir().unwrap().join(temp.path());
+        let files = LocalFiles {
+            local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
+        };
+        let images = Images::new(files, |_| {});
+        for name in ["猫.png", "猫.cmd"] {
+            let path = base.join(name);
+            image::DynamicImage::new_rgb8(1, 1)
+                .save_with_format(&path, ImageFormat::Png)
+                .unwrap();
+            let image = images.open(&path).unwrap();
+            assert_eq!(images.viewer_path(&image.id).is_ok(), name == "猫.png");
+            fs::write(path, []).unwrap();
+            assert!(images.viewer_path(&image.id).is_err());
+            images.clear();
+            assert!(images.viewer_path(&image.id).is_err());
+            assert_eq!(images.response(&image.id).status(), 404);
+        }
+    }
+
+    #[test]
+    fn polls_the_resolved_file_and_refreshes_a_junction() {
+        let temp = tempfile::tempdir_in("target").unwrap();
+        let base = std::env::current_dir().unwrap().join(temp.path());
+        let files = LocalFiles {
+            local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
+        };
+        let link = |dir: &str| {
+            let output = Command::new("cmd.exe")
+                .creation_flags(CREATE_NO_WINDOW.0)
+                .args(["/d", "/c", "mklink", "/j", "latest"])
+                .arg(base.join(dir))
+                .current_dir(&base)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+        };
+        // A junction change must be noticed even if both paths name the same file.
+        fs::create_dir(base.join("first")).unwrap();
+        fs::create_dir(base.join("second")).unwrap();
+        fs::write(base.join("first/a.png"), b"image").unwrap();
+        fs::hard_link(base.join("first/a.png"), base.join("second/a.png")).unwrap();
+        link("first");
+        let original = base.join("latest").join("a.png");
+        let (_, resolved) = files.checked_open(&original, true, true).unwrap();
+        let now = Instant::now();
+        let mut path = WatchPath {
+            original,
+            resolved,
+            refresh: now + LINK_REFRESH,
+            missing: false,
+        };
+        fs::remove_dir(base.join("latest")).unwrap();
+        link("second");
+        let (before, changed) = path.poll(&files, now + Duration::from_secs(1)).unwrap();
+        assert!(!changed);
+        let now = now + LINK_REFRESH;
+        let (after, changed) = path.poll(&files, now).unwrap();
+        assert!(changed && before == after);
+        assert_eq!(path.resolved, base.join("second/a.png"));
+
+        fs::write(base.join("new"), b"replacement").unwrap();
+        fs::rename(base.join("new"), &path.original).unwrap();
+        let (replaced, changed) = path.poll(&files, now + Duration::from_secs(1)).unwrap();
+        assert!(!changed && replaced != after);
+    }
+
+    #[test]
+    fn failed_refresh_keeps_the_target_until_it_disappears() {
+        let temp = tempfile::tempdir_in("target").unwrap();
+        let base = std::env::current_dir().unwrap().join(temp.path());
+        let files = LocalFiles {
+            local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
+        };
+        let now = Instant::now();
+        let mut path = WatchPath {
+            original: base.join("latest.png"),
+            resolved: base.join("old.png"),
+            refresh: now,
+            missing: false,
+        };
+        fs::write(&path.resolved, b"old").unwrap();
+        assert!(!path.poll(&files, now).unwrap().1);
+        fs::write(&path.original, b"new").unwrap();
+        assert!(!path.poll(&files, now + Duration::from_secs(1)).unwrap().1);
+        fs::remove_file(&path.resolved).unwrap();
+        assert!(path.poll(&files, now + Duration::from_secs(2)).unwrap().1);
+        assert_eq!(path.resolved, path.original);
+    }
+
+    #[test]
+    fn missing_target_refreshes_once_then_waits_for_the_interval() {
+        let temp = tempfile::tempdir_in("target").unwrap();
+        let base = std::env::current_dir().unwrap().join(temp.path());
+        let files = LocalFiles {
+            local_drive: |letter| letter == 'C',
+            ..LocalFiles::new(vec![])
+        };
+        let now = Instant::now();
+        let mut path = WatchPath {
+            original: base.join("latest.png"),
+            resolved: base.join("old.png"),
+            refresh: now + LINK_REFRESH,
+            missing: false,
+        };
+        let gone = now + Duration::from_secs(1);
+        assert!(path.poll(&files, gone).is_err());
+        assert_eq!(path.refresh, gone + LINK_REFRESH);
+        fs::write(&path.original, b"new").unwrap();
+        assert!(path.poll(&files, gone + Duration::from_secs(1)).is_err());
+        assert!(path.poll(&files, now + LINK_REFRESH).is_err());
+        assert!(path.poll(&files, gone + LINK_REFRESH).unwrap().1);
+        assert_eq!(path.resolved, path.original);
+    }
+
+    #[test]
+    fn failed_stamp_has_finite_backoff_and_changes_retry_immediately() {
+        let mut retry = Retry::default();
+        let stamp = Stamp {
+            time: UNIX_EPOCH,
+            size: 3,
+            identity: None,
+        };
+        let mut now = Instant::now();
+        for delay in [1, 2, 4, 8] {
+            assert!(retry.due(stamp, now));
+            retry.failed(stamp, now);
+            now += Duration::from_secs(delay);
+            assert!(!retry.due(stamp, now - Duration::from_millis(1)));
+        }
+        retry.failed(stamp, now);
+        assert!(!retry.due(stamp, now + Duration::from_secs(3600)));
+        let changed = Stamp { size: 4, ..stamp };
+        assert!(retry.due(changed, now));
+        retry.failed(changed, now);
+        assert!(retry.due(changed, now + Duration::from_secs(1)));
+    }
 }
