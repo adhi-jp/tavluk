@@ -39,6 +39,7 @@ def main():
         raise SystemExit("Use the Cargo version and the Tavluk installer name")
 
     notes = ""
+    build = "true"
     if os.environ["GITHUB_REF_TYPE"] == "tag":
         tag = os.environ["GITHUB_REF_NAME"]
         if tag != "v" + version:
@@ -53,8 +54,11 @@ def main():
         if git("cat-file", "-t", ref) == "tag":
             notes = git("for-each-ref", "--format=%(contents:subject)", ref)
             notes = " ".join(notes.split())[:500]
+    elif os.environ["GITHUB_EVENT_NAME"] == "push" and "v" + version in git("tag", "--points-at", "HEAD").split():
+        # The run of the tag, pushed together with main, builds this commit.
+        build = "false"
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        print(f"version={version}\nbelow={below}\nkey={key}\nnotes={notes}", file=output)
+        print(f"version={version}\nbuild={build}\nbelow={below}\nkey={key}\nnotes={notes}", file=output)
 
 
 if __name__ == "__main__":
