@@ -440,7 +440,7 @@ Claude Code and Codex that run in different tabs can send each other messages an
 
 You do not need to add anything to `CLAUDE.md`, `AGENTS.md` or the configuration files of the agents. Tavluk does not change them either.
 
-**When a tab message arrives, the receiving agent starts to work automatically, and this uses your usage allowance or costs money.** So that this does not go on without end, one tab can send up to 10 tab messages after you last pressed `Enter` in that tab. The first reply to a question is not counted.
+**When a tab message arrives, the receiving agent starts to work automatically, and this uses your usage allowance or costs money.** Each tab can send up to 10 tab messages. When the tab accepts your input with `Enter`, its allowance goes back to 10. The first reply to an original message uses none of that allowance. Further replies to that message and replies to a reply each use one slot.
 
 ### When an agent sends on its own
 
@@ -474,7 +474,7 @@ Both the conditions for sending on its own and `auto_send = false` are instructi
 | Stopped with an error, was interrupted with `Esc`, or switched the conversation | It waits until your next input | It waits until your next input |
 | Has unfinished text in the input box | It starts automatically and reads it. The unfinished text stays | It waits until your next input |
 
-When input is needed, the agent that you asked tells you which tab to open. In that tab, enter `Check the Tavluk tab messages`. The envelope mark and its number in the sidebar also show which tabs have unread tab messages.
+When input is needed, the agent that you asked tells you which tab to open. In that tab, enter `Check the Tavluk tab messages`. The envelope in the sidebar shows how many unclaimed messages are in a tab. When you collapse a group, its envelope shows the total for its tabs.
 
 A tab message is addressed to the agent that runs in the tab. If you switch the conversation with `/new` or `/clear`, it arrives in the new conversation. A reply is addressed to the conversation that asked. If it is known that the agent has switched to another conversation, the reply is not delivered. When the conversation that asked cannot be identified, for example because the hooks of Claude Code are disabled, the reply may arrive in the new conversation. When the tab returns to the shell prompt, unread tab messages become **Undelivered**.
 
@@ -483,6 +483,8 @@ Directly after `/new` in Codex, or when you start agents one after another, the 
 ### List of tab messages
 
 Under **Messages** in the [notification list](#notification-list), you see the sender and the receiver, the content, and **Unclaimed**, **Claimed** or **Undelivered**, newest first. Apart from those that are not read yet, up to 200 are kept. They are deleted when you exit Tavluk, and they are not kept in a file. They stay in the conversation records of each agent.
+
+Use **Open sender tab** or **Open recipient tab** to switch to that tab. Select the **Notifications** tab in the sidebar to return to your place in **Messages**. If new messages arrived while you were away, the list opens at the top. Expanded messages stay open until you close the **Notifications** tab.
 
 Tab messages do not appear in Windows notifications. When work that a tab message started ends, the usual **Done** notification appears. Its answer may include the content of the tab message. If you [let an AI write the notification text](#let-an-ai-write-the-notification-text), that answer is also sent to the AI, like other answers.
 

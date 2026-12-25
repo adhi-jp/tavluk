@@ -161,6 +161,13 @@
     }}/>
 {/snippet}
 
+{#snippet mailBadge(count: number)}
+  {#if count}
+    {@const description = ws.words.unclaimedMessages(count)}
+    <span class="mail" role="img" aria-label={description} title={description}><Icon name="mail" size={14}/>{count}</span>
+  {/if}
+{/snippet}
+
 <svelte:window oncontextmenu={terminalMenu}/>
 
 <nav aria-label={ws.words.terminal} inert={ws.quitting} style:width={ws.layout.sidebarWidth + "px"}>
@@ -195,6 +202,9 @@
           <span class="name" title={group.name}>{group.name}</span>
         {/if}
         {#if count}<span class="count" aria-label={ws.words.attentionCount(count)}>{count}</span>{/if}
+        {#if group.collapsed}
+          {@render mailBadge(group.tabs.reduce((total, tab) => total + ws.letters.unread(tab.id), 0))}
+        {/if}
         <button class="minor" title={ws.words.addToGroup} aria-label={ws.words.addToNamedGroup(group.name)}
           disabled={!ws.ready} tabindex="-1" onclick={() => ws.repeat(group)}><Icon name="plus"/></button>
         <button class="minor" aria-label={ws.words.namedGroupMenu(group.name)} title={ws.words.groupMenu} tabindex="-1"
@@ -203,7 +213,6 @@
       {#if !group.collapsed}
         {#each group.tabs as entry, ti (entry.id)}
           {@const tab = ws.sessions.get(entry.id)}
-          {@const mail = ws.letters.unread(entry.id)}
           {@const state = entry.kind ? "bell" : tab?.exited ? "exited" : tab?.state ?? "stopped"}
           <div role="treeitem" aria-level="2" aria-selected={ws.active === entry} tabindex="0"
             aria-posinset={ti + 1} aria-setsize={group.tabs.length}
@@ -224,10 +233,7 @@
               <span class="name" title={tab?.msg ?? entry.name}>{entry.name}</span>
             {/if}
             {#if tab?.unread || ws.notices.has(entry.id)}<span class="unread" role="img" aria-label={ws.words.unread}></span>{/if}
-            {#if mail}
-              {@const description = ws.words.unclaimedMessages(mail)}
-              <span class="mail" role="img" aria-label={description} title={description}><Icon name="mail" size={14}/>{mail}</span>
-            {/if}
+            {@render mailBadge(ws.letters.unread(entry.id))}
             <span class="state" title={tab?.msg}>{entry.kind ? ws.words.unreadCount(ws.notices.unread) : tab?.label ?? ws.words.notStarted}</span>
             <button class="minor close" aria-label={ws.words.closeNamedTab(entry.name)} title={ws.words.closeTab} tabindex="-1"
               onclick={() => ws.close(entry)}><Icon name="close" size={14}/></button>

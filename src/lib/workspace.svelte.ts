@@ -1,7 +1,7 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { ipc, type Location, type Status, type Toast, type Update } from "./ipc";
-import { Letters } from "./letters.svelte";
+import { Letters, type Letter, type LetterSide } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
 import { classifyTarget } from "./links";
@@ -49,6 +49,7 @@ export class Workspace implements Actions {
   saver?: Saver;
   private nextId = 1;
   private nextGroup = 1;
+  private selection = 0;
   private interval?: ReturnType<typeof setInterval>;
   private gitInterval?: ReturnType<typeof setInterval>;
   private checking = false;
@@ -347,14 +348,59 @@ export class Workspace implements Actions {
     this.showTab(id, focus);
   }
 
+  openLetterTab(letter: Letter, side: LetterSide, button: HTMLButtonElement) {
+    const panel = document.getElementById("notices");
+    if (panel) {
+      const offset = button.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+      this.letters.rememberReturn({ id: letter.id, side, offset });
+    }
+    this.select(letter[side].tab);
+  }
+
   private showTab(id: number, focus: boolean) {
     select(this.layout, id);
     this.seen();
+    this.afterSelection(id, focus, true);
+  }
+
+  private afterSelection(id: number | null, focus: boolean, revealTab: boolean) {
+    const selection = ++this.selection;
     void tick().then(() => {
-      if (this.layout.active !== id) return;
-      document.getElementById("tab-" + id)?.scrollIntoView({ block: "nearest" });
+      if (this.stopped || this.selection !== selection || this.layout.active !== id) return;
+      if (revealTab) document.getElementById("tab-" + id)?.scrollIntoView({ block: "nearest" });
+      if (this.active?.kind === "notices" && this.restoreLetter(focus)) return;
       if (focus) this.focus();
     });
+  }
+
+  private restoreLetter(focus: boolean) {
+    const panel = document.getElementById("notices");
+    if (!panel) return false;
+    const back = this.letters.takeReturn();
+    if (!back || !this.letters.selected) return false;
+    const { id, side, offset } = back.position;
+    const anchor = back.restore
+      ? document.getElementById(`letter-${id}-${side}`) ?? document.getElementById(`letter-${id}-row`)
+      : null;
+    const canFocus = focus && this.focused && this.canFocus();
+    if (!anchor) {
+      panel.scrollTop = 0;
+      if (canFocus) panel.focus({ preventScroll: true });
+      return true;
+    }
+    // Reveal the row before measuring, even when offscreen rows skip layout.
+    anchor.scrollIntoView({ block: "nearest" });
+    const height = panel.clientHeight;
+    if (height > 0) {
+      const rect = anchor.getBoundingClientRect();
+      // A tall article only needs its heading and nearby controls in view.
+      const visibleHeight = Math.min(rect.height, 80);
+      const margin = 8;
+      const restoredOffset = Math.max(margin, Math.min(offset, height - margin - visibleHeight));
+      panel.scrollTop += rect.top - panel.getBoundingClientRect().top - restoredOffset;
+    }
+    if (canFocus) anchor.focus({ preventScroll: true });
+    return true;
   }
 
   focusAfterCancel() {
@@ -367,7 +413,7 @@ export class Workspace implements Actions {
       document.getElementById("image-path")?.focus();
       return;
     }
-    if (this.editing || this.creating || this.confirm || this.openingImage || document.querySelector("dialog[open]")) return;
+    if (!this.canFocus()) return;
     if (target === "preview" && this.picture) {
       document.getElementById("preview")?.focus();
       return;
@@ -377,6 +423,10 @@ export class Workspace implements Actions {
     if (tab) tab.display?.terminal.focus();
     else if (this.active.kind === "notices") document.getElementById("notices")?.focus();
     else document.getElementById("start")?.focus();
+  }
+
+  private canFocus() {
+    return !this.editing && !this.creating && !this.confirm && !this.openingImage && !document.querySelector("dialog[open]");
   }
 
   attention() {
@@ -483,10 +533,18 @@ export class Workspace implements Actions {
       this.dismiss(entry.id);
       this.previews.forget(entry.id);
       this.visited.delete(entry.id);
+      if (entry.kind === "notices") this.letters.resetView();
+      const previous = this.layout.active;
       remove(this.layout, entry.id);
       this.seen();
       if (tab) void this.sessions.close(tab).catch(e => this.report(this.words.terminalCloseFailed + " " + e));
-      void tick().then(() => this.focus());
+      if (this.layout.active !== previous) this.afterSelection(this.layout.active, true, false);
+      else {
+        const selection = this.selection;
+        void tick().then(() => {
+          if (!this.stopped && this.selection === selection) this.focus();
+        });
+      }
     };
     let work = false;
     if (tab && !tab.exited && !tab.busy) {

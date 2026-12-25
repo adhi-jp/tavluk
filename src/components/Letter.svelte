@@ -17,19 +17,22 @@
 
 {#snippet go()}
   {#if from}
-    <button class="go" aria-describedby={id + "-meta"} onclick={() => ws.select(letter.from.tab)}>{ws.words.openSender}</button>
+    <button class="go" id={id + "-from"} aria-describedby={id + "-meta"}
+      onclick={e => ws.openLetterTab(letter, "from", e.currentTarget)}>{ws.words.openSender}</button>
   {/if}
   {#if to}
-    <button class="go" aria-describedby={id + "-meta"} onclick={() => ws.select(letter.to.tab)}>{ws.words.openRecipient}</button>
+    <button class="go" id={id + "-to"} aria-describedby={id + "-meta"}
+      onclick={e => ws.openLetterTab(letter, "to", e.currentTarget)}>{ws.words.openRecipient}</button>
   {/if}
 {/snippet}
 
-<article class="letter" data-state={letter.state}>
+<article class="letter" id={id + "-row"} tabindex="-1" aria-labelledby={id + "-meta"} data-state={letter.state}>
   <div class="notice-meta" id={id + "-meta"}>
     <time>{when(letter.time, ws.locale)}</time>
     {@render party(from?.name ?? letter.from.name, letter.from.agent)} →
     {@render party(to?.name ?? letter.to.name, letter.to.agent)}
     <span class="state">{ws.words.letter[letter.state]}</span>
   </div>
-  <Folded {id} words={ws.words} text={letter.text} actions={from || to ? go : undefined}/>
+  <Folded {id} words={ws.words} text={letter.text} actions={from || to ? go : undefined}
+    bind:open={() => ws.letters.isExpanded(letter.id), open => ws.letters.expand(letter.id, open)}/>
 </article>

@@ -1,12 +1,12 @@
 <script lang="ts">
   import type { Messages } from "../lib/language";
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import Icon from "./Icon.svelte";
 
   let { id, words, text, title, generated, open = $bindable(false), actions }: {
     id: string; words: Messages; text: string; title?: string; generated?: string; open?: boolean; actions?: Snippet;
   } = $props();
-  let cut = $state(false);
+  let cut = $state(untrack(() => open));
   const body = $derived(open ? text : generated ?? text);
   const folds = $derived(open || cut || !!generated);
   const disclosure = $derived(generated ? (open ? words.showGenerated : words.showOriginal) : (open ? words.collapse : words.readMore));

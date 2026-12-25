@@ -1,14 +1,19 @@
+import { SvelteSet } from "svelte/reactivity";
 import { ipc } from "./ipc";
 
 type Party = { tab: number; name: string; agent: "claude" | "codex" };
 export type Letter = {
   id: number; time: number; from: Party; to: Party; text: string; state: "unread" | "read" | "undelivered";
 };
+export type LetterSide = "from" | "to";
+type LetterPosition = { id: number; side: LetterSide; offset: number };
 
 export class Letters {
   on = $state(false);
   list = $state.raw<Letter[]>([]);
   selected = $state(false);
+  private expanded = new SvelteSet<number>();
+  private returnTo?: LetterPosition & { newest: number };
   private pending?: { again: boolean };
   private counts = $derived.by(() => {
     const tabs = new Map<number, number>();
@@ -27,6 +32,31 @@ export class Letters {
     return tab === undefined ? this.counts.total : this.counts.tabs.get(tab) ?? 0;
   }
 
+  isExpanded(id: number) { return this.expanded.has(id); }
+
+  expand(id: number, open: boolean) {
+    if (open) this.expanded.add(id);
+    else this.expanded.delete(id);
+  }
+
+  rememberReturn(position: LetterPosition) {
+    this.returnTo = { ...position, newest: this.list[0]?.id ?? 0 };
+  }
+
+  takeReturn() {
+    const position = this.returnTo;
+    this.returnTo = undefined;
+    if (!position) return;
+    const hasNewLetters = (this.list[0]?.id ?? 0) > position.newest;
+    return { position, restore: !hasNewLetters && this.list.some(letter => letter.id === position.id) };
+  }
+
+  resetView() {
+    this.selected = false;
+    this.expanded.clear();
+    this.returnTo = undefined;
+  }
+
   change() {
     if (this.pending) this.pending.again = true;
     else void this.refresh();
@@ -42,6 +72,10 @@ export class Letters {
         if (this.pending !== request) return;
         this.on = on;
         this.list = list;
+        if (this.expanded.size) {
+          const ids = new Set(list.map(letter => letter.id));
+          for (const id of this.expanded) if (!ids.has(id)) this.expanded.delete(id);
+        }
       } catch (error) {
         if (this.pending !== request) return;
         this.report(error);

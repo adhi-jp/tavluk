@@ -99,6 +99,186 @@ test("letters show local times and fold the entire plain text", () => {
   expect(html).toContain("\n" + "猫".repeat(3994));
 });
 
+test("letter expansion survives navigation and history switching, and clears when removed or closed", async () => {
+  const ws = new Workspace();
+  ws.repeat();
+  ws.repeat();
+  ws.openNotices();
+  const notices = ws.active!;
+  ws.letters.list = [letter];
+  ws.letters.selected = true;
+  ws.letters.expand(letter.id, true);
+  const expanded = () => expect(page(ws)).toContain('class="fold" aria-expanded="true" aria-controls="letter-1"');
+  expanded();
+
+  ws.select(from.tab);
+  ws.select(notices.id);
+  expanded();
+  ws.openNotices();
+  ws.letters.selected = true;
+  expanded();
+
+  vi.spyOn(ipc, "letters").mockResolvedValueOnce({ on: true, list: [] }).mockResolvedValue({ on: true, list: [letter] });
+  await ws.letters.refresh();
+  await ws.letters.refresh();
+  expect(page(ws)).toContain('class="text folded" id="letter-1"');
+
+  ws.letters.expand(letter.id, true);
+  await ws.close(notices);
+  ws.openNotices();
+  ws.letters.selected = true;
+  expect(page(ws)).toContain('class="text folded" id="letter-1"');
+});
+
+test.each([
+  ["from", true, 900, 75, 75],
+  ["to", true, 900, 75, 75],
+  ["to", false, 900, 75, 75],
+  ["to", true, 540, 870, 502],
+  ["to", true, 540, 4, 8],
+  ["to", true, 0, 75, 0],
+] as const)(
+  "returning restores the %s button (focus=%s, height=%d, saved offset=%d)", async (side, focus, height, offset, expected) => {
+    const ws = new Workspace();
+    ws.repeat();
+    ws.repeat();
+    ws.openNotices();
+    await tick();
+    const notices = ws.active!;
+    ws.focused = true;
+    ws.letters.selected = true;
+    ws.letters.list = [letter];
+    const panel = { getBoundingClientRect: () => ({ top: 25 }), clientHeight: 900, scrollTop: 100 };
+    const button = {
+      getBoundingClientRect: vi.fn(() => ({ top: 25 + 1000 - panel.scrollTop, height: 30 }))
+        .mockReturnValueOnce({ top: 25 + offset, height: 30 }),
+      scrollIntoView: vi.fn(() => { panel.scrollTop = 1000; }),
+      focus: vi.fn(),
+    };
+    vi.stubGlobal("document", { querySelector: () => null, getElementById: (id: string) =>
+      id === "notices" ? panel : id === `letter-1-${side}` ? button : null });
+
+    ws.openLetterTab(letter, side, button as unknown as HTMLButtonElement);
+    expect(ws.active?.id).toBe(letter[side].tab);
+    panel.clientHeight = height;
+    if (!focus) ws.select(notices.id);
+    ws.select(notices.id, focus);
+    await tick();
+    expect(button.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+    expect(button.getBoundingClientRect().top - panel.getBoundingClientRect().top).toBe(expected);
+    if (focus) expect(button.focus).toHaveBeenCalledWith({ preventScroll: true });
+    else expect(button.focus).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["new letter", "removed letter", "bell"] as const)(
+  "returning after %s uses the normal notices focus and position", async reason => {
+    const ws = new Workspace();
+    ws.repeat();
+    ws.repeat();
+    ws.openNotices();
+    await tick();
+    const notices = ws.active!;
+    ws.focused = true;
+    ws.letters.selected = true;
+    ws.letters.list = [letter];
+    const panel = { getBoundingClientRect: () => ({ top: 25 }), scrollTop: reason === "bell" ? 0 : 300, focus: vi.fn() };
+    const button = { getBoundingClientRect: () => ({ top: 100 }), scrollIntoView: vi.fn(), focus: vi.fn() };
+    vi.stubGlobal("document", { querySelector: () => null, getElementById: (id: string) =>
+      id === "notices" ? panel : id === "letter-1-to" ? button : null });
+    ws.openLetterTab(letter, "to", button as unknown as HTMLButtonElement);
+    if (reason === "new letter") {
+      vi.spyOn(ipc, "letters").mockResolvedValue({ on: true, list: [{ ...letter, id: 2 }, letter] });
+      await ws.letters.refresh();
+      expect(button.focus).not.toHaveBeenCalled();
+      expect(panel.focus).not.toHaveBeenCalled();
+    }
+    if (reason === "removed letter") ws.letters.list = [];
+
+    if (reason === "bell") ws.openNotices();
+    else ws.select(notices.id);
+    await tick();
+    expect(button.focus).not.toHaveBeenCalled();
+    expect(button.scrollIntoView).not.toHaveBeenCalled();
+    expect(panel.focus).toHaveBeenCalledOnce();
+    expect(panel.scrollTop).toBe(0);
+  },
+);
+
+test.each([["select", true], ["close recipient", true], ["close recipient", false],
+  ["close another tab", true], ["close another tab", false]] as const)(
+  "returning after a tab closes restores the letter once (%s, active window=%s)", async (route, focused) => {
+    const ws = new Workspace();
+    ws.repeat();
+    ws.repeat();
+    const recipient = ws.active!;
+    const another = route === "close another tab" ? ws.repeat() : undefined;
+    ws.openNotices();
+    await tick();
+    const notices = ws.active!;
+    ws.focused = focused;
+    ws.letters.selected = true;
+    ws.letters.list = [letter];
+
+    const panel = { getBoundingClientRect: () => ({ top: 25 }), clientHeight: 540, scrollTop: 100, focus: vi.fn() };
+    const place = (height: number) => ({
+      getBoundingClientRect: vi.fn().mockReturnValue({ top: 25, height }),
+      scrollIntoView: vi.fn(() => { panel.scrollTop = 500; }),
+      focus: vi.fn(),
+    });
+    const row = place(1200);
+    const senderButton = place(30);
+    const recipientButton = place(30);
+    const offset = another === undefined ? 375 : 75;
+    recipientButton.getBoundingClientRect.mockReturnValueOnce({ top: 25 + offset, height: 30 });
+    vi.stubGlobal("document", { querySelector: () => null, getElementById: (id: string) => {
+      if (ws.active?.kind !== "notices") return null;
+      if (id === "notices") return panel;
+      if (id === "letter-1-row") return row;
+      if (id === "letter-1-from") return senderButton;
+      if (id === "letter-1-to" && ws.tabs.includes(recipient)) return recipientButton;
+      return null;
+    } });
+
+    ws.openLetterTab(letter, "to", recipientButton as unknown as HTMLButtonElement);
+    if (route === "select") ws.select(from.tab);
+    if (another !== undefined) ws.select(another);
+    await ws.close(another === undefined ? recipient : ws.active!);
+    const confirm = ws.confirm;
+    expect(confirm).toBeDefined();
+    ws.confirm = undefined;
+    confirm!.accept();
+    if (route === "select") {
+      expect(ws.active?.id).toBe(from.tab);
+      expect(row.scrollIntoView).not.toHaveBeenCalled();
+      ws.select(notices.id);
+    }
+    await tick();
+
+    expect(ws.active?.id).toBe(notices.id);
+    const anchor = another === undefined ? row : recipientButton;
+    const unused = another === undefined ? recipientButton : row;
+    expect(anchor.scrollIntoView).toHaveBeenCalledOnce();
+    expect(panel.scrollTop).toBe(500 - offset);
+    expect(panel.focus).not.toHaveBeenCalled();
+    expect(senderButton.focus).not.toHaveBeenCalled();
+    expect(senderButton.scrollIntoView).not.toHaveBeenCalled();
+    expect(unused.focus).not.toHaveBeenCalled();
+    expect(unused.scrollIntoView).not.toHaveBeenCalled();
+    if (focused) expect(anchor.focus).toHaveBeenCalledWith({ preventScroll: true });
+    else expect(anchor.focus).not.toHaveBeenCalled();
+    expect(page(ws)).toMatch(/<article[^>]*id="letter-1-row"[^>]*tabindex="-1"[^>]*aria-labelledby="letter-1-meta"/);
+
+    panel.scrollTop = 275;
+    ws.select(from.tab, false);
+    await tick();
+    ws.select(notices.id, false);
+    await tick();
+    expect(anchor.scrollIntoView).toHaveBeenCalledOnce();
+    expect(panel.scrollTop).toBe(275);
+  },
+);
+
 test.each([false, true])("incoming letters leave notifications and attention unchanged (waiting=%s)", async waiting => {
   vi.spyOn(ipc, "notice").mockResolvedValue();
   vi.spyOn(ipc, "keepNotices").mockResolvedValue();
@@ -140,6 +320,37 @@ test.each([false, true])("incoming letters leave notifications and attention unc
   expect(ws.nextAttention?.id).toBe(next);
   expect(ipc.notice).toHaveBeenCalledTimes(Number(waiting));
   expect(ipc.keepNotices).toHaveBeenCalledTimes(Number(waiting));
+});
+
+test("a collapsed group shows the unclaimed letters of its tabs beside its attention count", () => {
+  vi.spyOn(ipc, "notice").mockResolvedValue();
+  vi.spyOn(ipc, "keepNotices").mockResolvedValue();
+  const ws = new Workspace();
+  const group = ws.current;
+  const sender = ws.sessions.get(ws.repeat()!)!;
+  ws.repeat();
+  ws.newGroup();
+  const outside = ws.repeat(ws.layout.groups.at(-1)!)!;
+  ws.openNotices();
+  ws.focused = true;
+  sender.event({ state: "blocked", msg: "確認" });
+  ws.letters.list = [
+    { ...letter, id: 5, to: { ...to, tab: outside } },
+    { ...letter, id: 4, from: to, to: from },
+    { ...letter, id: 3, state: "read" },
+    { ...letter, id: 2, state: "undelivered" },
+    letter,
+  ];
+  const sidebar = () => render(TabStrip, { props: { ws } }).body.replace(/<!--.*?-->/g, "");
+  const groupRow = (html: string) => html.slice(html.indexOf('id="group-1"'), html.indexOf("</div>", html.indexOf('id="group-1"')));
+  expect(groupRow(sidebar())).not.toContain('class="mail"');
+  group.collapsed = true;
+  const collapsed = sidebar();
+  expect(groupRow(collapsed)).toMatch(/aria-label="未取得の伝言 2 件" title="未取得の伝言 2 件"><svg.*<\/svg>2<\/span>/);
+  expect(groupRow(collapsed)).toContain('aria-label="1 件の要確認"');
+  expect(collapsed).not.toContain('id="tab-2"');
+  expect(collapsed).toContain('aria-label="通知の一覧（未読 1 件）"');
+  expect(ws.nextAttention?.id).toBe(sender.key.id);
 });
 
 test.each(["reply", "error"])("a late %s cannot replace the last request's result", async result => {
