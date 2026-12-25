@@ -19,9 +19,14 @@ use std::{
     time::{Duration, Instant},
 };
 use windows::Win32::{
-    Foundation::{ERROR_PIPE_BUSY, HANDLE, WAIT_OBJECT_0},
+    Foundation::{ERROR_PIPE_BUSY, FILETIME, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
-    System::{Diagnostics::ToolHelp::*, IO::CancelSynchronousIo, Threading::*},
+    System::{
+        Diagnostics::ToolHelp::*,
+        IO::CancelSynchronousIo,
+        RestartManager::{RM_PROCESS_INFO, RM_UNIQUE_PROCESS},
+        Threading::*,
+    },
 };
 
 const NOTICE: &str = "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。";
@@ -140,7 +145,7 @@ fn woken(id: u64, ok: bool) -> bool {
     exchange(json!({"op":"woken","id":id,"ok":ok})) == Some(json!({}))
 }
 
-fn parent() -> Option<u32> {
+fn parent_pid() -> Option<u32> {
     unsafe {
         let snapshot =
             OwnedHandle::from_raw_handle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?.0);
@@ -155,6 +160,79 @@ fn parent() -> Option<u32> {
         }
         Some(entry.th32ParentProcessID)
     }
+}
+
+fn created(handle: HANDLE) -> Option<FILETIME> {
+    let mut start = FILETIME::default();
+    unsafe {
+        GetProcessTimes(
+            handle,
+            &mut start,
+            &mut FILETIME::default(),
+            &mut FILETIME::default(),
+            &mut FILETIME::default(),
+        )
+        .ok()?;
+    }
+    Some(start)
+}
+
+fn ticks(time: FILETIME) -> u64 {
+    (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
+}
+
+fn parent_identity(pid: u32, start: FILETIME, ours: FILETIME) -> Option<RM_UNIQUE_PROCESS> {
+    // The original parent may already have exited and its PID been reused.
+    (ticks(start) <= ticks(ours)).then_some(RM_UNIQUE_PROCESS {
+        dwProcessId: pid,
+        ProcessStartTime: start,
+    })
+}
+
+fn alive(process: &impl AsRawHandle) -> bool {
+    unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) == WAIT_TIMEOUT }
+}
+
+struct Codex {
+    process: RM_UNIQUE_PROCESS,
+    handle: OwnedHandle,
+    exe: PathBuf,
+}
+
+fn parent() -> Option<Codex> {
+    let pid = parent_pid()?;
+    let handle = unsafe {
+        let h = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            false,
+            pid,
+        )
+        .ok()?;
+        OwnedHandle::from_raw_handle(h.0)
+    };
+    let start = created(HANDLE(handle.as_raw_handle()))?;
+    let ours = created(unsafe { GetCurrentProcess() })?;
+    let process = parent_identity(pid, start, ours)?;
+    // image() opens the PID separately. The original must still be alive.
+    let exe = holders::image(pid)?;
+    alive(&handle).then_some(Codex {
+        process,
+        handle,
+        exe,
+    })
+}
+
+fn is_holder(parent: RM_UNIQUE_PROCESS, users: &[RM_PROCESS_INFO]) -> io::Result<bool> {
+    let mut found = false;
+    for user in users {
+        if user.Process.dwProcessId == parent.dwProcessId {
+            if ticks(user.Process.ProcessStartTime) != ticks(parent.ProcessStartTime) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            found = true;
+        }
+    }
+    Ok(found)
 }
 
 fn rollouts(dir: &Path, paths: &mut Vec<PathBuf>) -> io::Result<()> {
@@ -190,23 +268,19 @@ fn add_main(meta: &Value, main: &mut Option<String>) -> io::Result<()> {
 }
 
 fn held(
-    pid: u32,
+    parent: RM_UNIQUE_PROCESS,
     files: &[PathBuf],
     open: &mut HashSet<PathBuf>,
     main: &mut Option<String>,
 ) -> io::Result<()> {
-    if files.is_empty()
-        || !holders::users(files)?
-            .iter()
-            .any(|p| p.Process.dwProcessId == pid)
-    {
+    if files.is_empty() || !is_holder(parent, &holders::users(files)?)? {
         return Ok(());
     }
     // Restart Manager reports holders of the set, without identifying the individual files.
     if files.len() > 1 {
         let (left, right) = files.split_at(files.len() / 2);
-        held(pid, left, open, main)?;
-        return held(pid, right, open, main);
+        held(parent, left, open, main)?;
+        return held(parent, right, open, main);
     }
     open.insert(files[0].clone());
     let file = File::options()
@@ -224,7 +298,10 @@ fn main_of_lines() -> io::Result<String> {
     Ok(main.unwrap_or_default())
 }
 
-fn conversation(pid: u32, open: &mut HashSet<PathBuf>) -> io::Result<Option<String>> {
+fn conversation(
+    parent: RM_UNIQUE_PROCESS,
+    open: &mut HashSet<PathBuf>,
+) -> io::Result<Option<String>> {
     let home = env::var_os("CODEX_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -237,22 +314,26 @@ fn conversation(pid: u32, open: &mut HashSet<PathBuf>) -> io::Result<Option<Stri
     let previous: Vec<_> = files.extract_if(.., |path| open.contains(path)).collect();
     open.clear();
     let mut main = None;
-    let first = held(pid, &previous, open, &mut main);
-    let rest = held(pid, &files, open, &mut main);
+    let first = held(parent, &previous, open, &mut main);
+    let rest = held(parent, &files, open, &mut main);
     first.and(rest)?;
     Ok(main)
 }
 
-fn queue(exe: &Path, thread: &str) -> bool {
-    let mut running = QUEUE.lock().unwrap();
-    let Ok(child) = Command::new(exe)
+fn queue(codex: &Codex, thread: &str) -> bool {
+    let mut command = Command::new(&codex.exe);
+    command
         .args(["queue", "--thread", thread, "--message", NOTICE])
         .creation_flags(CREATE_NO_WINDOW.0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
+        .stderr(Stdio::null());
+    let mut running = QUEUE.lock().unwrap();
+    // The parent could have exited while we waited for permission.
+    if !alive(&codex.handle) {
+        return false;
+    }
+    let Ok(child) = command.spawn() else {
         return false;
     };
     let handle = HANDLE(child.as_raw_handle());
@@ -272,18 +353,22 @@ fn queue(exe: &Path, thread: &str) -> bool {
 }
 
 fn wakes(receive: mpsc::Receiver<u64>) {
-    let codex = parent().and_then(|pid| Some((pid, holders::image(pid)?)));
+    let codex = parent();
     let mut open = HashSet::new();
     while let Ok(mut id) = receive.recv() {
-        let Some((pid, ref exe)) = codex else {
+        let Some(codex) = &codex else {
             woken(id, false);
             continue;
         };
         let mut until = Instant::now() + Duration::from_secs(60);
         loop {
-            let found = conversation(pid, &mut open);
+            if !alive(&codex.handle) {
+                woken(id, false);
+                break;
+            }
+            let found = conversation(codex.process, &mut open);
             let remaining = until.saturating_duration_since(Instant::now());
-            let wait = if found.is_err() {
+            let wait = if found.is_err() && alive(&codex.handle) {
                 remaining.min(TIMEOUT)
             } else {
                 Duration::ZERO
@@ -300,10 +385,9 @@ fn wakes(receive: mpsc::Receiver<u64>) {
             if found.is_err() && Instant::now() < until {
                 continue;
             }
-            let ok = found
-                .ok()
-                .flatten()
-                .is_some_and(|thread| go(id, &thread) && queue(exe, &thread));
+            let ok = found.ok().flatten().is_some_and(|thread| {
+                alive(&codex.handle) && go(id, &thread) && queue(codex, &thread)
+            });
             woken(id, ok);
             break;
         }
@@ -615,5 +699,65 @@ fn main() {
         ["go", id, thread] if id.parse().is_ok_and(|id| go(id, thread)) => {}
         ["woken", id, ok @ ("0" | "1")] if id.parse().is_ok_and(|id| woken(id, *ok == "1")) => {}
         _ => end(1),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn time(high: u32, low: u32) -> FILETIME {
+        FILETIME {
+            dwHighDateTime: high,
+            dwLowDateTime: low,
+        }
+    }
+
+    #[test]
+    fn parent_can_start_before_or_at_the_same_time_as_the_helper() {
+        let ours = time(2, 0);
+        assert!(parent_identity(7, time(1, u32::MAX), ours).is_some());
+        assert!(parent_identity(7, ours, ours).is_some());
+        assert!(parent_identity(7, time(2, 1), ours).is_none());
+    }
+
+    #[test]
+    fn restart_manager_must_agree_on_the_entire_creation_time() {
+        let parent = parent_identity(7, time(2, 3), time(2, 4)).unwrap();
+        let holder = |pid, start| RM_PROCESS_INFO {
+            Process: RM_UNIQUE_PROCESS {
+                dwProcessId: pid,
+                ProcessStartTime: start,
+            },
+            ..Default::default()
+        };
+        let same = holder(7, time(2, 3));
+        assert!(!is_holder(parent, &[holder(8, time(1, 1))]).unwrap());
+        assert!(is_holder(parent, &[same]).unwrap());
+        for start in [time(1, 3), time(2, 4)] {
+            assert!(is_holder(parent, &[same, holder(7, start)]).is_err());
+        }
+    }
+
+    #[test]
+    fn a_process_handle_is_still_valid_after_exit_but_no_longer_alive() {
+        let exe = env::current_exe().unwrap();
+        let mut child = Command::new(&exe)
+            .arg("--list")
+            .creation_flags(CREATE_NO_WINDOW.0)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+        let codex = Codex {
+            process: RM_UNIQUE_PROCESS {
+                dwProcessId: child.id(),
+                ProcessStartTime: created(HANDLE(child.as_raw_handle())).unwrap(),
+            },
+            handle: child.into(),
+            exe,
+        };
+        // If spawned, the test harness rejects --thread before running tests.
+        assert!(!queue(&codex, "test"));
     }
 }
