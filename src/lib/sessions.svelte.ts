@@ -232,8 +232,8 @@ export class Tab implements Receiver {
       this.msg = value.msg;
       const splitAnswer = changed && value.state === "done" && !value.msg && !answer;
       if (notify || splitAnswer) {
-        // A message already read cannot replace the new report's own text.
-        if (this.waiting?.notice.seen && (value.msg || (value.state === "done" && answer))) this.flushNotice();
+        // Only a report without its own text can be half of a Codex pair.
+        if (value.msg || (value.state === "done" && answer)) this.flushNotice();
         if (notify) this.stateNotice = "pending";
         const message = this.takeNotice();
         const notice = { state: true, label: label(value), focused: this.actions?.focused,

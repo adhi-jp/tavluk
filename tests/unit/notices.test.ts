@@ -127,7 +127,10 @@ test("only an enabled finished answer goes to the AI, including Codex in either 
   tab.event({ notice: { text: "**別**" } });
   tab.event({ notice: { text: "返答", answer: true } });
   tab.event({ state: "done" });
-  expect(ws.notices.list.slice(0, 3).map(n => n.text)).toEqual(["**別**", "**詳細**", "**単独**"]);
+  expect(ws.notices.list.slice(0, 4).map(n => n.text)).toEqual(["返答", "**別**", "**詳細**", "**単独**"]);
+  await tick();
+  expect(write).toHaveBeenCalledExactlyOnceWith("返答");
+  write.mockClear();
   done(tab, "---\n***");
   expect(ws.notices.list[0]?.text).toBe("");
   await tick();
@@ -267,7 +270,7 @@ test.each(states)("an untitled message and %s in one burst give one entry and on
   if (state === "error") tab.event({ notice: { text: "返答", answer: true } });
   expect(ws.notices.list).toEqual([]);
   expect(ipc.notice).not.toHaveBeenCalled();
-  tab.event({ state, msg: state === "done" ? undefined : "詳細" });
+  tab.event({ state });
   expect(ws.notices.list).toMatchObject([{ tab: 1, label, text: "本文", state: true, unread: true }]);
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.unread).toBe(1);
@@ -500,11 +503,11 @@ test.each([true, false])("agent text enabled=%s controls state details and answe
   tab.event({ notice: { text: "本文" } });
   vi.advanceTimersByTime(299);
   tab.event({ state: "error", msg: "失敗" });
-  expect(ws.notices.list.map(n => n.text)).toEqual(["本文", enabled ? "承認" : "", enabled ? "返答" : ""]);
+  expect(ws.notices.list.map(n => n.text)).toEqual([enabled ? "失敗" : "", "本文", enabled ? "承認" : "", enabled ? "返答" : ""]);
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
     [1, { lines: enabled ? ["A", "完了", "返答"] : ["A", "完了"] }],
     [1, { lines: enabled ? ["A", "承認待ち", "承認"] : ["A", "承認待ち"] }],
-    [1, { lines: ["A", "エラー", "本文"] }],
+    [1, { lines: ["A", "エラー", enabled ? "失敗" : "本文"] }],
   ]);
 });
 
@@ -1010,6 +1013,22 @@ test.each(states)("a read message cannot replace a new %s report's own text", as
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.list).toMatchObject([{ label, text: "新しい内容", unread: true }, { text: "既読", unread: false }]);
   expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label, "新しい内容"] });
+});
+
+test.each(states)("an unread message cannot replace %s details or be sent for generation", async (state, label) => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  ws.settings.ai = ai;
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(null);
+  tab.event({ state: "working" });
+  tab.event({ notice: { text: "別件" } });
+  tab.event({ state, msg: "詳細" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(write).not.toHaveBeenCalled();
+  expect(ws.notices.list).toMatchObject([
+    { label, text: "詳細", state: true }, { text: "別件", state: false },
+  ]);
 });
 
 test("a read message cannot replace a later Stop answer sent for generation", async () => {
