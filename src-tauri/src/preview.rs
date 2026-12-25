@@ -193,11 +193,17 @@ impl Projects {
                     let dir = self.directory(env, &location.directory)?;
                     base = Some(match env {
                         Environment::Windows => dir,
-                        Environment::Wsl(name) => {
-                            files.relative_base(name, &dir, deadline).map_err(
-                                |_| "フォルダーを確認できません。絶対パスを指定してください。",
-                            )?
-                        }
+                        Environment::Wsl(name) => match files.relative_base(name, &dir, deadline) {
+                            Ok(base) => base,
+                            // A vanished working directory still allows a retry at the Git root.
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir,
+                            Err(_) => {
+                                return Err(
+                                    "フォルダーを確認できません。絶対パスを指定してください。"
+                                        .into(),
+                                );
+                            }
+                        },
                     });
                     root = self.root(env, base.as_deref().unwrap(), location.root.clone());
                 }

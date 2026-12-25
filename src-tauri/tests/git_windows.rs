@@ -479,6 +479,15 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         files.resolve("alias/../picture.png", &ctx).unwrap(),
         files.resolve("real/picture.png", &ctx).unwrap()
     );
+    temp.shell("touch regular-file real/regular-file; ln -s real/regular-file link-to-file");
+    for prefix in ["regular-file", "link-to-file", "missing"] {
+        let result = files.resolve(&format!("{prefix}/../picture.png"), &ctx);
+        assert!(result.is_err(), "{prefix}: {result:?}");
+    }
+    assert_eq!(
+        files.resolve("real/../picture.png", &nested).unwrap(),
+        files.resolve("picture.png", &ctx).unwrap()
+    );
     assert!(matches!(
         service.refresh(&env, &format!("{path}/child")),
         Report::NoRepository { .. }

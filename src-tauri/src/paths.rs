@@ -186,20 +186,27 @@ impl LocalFiles {
         if Instant::now() >= deadline {
             return Err(io::ErrorKind::TimedOut.into());
         }
+        // A trailing `/.` makes realpath require a directory at this boundary.
+        let resolve_directory = || {
+            self.realpath(
+                distro,
+                &format!("{}/.", directory.trim_end_matches('/')),
+                deadline,
+            )
+        };
         let windows = linux_to_windows(distro, directory)?;
         let path = match self.normalize(&windows) {
             Ok(path) => path,
             // A Linux prefix may contain a name such as "aux". Only resolve it
             // inside that distribution. Keep the drive checks on /mnt/<drive>.
-            Err(_) if windows.starts_with(r"\\") => {
-                return self.realpath(distro, directory, deadline);
-            }
+            Err(_) if windows.starts_with(r"\\") => return resolve_directory(),
             Err(e) => return Err(e),
         };
         match self.open(&path, false, false) {
-            Ok(_) => Ok(directory.into()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(directory.into()),
-            Err(_) => self.realpath(distro, directory, deadline),
+            Ok(file) if file.metadata()?.is_dir() => Ok(directory.into()),
+            Ok(_) => Err(io::ErrorKind::NotADirectory.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(e),
+            Err(_) => resolve_directory(),
         }
     }
 
@@ -224,6 +231,8 @@ impl LocalFiles {
         if !output.status.success() {
             return if output.stderr.ends_with("No such file or directory") {
                 Err(io::ErrorKind::NotFound.into())
+            } else if output.stderr.ends_with("Not a directory") {
+                Err(io::ErrorKind::NotADirectory.into())
             } else {
                 Err(refused())
             };
