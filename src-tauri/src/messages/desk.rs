@@ -267,6 +267,8 @@ struct Tab {
     sent: usize,
     hook: Option<Hook>,
     last_rest: u64,
+    /// Calls through this serial no longer promise delivery after an interruption.
+    interrupted_through: u64,
     session: Option<String>,
     agent: Option<Agent>,
     /// The last registered or foreground program comes last.
@@ -320,6 +322,7 @@ impl Tab {
             sent: 0,
             hook: None,
             last_rest: 0,
+            interrupted_through: 0,
             session: None,
             agent: None,
             links: Vec::new(),
@@ -446,6 +449,9 @@ impl Tab {
         }
         let busy = matches!(self.state, State::Working | State::Blocked);
         if let Some(call) = called {
+            if call.attempt <= self.interrupted_through {
+                return Way::NeedsUser;
+            }
             if busy && self.last_rest < call.attempt {
                 return Way::AfterTurn;
             }
@@ -556,7 +562,8 @@ impl Desk {
             .ok_or_else(|| "off".into())
     }
 
-    pub fn valid(&self, token: &str) -> bool {
+    #[cfg(test)]
+    fn valid(&self, token: &str) -> bool {
         self.tabs.values().any(|t| t.token == token)
     }
 
@@ -636,6 +643,14 @@ impl Desk {
         }
         let busy = matches!(state, State::Working | State::Blocked);
         if state != tab.state {
+            if matches!(state, State::Idle | State::Error | State::Unknown) {
+                tab.waits.clear();
+            }
+            if matches!(tab.state, State::Working | State::Blocked)
+                && matches!(state, State::Idle | State::Error)
+            {
+                tab.interrupted_through = self.serial;
+            }
             tab.done_at = (state == State::Done && !tab.paused).then_some(now);
             if !busy {
                 tab.ends += 1;

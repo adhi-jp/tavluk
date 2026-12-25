@@ -734,6 +734,38 @@ fn the_setting_of_a_new_tab_decides_when_its_agent_may_write() {
 }
 
 #[test]
+fn interrupted_read_off_keeps_the_receipt_until_stdout_flushes_or_the_call_is_cancelled() {
+    for cancel in [true, false] {
+        let tabs = Tabs::new();
+        let a = tabs.open(1);
+        let b = tabs.open(2);
+        let mut client = Client::new(&b, "mcp claude");
+        send(&a, &other(&a, "needs_user")["to"], "in flight");
+        // The id fills stdout before the helper can acknowledge the result.
+        let id = "x".repeat(1024 * 1024);
+        client.call(id.as_str(), READ, json!({}));
+        let stdout = client.0.stdout.as_ref().unwrap();
+        until(|| available(stdout).unwrap() > 0);
+        assert_eq!(tabs.service.page()["list"][0]["state"], "read");
+        tabs.set("[agents]\nmessages = 'off'");
+        assert_eq!(line(&mut tool(&b, LIST, json!({}))), json!({"error":"off"}));
+        if cancel {
+            client.send(
+                json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}}),
+            );
+            until(|| tabs.service.page()["list"][0]["state"] == "undelivered");
+        }
+        let read = lines(client.0.stdout.take().unwrap());
+        assert!(read().contains("in flight"));
+        client.call(2, READ, json!({}));
+        let next: Value = serde_json::from_str(&read()).unwrap();
+        assert_eq!(next["result"]["isError"], true);
+        let state = if cancel { "undelivered" } else { "read" };
+        assert_eq!(tabs.service.page()["list"][0]["state"], state);
+    }
+}
+
+#[test]
 fn turning_messages_off_ends_waits_and_hooks_but_keeps_links_alive() {
     let tabs = Tabs::new();
     let a = tabs.open(1);

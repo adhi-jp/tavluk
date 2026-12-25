@@ -405,6 +405,43 @@ fn read_wait_beats_both_wakes_and_can_be_cancelled() {
 }
 
 #[test]
+fn interrupted_read_ends_outstanding_waits_but_keeps_an_unsettled_reply() {
+    for kind in [Claude, Codex] {
+        for stop in [Idle, Error, Unknown] {
+            let mut p = Pair::new(Claude, kind);
+            let wait = p.wait(B);
+            for state in [Unknown, Working, Blocked, Done, Working] {
+                p.state(B, state);
+                assert_eq!(p.poll(B, wait), Reply::Wait(wait));
+            }
+            let second = p.wait(B);
+            p.post(A, "a2");
+            let (read, _) = p.read(B);
+            p.state(B, stop);
+            for id in [wait, second] {
+                assert_eq!(p.d.poll(B, id, p.now).unwrap_err(), ENDED);
+            }
+            assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+            assert!(p.calls().is_empty());
+            assert_eq!(p.delivery(0), Delivery::Read);
+            p.d.undo(read, p.now);
+            assert_eq!(p.delivery(0), Delivery::Unread);
+        }
+    }
+    let mut p = Pair::new(Claude, Claude);
+    let startup = p.rest(B, Source::Startup);
+    let wait = p.wait(B);
+    p.state(B, Idle);
+    assert!(p.d.poll(B, wait, p.now).is_err());
+    let next = p.wait(B);
+    p.state(B, Idle);
+    assert_eq!(p.poll(B, next), Reply::Wait(next));
+    p.d.cancel(next, p.now);
+    p.post(A, "a2");
+    assert_eq!(p.wake().target, Target::Hook(startup));
+}
+
+#[test]
 fn read_wait_timeout_and_wrong_owner() {
     let mut p = Pair::new(Claude, Claude);
     assert!(p.call(B, Tool::Read { wait_seconds: 101 }).is_err());
@@ -1239,6 +1276,50 @@ fn a_program_continued_after_a_prompt_is_called_again() {
         };
         p.state(B, Done);
         assert_eq!(p.wake().target, target);
+    }
+}
+
+#[test]
+fn interrupted_read_ends_grace_only_for_calls_before_a_stopped_turn() {
+    for kind in [Claude, Codex] {
+        for (before, after, stopped) in [
+            (Working, Idle, true),
+            (Blocked, Error, true),
+            (Done, Idle, false),
+            (Unknown, Idle, false),
+            (Working, Unknown, false),
+        ] {
+            let mut p = Pair::new(Claude, kind);
+            p.state(B, Done);
+            if kind == Claude {
+                p.rest(B, Source::Stop);
+            }
+            p.post(A, "a2");
+            let first = p.wake();
+            if kind == Codex {
+                assert!(p.d.go(B, first.id, B, p.now).unwrap());
+            }
+            p.state(B, before);
+            p.state(B, after);
+            let status = if stopped { "needs_user" } else { "after_turn" };
+            assert_eq!(p.take(A)["sent"][0]["arrives"], status);
+            p.state(B, Working);
+            assert_eq!(p.take(A)["sent"][0]["arrives"], status);
+            p.state(B, Done);
+            if kind == Claude {
+                p.rest(B, Source::Stop);
+            }
+            assert!(p.calls().is_empty());
+            p.post(A, "a2");
+            let second = p.wake();
+            if kind == Codex {
+                assert!(p.d.go(B, second.id, B, p.now).unwrap());
+            }
+            let sent = p.take(A);
+            assert_eq!(sent["sent"][0]["arrives"], status);
+            assert_eq!(sent["sent"][1]["arrives"], "after_turn");
+            assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+        }
     }
 }
 

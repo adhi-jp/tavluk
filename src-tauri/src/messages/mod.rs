@@ -356,16 +356,13 @@ impl Service {
         }
     }
 
-    fn line(&self, pipe: &mut File, receipt: Option<(&str, Instant)>) -> Option<Value> {
+    fn line(&self, pipe: &mut File, receipt_deadline: Option<Instant>) -> Option<Value> {
         let mut bytes = Vec::new();
         let mut buffer = [0; 4096];
         while !self.stopped() && bytes.len() < LIMIT {
             // The helper sends a complete receipt only after it flushes stdout.
             // Backpressure can last longer than the limit for a partial line.
-            if let Some((token, until)) = receipt
-                && ((!bytes.is_empty() && Instant::now() >= until)
-                    || !self.room.lock().unwrap().desk.valid(token))
-            {
+            if !bytes.is_empty() && receipt_deadline.is_some_and(|until| Instant::now() >= until) {
                 return None;
             }
             let count = available(pipe)?.min(buffer.len()).min(LIMIT - bytes.len());
@@ -561,11 +558,11 @@ impl Service {
                 }
                 Reply::Read(id, result) => {
                     drop(room);
+                    // Even if messages are switched off during the write, only
+                    // this pipe can acknowledge the result already sent to it.
                     let got = write(pipe, json!({"result":result}))
-                        && self.line(
-                            pipe,
-                            Some((token, Instant::now() + Duration::from_secs(10))),
-                        ) == Some(json!({"got":true}));
+                        && self.line(pipe, Some(Instant::now() + Duration::from_secs(10)))
+                            == Some(json!({"got":true}));
                     self.change(|room, now| {
                         if got {
                             room.desk.settle(id);

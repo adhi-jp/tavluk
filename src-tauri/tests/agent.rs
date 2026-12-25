@@ -343,12 +343,9 @@ fn overlapping_calls_cancel_only_the_pending_connection() {
     let result = reply();
     assert_eq!(result["id"], "next");
     assert_eq!(result["result"]["isError"], true);
-    assert!(
-        result["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("user switched messages between tabs off")
-    );
+    let text = result["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("user switched messages between tabs off"));
+    assert!(text.contains("new tab"));
     next.got();
     client.cancel("next");
     client.cancel(2);
@@ -427,6 +424,30 @@ fn permission_requires_a_main_conversation_and_a_reply() {
             client.send(json!({"session_id":"s","source":"resume"}));
         }
         assert_eq!(client.hook(if hook { 0 } else { 1 }, 5000), "");
+    }
+}
+
+#[test]
+fn interrupted_read_pre_tool_use_denies_only_an_explicit_off_reply() {
+    let mut server = Server::new();
+    for reply in [json!({"error":"other"}), json!({"error":"off"})] {
+        let mut client = server.start("use");
+        client.send(json!({"session_id":"s"}));
+        let mut pipe = server.expect(json!({"op":"use","session":"s"}));
+        pipe.send(reply.clone());
+        pipe.closed();
+        let out = client.hook(0, 5000);
+        if reply["error"] != "off" {
+            assert!(out.is_empty());
+            continue;
+        }
+        let response: Value = serde_json::from_str(&out).unwrap();
+        let hook = &response["hookSpecificOutput"];
+        assert_eq!(hook["hookEventName"], "PreToolUse");
+        assert_eq!(hook["permissionDecision"], "deny");
+        let reason = hook["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.contains("伝言") && reason.contains("再試行"));
+        assert!(reason.contains("タブを開き直す"));
     }
 }
 
