@@ -1316,12 +1316,19 @@ fn codex_latest_link_once_per_done() {
     assert!(p.d.go(B, w.id, "new", p.now).unwrap());
     assert!(!p.d.go(B, w.id, "other", p.now).unwrap());
     assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("new"));
+    assert_eq!(p.post(A, "a2")["arrives"], "after_turn");
     p.d.woken(B, w.id, true, p.now).unwrap();
+    assert!(p.calls().is_empty());
     p.state(B, Working);
     p.state(B, Done);
     let next = p.wake();
-    assert_eq!(p.d.messages[0].called.unwrap().attempt, w.id);
-    assert_eq!(p.d.messages[4].called.unwrap().attempt, next.id);
+    assert_eq!(next.target, Target::Link(link));
+    assert!(p.d.messages[5].called.is_none());
+    assert!(p.d.go(B, next.id, "new", p.now).unwrap());
+    for m in &p.d.messages[..5] {
+        assert_eq!(m.called.unwrap().attempt, w.id);
+    }
+    assert_eq!(p.d.messages[5].called.unwrap().attempt, next.id);
 }
 
 #[test]
@@ -1438,12 +1445,14 @@ fn codex_stale_go_or_woken_cannot_change_a_new_attempt() {
     assert!(!p.d.go(B, old.id, "other", p.now).unwrap());
     p.d.woken(B, old.id, false, p.now).unwrap();
     p.d.unwritten(old.id, p.now);
+    assert!(p.d.tabs[&key(B)].session.is_none());
+    assert!(p.d.messages.iter().all(|m| m.called.is_none()));
+    assert!(p.d.go(B, next.id, B, p.now).unwrap());
     assert!(
         p.d.messages
             .iter()
             .all(|m| m.called.unwrap().attempt == next.id)
     );
-    assert!(p.d.go(B, next.id, B, p.now).unwrap());
     p.state(B, Working);
     p.state(B, Done);
     assert!(p.calls().is_empty());
@@ -1616,6 +1625,92 @@ fn codex_answers_to_a_replaced_conversation_end_as_soon_as_the_search_names_the_
 }
 
 #[test]
+fn codex_message_during_lookup_joins_the_same_call_even_if_ignored() {
+    let (mut p, w) = looking();
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    assert!(p.d.go(B, w.id, B, p.now).unwrap());
+    p.d.woken(B, w.id, true, p.now).unwrap();
+    p.state(B, Working);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    assert_eq!(p.delivery(1), Delivery::Unread);
+}
+
+#[test]
+fn codex_message_during_lookup_can_replace_a_reply_to_an_old_conversation() {
+    let mut p = Pair::new(Claude, Codex);
+    p.post(B, "a1");
+    p.take(A);
+    p.state(B, Done);
+    p.post(A, "m1");
+    let w = p.wake();
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    assert!(p.d.go(B, w.id, "new", p.now).unwrap());
+    p.d.woken(B, w.id, true, p.now).unwrap();
+    assert_eq!(p.delivery(1), Delivery::Undelivered);
+    assert!(p.d.messages[1].called.is_none());
+    assert_eq!(p.d.messages[2].called.unwrap().attempt, w.id);
+    p.state(B, Working);
+    let v = p.take(B);
+    assert_eq!(v["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(v["messages"][0]["id"], "m3");
+}
+
+#[test]
+fn codex_message_during_lookup_after_a_group_move_retries_on_queue_failure() {
+    let (mut p, w) = looking();
+    p.sweep(Setting::Group, "different");
+    p.sweep(Setting::Group, "same");
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    assert!(p.d.go(B, w.id, B, p.now).unwrap());
+    assert_eq!(p.d.messages[1].called.unwrap().attempt, w.id);
+    p.d.woken(B, w.id, false, p.now).unwrap();
+    assert!(p.d.messages[1].called.is_none());
+    assert!(p.calls().is_empty());
+    assert_eq!(p.take(A)["sent"][1]["arrives"], "needs_user");
+    p.state(B, Working);
+    p.state(B, Done);
+    let next = p.wake();
+    assert!(p.d.go(B, next.id, B, p.now).unwrap());
+    assert!(p.d.messages[0].called.is_none());
+    assert_eq!(p.d.messages[1].called.unwrap().attempt, next.id);
+}
+
+#[test]
+fn codex_go_skips_an_unsettled_read_even_if_it_is_undone_later() {
+    for late in [false, true] {
+        let mut p = Pair::new(Claude, Codex);
+        let read = p.wait(B);
+        p.state(B, Done);
+        p.advance(100000);
+        p.post(A, "a2");
+        let w = p.wake();
+        // A wait that expired before lookup can still return a message.
+        let Reply::Read(id, v) = p.poll(B, read) else {
+            panic!()
+        };
+        assert_eq!(v["messages"][0]["id"], "m1");
+        if late {
+            p.post(A, "a2");
+        }
+        assert_eq!(p.d.go(B, w.id, B, p.now).unwrap(), late);
+        p.d.undo(id, p.now);
+        assert!(p.d.messages[0].called.is_none());
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        p.state(B, Done);
+        let next = p.wake();
+        assert!(p.d.go(B, next.id, B, p.now).unwrap());
+        assert_eq!(p.d.messages[0].called.unwrap().attempt, next.id);
+        if late {
+            assert_eq!(p.d.messages[1].called.unwrap().attempt, w.id);
+        }
+    }
+}
+
+#[test]
 fn codex_failure_during_read_then_undo_only_retries_the_failed_batch() {
     let (mut p, first) = looking();
     assert!(p.d.go(B, first.id, B, p.now).unwrap());
@@ -1623,15 +1718,21 @@ fn codex_failure_during_read_then_undo_only_retries_the_failed_batch() {
     p.post(A, "a2");
     p.state(B, Done);
     let second = p.wake();
+    p.post(A, "a2");
     assert!(p.d.go(B, second.id, B, p.now).unwrap());
     p.state(B, Working);
     let (r, _) = p.read(B);
+    p.d.woken(B, first.id, false, p.now).unwrap();
     p.d.woken(B, second.id, false, p.now).unwrap();
     p.d.undo(r, p.now);
     p.state(B, Done);
     let third = p.wake();
+    assert!(p.d.messages[1].called.is_none());
+    assert!(p.d.messages[2].called.is_none());
+    assert!(p.d.go(B, third.id, B, p.now).unwrap());
     assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
     assert_eq!(p.d.messages[1].called.unwrap().attempt, third.id);
+    assert_eq!(p.d.messages[2].called.unwrap().attempt, third.id);
 }
 
 struct Random(u64);
@@ -1724,6 +1825,11 @@ impl Trace {
                     self.called.remove(&letter.id);
                 }
                 if let Some(new) = after {
+                    assert_eq!(letter.state, Delivery::Unread);
+                    let agent = d.tabs[&letter.to.key].agent.as_ref().unwrap();
+                    let attempt = agent.attempt.as_ref().unwrap();
+                    assert_eq!(attempt.wake.id, new);
+                    assert!(attempt.stage == Stage::Given(m.called.unwrap().at));
                     self.called.insert(letter.id, new);
                 }
             }

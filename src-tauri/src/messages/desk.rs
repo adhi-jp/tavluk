@@ -147,7 +147,7 @@ fn name(id: u64) -> String {
 #[derive(Clone, Copy)]
 struct Called {
     attempt: u64,
-    at: Option<Instant>,
+    at: Instant,
 }
 
 #[derive(PartialEq, Eq)]
@@ -231,6 +231,19 @@ struct Agent {
     address: String,
     kind: Kind,
     attempt: Option<Attempt>,
+}
+
+impl Agent {
+    fn mark_called(&self, messages: &mut [Message], attempt: u64, at: Instant) -> bool {
+        let mut any = false;
+        for m in messages {
+            if m.waiting(&self.address) {
+                m.called = Some(Called { attempt, at });
+                any = true;
+            }
+        }
+        any
+    }
 }
 
 struct Tab {
@@ -368,11 +381,10 @@ impl Tab {
         }
         let busy = matches!(self.state, State::Working | State::Blocked);
         if let Some(call) = called {
-            let Some(at) = call.at else { return Way::Now };
             if busy && self.last_rest < call.attempt {
                 return Way::AfterTurn;
             }
-            return Self::grace(agent.kind, at, now).unwrap_or(Way::NeedsUser);
+            return Self::grace(agent.kind, call.at, now).unwrap_or(Way::NeedsUser);
         }
         // A called turn that has not begun yet can read this message as well.
         let last = agent.attempt.as_ref().filter(|a| a.ends == self.ends);
@@ -996,15 +1008,14 @@ impl Desk {
 }
 
 fn fail(attempt: &mut Attempt, messages: &mut [Message]) {
-    if attempt.stage == Stage::Failed {
-        return;
-    }
-    attempt.stage = Stage::Failed;
-    for m in messages {
-        if m.pending() && m.called.is_some_and(|c| c.attempt == attempt.wake.id) {
-            m.called = None;
+    if matches!(attempt.stage, Stage::Given(_)) {
+        for m in messages {
+            if m.pending() && m.called.is_some_and(|c| c.attempt == attempt.wake.id) {
+                m.called = None;
+            }
         }
     }
+    attempt.stage = Stage::Failed;
 }
 
 impl Desk {
@@ -1107,11 +1118,6 @@ impl Desk {
                 continue;
             }
             let agent = tab.agent.as_mut().unwrap();
-            if let Some(a) = &mut agent.attempt
-                && a.stage == Stage::Lookup
-            {
-                fail(a, &mut self.messages);
-            }
             if !self.messages.iter().any(|m| m.waiting(&agent.address)) {
                 continue;
             }
@@ -1120,28 +1126,20 @@ impl Desk {
                 id: self.serial,
                 target,
             };
-            let lookup = agent.kind == Kind::Codex;
-            if !lookup {
-                tab.hook = None;
-            }
+            let stage = match agent.kind {
+                Kind::Codex => Stage::Lookup,
+                Kind::Claude => {
+                    tab.hook = None;
+                    agent.mark_called(&mut self.messages, wake.id, now);
+                    Stage::Given(now)
+                }
+            };
             agent.attempt = Some(Attempt {
                 wake,
                 ends: tab.ends,
                 started: now,
-                stage: if lookup {
-                    Stage::Lookup
-                } else {
-                    Stage::Given(now)
-                },
+                stage,
             });
-            for m in &mut self.messages {
-                if m.waiting(&agent.address) {
-                    m.called = Some(Called {
-                        attempt: wake.id,
-                        at: (!lookup).then_some(now),
-                    });
-                }
-            }
             calls.push(wake);
         }
         self.refresh(now);
@@ -1164,27 +1162,16 @@ impl Desk {
             // Answers to an earlier conversation do not arrive any more.
             self.refresh(now);
         }
-        let a = self.tabs.get_mut(&key).unwrap().attempt().unwrap();
-        if !current
-            || !self.messages.iter().any(|m| {
-                m.called.is_some_and(|call| call.attempt == id)
-                    && m.letter.state == Delivery::Unread
-            })
-        {
-            fail(a, &mut self.messages);
-            self.refresh(now);
-            return Ok(false);
-        }
-        a.stage = Stage::Given(now);
-        for m in &mut self.messages {
-            if let Some(call) = &mut m.called
-                && call.attempt == id
-            {
-                call.at = Some(now);
-            }
-        }
+        // One call covers all messages still waiting, including arrivals during lookup.
+        let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut().unwrap();
+        let given = current && agent.mark_called(&mut self.messages, id, now);
+        agent.attempt.as_mut().unwrap().stage = if given {
+            Stage::Given(now)
+        } else {
+            Stage::Failed
+        };
         self.refresh(now);
-        Ok(true)
+        Ok(given)
     }
 
     pub fn woken(&mut self, token: &str, id: u64, ok: bool, now: Instant) -> Result<(), String> {
