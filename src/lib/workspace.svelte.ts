@@ -16,6 +16,8 @@ import { workspaceKey } from "./keys";
 import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
 
 type Confirmation = { message: string; action: string; accept: () => void };
+type Alert = { id: string; text: string };
+const lettersAlertId = "letters";
 
 export class Workspace implements Actions {
   language = $state.raw<Language>(startupLanguage(globalThis.window?.navigator?.language ?? "ja"));
@@ -69,9 +71,23 @@ export class Workspace implements Actions {
     if (!this.messages.includes(message)) this.messages.push(message);
   };
 
-  letters = new Letters(this.report);
+  letters = new Letters();
+  alerts = $derived.by(() => {
+    const alerts = this.messages.map(text => ({ id: "message:" + text, text }));
+    const reason = this.letters.error;
+    if (reason !== undefined) {
+      const message = this.words.lettersFailed;
+      alerts.push({ id: lettersAlertId, text: reason ? `${message} ${reason}` : message });
+    }
+    return alerts;
+  });
   previews = new Previews(this.report);
   picture = $derived(this.previews.shown(this.layout.active));
+
+  dismissAlert(alert: Alert) {
+    if (alert.id === lettersAlertId) this.letters.error = undefined;
+    else this.messages = this.messages.filter(message => message !== alert.text);
+  }
 
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean) {
     if (this.active?.id !== tab.key.id) return;
@@ -489,6 +505,7 @@ export class Workspace implements Actions {
 
   openNotices() {
     this.letters.selected = false;
+    this.letters.retry();
     const existing = this.tabs.find(t => t.kind === "notices");
     if (existing) return this.select(existing.id);
     const id = this.nextId++;

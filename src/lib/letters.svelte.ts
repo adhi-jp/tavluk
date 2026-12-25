@@ -1,5 +1,5 @@
 import { SvelteSet } from "svelte/reactivity";
-import { ipc } from "./ipc";
+import { ipc, type LetterRow } from "./ipc";
 
 type Party = { tab: number; name: string; agent: "claude" | "codex" };
 export type Letter = {
@@ -8,13 +8,25 @@ export type Letter = {
 export type LetterSide = "from" | "to";
 type LetterPosition = { id: number; side: LetterSide; offset: number };
 
+function restoreBodies(rows: LetterRow[], known?: ReadonlyMap<number, string>) {
+  const letters: Letter[] = [];
+  for (const row of rows) {
+    const text = row.text ?? known?.get(row.id);
+    if (text === undefined) return;
+    letters.push({ ...row, text });
+  }
+  return letters;
+}
+
 export class Letters {
   on = $state(false);
   list = $state.raw<Letter[]>([]);
   selected = $state(false);
+  error = $state<string>();
   private expanded = new SvelteSet<number>();
   private returnTo?: LetterPosition & { newest: number };
   private pending?: { again: boolean };
+  private failed = false;
   private counts = $derived.by(() => {
     const tabs = new Map<number, number>();
     let total = 0;
@@ -25,8 +37,6 @@ export class Letters {
     }
     return { tabs, total };
   });
-
-  constructor(private report: (error: unknown) => void) {}
 
   unread(tab?: number) {
     return tab === undefined ? this.counts.total : this.counts.tabs.get(tab) ?? 0;
@@ -62,15 +72,37 @@ export class Letters {
     else void this.refresh();
   }
 
+  retry() {
+    if (this.failed && !this.pending) void this.refresh();
+  }
+
+  private fail(reason = "") {
+    this.failed = true;
+    this.error = reason;
+  }
+
   async refresh() {
     const request = { again: false };
     this.pending = request;
     do {
       request.again = false;
       try {
-        const { on, list } = await ipc.letters();
+        // Resolve omitted bodies against the snapshot advertised in this request.
+        const known = new Map<number, string>(this.list.map(({ id, text }) => [id, text]));
+        let reply = await ipc.letters([...known.keys()]);
         if (this.pending !== request) return;
-        this.on = on;
+        let list = restoreBodies(reply.list, known);
+        if (!list) {
+          reply = await ipc.letters([]);
+          if (this.pending !== request) return;
+          list = restoreBodies(reply.list);
+          if (!list) {
+            this.fail();
+            continue;
+          }
+        }
+        this.failed = false;
+        this.on = reply.on;
         this.list = list;
         if (this.expanded.size) {
           const ids = new Set(list.map(letter => letter.id));
@@ -78,7 +110,7 @@ export class Letters {
         }
       } catch (error) {
         if (this.pending !== request) return;
-        this.report(error);
+        this.fail(String(error));
       }
     } while (request.again);
     this.pending = undefined;

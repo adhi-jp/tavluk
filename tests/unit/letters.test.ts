@@ -21,6 +21,15 @@ function page(ws: Workspace) {
   return render(Notices, { props: { ws } }).body.replace(/<!--.*?-->/g, "");
 }
 
+function mockLetterIpc() {
+  const invoke = vi.fn();
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  return invoke;
+}
+
+function metadata({ text: _text, ...rest }: Letter) { return rest; }
+function alertTexts(ws: Workspace) { return ws.alerts.map(({ text }) => text); }
+
 test("history keeps its heading and tools when letters are off and empty", () => {
   const ws = new Workspace();
   ws.letters.selected = true;
@@ -356,7 +365,7 @@ test("a collapsed group shows the unclaimed letters of its tabs beside its atten
 test.each(["reply", "error"])("a late %s cannot replace the last request's result", async result => {
   const ws = new Workspace();
   let finish!: () => void;
-  vi.spyOn(ipc, "letters").mockReturnValueOnce(new Promise((resolve, reject) => {
+  const read = vi.spyOn(ipc, "letters").mockReturnValueOnce(new Promise((resolve, reject) => {
     finish = () => result === "reply" ? resolve({ on: false, list: [] }) : reject("古いエラー");
   })).mockResolvedValue({ on: true, list: [letter] });
   const first = ws.letters.refresh();
@@ -365,7 +374,9 @@ test.each(["reply", "error"])("a late %s cannot replace the last request's resul
   await first;
   expect(ws.letters.on).toBe(true);
   expect(ws.letters.list).toEqual([letter]);
-  expect(ws.messages).toEqual([]);
+  expect(alertTexts(ws)).toEqual([]);
+  ws.openNotices();
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 test("events during a slow fetch share one follow-up even after failure", async () => {
@@ -379,13 +390,246 @@ test("events during a slow fetch share one follow-up even after failure", async 
   expect(read).toHaveBeenCalledOnce();
   fail();
   await first;
-  expect(ws.messages).toEqual(["伝言を取得できません。"]);
+  expect(alertTexts(ws)).toEqual([`${ws.words.lettersFailed} 伝言を取得できません。`]);
   expect(read).toHaveBeenCalledTimes(2);
   expect(ws.letters.unread()).toBe(1);
   ws.letters.change();
   await tick();
   expect(read).toHaveBeenCalledTimes(3);
   expect(ws.letters.unread()).toBe(0);
+});
+
+test("the bell opens notices immediately and retries a failed first letter fetch once", async () => {
+  const ws = new Workspace();
+  let recover!: () => void;
+  const read = vi.spyOn(ipc, "letters").mockRejectedValueOnce("伝言を取得できません。")
+    .mockReturnValueOnce(new Promise(resolve => recover = () => resolve({ on: true, list: [letter] })));
+  await ws.letters.refresh();
+  expect(ws.letters.list).toEqual([]);
+
+  ws.openNotices();
+  expect(ws.active?.kind).toBe("notices");
+  expect(page(ws)).toContain('<h3 id="history-title">通知履歴</h3>');
+  expect(ws.letters.list).toEqual([]);
+  ws.openNotices();
+  ws.openNotices();
+  expect(read).toHaveBeenCalledTimes(2);
+
+  recover();
+  await vi.waitFor(() => expect(ws.letters.list).toEqual([letter]));
+  ws.letters.selected = true;
+  expect(page(ws)).toContain(letter.text);
+  ws.openNotices();
+  expect(page(ws)).toMatch(/id="history-title"[^>]*aria-selected="true"/);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test("the bell can retry again after an event update and a full fetch both fail", async () => {
+  const ws = new Workspace();
+  const missing = { on: false, list: [{ ...metadata(letter), id: 2 }] };
+  const recovered = { ...letter, state: "read" } as const;
+  const reason = "伝言を取得できません。";
+  const read = vi.spyOn(ipc, "letters").mockResolvedValueOnce({ on: true, list: [letter] })
+    .mockRejectedValueOnce(reason).mockResolvedValueOnce(missing).mockResolvedValueOnce(missing)
+    .mockResolvedValue({ on: true, list: [recovered] });
+  await ws.letters.refresh();
+  ws.letters.change();
+  await vi.waitFor(() => expect(alertTexts(ws)).toEqual([`${ws.words.lettersFailed} ${reason}`]));
+  expect(ws.letters.list).toEqual([letter]);
+
+  ws.openNotices();
+  await vi.waitFor(() => expect(alertTexts(ws)).toEqual([ws.words.lettersFailed]));
+  expect(ws.letters.list).toEqual([letter]);
+  expect(ws.letters.on).toBe(true);
+  ws.openNotices();
+  await vi.waitFor(() => expect(ws.letters.list).toEqual([recovered]));
+  ws.openNotices();
+  expect(read.mock.calls).toEqual([[[]], [[1]], [[1]], [[]], [[1]]]);
+  expect(alertTexts(ws)).toEqual([ws.words.lettersFailed]);
+});
+
+test("startup and bell failures share one alert in the saved language", async () => {
+  vi.stubGlobal("window", { navigator: { language: "en-US" } });
+  const ws = new Workspace();
+  expect(ws.locale).toBe("en");
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: { preference: "ja", locale: "ja" }, layout: null, settings: ws.settings, update: null,
+    retained: { tab: 0, group: 0 },
+  });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "setLanguage").mockResolvedValue({ preference: "en", locale: "en" });
+  const reason = "offline";
+  const read = vi.spyOn(ipc, "letters").mockRejectedValue(reason);
+  try {
+    await ws.attach();
+    expect(ws.locale).toBe("ja");
+    expect(ws.messages).toEqual([]);
+    const saved = `${ws.words.lettersFailed} ${reason}`;
+    expect(alertTexts(ws)).toEqual([saved]);
+    const id = ws.alerts[0]!.id;
+
+    ws.openNotices();
+    expect(ws.active?.kind).toBe("notices");
+    expect(read).toHaveBeenCalledTimes(2);
+    await tick();
+    expect(ws.alerts).toEqual([{ id, text: saved }]);
+    await ws.setLanguage("en");
+    expect(ws.locale).toBe("en");
+    expect(ws.alerts).toEqual([{ id, text: `${ws.words.lettersFailed} ${reason}` }]);
+  } finally { ws.stop(); }
+});
+
+test("identical general and letter alerts can be dismissed independently", async () => {
+  const ws = new Workspace();
+  const read = vi.spyOn(ipc, "letters").mockRejectedValueOnce("first failure")
+    .mockRejectedValueOnce("second failure").mockRejectedValueOnce("third failure")
+    .mockResolvedValue({ on: true, list: [letter] });
+  await ws.letters.refresh();
+  expect(ws.messages).toEqual([]);
+  const letterAlert = ws.alerts[0]!;
+  ws.report(letterAlert.text);
+  ws.report(letterAlert.text);
+  expect(ws.messages).toEqual([letterAlert.text]);
+  expect(alertTexts(ws)).toEqual([letterAlert.text, letterAlert.text]);
+  const general = ws.alerts.find(alert => alert.id !== letterAlert.id)!;
+  ws.dismissAlert(general);
+  expect(ws.alerts).toEqual([letterAlert]);
+
+  ws.report(general.text);
+  ws.dismissAlert(letterAlert);
+  ws.language = { preference: "en", locale: "en" };
+  expect(ws.alerts).toEqual([general]);
+
+  ws.openNotices();
+  const failure = (reason: string) => ({ id: letterAlert.id, text: `${ws.words.lettersFailed} ${reason}` });
+  await vi.waitFor(() => expect(ws.alerts).toEqual([general, failure("second failure")]));
+  ws.openNotices();
+  await vi.waitFor(() => expect(ws.alerts).toEqual([general, failure("third failure")]));
+  ws.dismissAlert(ws.alerts[1]!);
+  ws.openNotices();
+  await vi.waitFor(() => expect(ws.letters.list).toEqual([letter]));
+  expect(ws.alerts).toEqual([general]);
+  expect(read).toHaveBeenCalledTimes(4);
+});
+
+test("an old successful reply does not clear the latest failure's bell retry", async () => {
+  const ws = new Workspace();
+  let finish!: () => void;
+  const read = vi.spyOn(ipc, "letters").mockReturnValueOnce(new Promise(resolve => {
+    finish = () => resolve({ on: true, list: [letter] });
+  })).mockRejectedValueOnce("伝言を取得できません。")
+    .mockResolvedValue({ on: true, list: [letter] });
+  const old = ws.letters.refresh();
+  await ws.letters.refresh();
+  finish();
+  await old;
+  expect(ws.letters.list).toEqual([]);
+  ws.openNotices();
+  expect(read).toHaveBeenCalledTimes(3);
+  await vi.waitFor(() => expect(ws.letters.list).toEqual([letter]));
+});
+
+test("letter updates keep cached bodies and apply the latest metadata, order and removals", async () => {
+  const invoke = mockLetterIpc();
+  const ws = new Workspace();
+  const long = { ...letter, id: 3, text: "<img>\n" + "猫".repeat(3994) };
+  const empty = { ...letter, id: 2, text: "" };
+  const read = { ...long, time: 10, from: { ...from, name: "新しい名前" }, state: "read" } as const;
+  const moved = { ...empty, to: from };
+  const newest = { ...letter, id: 4 };
+  invoke.mockResolvedValueOnce({ on: true, list: [long, empty, letter] })
+    .mockResolvedValueOnce({ on: false, list: [newest, metadata(read), metadata(moved)] })
+    .mockResolvedValueOnce({ on: false, list: [] });
+  await ws.letters.refresh();
+  ws.letters.selected = true;
+  ws.letters.expand(long.id, true);
+  ws.letters.expand(letter.id, true);
+  await ws.letters.refresh();
+
+  expect(ws.letters.on).toBe(false);
+  expect(ws.letters.list).toEqual([newest, read, moved]);
+  expect(ws.letters.unread(from.tab)).toBe(1);
+  expect(ws.letters.unread(to.tab)).toBe(1);
+  expect(ws.letters.isExpanded(letter.id)).toBe(false);
+  const html = page(ws);
+  expect(html).toContain('aria-expanded="true" aria-controls="letter-3"');
+  expect(html).toContain("新しい名前");
+  expect(html).toContain("&lt;img");
+
+  await ws.letters.refresh();
+  expect(ws.letters.list).toEqual([]);
+  expect(ws.letters.unread()).toBe(0);
+  expect(ws.letters.isExpanded(long.id)).toBe(false);
+  expect(invoke.mock.calls.map(([command, args]) => [command, args])).toEqual([
+    ["letters", { known: [] }], ["letters", { known: [3, 2, 1] }], ["letters", { known: [4, 3, 2] }],
+  ]);
+});
+
+test.each([[true, "ja"], [false, "ja"], [false, "en"]] as const)(
+  "an unknown body triggers one full fetch (complete=%s, locale=%s)", async (complete, locale) => {
+    const invoke = mockLetterIpc();
+    const ws = new Workspace();
+    ws.language = { preference: locale, locale };
+    const updated = { ...letter, state: "read" } as const;
+    ws.letters.on = true;
+    ws.letters.list = [letter];
+    ws.letters.expand(letter.id, true);
+    ws.letters.rememberReturn({ id: letter.id, side: "to", offset: 32 });
+    invoke.mockResolvedValueOnce({ on: false, list: [{ ...metadata(letter), id: 2 }] })
+      .mockResolvedValue({ on: false, list: [complete ? updated : metadata(updated)] });
+    await ws.letters.refresh();
+
+    expect(invoke.mock.calls.map(([, args]) => args)).toEqual([{ known: [1] }, { known: [] }]);
+    expect(ws.letters.on).toBe(!complete);
+    expect(ws.letters.list).toEqual([complete ? updated : letter]);
+    expect(alertTexts(ws)).toEqual(complete ? [] : [ws.words.lettersFailed]);
+    expect(ws.letters.isExpanded(letter.id)).toBe(true);
+    expect(ws.letters.takeReturn()).toMatchObject({ position: { id: 1, side: "to", offset: 32 }, restore: true });
+  },
+);
+
+test("each update uses the bodies from its own request and coalesces a follow-up", async () => {
+  const invoke = mockLetterIpc();
+  const ws = new Workspace();
+  let reply!: (value: unknown) => void;
+  const read = { ...letter, state: "read" } as const;
+  ws.letters.list = [letter];
+  invoke.mockReturnValueOnce(new Promise(resolve => reply = resolve))
+    .mockResolvedValue({ on: true, list: [metadata(read)] });
+  const pending = ws.letters.refresh();
+  ws.letters.list = [{ ...letter, id: 2 }];
+  ws.letters.change();
+  ws.letters.change();
+  reply({ on: true, list: [metadata(letter)] });
+  await pending;
+
+  expect(invoke.mock.calls.map(([, args]) => args)).toEqual([{ known: [1] }, { known: [1] }]);
+  expect(ws.letters.list).toEqual([read]);
+  expect(alertTexts(ws)).toEqual([]);
+});
+
+test.each(["initial reply", "retry reply", "retry error"] as const)("a superseded %s cannot change the latest result", async stage => {
+  const invoke = mockLetterIpc();
+  const ws = new Workspace();
+  const missing = { on: false, list: [{ ...metadata(letter), id: 2 }] };
+  const retry = stage !== "initial reply";
+  let finish!: () => void;
+  ws.letters.list = [letter];
+  if (retry) invoke.mockResolvedValueOnce(missing);
+  invoke.mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => stage === "retry error" ? reject("古いエラー") : resolve(retry ? { on: false, list: [letter] } : missing);
+  })).mockResolvedValue({ on: true, list: [letter] });
+  const pending = ws.letters.refresh();
+  await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(retry ? 2 : 1));
+  await ws.letters.refresh();
+  finish();
+  await pending;
+
+  expect(invoke).toHaveBeenCalledTimes(retry ? 3 : 2);
+  expect(ws.letters.on).toBe(true);
+  expect(ws.letters.list).toEqual([letter]);
+  expect(alertTexts(ws)).toEqual([]);
 });
 
 test("unread totals follow the receiving tabs in the latest list", async () => {
@@ -455,7 +699,7 @@ test.each(["from", "to"] as const)("reload reserves the closed %s and its group 
   try {
     await ws.attach();
     expect(ws.ready).toBe(true);
-    expect(ws.messages).toContain(error);
+    expect(alertTexts(ws)).toEqual([`${ws.words.lettersFailed} ${error}`]);
     expect(ws.letters.list).toEqual([]);
     expect(ws.repeat()).toBe(3);
     ws.newGroup();

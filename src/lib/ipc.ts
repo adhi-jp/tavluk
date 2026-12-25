@@ -27,6 +27,7 @@ export type ImageInfo = { id: string; width: number; height: number; size: numbe
 export type PreviewImage = { path: string; info: ImageInfo };
 export type ImageChange = ({ kind: "updated" } & ImageInfo) | { kind: "waiting" | "gone"; id: string };
 export type Recent = { images: { path: string; modified: number; size: number }[]; incomplete: boolean };
+export type LetterRow = Omit<Letter, "text"> & { text?: string };
 
 export const ipc = {
   git: (location: Location) => invoke<GitReport>("git_status", { location }),
@@ -52,7 +53,7 @@ export const ipc = {
   distributions: () => invoke<string[]>("distributions"),
   pick: () => invoke<string | null>("pick_directory"),
   validate: (profile: Profile, inherited?: string) => invoke<string>("validate_profile", { profile, inherited }),
-  letters: () => invoke<{ on: boolean; list: Letter[] }>("letters"),
+  letters: (known: number[]) => invoke<{ on: boolean; list: LetterRow[] }>("letters", { known }),
   keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
   hasAiKey: () => invoke<boolean>("has_ai_key"),
   saveAiKey: (url: string, key: string | null) => invoke<void>("save_ai_key", { url, key }),

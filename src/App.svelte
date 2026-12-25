@@ -86,10 +86,10 @@
     </div>
   {/if}
   <aside class="messages" aria-live="polite">
-    {#each ws.messages as message (message)}
-      <div role="alert">{message}
+    {#each ws.alerts as alert (alert.id)}
+      <div role="alert">{alert.text}
         <button aria-label={ws.words.closeMessage} onclick={() => {
-          ws.messages = ws.messages.filter(m => m !== message);
+          ws.dismissAlert(alert);
           ws.focus();
         }}>
           <Icon name="close"/>
