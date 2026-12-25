@@ -1,6 +1,6 @@
 # Tavluk
 
-Windows terminal for CLI AI agents: Tauri 2 and Rust behind a Svelte 5 page with xterm.js. User guide: [README.md](README.md).
+Windows terminal for CLI AI agents: Tauri 2 and Rust behind a Svelte 5 page with xterm.js. User guide: [README.md](README.md) (English) and [docs/README.ja.md](docs/README.ja.md) (Japanese). Building and releasing: [docs/development.md](docs/development.md).
 
 ## Layout
 - `src-tauri/src/pty/`: ConPTY, processes and jobs, sessions, output transport. `osc.rs` and `status.rs`: agent state. `shell.rs`: command lines and environment. `message.rs`, `inbox.rs` and `bin/tavluk-notify.rs`: messages that agents send to the user. `ai.rs`: notification text written by an AI, and its key. `update.rs`: automatic updates.
@@ -65,4 +65,4 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - `codex` typed in a tab gets `-c tui.notification_method=osc9` with `agent_text` on, and `-c mcp_servers.tavluk=…` with messages on, except for `exec`, `e` and `review`. Either puts `--no-daemon` first, so that Codex keeps the environment of its tab, except with `queue`, `remote-control`, `--remote*` or `--no-daemon`. In PowerShell the options are written into the typed line: a function loses `--`, splits `a,b` and passes no piped input.
 - Shell scripts keep the user's prompt, hooks and exit status. Never write to the user's shell or agent configuration.
 - Installed copies may already have `layout.json` and `tavluk.toml` files: new layout fields need a serde default, and an unreadable file is renamed, not overwritten.
-- Interface text is Japanese, short, and says what to do. Update README.md when behaviour changes.
+- Interface text is Japanese, short, and says what to do. When behaviour changes, update README.md and docs/README.ja.md together. Both are for users: quote interface text as it appears on the screen, and put development notes into docs/development.md.

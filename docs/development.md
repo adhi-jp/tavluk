@@ -1,0 +1,98 @@
+# Development
+
+This page explains how to build, test and release Tavluk; see [README.md](../README.md) for the user guide and [AGENTS.md](../AGENTS.md) for the rules when you change code.
+
+## Build and test
+
+Keep the source in WSL and build in a copy on Windows, `%LOCALAPPDATA%\tavluk-mirror`. Each sync overwrites the copy, so never edit files there. You can delete the copy when you no longer build Tavluk.
+
+You need:
+
+- Windows: the latest stable Rust (MSVC), Visual Studio Build Tools (C++ and the Windows SDK), Node.js 22 (22.12 or later) or 24, pnpm, and Git for the tests
+- WSL: `rsync`
+
+1. In WSL, sync from the repository root with [sync.sh](../tools/windows/sync.sh).
+
+   ```sh
+   tools/windows/sync.sh
+   ```
+
+   The script prints the path of the copy. It keeps dependencies and build outputs in the copy. It stops if the folder is not empty and has no `.tavluk-build-mirror` marker.
+
+2. In PowerShell on Windows, prepare the copy. `fetch-conpty.ps1` downloads Microsoft's ConPTY, which Tavluk uses for terminal processing, and checks its hash. Run it the first time and whenever the ConPTY version changes.
+
+   ```powershell
+   cd $env:LOCALAPPDATA\tavluk-mirror
+   powershell -ExecutionPolicy Bypass -File tools\windows\fetch-conpty.ps1
+   pnpm install --frozen-lockfile
+   ```
+
+3. Run the checks and tests. `cargo test` starts real PowerShell 7, Windows PowerShell and WSL (bash and git) processes. It also needs the ConPTY files, and `git.exe` and `node.exe` on the Windows `PATH`. Test windows appear for a short time.
+
+   ```powershell
+   pnpm run check
+   pnpm test
+   pnpm run build
+   cd src-tauri
+   cargo fmt --check
+   cargo clippy --locked --all-targets -- -D warnings
+   cargo test --locked
+   cd ..
+   ```
+
+4. Build the installer.
+
+   ```powershell
+   pnpm tauri build
+   ```
+
+   The installer is in `src-tauri\target\release\bundle\nsis\` in the copy.
+
+## Publish an update
+
+[GitHub Actions](../.github/workflows/release.yml) builds the Windows x64 version. A push to `main` or a manual run on `main` only checks and builds. **When you push a new stable version tag, the workflow automatically signs the installer that passed the checks and publishes it on GitHub Releases. With the setup below, no approval on GitHub is needed.**
+
+### Set up GitHub once
+
+1. Use the public repository [adhi-jp/tavluk](https://github.com/adhi-jp/tavluk) as the distribution source. Tavluk gets updates without signing in. Before you make the source public, check what becomes visible, including the history.
+2. In GitHub, open Settings → Rules → Rulesets and protect the tags `v*`. Allow only release managers to create them, and forbid updates and deletions. Also review changes to `main` and to the workflow.
+3. In Settings → Environments, create the [environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) `release`. Set Deployment branches and tags to **Selected branches and tags**, and add only `v*` with the type **Tag**. Turn **Required reviewers** off.
+4. After you set up this protection, add these two secrets to the **Environment secrets of `release`**. Do not use repository or organization secrets with the same names.
+
+   | Name | Value |
+   |---|---|
+   | `UPDATER_KEY` | The exact content of the private key file for Tavluk. Do not use the file name or the `.pub` file |
+   | `UPDATER_KEY_PASSWORD` | The password of that key. Not needed for a key without a password |
+
+   Also keep the private key and its password in a safe place outside GitHub and the repository. The public key and the update address that released versions trust are built in from `plugins.updater` in [tauri.conf.json](../src-tauri/tauri.conf.json). If you lose the private key, released versions can no longer update automatically.
+
+Only if you publish independently from another distribution source, create a separate key with `pnpm tauri signer generate -w <key path>`, and change both `pubkey` (the content of the `.pub` file) and `endpoints`. For updates of Tavluk itself, use the existing key.
+
+### Publish a version
+
+1. Set `version` in `src-tauri/Cargo.toml` to a higher value than every released version. Run `cargo update --workspace --offline` in `src-tauri`, and commit `Cargo.toml` together with `Cargo.lock`. For an important update, also set `important_below` in `[package.metadata.update]` to the new version: users of older versions are then notified. Never lower this value afterwards.
+2. Bring the commit to `main`. In Actions, open **Build and release Windows x64** and check the results and the `windows-x64` artifact. To try the workflow manually, choose Run workflow and select `main`. CI leaves out the tests that need a real WSL environment or a desktop, so also run all the tests above on Windows before you publish.
+3. Review the commit to publish and its workflow before you tag it, because the workflow in the tagged commit is the one that runs. Give that commit a tag of the form `v<number>.<number>.<number>`, and push only that tag. This example is for version `0.2.0` when `HEAD` is the reviewed commit. The subject of the annotation becomes the description of an important update (500 characters at most). It is in Japanese because the Japanese interface shows it.
+
+   ```sh
+   git tag -a v0.2.0 HEAD -m "伝言を取り消した後、すぐに再取得できるようにしました"
+   git push origin refs/tags/v0.2.0
+   ```
+
+4. GitHub Actions checks that the tag matches the app version and that the commit is in the history of `main`. It then builds and checks the app again.
+5. A job used only for signing signs the checked installer, includes the version number in the signature, and verifies the signature with the built-in public key. Only a separate job has permission to publish. That job attaches the installer and `latest.json` to a draft, compares the hashes of both, and then publishes the draft as a stable release. After publication, check that you can download the [latest update information](https://github.com/adhi-jp/tavluk/releases/latest/download/latest.json) and the file it names without signing in.
+
+The workflow stops if a draft or a published release already exists for the same tag. If a failed upload leaves an unpublished draft, check its content, discard it, and then retry the original run. You cannot withdraw a published version from PCs that have already downloaded it. Fix the problem and publish a new version.
+
+### Build the update files on your PC
+
+You can still use [release.ps1](../tools/windows/release.ps1). Run the commands below in the Windows copy. The script creates two files in `src-tauri\target\release\bundle\update\` and publishes nothing. If it asks for the password of the key, enter it.
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = "<path of the private key file>"
+powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://github.com/adhi-jp/tavluk/releases/download/v0.2.0 -Notes "直した内容"
+```
+
+The text in `-Notes` is in Japanese because the Japanese interface shows it.
+
+The script accepts only `https` addresses. Before it builds, it empties `bundle\update` and deletes the installer and signature of the same version in `bundle\nsis`. Copy files that you want to keep to another folder first. After the build, it stops if the key does not match the public key in [tauri.conf.json](../src-tauri/tauri.conf.json).

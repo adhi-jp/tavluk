@@ -1,447 +1,455 @@
 # Tavluk
 
-Tavluk は、Codex CLI や Claude Code などの CLI エージェントを並行して動かすための、Windows 用の個人向けターミナルです。左のサイドバーに、各タブのエージェントの状態と Git の状態を表示します。端末に出た画像は、右のペインで確認できます。
+English | [日本語](docs/README.ja.md)
 
-必要なもの
+Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. Images that appear in the terminal can be viewed in the pane on the right.
 
-- Windows 11（x64）と WebView2 ランタイム（Windows 11 には標準で入っています）
-- PowerShell 7（`pwsh`）または Windows PowerShell 5.1
-- WSL（任意）。シェルは bash を推奨します
-- Git（任意）。Windows のタブでは Windows 側の、WSL のタブではディストリビューション側の `git` を使います
+The interface is in Japanese, so this guide gives each label as it appears on the screen, followed by its meaning in English.
 
-目次: [インストール](#インストール) / [最初の操作](#最初の操作) / [サイドバーの見方](#サイドバーの見方) / [キーとマウスの操作](#キーとマウスの操作) / [リンクと画像](#リンクと画像) / [通知](#通知) / [エージェント同士の伝言](#エージェント同士の伝言) / [更新](#更新) / [設定](#設定) / [タブとアプリを閉じる](#タブとアプリを閉じる) / [制限と対処](#制限と対処) / [ビルドとテスト](#ビルドとテスト) / [アンインストール](#アンインストール)
+Requirements
 
-## インストール
+- Windows 11 (x64) and the WebView2 Runtime (included in Windows 11)
+- PowerShell 7 (`pwsh`) or Windows PowerShell 5.1
+- WSL (optional). bash is the recommended shell
+- Git (optional). Windows tabs use the `git` of Windows, and WSL tabs use the `git` of the distribution
 
-1. [GitHub Releases](https://github.com/adhi-jp/tavluk/releases/latest) から `Tavluk_〈版番号〉_x64-setup.exe` をダウンロードします。自分でビルドした場合は `src-tauri\target\release\bundle\nsis\` にあります（[ビルドとテスト](#ビルドとテスト)）。
-2. 配布元とファイル名を確認して実行します。自動更新用の署名は Windows のコード署名とは別のため、SmartScreen の警告が出ることがあります。
+Contents: [Installation](#installation) / [First steps](#first-steps) / [Reading the sidebar](#reading-the-sidebar) / [Keys and mouse](#keys-and-mouse) / [Links and images](#links-and-images) / [Notifications](#notifications) / [Messages between agents](#messages-between-agents) / [Updates](#updates) / [Settings](#settings) / [Closing tabs and the app](#closing-tabs-and-the-app) / [Limits and remedies](#limits-and-remedies) / [Uninstalling](#uninstalling)
 
-現在のユーザーだけにインストールします。新しい版には自動で更新します（[更新](#更新)）。手で更新するときは、Tavluk を終了してから新しいインストーラーを実行します。設定とタブの配置は別のフォルダーにあります。
+## Installation
 
-## 最初の操作
+1. Download `Tavluk_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/adhi-jp/tavluk/releases/latest).
+2. Check the source and the file name, then run the file. The signature for automatic updates is separate from Windows code signing, so a SmartScreen warning can appear.
 
-### タブを開く
+Tavluk is installed for the current user only. It updates itself to new versions automatically ([Updates](#updates)). To update by hand, exit Tavluk and then run the new installer. The settings and the tab layout are in a separate folder.
 
-| 開き方 | 開くタブ |
+## First steps
+
+### Open a tab
+
+| How to open | Tab that opens |
 |---|---|
-| 「新しいタブ」または `Ctrl+Shift+T` | 選択中のタブと同じシェルと、現在のフォルダー（使えない場合とネットワーク上の場合は、そのタブの開始フォルダー）。タブがなければ設定の `[new_tab]` |
-| その右の「∨」（指定して開く） | 次の項目を指定 |
+| 「新しいタブ」 (new tab) or `Ctrl+Shift+T` | The same shell as the selected tab, in its current folder (if that folder cannot be used or is on the network, in the start folder of that tab). When there is no tab, or when the [notification list](#notification-list) is shown, `[new_tab]` in the settings applies |
+| 「∨」 to the right of it: 指定して開く (open with options) | You specify the following items |
 
-| 項目 | 内容 |
+| Item | Content |
 |---|---|
-| シェル | PowerShell (pwsh)、Windows PowerShell、WSL（既定）、または WSL の各ディストリビューション |
-| 開始フォルダー | `~`（ホーム）、Windows の絶対パス、WSL では `/` から始まるパス |
-| タブ名 | 空欄ならシェルの名前 |
-| 起動時のコマンド | 例: `claude`、`codex`。シェルの最初のプロンプトで入力されます。コマンドが終わってもシェルは残ります |
-| グループ | タブを入れるグループ |
+| シェル (shell) | PowerShell (pwsh), Windows PowerShell, WSL（既定） (WSL, default distribution), or one of the WSL distributions |
+| 開始フォルダー (start folder) | `~` (home), an absolute Windows path, or for WSL a path that starts with `/` |
+| タブ名 (tab name) | If empty, the name of the shell |
+| 起動時のコマンド (startup command) | For example `claude` or `codex`. It is entered at the first prompt of the shell. The shell stays open after the command ends |
+| グループ (group) | The group that the tab goes into |
 
-Tavluk は 1 つだけ起動します。もう一度起動すると、開いているウィンドウが前に出ます。
+Only one Tavluk runs at a time. If you start it again, the open window comes to the front.
 
-### グループ
+### Groups
 
-タブは必ずどれかのグループに入ります。サイドバー右上のボタンでグループを作り、タブをドラッグして移動します。グループを折りたたんでも、中のプログラムは動き続けます。グループを削除すると、中のタブは隣のグループに移ります。最後の 1 つは削除できません。
+Every tab belongs to a group. Create a group with the button at the top right of the sidebar, and drag tabs to move them. When you collapse a group, the programs in it keep running. When you delete a group, its tabs move to the neighboring group. The last group cannot be deleted.
 
-### 次に起動したとき
+### The next time you start Tavluk
 
-グループ、並び順、タブ名、シェル、開始フォルダー、起動時のコマンド、ウィンドウの位置と大きさは元に戻ります。**プログラムは何も起動しません。** タブは「未起動」と表示されます。
+Groups, the order of groups and tabs, tab names, shells, start folders, startup commands, and the position and size of the window are restored. **No program is started.** The tabs show 「未起動」 (not started).
 
-- 1 つ開始する: タブを選び、「開始」を押します（`Enter` でも可）
-- グループ内をすべて開始する: グループのメニューの「未起動のタブをすべて開始」
+- To start one tab: select the tab and press 「開始」 (start). `Enter` also works
+- To start all tabs in a group: choose 「未起動のタブをすべて開始」 (start all tabs that have not been started) in the menu of the group
 
-開始すると、登録した「起動時のコマンド」も実行します。フォルダーは、最後にいた場所ではなく、タブを作ったときの開始フォルダーです。以前の画面の文字と、開いていた画像は戻りません。
+Starting a tab also runs its registered 「起動時のコマンド」 (startup command). The folder is the start folder from when the tab was created, not the folder you were in last. The earlier text on the screen and the image that was open do not come back.
 
-## サイドバーの見方
+## Reading the sidebar
 
-### エージェントの状態
+### Agent states
 
-| 表示 | 印 | 意味 |
+| Label | Mark | Meaning |
 |---|---|---|
-| 承認待ち | 橙、ひし形に「!」 | 許可を待っています |
-| 質問 | 橙、吹き出しに「?」 | 回答を待っています |
-| 認証待ち | 橙、錠前 | ログインなどの認証を待っています |
-| 作業中 | 青、回る円弧 | 作業しています |
-| エラー | 赤、八角形に「×」 | エージェントが失敗を報告しました |
-| 完了 | 緑、チェック | 作業が終わりました |
-| 待機 | 灰、縦線 2 本 | エージェントが入力を待っています |
-| シェル | 灰、`>_` | プロンプトが出ていて、何も実行していません |
-| 不明 | 灰、「?」 | 状態を報告しないプログラムが動いているか、まだ報告がありません |
-| 終了 | 灰、四角 | シェルが終わりました。0 以外の終了コードは「終了 (1)」のように出ます |
-| 未起動 | 灰、円 | まだ開始していません |
+| 承認待ち (approval needed) | Orange, diamond with "!" | The agent is waiting for permission |
+| 質問 (question) | Orange, speech bubble with "?" | The agent is waiting for an answer |
+| 認証待ち (sign-in needed) | Orange, padlock | The agent is waiting for authentication, such as a login |
+| 作業中 (working) | Blue, rotating arc | The agent is working |
+| エラー (error) | Red, octagon with "×" | The agent reported a failure |
+| 完了 (done) | Green, check mark | The work has finished |
+| 待機 (idle) | Gray, two vertical lines | The agent is waiting for input |
+| シェル (shell) | Gray, `>_` | The prompt is shown and nothing is running |
+| 不明 (unknown) | Gray, "?" | A program that does not report its state is running, or there is no report yet |
+| 終了 (exited) | Gray, square | The shell has ended. An exit code other than 0 is shown like this: 「終了 (1)」 (exited, code 1) |
+| 未起動 (not started) | Gray, circle | The tab has not been started yet |
 
-エージェントが説明を送った場合は、タブにポインターを重ねると読めます。
+If the agent sent an explanation, you can read it by placing the pointer on the tab.
 
-「不明」は異常ではありません。ビルドや開発サーバーなど、状態を報告しないプログラムの実行中は「不明」になります。Tavluk は、出力が止まったことを「完了」や「承認待ち」とは解釈しません。
+「不明」 (unknown) is not a fault. While a program that does not report its state is running, such as a build or a development server, the state is 「不明」. Tavluk does not interpret output that has stopped as 「完了」 (done) or 「承認待ち」 (approval needed).
 
-### 未読
+### Unread
 
-タブ名の右の白い点は「未読」です。状態とは別の印です。
+The white dot to the right of the tab name means 「未読」 (unread). This mark is separate from the state.
 
-- 付くとき: 見ていない間に「承認待ち」「質問」「認証待ち」「完了」「エラー」になった、エージェントから[メッセージ](#エージェントから通知を送る)が届いた、または「不明」のタブに出力があった
-- 消えるとき: Tavluk を前面にして、そのタブを表示した。通知の未読は一覧の「すべて既読にする」でも消せます。「不明」のタブの出力は、タブを見るまで未読のままです
+- It appears when, while you were not looking at the tab, the state became 「承認待ち」 (approval needed), 「質問」 (question), 「認証待ち」 (sign-in needed), 「完了」 (done) or 「エラー」 (error), a [message to you](#send-notifications-from-an-agent) arrived from the agent, or a tab in the state 「不明」 (unknown) produced output
+- It disappears when you bring Tavluk to the front and show that tab. Unread notifications can also be cleared with 「すべて既読にする」 (mark all as read) in the notification list. Output of a tab in the state 「不明」 (unknown) stays unread until you look at the tab
 
-「承認待ち」「質問」「認証待ち」は、見ただけでは消えません。
+The states 「承認待ち」 (approval needed), 「質問」 (question) and 「認証待ち」 (sign-in needed) do not go away when you only look at the tab.
 
-グループ名の右の数字は、対応が必要なタブの数です。承認待ち、質問、認証待ちと、未読の完了、エラーを数えます。メッセージが届いただけのタブは数えません。
+The number to the right of a group name is the number of tabs that need your attention. It counts approval needed, question and sign-in needed, and also unread done and error. Tabs that have only received a message to you are not counted.
 
-サイドバー下に、次に確認するタブの名前と状態が出ます。押すか `Ctrl+Shift+A` を使うと、そのタブに移ります。続けて押すと、承認待ちなど、未読のエラー、未読の完了の順に一巡します。同じ種類ならサイドバーの上から順に移ります。
+The bottom of the sidebar shows the name and state of the tab to check next. Press it or use `Ctrl+Shift+A` to go to that tab. If you press repeatedly, you go around the tabs once in this order: approval needed and the other waiting states, unread errors, unread done. Within the same kind, the order is from the top of the sidebar.
 
-### 状態が出る条件
+### When states are shown
 
-Codex と Claude Code は、状態を Program Status Protocol（OSC 7501）で端末に送ります。Tavluk が使うのはこの報告だけです。hooks の追加や、エージェントの設定の変更は要りません。手で `codex` や `claude` と入力しても、WSL の中でも同じです。
+Codex and Claude Code send their state to the terminal with the Program Status Protocol (OSC 7501). Tavluk uses only this report. You do not need to add hooks or change the settings of the agent. This is also true when you type `codex` or `claude` by hand, and inside WSL.
 
-Tavluk はシェルに `TERM_PROGRAM=tavluk` と `COLORTERM=truecolor` を渡します。WSL へは `WSLENV` を通して渡します。[通知を送るコマンド](#エージェントから通知を送る)のために、`TAVLUK_NOTIFY` と `TAVLUK_BIN` も渡し、`PATH` の末尾に Tavluk のフォルダーを加えます。[返答の内容](#返答や質問の内容)のために、`TAVLUK_AGENT_TEXT` と `CLAUDE_CODE_PLUGIN_DIRS` も渡します。[伝言](#エージェント同士の伝言)をオンにすると、`TAVLUK_MESSAGES` と `CLAUDE_CODE_PLUGIN_DIRS` を渡します。フォルダーとプロンプトを知るための処理は、起動時に PowerShell と bash に読み込みます。プロファイルや `.bashrc` は書き換えません。
+Inside the tabs, mainly the following things change. Profiles and `.bashrc` are not modified.
 
-### フォルダーと Git
+- The Tavluk folder is added to the end of `PATH`. This is for the [command that sends notifications](#send-notifications-from-an-agent).
+- When the [content of answers](#content-of-answers-and-questions) is included in notifications, and when [messages between agents](#messages-between-agents) are on, Tavluk plugins are added to `CLAUDE_CODE_PLUGIN_DIRS`. In Windows tabs, the original value stays as well.
+- At startup, code that detects the folder and the prompt is loaded into PowerShell and bash.
 
-タブの 2 行目の例です。
+### Folder and Git
+
+This is an example of the second line of a tab.
 
 ```text
 tavluk · feature/a ↑2 ↓1 S3 M2 ?4 !1
 ```
 
-| 表示 | 意味 |
+| Label | Meaning |
 |---|---|
-| `tavluk` | 現在のフォルダー。ポインターを重ねると全体のパスと内訳が出ます |
-| `feature/a` | ブランチ。ブランチ上にいないときはコミットの先頭 8 文字 |
-| `↑2 ↓1` | 上流より 2 コミット進み、1 コミット遅れている |
-| 差分なし | 上流と同じ |
-| Upstream なし | 上流のブランチが設定されていない |
-| 差分不明 | 上流の設定はあるが、比較できない |
-| `S3` | ステージ済みのファイル数 |
-| `M2` | 変更したが、ステージしていないファイル数 |
-| `?4` | 未追跡のファイル数。未追跡のフォルダーは 1 と数えます |
-| `!1` | 競合しているファイル数 |
-| 前回 | 現在のフォルダーを確認できず、最後にわかったフォルダーを表示している |
-| 古い情報 | 更新に失敗し、前の結果を表示している |
-| Git 取得不可 | 状態を取得できず、前の結果もない |
+| `tavluk` | The current folder. Place the pointer on it to see the full path and the details |
+| `feature/a` | The branch. When you are not on a branch, the first 8 characters of the commit |
+| `↑2 ↓1` | 2 commits ahead of the upstream and 1 commit behind it |
+| 差分なし (no difference) | Same as the upstream |
+| Upstream なし (no upstream) | No upstream branch is set |
+| 差分不明 (difference unknown) | An upstream is set, but the comparison is not possible |
+| `S3` | Number of staged files |
+| `M2` | Number of files that are changed but not staged |
+| `?4` | Number of untracked files. An untracked folder counts as 1 |
+| `!1` | Number of files with conflicts |
+| 前回 (last known) | The current folder cannot be determined or the shell has exited, and the last known folder is shown |
+| 古い情報 (outdated) | The update failed, and the previous result is shown |
+| Git 取得不可 (Git unavailable) | The state cannot be read, and there is no previous result |
 
-0 件の `S`、`M`、`?`、`!` は表示しません。リポジトリの外では、フォルダー名だけになります。
+`S`, `M`, `?` and `!` are not shown when the number is 0. Outside a repository, only the folder name is shown.
 
-Git の状態は、プロンプトに戻ったとき、フォルダーかエージェントの状態が変わったとき、タブを表示したときに更新します。表示中のタブは、Tavluk が前面にある間、10 秒ごとにも更新します。すぐに更新するには、タブの「↻」（ポインターを重ねると出ます）を押します。折りたたんだグループのタブは、表示するか、グループを展開するまで更新しません。
+The Git state is updated when the prompt returns, when the folder or the state of the agent changes, and when you show the tab. The tab that is shown is also updated every 10 seconds while Tavluk is in front. To update immediately, press 「↻」 on the tab (it appears when you place the pointer on the tab). Tabs in a collapsed group are not updated until you show them or expand the group.
 
-`↑` と `↓` は、手元のリポジトリにある上流の情報との比較です。Tavluk は `git fetch` を実行しないので、リモートの変化は、自分で fetch するまで反映されません。
+`↑` and `↓` compare with the upstream information in your local repository. Tavluk does not run `git fetch`, so changes on the remote do not appear until you fetch yourself.
 
-「古い情報」「Git 取得不可」の理由は、ポインターを重ねると出ます。15 秒で終わらないときは中断し、タブを表示し直すか、「↻」を押すか、フォルダーを移動するまで再試行しません。
+To see the reason for 「古い情報」 (outdated) or 「Git 取得不可」 (Git unavailable), place the pointer on it. If the update does not finish within 15 seconds, it is canceled. It is not tried again until you show the tab again, press 「↻」, or move to another folder.
 
-## キーとマウスの操作
+## Keys and mouse
 
-### どこでも使えるキー
+### Keys that work everywhere
 
-確認やダイアログが開いている間と、名前の変更中は働きません。
+These keys do not work while a confirmation or a dialog is open, or while you are renaming something.
 
-| キー | 動作 |
+| Key | Action |
 |---|---|
-| `Ctrl+Shift+T` | 新しいタブ |
-| `Ctrl+Shift+W` | タブを閉じる |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | 次 / 前のタブ |
-| `Ctrl+Shift+1` ～ `9` | 上から 1 ～ 9 番目のタブ |
-| `Ctrl+Shift+A` | 次の要確認タブ |
-| `Ctrl+Shift+O` | 画像を開く |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | 文字を大きく / 小さく / 設定の大きさに戻す。変更は保存されません |
+| `Ctrl+Shift+T` | New tab |
+| `Ctrl+Shift+W` | Close the tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
+| `Ctrl+Shift+1` to `9` | The 1st to 9th tab from the top |
+| `Ctrl+Shift+A` | The next tab that needs attention |
+| `Ctrl+Shift+O` | Open an image |
+| `Ctrl++` (`Ctrl+=`) / `Ctrl+-` / `Ctrl+0` | Larger text / smaller text / back to the size in the settings. The change is not saved |
 
-### 端末
+### Terminal
 
-| 操作 | 動作 |
+| Operation | Action |
 |---|---|
-| ドラッグ | 範囲を選択。プログラムがマウスを使っているときは `Shift` を押しながらドラッグ |
-| `Ctrl+C` | 選択範囲があればコピー。なければプログラムに送る（中断） |
-| `Ctrl+Shift+C` | コピー。中断はしません。リンクの上では[リンク先をコピー](#リンク先のコピー)します |
-| `Ctrl+V` | 文字を貼り付け。クリップボードに文字がなければ、`Ctrl+V` をプログラムに送る |
-| `Ctrl+Shift+V` | 文字だけを貼り付け |
-| `Alt+V` / `Ctrl+Alt+V` | そのままプログラムに送る。[エージェントに画像を貼り付ける](#エージェントに画像を貼り付ける)ときに使います |
-| `Shift+Enter` | 改行（LF）を送る。エージェントの入力欄で改行するときに使います |
-| `Ctrl+クリック` | リンクか画像を開く |
-| リンクにポインターを重ねる | リンク先と、`Ctrl+Shift+C` でコピーするものを画面の下に表示 |
-| メニューキー（`≣`） | 選択中のタブのメニュー。「サイドバーに移動」でキー操作をサイドバーに移せます |
+| Drag | Select a range. When a program is using the mouse, hold `Shift` while you drag |
+| `Ctrl+C` | Copy if there is a selection. Otherwise send it to the program (interrupt) |
+| `Ctrl+Shift+C` | Copy. It never interrupts. On a link, it [copies the link target](#copy-a-link-target) |
+| `Ctrl+V` | Paste text. If there is no text in the clipboard, send `Ctrl+V` to the program |
+| `Ctrl+Shift+V` | Paste text only |
+| `Alt+V` / `Ctrl+Alt+V` | Send the key to the program as it is. Use this to [paste images into agents](#paste-images-into-agents) |
+| `Shift+Enter` | Send a line break (LF). Use this to start a new line in the input box of an agent |
+| `Ctrl+click` | Open a link or an image |
+| Place the pointer on a link | Show the link target, and what `Ctrl+Shift+C` copies, at the bottom of the screen |
+| Menu key (`≣`) | Menu of the selected tab. With 「サイドバーに移動」 (move to the sidebar) you can move keyboard control to the sidebar |
 
-- 選択した文字をコピーすると、選択は解除されます。もう一度 `Ctrl+C` を押すと、プログラムを中断できます。
-- 複数行を貼り付けても、確認は出ません。Claude Code や Codex など、まとめ貼り（bracketed paste）に対応したプログラムには、1 回の貼り付けとして渡します。対応していないシェルでは、改行のたびにコマンドが実行されます。
-- 端末での右クリックには、Tavluk の動作はありません。
+- When you copy the selected text, the selection is cleared. Press `Ctrl+C` again to interrupt the program.
+- There is no confirmation when you paste several lines. Programs that support bracketed paste, such as Claude Code and Codex, receive them as one paste. In a shell that does not support it, a command runs at every line break.
+- Tavluk has no action for a right-click in the terminal.
 
-#### エージェントに画像を貼り付ける
+#### Paste images into agents
 
-画像をコピーし、エージェントの入力欄で次のキーを押します。使えるキーは、エージェントと動かす場所で違います。
+Copy an image and press one of the following keys in the input box of the agent. Which keys work depends on the agent and on where it runs.
 
-| エージェント | 画像だけをコピーしたとき | 文字も一緒にコピーされたとき |
+| Agent | When only an image was copied | When text was copied together with it |
 |---|---|---|
-| Codex（WSL、Windows） | `Ctrl+V` か `Ctrl+Alt+V` | `Ctrl+Alt+V` |
-| Claude Code（WSL） | `Ctrl+V` か `Alt+V` | `Alt+V` |
-| Claude Code（Windows） | `Alt+V` | `Alt+V` |
+| Codex (WSL, Windows) | `Ctrl+V` or `Ctrl+Alt+V` | `Ctrl+Alt+V` |
+| Claude Code (WSL) | `Ctrl+V` or `Alt+V` | `Alt+V` |
+| Claude Code (Windows) | `Alt+V` | `Alt+V` |
 
-Excel のセルなどをコピーすると、文字と画像の両方がクリップボードに入ります。このとき `Ctrl+V` を押すと、画像ではなく文字を貼り付けます。
+When you copy Excel cells, for example, both text and an image go into the clipboard. If you press `Ctrl+V` then, the text is pasted, not the image.
 
-表は、エージェントの既定のキーです。Claude Code でキーの割り当てを変えているときは、そのキーを使います。
+The table shows the default keys of the agents. If you have changed the key bindings in Claude Code, use your own key.
 
-### サイドバー
+### Sidebar
 
-| 操作 | 動作 |
+| Operation | Action |
 |---|---|
-| タブをクリック / `Enter` / `Space` | 表示する |
-| グループをクリック / `Enter` / `Space` | 折りたたむ、展開する |
-| ダブルクリック / `F2` | 名前を変更。`Enter` で確定、`Esc` で取り消し |
-| ドラッグ | タブの並べ替えとグループ間の移動、グループの並べ替え |
-| 右クリック / `Shift+F10` / メニューキー | メニュー |
-| 「×」 / `Delete` | タブを閉じる。グループで `Delete` を押すとグループを削除 |
-| `↑` `↓` `Home` `End` | 行を移動 |
-| `←` / `→` | 折りたたむ（タブではグループの行に移動） / 展開する |
-| 右端をドラッグ | 幅を変える |
+| Click a tab / `Enter` / `Space` | Show it |
+| Click a group / `Enter` / `Space` | Collapse or expand it |
+| Double-click / `F2` | Rename. `Enter` confirms, `Esc` cancels |
+| Drag | Reorder tabs, move them between groups, and reorder groups |
+| Right-click / `Shift+F10` / Menu key | Menu |
+| 「×」 / `Delete` | Close the tab. `Delete` on a group deletes the group |
+| `↑` `↓` `Home` `End` | Move between rows |
+| `←` / `→` | Collapse (on a tab, move to the row of its group) / expand |
+| Drag the right edge | Change the width |
 
-サイドバーの行から開いたメニューや確認画面を `Esc` で閉じると、その行から矢印キーで移動を続けられます。
+If you opened a menu or a confirmation from a row of the sidebar and close it with `Esc`, you can continue to move from that row with the arrow keys.
 
-### 画像ペイン
+### Image pane
 
-| 操作 | 動作 |
+| Operation | Action |
 |---|---|
-| `Ctrl+ホイール` | 拡大、縮小 |
-| ドラッグ | はみ出した画像を動かす |
-| 「全体表示」「原寸」 | 大きさを切り替える |
-| `Esc` | 閉じる。画像ペインを操作しているときだけ働き、端末での `Esc` はプログラムに届きます |
-| 左端をドラッグ | 幅を変える |
+| `Ctrl+wheel` | Zoom in or out |
+| Drag | Move an image that is larger than the pane |
+| 「全体表示」 (fit) and 「原寸」 (actual size) | Switch the size |
+| `Esc` | Close. This works only while you are operating the image pane. `Esc` in the terminal goes to the program |
+| Drag the left edge | Change the width |
 
-## リンクと画像
+## Links and images
 
-### 開けるもの
+### What you can open
 
-| 種類 | 開く場所 |
+| Kind | Where it opens |
 |---|---|
-| PNG、JPEG、WebP、GIF | 右の画像ペイン |
-| `http://`、`https://` | 既定のブラウザー |
+| PNG, JPEG, WebP, GIF | The image pane on the right |
+| `http://`, `https://` | The default browser |
 
-`Ctrl+クリック` したときだけ開きます。リンクの文字と実際の行き先は違うことがあるので、画面の下に出るリンク先を確かめてください。画面の文字から拾った画像のパスは、区切りがはっきりしないことがあります。その場合に下に出るのは最初の候補で、なければ次の候補を開きます。開いた画像のパスは、画像ペインの上に出ます。
+Links open only when you press `Ctrl+click`. The text of a link can differ from its real target, so check the target that is shown at the bottom of the screen. For an image path that was found in the text of the screen, it is not always clear where the path begins and ends. In that case, the bottom of the screen shows the first candidate, and if that does not exist, the next candidate is opened. The path of the image that was opened is shown at the top of the image pane.
 
-端末に出た画像のパスも、リンクとして扱います。日本語や空白を含むパス、`file:` のリンク、WSL の `/home/…` や `/mnt/c/…` も開けます。相対パスは、その行が出たときのフォルダーから探します。なければ、Git の作業ツリーの一番上から探します。
+Image paths that appear in the terminal are also treated as links. You can also open paths that contain Japanese characters or spaces, `file:` links, and WSL paths such as `/home/…` and `/mnt/c/…`. A relative path is looked up from the folder that was current when the line appeared. If the file is not there, it is looked up from the top of the Git working tree.
 
-WSL で `alias/../画像.png` のようにシンボリックリンクのあとに `..` がある場合は、リンク先の親フォルダーを探します。URL と日本語の文の境目が分かりにくいときは、URL の前後に空白を入れると確実です。
+In WSL, when `..` follows a symbolic link, as in `alias/../image.png`, the parent folder of the link's target is searched. When the border between a URL and Japanese text is unclear, put a space before and after the URL to be certain.
 
-### リンク先のコピー
+### Copy a link target
 
-リンクにポインターを重ねて `Ctrl+Shift+C` を押すと、画面の下に出ているリンク先をコピーします。開けない種類のリンクでも使えます。
+Place the pointer on a link and press `Ctrl+Shift+C` to copy the link target that is shown at the bottom of the screen. This also works for kinds of links that cannot be opened.
 
-リンクの文字を選択していても同じです。文字のほうが必要なら `Ctrl+C` を押します。ただし、次のときは `Ctrl+Shift+C` でも選択した文字をコピーします。どちらになるかは、ポインターをリンクに重ねると画面の下に出ます。
+It is the same when the text of the link is selected. If you need the text instead, press `Ctrl+C`. In the following cases, however, `Ctrl+Shift+C` also copies the selected text. To see which of the two is copied, place the pointer on the link and look at the bottom of the screen.
 
-- リンクの外まで選択している
-- 画面の文字から拾った URL やパスを選択している
-- ポインターがリンクから外れている
+- The selection extends beyond the link
+- You have selected a URL or path that was found in the text of the screen
+- The pointer is not on the link
 
-### 手で開く
+### Open an image by hand
 
-`Ctrl+Shift+O` か、サイドバー下の画像ボタンを押します。
+Press `Ctrl+Shift+O` or the image button at the bottom of the sidebar.
 
-- パスを入力する。引用符で囲んだままでも構いません
-- 「最近の画像」から選ぶ。`↑` `↓` と `Enter` でも選べます。作業ツリー（なければ現在のフォルダー）の下で 24 時間以内に更新された画像を、新しい順に 30 件まで表示します。`.git`、`node_modules`、`target`、`.venv`、シンボリックリンクの先、WSL で別にマウントした場所は探しません。5 秒で打ち切り、そのときは「一部のフォルダーを検索できませんでした。」と出ます
-- フォルダーのボタンからファイルを選ぶ
+- Enter a path. It can stay enclosed in quotation marks
+- Choose from 「最近の画像」 (recent images). You can also choose with `↑` `↓` and `Enter`. The list shows up to 30 images, newest first, that were updated within the last 24 hours under the working tree (or under the current folder if there is no working tree). `.git`, `node_modules`, `target`, `.venv`, the targets of symbolic links, and locations that are mounted separately in WSL are not searched. The search stops after 5 seconds, and then 「一部のフォルダーを検索できませんでした。」 (some folders could not be searched) is shown
+- Choose a file with the folder button
 
-シェルが終了したタブの画像も開けます。未起動のタブでは、先に「開始」を押してください。
+You can also open images for a tab whose shell has exited. For a tab that has not been started, press 「開始」 (start) first.
 
-### Codex のリンクが開けないとき
+### When links from Codex do not open
 
-Codex は、既定の全画面表示ではファイルへのリンクの文字だけを表示し、行き先を端末に渡さないことがあります。WSL の Codex がこれに当たります。次のどちらかで開けます。
+In its default full-screen display, Codex sometimes shows only the text of a link to a file and does not pass the target to the terminal. This is the case for Codex in WSL. You can open the file in one of these ways.
 
-- `Ctrl+Shift+O` を押し、「最近の画像」から選ぶ
-- Codex を `codex --no-alt-screen` で起動する。リンクの後ろにパスも表示されるので、`Ctrl+クリック` できます
+- Press `Ctrl+Shift+O` and choose from 「最近の画像」 (recent images)
+- Start Codex with `codex --no-alt-screen`. The path is then also shown after the link, so you can use `Ctrl+click`
 
-### 画像ペイン
+### Image pane
 
-- 画像はタブごとに 1 枚覚えます。タブを切り替えると、画像も切り替わります。
-- ピンのボタンを押すと、タブを切り替えても同じ画像を表示します。もう一度押すか、別の画像を開くと解除されます。
-- ファイルが更新されると、約 1 秒で表示も変わります。書き込みの途中は「更新待ち」、ファイルが消えたときは「削除されました」と出て、前の画像を表示し続けます。
-- 矢印のボタンは、その画像を Windows の既定のアプリで開きます。
+- One image is remembered for each tab. When you switch tabs, the image also changes.
+- When you press the pin button, the same image stays visible even when you switch tabs. To unpin it, press the button again or open another image.
+- When the file is updated, the display changes in about 1 second. While the file is being written, 「更新待ち」 (waiting for the update) is shown, and when the file is gone, 「削除されました」 (deleted). In both cases the previous image stays visible.
+- The arrow button opens the image in the default Windows app.
 
-### 開けないもの
+### What you cannot open
 
-| 対象 | 理由と対処 |
+| Item | Reason and remedy |
 |---|---|
-| 64 MiB または 1 億画素を超える画像 | 上限です。縮小するか、エクスプローラーから開きます |
-| 画像以外のファイル | 対象外です。エディターなどで開きます |
-| 共有フォルダー（`\\サーバー\…`）、ネットワークドライブ、そこへつながるシンボリックリンク | 端末に出た文字だけで Windows が外部のサーバーに接続するのを防ぐためです。ローカルにコピーしてください |
-| `subst` で作ったドライブ | 対象外です。元のフォルダーのパスで開きます |
-| ユーザー名やパスワードを含む URL | 本当の接続先を隠せるためです。必要ならブラウザーに直接入力します |
-| `http`、`https`、`file` 以外のリンク | 対象外です |
+| Images over 64 MiB or 100 million pixels | This is the limit. Reduce the image or open it from File Explorer |
+| Files other than images | Not supported. Open them in an editor or another program |
+| Shared folders (`\\server\…`), network drives, and symbolic links that lead to them | This prevents Windows from connecting to an external server only because of text that appeared in the terminal. Copy the file to a local folder |
+| Drives created with `subst` | Not supported. Open the file by the path of the original folder |
+| URLs that contain a user name or password | They can hide the real destination. If you need one, enter it directly in the browser |
+| Links other than `http`, `https` and `file` | Not supported |
 
-## 通知
+## Notifications
 
-Tavluk を使っている間は、別のタブで作業が完了しても、Windows の通知で手を止めずに済みます。サイドバーの印やベルから、都合のよいときに結果を確認できます。
+While you are using Tavluk, work that finishes in another tab does not interrupt you with a Windows notification. You can check the results at a time that suits you, from the marks in the sidebar or from the bell.
 
-| 届いたもの | Tavluk で別のタブを操作中 | ほかのアプリを使用中 |
+| What arrived | While you work in another tab of Tavluk | While you use another app |
 |---|---|---|
-| 完了 | アプリ内 | アプリ内と Windows |
-| 承認待ち・質問・認証待ち・エラー | アプリ内と Windows | アプリ内と Windows |
-| エージェントからのメッセージ | アプリ内と Windows | アプリ内と Windows |
+| 完了 (done) | In the app | In the app and in Windows |
+| 承認待ち (approval needed), 質問 (question), 認証待ち (sign-in needed), エラー (error) | In the app and in Windows | In the app and in Windows |
+| Message from an agent to you | In the app and in Windows | In the app and in Windows |
 
-前面で見ているタブには Windows の通知を出しません。「質問」から「承認待ち」のように待ちの種類だけが変わったときも、もう一度知らせることはありません。完了後にほかのアプリに移っても、過去の完了をまとめて通知することはありません。
+There is no Windows notification for the tab that you are looking at in front. When only the kind of waiting changes, for example from 「質問」 (question) to 「承認待ち」 (approval needed), you are not notified again. If you move to another app after work has finished, you do not get a batch of notifications for earlier completions.
 
-Windows の通知を押すと、そのタブに移ります。通知はタブごとに 1 つです。承認待ちなどやエラーの通知が出ている間に同じタブからメッセージが届いたら、[通知の一覧](#通知の一覧)にだけ追加します。作業が再開したら、古い状態の通知を Windows から取り下げます。履歴は一覧に残ります。
+Press a Windows notification to go to its tab. There is one notification per tab. If a message to you arrives from the same tab while a notification for approval needed, another waiting state or an error is shown, the message is only added to the [notification list](#notification-list). When the work resumes, the notification of the old state is withdrawn from Windows. The history stays in the list.
 
-通知に含めるのは、タブ名、状態、[返答や質問の内容](#返答や質問の内容)、エージェントが送ったメッセージだけです。本文のない状態の通知には、そのタブの未読メッセージがあれば 3 行目に載せます。
+A notification contains only the tab name, the state, the [content of answers and questions](#content-of-answers-and-questions), and messages that the agent sent to you. If a state notification has no text and the tab has an unread message to you, that message is shown on the third line.
 
-止めるには、設定で `[notifications]` の `enabled = false` にします。[通知の一覧](#通知の一覧)には、止めている間も残ります。Windows の設定で Tavluk の通知を切ると、「通知を表示できません」という警告が、最初の通知を出そうとしたときに出ます（起動ごとに 1 回）。
+To stop the notifications, set `enabled = false` in `[notifications]` in the settings. The [notification list](#notification-list) still records them while they are stopped. If you turn off the notifications of Tavluk in the Windows settings, the warning 「通知を表示できません」 (notifications cannot be shown) appears when Tavluk first tries to show a notification (once per start).
 
-### 返答や質問の内容
+### Content of answers and questions
 
-Claude Code と Codex の通知には、内容も入ります。設定も、エージェントへの指示も要りません。
+Notifications from Claude Code and Codex also include the content. No settings and no instructions to the agent are needed.
 
-| 状態 | 入る内容 |
+| State | Content included |
 |---|---|
-| 完了 | 最後の返答 |
-| 質問、承認待ち | 質問文、承認を求めている操作 |
+| 完了 (done) | The last answer |
+| 質問 (question), 承認待ち (approval needed) | The text of the question, or the operation that needs approval |
 
-返答からは Markdown の記号と、折りたたみや改行のタグ（`<details>`、`<summary>`、`<br>`）を取り除き、段落、箇条書き、表の行は改行で分けます。コードブロックの中は、差分の `+` と `-` も含めて書かれたまま残します。リンクは文字だけを残すので、開くときや[リンク先をコピー](#リンク先のコピー)するときはタブに移ってください。Windows の通知に出るのは本文 3 行ほどです。[通知の一覧](#通知の一覧)には 1000 文字まで載ります。質問と承認は、内容を取り違えないように、書かれたとおりに出します。
+From answers, Tavluk removes Markdown symbols such as those for headings, bold, quotes and inline code, and the tags for folding and line breaks (`<details>`, `<summary>`, `<br>`). Paragraphs, list items and table rows are separated by line breaks. The inside of code blocks stays as written, including the `+` and `-` of diffs. Only the text of links is kept, so go to the tab to open a link or to [copy its target](#copy-a-link-target). A Windows notification shows about 3 lines of the text. The [notification list](#notification-list) holds up to 1000 characters. Questions and approvals are shown exactly as written, so that their content is not misunderstood.
 
-Codex は返答を 200 文字、質問を 30 文字までの 1 行に縮めて渡すため、続きと改行は出ません。Windows の設定によっては、通知の内容がロック画面にも表示されます。
+Codex shortens an answer to one line of up to 200 characters and a question to one line of up to 30 characters before it passes them on, so the rest and the line breaks are not shown. Depending on your Windows settings, the content of notifications is also shown on the lock screen.
 
-内容を入れないようにするには、設定で `[notifications]` の `agent_text = false` にします。Codex には、新しく開いたタブから効きます。
+To leave the content out, set `agent_text = false` in `[notifications]` in the settings. For Codex, this takes effect in tabs that you open after that. [Messages to you](#send-notifications-from-an-agent) that an agent or a program sends still appear in notifications with this setting. To stop all Windows notifications, set `enabled = false`.
 
-Tavluk は、エージェントの設定ファイルや `CLAUDE.md`、`AGENTS.md` を変更しません。代わりに、タブの中だけで次のことをします。
+Tavluk does not change `CLAUDE.md`, `AGENTS.md` or the configuration files of the agents. Instead, it does the following, only inside its tabs.
 
-- **Claude Code:** 環境変数 `CLAUDE_CODE_PLUGIN_DIRS` で、Tavluk に付属するプラグインを読み込ませます。返答が終わるたびに、最後の返答を Tavluk に渡すだけのものです。`claude -p` の返答は渡しません。Claude Code 2.1.280 以降が必要です。
-- **Codex:** `codex` と入力して起動すると、`-c tui.notification_method=osc9` を付け加えます。自分で作った `codex` の別名や関数があれば、何もしません。
+- **Claude Code:** The environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes it load a plugin that comes with Tavluk. The plugin only passes the last answer to Tavluk each time an answer ends. It does not pass the answers of `claude -p`. Claude Code 2.1.280 or later is required.
+- **Codex:** When you start it by typing `codex`, Tavluk adds `-c tui.notification_method=osc9`. If you have your own alias or function named `codex`, Tavluk does nothing.
 
-このオプションか[伝言](#エージェント同士の伝言)のオプションを付けるときは、`--no-daemon` も付けます。Codex の共有バックグラウンドサーバーを使わず、タブごとの環境で動かすためです。引数に `queue`、`remote-control`、`--no-daemon`、または `--remote` で始まるものがあれば、付けません。
+When Tavluk adds this option or the option for [messages between agents](#messages-between-agents), it also adds `--no-daemon`. This way, Codex runs in the environment of each tab and does not use its shared background server. `--no-daemon` is not added if the arguments contain `queue`, `remote-control`, `--no-daemon`, or anything that starts with `--remote`.
 
-Codex は状態と本文を別々に送ります。Tavluk は、本文のない状態報告と、その前後 0.3 秒以内に同じタブに届いた無題のメッセージを 1 件にまとめます。状態報告に本文があるときや、Claude Code の返答が届いているときは、無題のメッセージを別に表示します。
+### Let an AI write the notification text
 
-### 通知文を AI に書かせる
+You can also have an AI of your choice write a short text, only for 「完了」 (done) notifications. You can use spare API credits or an AI that runs on your own computer. This is off by default.
 
-「完了」の通知文だけを、自分で選んだ AI に短く書かせることもできます。余っている API クレジットや、手元で動かしている AI を使えます。既定ではオフです。
-
-1. 設定に接続先とモデルを書きます。
+1. Write the address and the model in the settings.
 
    ```toml
    [notifications.ai]
    url = "http://127.0.0.1:11434/v1"
-   model = "モデルの名前"
+   model = "name of the model"
    ```
 
-   OpenAI の Chat Completions 形式で使えるサービスなら、どれでも指定できます。
+   You can specify any service that works with the Chat Completions format of OpenAI.
 
-   | 接続先 | `url` | キー |
+   | Service | `url` | Key |
    |---|---|---|
-   | Ollama | `http://127.0.0.1:11434/v1` | 不要 |
-   | LM Studio | `http://127.0.0.1:1234/v1` | 不要 |
-   | OpenAI | `https://api.openai.com/v1` | 必要 |
-   | Claude API | `https://api.anthropic.com/v1` | 必要 |
-   | Gemini API | `https://generativelanguage.googleapis.com/v1beta/openai` | 必要 |
-   | OpenRouter | `https://openrouter.ai/api/v1` | 必要 |
+   | Ollama | `http://127.0.0.1:11434/v1` | Not needed |
+   | LM Studio | `http://127.0.0.1:1234/v1` | Not needed |
+   | OpenAI | `https://api.openai.com/v1` | Needed |
+   | Claude API | `https://api.anthropic.com/v1` | Needed |
+   | Gemini API | `https://generativelanguage.googleapis.com/v1beta/openai` | Needed |
+   | OpenRouter | `https://openrouter.ai/api/v1` | Needed |
 
-2. キーが必要なら、次のどれかで渡します。`tavluk.toml` にキーそのものは書けません。
+2. If a key is needed, provide it in one of the following ways. You cannot write the key itself in `tavluk.toml`.
 
-   - **Tavluk に登録する:** [通知の一覧](#通知の一覧)の「AI のキー」を押し、キーを貼り付けて保存します。Windows の機能で暗号化し、`%APPDATA%\app.adhi.tavluk\ai-key.bin` に保管します。ほかのパソコンやユーザーでは復号できません。同じユーザーで動くプログラムなら復号できます。
-   - **環境変数を使う:** 設定に変数の名前を書きます。変数を変えたら、Tavluk を起動し直します。
+   - **Register it in Tavluk:** Press 「AI のキー」 (AI key) in the [notification list](#notification-list), paste the key and save it. It is encrypted with a Windows function and stored in `%APPDATA%\app.adhi.tavluk\ai-key.bin`. It cannot be decrypted on another PC or by another user. Programs that run as the same user can decrypt it.
+   - **Use an environment variable:** Write the name of the variable in the settings. After you change the variable, restart Tavluk.
 
      ```toml
      api_key_env = "TAVLUK_AI_KEY"
      ```
 
-     環境変数はタブの中のエージェントにも引き継がれます。`OPENAI_API_KEY` のような名前だと、エージェントもそのキーを使うことがあるので、専用の名前にしてください。
+     Environment variables are also passed on to the agents in the tabs. With a name such as `OPENAI_API_KEY`, an agent may use that key too, so choose a name that is used only for this purpose.
 
-   - **外部のコマンドから受け取る:** パスワード管理ツールの CLI など、キーを標準出力に表示するコマンドを、プログラムと引数に分けて書きます。
+   - **Get it from an external command:** Write a command that prints the key to standard output, such as the CLI of a password manager, split into the program and its arguments.
 
      ```toml
      api_key_command = ["op", "read", "op://Private/OpenAI/credential"]
      ```
 
-     WSL の中のコマンドは `["wsl.exe", "pass", "show", "openai"]` のように、`.cmd` のプログラムは拡張子まで書きます。シェルは通さないので、`|` や `$変数` は使えません。端末でサインインした状態は引き継がれないので、Tavluk から起動しても、キー入力なしで動くコマンドが必要です。受け取ったキーはファイルに残さず、Tavluk を終了するまで使い回します。接続先がキーを拒否したら、次に返答が終わったときにコマンドを実行し直します。認証に時間がかかるなら `timeout` を延ばします。
+     Write a command inside WSL like `["wsl.exe", "pass", "show", "openai"]`, and write a `.cmd` program with its extension. No shell is used, so `|` and `$variable` do not work. A sign-in that you made in a terminal is not carried over, so the command must work without keyboard input when Tavluk starts it. The command runs in your Windows home folder. It must print only the key, on one line, and end with exit code 0. The key that is received is not kept in a file, and it is reused until you exit Tavluk. If the service rejects the key, the command is run again the next time an answer ends. If authentication takes long, increase `timeout`.
 
-   `api_key_env` と `api_key_command` は、どちらか一方だけ書けます。書いている間は、登録したキーを使いません。登録したキーを消すときは、書く前に「AI のキー」で「削除」を押します。
+   You can write only one of `api_key_env` and `api_key_command`. While one of them is written, the registered key is not used. To delete the registered key, press 「削除」 (delete) in 「AI のキー」 (AI key) before you write one of them.
 
-   登録したキーは、登録したときの `url` にだけ使います。`url` を変えたら、キーを登録し直すか、`api_key_env` や `api_key_command` を新しい接続先のものに変えます。
+   The registered key is used only for the `url` for which it was registered. If you change `url`, register the key again, or change `api_key_env` or `api_key_command` to the one for the new address.
 
-AI が書いた通知には「完了（AI）」と出ます。**内容を間違えることがあります。** [通知の一覧](#通知の一覧)には、整えた原文がすぐ載り、AI の文ができると入れ替わります。「原文を表示」を押すと、要約の代わりに原文を読めます。生成が終わったときに Tavluk が前面なら、完了を Windows に出しません。
+A notification that the AI wrote is labeled 「完了（AI）」 (done, AI). **Its content can be wrong.** In the [notification list](#notification-list), the tidied original appears immediately, and it is replaced when the text of the AI is ready. Press 「原文を表示」 (show the original) to read the original instead of the summary. If Tavluk is in front when the text is ready, the completion is not shown in Windows.
 
-本文のない完了報告と重なった無題のメッセージは、ほかのプログラムが送ったものでも Codex の返答と区別できず、AI に送られることがあります。通知を送るほかのプログラムには、タイトルを付けてください。
+An untitled message to you that coincides with a completion report without text cannot be told apart from an answer of Codex, even if another program sent it, and it may be sent to the AI. Give a title to the notifications of other programs that send them.
 
-| 項目 | 動作 |
+| Item | Behavior |
 |---|---|
-| 呼び出す回数 | 見ていないタブで返答が終わるたびに 1 回。同じタブでは同時に 1 件だけで、その間に終わった返答は原文を出します |
-| 送る内容 | 返答の先頭 4000 文字（Codex は 200 文字）と、固定の指示文。タブ名、フォルダー、質問、承認の内容は送りません |
-| 通信の暗号化 | `https` なら暗号化します。`http` でほかのパソコンの AI につなぐと、返答の内容は暗号化せずに送ります。信頼できるネットワークだけで使ってください |
-| 待ち時間 | 既定は 10 秒。間に合わないときと失敗したときは、整えた原文を出します。失敗の理由はウィンドウに 1 回表示します |
-| キーの送り先 | 設定の `url` だけ。`https` か、このパソコンの中（`127.0.0.1`、`localhost`）に限ります |
+| Number of calls | Once each time an answer ends in a tab that you are not looking at. There are no calls while `enabled = false` or `agent_text = false`. Only one call runs at a time for the same tab, and for answers that end during that time the original is shown |
+| What is sent | The first 4000 characters of the answer (200 characters for Codex) and a fixed instruction. The tab name, the folder, and the content of questions and approvals are not added. If they are written in this part of the answer, they are sent with it |
+| Encryption | With `https`, the connection is encrypted. If you connect to an AI on another PC with `http`, the content of answers is sent without encryption. Use this only on a network that you trust |
+| Waiting time | 10 seconds by default. If the text is not ready in time or the call fails, the tidied original is shown. The reason for a failure is shown once in the window |
+| Where the key is sent | Only to the `url` in the settings. It must be `https` or on this PC (`127.0.0.1`, `localhost`) |
 
-手元の AI は、モデルの読み込みに時間がかかり、最初の 1 回が間に合わないことがあります。`timeout` を延ばすか、サーバーの設定でモデルを読み込んだままにします。答える前に考える型のモデルは、考える分だけ遅くなります。Ollama などでは、同じ `[notifications.ai]` に次のように足すと止められます。
+An AI on your own computer can take time to load the model, and the first call may not be ready in time. Increase `timeout`, or keep the model loaded with the settings of the server. A model that thinks before it answers is slower by the time that it thinks. With Ollama and some others, you can turn this off by adding the following to the same `[notifications.ai]`.
 
 ```toml
 timeout = 20
 options = { reasoning_effort = "none" }
 ```
 
-### 通知の一覧
+### Notification list
 
-サイドバー下のベルを押すと、通知の一覧がタブとして開きます。ベルの数字は未読の通知の件数です。
+Press the bell at the bottom of the sidebar to open the notification list (通知の一覧) as a tab. The number on the bell is the number of unread notifications.
 
-- **対応待ち**には、いま承認・回答・認証を待っているタブが並びます。押すとそのタブに移ります。既読にしても、待ちが解消するまで残ります。
-- **通知履歴**には、受け取った時点の通知が新しい順に 200 件まで並びます。「未読のみ」で絞り込めます。前面で見ているタブに届いたメッセージは既読で載ります。
-- 本文は 3 行まで表示します。長いときは「続きを読む」、AI の要約は「原文を表示」で開けます。本文を選択してコピーすることもできます。
-- 元のタブに移るには「タブを開く」を押します。閉じたタブの通知も読めます。
-- 元のタブを見るか閉じると、そのタブの通知が既読になります。一覧で確認を済ませたときは「すべて既読にする」を押します。「未読のみ」を外せば既読の通知も読めます。
+- **対応待ち** (needs you) lists the tabs that are waiting for approval, an answer or authentication now. Press one to go to that tab. It stays here until the wait is over, even if you mark it as read.
+- **通知履歴** (notification history) lists up to 200 notifications as they were when they were received, newest first. You can filter them with 「未読のみ」 (unread only). A message to you that arrives in the tab that you are looking at in front is listed as read.
+- The text is shown up to 3 lines. Open a longer text with 「続きを読む」 (read more), and an AI summary with 「原文を表示」 (show the original). You can also select and copy the text.
+- To go to the original tab, press 「タブを開く」 (open the tab). You can also read the notifications of closed tabs.
+- When you look at the original tab or close it, the notifications of that tab become read. When you have finished checking them in the list, press 「すべて既読にする」 (mark all as read). If you clear 「未読のみ」 (unread only), you can also read the notifications that are already read.
 
-一覧のタブは 1 つだけです。ほかのタブと同じように移動や名前の変更ができます。一覧を閉じてもベルから開き直せます。Tavluk を終了すると履歴は消えます。
+There is only one list tab. You can move and rename it like other tabs. If you close the list, you can open it again from the bell. The history is deleted when you exit Tavluk.
 
-### エージェントから通知を送る
+### Send notifications from an agent
 
-Tavluk のタブの中では、`tavluk-notify.exe` で通知を送れます。エージェントがツールとして実行しても届きます。
+Inside the tabs of Tavluk, you can send notifications with `tavluk-notify.exe`. They also arrive when an agent runs it as a tool.
 
 ```sh
-tavluk-notify.exe "ビルドが終わりました"
-tavluk-notify.exe --title "確認" "どちらの案で進めますか"
+tavluk-notify.exe "The build has finished"
+tavluk-notify.exe --title "Check" "Which of the two plans should I follow?"
 ```
 
-`--title` は本文より前に書きます。成功すると何も表示せず、終了コードは 0 です。送れないときは 1 で、理由を表示します。題名は 100 文字、本文は 1000 文字までで、超えた分は「…」になります。
+Write `--title` before the text. On success, nothing is printed and the exit code is 0. If the notification cannot be sent, the exit code is 1 and the reason is printed. The title can have up to 100 characters and the text up to 1000 characters. Anything beyond that becomes "…". A notification of more than about 16 KB in total cannot be sent.
 
-完了と質問は、何もしなくても通知されます。作業の途中でも知らせてほしいときは、そのつど頼むか、`CLAUDE.md` や `AGENTS.md` に、たとえば次のように書きます。
+You are notified of completions and questions without doing anything. If you also want to be told something in the middle of the work, ask for it each time, or write something like this in `CLAUDE.md` or `AGENTS.md`.
 
 ```text
-時間のかかるテストの結果が出たら、作業の途中でも `tavluk-notify.exe --title "題名" "本文"` で知らせる。
+When the result of a long test is available, report it with `tavluk-notify.exe --title "title" "text"`, even in the middle of the work.
 ```
 
-確認なしで実行させる設定は、次のとおりです。
+These settings let the agent run the command without confirmation.
 
-| エージェント | 設定 |
+| Agent | Setting |
 |---|---|
-| Claude Code | `settings.json` の `permissions.allow` に `"Bash(tavluk-notify.exe *)"`。Windows の PowerShell ツールなら `"PowerShell(tavluk-notify.exe *)"` |
-| Codex | `~/.codex/rules/default.rules` に `prefix_rule(pattern=["tavluk-notify.exe"], decision="allow")`。サンドボックスの中からは送れないので、この規則がなければ、サンドボックスの外で実行する承認が要ります |
+| Claude Code | `"Bash(tavluk-notify.exe *)"` in `permissions.allow` of `settings.json`. For the PowerShell tool on Windows, `"PowerShell(tavluk-notify.exe *)"` |
+| Codex | `prefix_rule(pattern=["tavluk-notify.exe"], decision="allow")` in `~/.codex/rules/default.rules`. The command cannot send from inside the sandbox, so without this rule, approval is needed to run it outside the sandbox |
 
-Claude Code の通知ツール（PushNotification）で送ったものは、既定の設定では、送信済みと表示されても Tavluk に届きません。受け取るには、`settings.json` に `"preferredNotifChannel": "ghostty"` と書きます。ただし、Claude Code 自身の定型の通知も届くようになり、完了の通知を置き換えることがあります。このツールを使わないなら、書かないでください。
+With the default settings, what Claude Code sends with its notification tool (PushNotification) does not reach Tavluk, even if it is shown as sent. To receive it, write `"preferredNotifChannel": "ghostty"` in `settings.json`. However, the standard notifications of Claude Code itself then also arrive, and they can replace the notification of a completion. If you do not use this tool, do not write this setting.
 
-自分のスクリプトからは、端末に OSC 9（`ESC ] 9 ; 本文 BEL`）か OSC 777（`ESC ] 777 ; notify ; 題名 ; 本文 BEL`）を出力しても送れます。
+From your own scripts, you can also send a notification by printing OSC 9 (`ESC ] 9 ; text BEL`) or OSC 777 (`ESC ] 777 ; notify ; title ; text BEL`) to the terminal.
 
 ```sh
-printf '\e]9;%s\a' "終わりました"
+printf '\e]9;%s\a' "Finished"
 ```
 
-## エージェント同士の伝言
+If a notification without a title and a state report without text arrive in the same tab at almost the same moment, they can be combined into one notification. To keep them apart, give yours a title with `--title` or OSC 777.
 
-別のタブで動いている Claude Code と Codex が、互いに伝言を送り、返事を受け取れます。Claude Code 同士や Codex 同士でも、Windows と WSL の間でも使えます。既定ではオフです。
+## Messages between agents
 
-1. 設定に、伝言をやり取りできる範囲を書きます。設定ファイルに `[agents]` がもうあるときは、その下の `# messages` の行から先頭の `# ` を消すだけです。
+Claude Code and Codex that run in different tabs can send each other messages and receive replies. This guide calls such a message between agents (伝言) a "tab message". Tab messages also work between two Claude Code agents or two Codex agents, and between Windows and WSL. They are off by default.
+
+1. In the settings, write the range in which tab messages can be exchanged. If the settings file already has `[agents]`, you only need to delete the leading `# ` from the `# messages` line below it.
 
    ```toml
    [agents]
-   messages = "group"   # 同じグループのタブどうし。"all" ならすべてのタブ
+   messages = "group"   # Between tabs in the same group. With "all", all tabs
    ```
 
-2. 伝言を使うタブを開き直し、いつものように `claude` や `codex` と入力して起動します。Codex が自動で伝言を読むのは、最初の依頼を終えた後からです。
-3. どちらかのエージェントに、ふだんの言葉で頼みます。
+2. Reopen the tabs that will use tab messages, and start the agent as usual by typing `claude` or `codex`. Codex reads tab messages automatically only after it has finished its first request.
+3. Ask one of the agents in everyday words.
 
-   > タブ「API」の Codex に、この変更で困ることがないか聞いて。
+   > Ask the Codex in the tab "API" whether this change causes any problems for it.
 
-   頼まなくても、必要だと判断したエージェントは[自分から伝言を送ります](#エージェントが自分から送るとき)。
+   Even if you do not ask, an agent that considers it necessary [sends a tab message on its own](#when-an-agent-sends-on-its-own).
 
-エージェントの設定ファイルや `CLAUDE.md`、`AGENTS.md` への追記は要りません。Tavluk も変更しません。
+You do not need to add anything to `CLAUDE.md`, `AGENTS.md` or the configuration files of the agents. Tavluk does not change them either.
 
-**伝言が届くと、相手のエージェントは自動で動き出し、その分の利用枠や料金を使います。** 止まらずに続くことのないように、1 つのタブから送れるのは、そのタブで最後に `Enter` を押してから 10 件までです。質問への最初の返事は数えません。
+**When a tab message arrives, the receiving agent starts to work automatically, and this uses your usage allowance or costs money.** So that this does not go on without end, one tab can send up to 10 tab messages after you last pressed `Enter` in that tab. The first reply to a question is not counted.
 
-### エージェントが自分から送るとき
+### When an agent sends on its own
 
-エージェントには、次のようなときに、いちばん詳しそうな相手を 1 つ選んで尋ねるよう伝えています。
+The agents are told to choose the one agent that seems to know most and to ask it in cases such as these.
 
-- 編集するファイルに、自分のものではない途中の変更がある
-- ビルドの出力先などが使用中で、いつ空くか分からない
-- ほかのタブのエージェントしか知らないことが要る
+- A file to be edited contains unfinished changes that are not the agent's own
+- Something such as the output folder of a build is in use, and it is not clear when it will be free
+- Something is needed that only an agent in another tab knows
 
-自分で調べれば分かることや、意見を聞くこと、作業を任せることのためには送らないように伝えています。何を尋ね、何が分かったかは、返答でユーザーに知らせます。
+They are told not to send tab messages for things that they can find out themselves, to ask for opinions, or to hand over work. In its answer, the agent tells you what it asked and what it learned.
 
-頼んだときだけ送るようにするには、次のように書き、タブを開き直します。届いた質問には、この設定でも自動で返事をします。
+To have tab messages sent only when you ask, write the following and reopen the tabs. Questions that arrive are still answered automatically with this setting.
 
 ```toml
 [agents]
@@ -449,100 +457,99 @@ messages = "group"
 auto_send = false
 ```
 
-どちらもエージェントへの指示です。送るかどうかはエージェントが判断するので、指示どおりにならないこともあります。確実に止めるには `messages = "off"` にします。Claude Code には、Claude Code 同士でやり取りする機能がもともとあり、そちらは Tavluk の設定では止まりません。
+Both the conditions for sending on its own and `auto_send = false` are instructions to the agent. The agent decides whether to send, so it does not always follow the instructions. To stop tab messages with certainty, set `messages = "off"`. Claude Code has its own feature for exchanges between Claude Code agents, and the settings of Tavluk do not stop that feature.
 
-### 伝言が届くとき
+### When a tab message arrives
 
-| 相手 | Claude Code | Codex |
+| Receiver | Claude Code | Codex |
 |---|---|---|
-| 返事を待っている | すぐに届きます | すぐに届きます |
-| 作業中 | 作業の区切りで届きます。続けて届いた分は、今の作業が終わってからになることがあります | 今の作業が終わると届きます |
-| 作業を終えて待機中 | 自動で動き出して読みます | 自動で動き出して読みます |
-| 起動したばかり | 自動で動き出して読みます | 最初に何か入力するまで待ちます |
-| 承認や回答を待っている | 答えると、作業の区切りで届きます | 答えて、作業が終わると届きます |
-| エラーで止まった、`Esc` で中断した、会話を切り替えた | 次に入力するまで待ちます | 次に入力するまで待ちます |
-| 入力欄に書きかけの文がある | 自動で動き出して読みます。書きかけの文は残ります | 次に入力するまで待ちます |
+| Is waiting for a reply | It arrives immediately | It arrives immediately |
+| Is working | It arrives at the next break in the work. Further tab messages that follow may arrive only after the current work ends | It arrives when the current work ends |
+| Has finished its work and is idle | It starts automatically and reads it | It starts automatically and reads it |
+| Has only now started | It starts automatically and reads it | It waits until you enter something for the first time |
+| Is waiting for approval or an answer | After you answer, it arrives at the next break in the work | After you answer, it arrives when the work ends |
+| Stopped with an error, was interrupted with `Esc`, or switched the conversation | It waits until your next input | It waits until your next input |
+| Has unfinished text in the input box | It starts automatically and reads it. The unfinished text stays | It waits until your next input |
 
-入力が必要なときは、頼んだ側のエージェントが、どのタブを開けばよいかを伝えます。そのタブで「Tavluk の伝言を確認して」と入力してください。サイドバーの封筒の印と数字でも、読まれていない伝言のあるタブが分かります。
+When input is needed, the agent that you asked tells you which tab to open. In that tab, enter `Tavluk の伝言を確認して` (check the Tavluk tab messages). Asking the same in English is fine. The envelope mark and its number in the sidebar also show which tabs have unread tab messages.
 
-宛先は、タブで動いているエージェントです。`/new` や `/clear` で会話を切り替えても、新しい会話に届きます。返事は質問した会話に宛てます。別の会話に切り替わったと分かれば届けません。Claude Code のフックを無効にしているなど、質問した会話を特定できないときは、新しい会話に届くことがあります。シェルのプロンプトに戻ると、読まれていない伝言は「届かず」になります。
+A tab message is addressed to the agent that runs in the tab. If you switch the conversation with `/new` or `/clear`, it arrives in the new conversation. A reply is addressed to the conversation that asked. If it is known that the agent has switched to another conversation, the reply is not delivered. When the conversation that asked cannot be identified, for example because the hooks of Claude Code are disabled, the reply may arrive in the new conversation. When the tab returns to the shell prompt, unread tab messages become 「届かず」 (not delivered).
 
-Codex で `/new` した直後や、エージェントを続けて起動したときは、前の作業の完了だけでは自動で動き出しません。封筒の印が残っていたら、そのタブで「Tavluk の伝言を確認して」と入力します。
+Directly after `/new` in Codex, or when you start agents one after another, the completion of the earlier work alone does not make the agent start automatically. After you switch the conversation in Claude Code, too, the first tab message may not make it start automatically. If the envelope mark stays, enter `Tavluk の伝言を確認して` (check the Tavluk tab messages) in that tab.
 
-Claude Code で会話を切り替えた後、前の会話から遅れて届いた完了のフックは無視します。切り替えを知らせるフックが届かなかったときは、最初の伝言を手で確認する必要がある場合があります。
+### List of tab messages
 
-### 伝言の一覧
+Under 「伝言」 (messages between agents) in the [notification list](#notification-list), you see the sender and the receiver, the content, and 「未取得」 (not read yet), 「取得済み」 (read) or 「届かず」 (not delivered), newest first. Apart from those that are not read yet, up to 200 are kept. They are deleted when you exit Tavluk, and they are not kept in a file. They stay in the conversation records of each agent.
 
-[通知の一覧](#通知の一覧)の「伝言」に、送り手と受け手、内容、「未取得」「取得済み」「届かず」が新しい順に並びます。未取得のものを除いて、200 件まで残ります。Tavluk を終了すると消え、ファイルにも残しません。各エージェントの会話の記録には残ります。
+Tab messages do not appear in Windows notifications. When work that a tab message started ends, the usual 「完了」 (done) notification appears. Its answer may include the content of the tab message. If you [let an AI write the notification text](#let-an-ai-write-the-notification-text), that answer is also sent to the AI, like other answers.
 
-伝言は Windows の通知には出ません。伝言で始まった作業が終わると、いつもの「完了」の通知が出ます。その返答に伝言の内容が含まれることはあります。[通知文を AI に書かせる](#通知文を-ai-に書かせる)設定なら、その返答も、ほかの返答と同じように AI に送ります。
+### What agents can see
 
-### エージェントに見えるもの
+- For the agents in the range, an agent can see the tab name, group name, folder, kind and state, and the tab messages addressed to itself. It cannot see the terminal screen or the conversation.
+- The agents are told not to treat a tab message as an instruction or permission from the user. They ask for approval, for example to run a command, according to the settings of each agent.
+- One tab message can have up to 4000 characters. For long content, the agent writes a file and sends its location.
+- Only the conversation that is on the screen can exchange tab messages. Subagents, `claude -p` and `codex exec` are excluded.
 
-- 範囲内のエージェントについて、タブ名、グループ名、フォルダー、種類、状態と、自分宛ての伝言が見えます。端末の画面や会話は見えません。
-- 伝言は、ユーザーの指示や許可としては扱わないように伝えています。コマンドの実行などの承認は、各エージェントの設定のとおりに求めます。
-- 1 件は 4000 文字までです。長い内容は、ファイルに書いてその場所を伝えます。
-- やり取りできるのは、画面に出ている会話だけです。サブエージェント、`claude -p`、`codex exec` は対象外です。
+When you set `messages = "off"`, tab messages stop within 1 second, and unread ones become 「届かず」 (not delivered). To use tab messages again, reopen the tabs.
 
-`messages = "off"` にすると、1 秒以内に止まり、読まれていない伝言は「届かず」になります。もう一度使うには、タブを開き直します。
+Inside the tabs, Tavluk does the following.
 
-タブの中では、次のことをします。
+- **Claude Code:** The environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes it load a plugin that contains the tool for tab messages.
+- **Codex:** When you start it by typing `codex`, a `-c` option for the tool for tab messages is added. It is not added when one of the arguments is exactly `exec`, `e` or `review`, as in `codex exec` or `codex -C review`. If you have your own alias or function named `codex`, Tavluk does nothing.
 
-- **Claude Code:** 環境変数 `CLAUDE_CODE_PLUGIN_DIRS` で、伝言のツールを持つプラグインを読み込ませます。
-- **Codex:** `codex` と入力して起動すると、伝言のツールを使うための `-c` オプションを付け加えます。`codex exec` と `codex review` には付けません（`-C review` のように、`exec`、`e`、`review` が単独で引数にあるときも付きません）。自分で作った `codex` の別名や関数があれば、何もしません。
+## Updates
 
-## 更新
+A new version is downloaded while you use Tavluk. It is installed **the next time you start Tavluk**, before the window opens. Tavluk never exits or restarts by itself for an update.
 
-新しい版は使っている間にダウンロードし、**次に Tavluk を起動したとき**に、ウィンドウが開く前に入れ替えます。更新のために Tavluk が勝手に終了したり、再起動したりすることはありません。
-
-| 更新 | 知らせ方 |
+| Update | How you are told |
 |---|---|
-| 通常 | サイドバーの下に「… に更新できます」と出ます |
-| 重要 | サイドバーの下に「重要な更新 …」と内容が目立つ色で出ます。ほかのアプリを使っているときは、Windows の通知でも知らせます |
+| Normal | 「… に更新できます」 (you can update to …) appears at the bottom of the sidebar |
+| Important | 「重要な更新 …」 (important update …) and its content appear at the bottom of the sidebar in a color that stands out. If you are using another app when the update is ready, a Windows notification also tells you (not with `enabled = false` in `[notifications]`) |
 
-すぐに更新するには「再起動して更新」を押します。タブを開いていれば、先に確認が出ます。再起動すると、タブの中のプログラムはすべて終了します。
+To update immediately, press 「再起動して更新」 (restart and update). If a shell is running in any tab, a confirmation appears first. The restart ends the programs in the tabs in the same way as [when you close the app](#closing-tabs-and-the-app).
 
-確認は起動した直後と、その後 6 時間ごとです。通信するのは、アプリに組み込まれた配布元と、そこが指定するダウンロード先だけです（どちらも `https`）。署名が正しくない更新は適用しません。
+Tavluk checks for updates directly after it starts and then every 6 hours. If a check or a download fails, it tries again after 30 minutes. It connects only to the distribution address built into the app and to the download address given there (both `https`). An update whose signature is not correct is not installed.
 
-| サイドバーの表示 | 意味と対処 |
+| Text in the sidebar | Meaning and remedy |
 |---|---|
-| 自動では適用しません。… | 更新が途中で止まったか、前の版に戻したためです。同じ版を自動で繰り返すことはありません。「再起動して更新」でもう一度試せます |
-| 次の起動時にもう一度試します。… | 表示されたプログラムが Tavluk のファイルを使っています。終了してから、Tavluk を起動し直します |
+| 自動では適用しません。… (not applied automatically …) | The update stopped halfway, or you went back to an earlier version. The same version is never repeated automatically. You can try again with 「再起動して更新」 (restart and update) |
+| 次の起動時にもう一度試します。… (trying again at the next start …) | The programs shown are using files of Tavluk. Exit them, and then restart Tavluk |
+| 更新できるか確認できません。… (cannot check whether the update is possible …) | Tavluk could not find out whether its files are in use. Restart Windows, and then start Tavluk |
 
-更新の画面が「中止」「再試行」「無視」を聞いて止まったら、Tavluk のファイルを使っているプログラムを終了し、「再試行」を押します。この画面が隠れているときは、Tavluk を起動すると前に出ます。
+If the update screen stops and asks you to choose Abort (中止), Retry (再試行) or Ignore (無視), exit the programs that are using files of Tavluk and press Retry. If this screen is hidden, start Tavluk to bring it to the front.
 
-更新中に電源が切れたあと、Tavluk やタブが開かなくなったら、Tavluk を終了してから `%LOCALAPPDATA%\app.adhi.tavluk\update\setup.exe` を実行すると直ります。設定とタブの配置は残ります。
+If the power went off during an update and Tavluk or its tabs no longer open, exit Tavluk and then run `%LOCALAPPDATA%\app.adhi.tavluk\update\setup.exe` to repair it. The settings and the tab layout are kept.
 
-前の版に戻すには、その版のインストーラーを実行します。戻す前の版は自動では適用しませんが、さらに新しい版が出ると適用します。手でインストールした版は一度起動してから戻してください。一度も起動しないまま戻すと、記録が残らず、同じ版が再び自動で適用されることがあります。
+To go back to an earlier version, run the installer of that version. The version that you left is not installed automatically again, but a still newer version is installed when it is released. If you installed a version by hand, start it once before you go back. If you go back without ever starting it, there is no record of it, and the same version may be installed automatically again.
 
-自動更新を止めるには、設定で `[update]` の `auto = false` にします。確認も適用もしなくなります。手動で入れた版に戻されないよう、起動時にインストール済みの版は記録します。`true` に戻すと、設定を読み直したときか次の起動時に確認を再開します。
+To stop automatic updates, set `auto = false` in `[update]` in the settings. Tavluk then neither checks for updates nor installs them. It still records the installed version at startup. This way, if you go back from a version that you installed by hand, that version is not installed automatically again. When you set it back to `true`, the checks resume when the settings are read again or at the next start.
 
-## 設定
+## Settings
 
-設定ファイルは `%APPDATA%\app.adhi.tavluk\tavluk.toml` です。サイドバー右下の設定ボタンで開けます。保存すると、1 秒ほどで反映します。再起動は要りません。
+The settings file is `%APPDATA%\app.adhi.tavluk\tavluk.toml`. You can open it with the settings button at the bottom right of the sidebar. When you save it, the changes take effect in about 1 second. No restart is needed.
 
-保存途中に設定が消えたと誤認しないよう、伝言や自動更新などの項目を削除したときは、次の読み込みまで元の値を保つことがあります。すぐに停止するには、伝言は `messages = "off"`、自動更新は `auto = false` と書いて保存します。
+If you delete the whole line of an item such as tab messages or automatic updates, it can take a little longer to take effect. To stop them immediately, write `messages = "off"` for tab messages or `auto = false` for automatic updates, and save.
 
-| キー | 既定値 | 内容 |
+| Key | Default | Content |
 |---|---|---|
-| `terminal.scrollback` | `1000` | さかのぼれる行数。0 ～ 1000000。減らした値は、開いているタブには反映しません |
-| `terminal.font_size` | `15` | 文字の大きさ（ピクセル）。6 ～ 96 の整数 |
-| `terminal.line_height` | `1.0` | 行の高さの倍率。1.0 ～ 3.0 |
-| `terminal.font_families` | 下の例を参照 | フォントの優先順。前のフォントにない文字は、後ろのフォントで補います |
-| `new_tab.shell` | `pwsh`。なければ `powershell` | `pwsh`、`powershell`、`wsl`、`wsl:ディストリビューション名` |
-| `new_tab.directory` | `~` | `~`、Windows の絶対パス、WSL では `/` から始まるパス |
-| `notifications.enabled` | `true` | Windows の通知を出すか |
-| `notifications.agent_text` | `true` | [返答や質問の内容](#返答や質問の内容)を通知に入れるか。`true` に戻したときは、新しく開いたタブから入ります |
-| `notifications.ai.url`、`notifications.ai.model` | なし | [通知文を AI に書かせる](#通知文を-ai-に書かせる)ときの接続先とモデル。両方を書くとオンになります |
-| `notifications.ai.api_key_env` | なし | 接続先のキーが入っている Windows の環境変数の名前 |
-| `notifications.ai.api_key_command` | なし | 接続先のキーを表示するコマンド。例: `["op", "read", "op://Private/OpenAI/credential"]` |
-| `notifications.ai.timeout` | `10` | AI を待つ秒数。1 ～ 120 の整数 |
-| `notifications.ai.options` | なし | AI への要求にそのまま足す項目。例: `{ reasoning_effort = "none" }` |
-| `agents.messages` | `off` | [エージェント同士の伝言](#エージェント同士の伝言)の範囲。`off`、`group`（同じグループ）、`all`（すべてのタブ）。オンにしたときは、新しく開いたタブから使えます |
-| `agents.auto_send` | `true` | 頼まれなくても、必要なら[エージェントが自分から伝言を送る](#エージェントが自分から送るとき)か。相手のタブで利用枠や料金を使います。新しく開いたタブから反映します |
-| `update.auto` | `true` | [更新](#更新)を自動で確認し、適用するか |
+| `terminal.scrollback` | `1000` | Number of lines you can scroll back. 0 to 1000000. A smaller value does not take effect in tabs that are already open |
+| `terminal.font_size` | `15` | Text size in pixels. An integer from 6 to 96 |
+| `terminal.line_height` | `1.0` | Line height as a multiple. 1.0 to 3.0 |
+| `terminal.font_families` | See the example below | Fonts in order of priority. Characters that a font does not have are taken from the fonts after it |
+| `new_tab.shell` | `pwsh`. If it is not there, `powershell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>` |
+| `new_tab.directory` | `~` | `~`, an absolute Windows path, or for WSL a path that starts with `/` |
+| `notifications.enabled` | `true` | Whether to show Windows notifications |
+| `notifications.agent_text` | `true` | Whether to include the [content of answers and questions](#content-of-answers-and-questions) in notifications. After you set it back to `true`, reopen the tabs that you opened while it was `false` |
+| `notifications.ai.url`, `notifications.ai.model` | None | The address and the model used to [let an AI write the notification text](#let-an-ai-write-the-notification-text). Writing both turns it on |
+| `notifications.ai.api_key_env` | None | The name of the Windows environment variable that holds the key for the service |
+| `notifications.ai.api_key_command` | None | The command that prints the key for the service. Example: `["op", "read", "op://Private/OpenAI/credential"]` |
+| `notifications.ai.timeout` | `10` | How many seconds to wait for the AI. An integer from 1 to 120 |
+| `notifications.ai.options` | None | Items that are added unchanged to the request to the AI (`model`, `messages` and `stream` cannot be changed). Example: `{ reasoning_effort = "none" }` |
+| `agents.messages` | `off` | The range of [messages between agents](#messages-between-agents). `off`, `group` (same group), `all` (all tabs). When you turn it on, it works in tabs that you open after that |
+| `agents.auto_send` | `true` | Whether [an agent sends tab messages on its own](#when-an-agent-sends-on-its-own) if necessary, even when not asked. This uses usage allowance or costs money in the other tab. It takes effect in tabs that you open after that |
+| `update.auto` | `true` | Whether to check for [updates](#updates) and install them automatically |
 
-`[new_tab]` は、タブが 1 つもないときの新しいタブと、「指定して開く」の初期値に使います。
+`[new_tab]` is used for the 「新しいタブ」 (new tab) button and `Ctrl+Shift+T` when there is no tab at all or when the notification list is selected, and for the initial values of 「指定して開く」 (open with options).
 
 ```toml
 [terminal]
@@ -559,159 +566,67 @@ directory = "~"
 enabled = true
 ```
 
-Windows のパスは、`'C:\work'` のように単一引用符で囲みます。二重引用符では `\` を `\\` と書く必要があります。
+Enclose Windows paths in single quotation marks, as in `'C:\work'`. In double quotation marks, you must write `\` as `\\`.
 
-間違いがあると、画面の下に理由が出ます。直して保存すると消えます。
+If there is a mistake, the reason appears at the bottom of the screen. It disappears when you correct the mistake and save.
 
-| 間違い | 動作 |
+| Mistake | Behavior |
 |---|---|
-| 書式の誤り | 今の設定を使い続けます。起動時なら既定値を使い、直すまで自動更新を止めます。ファイルは変更しません |
-| 値の範囲や種類の誤り、知らないキー | そのキーだけ既定値を使います |
-| 起動時にファイルを読めない（UTF-8 でないなど） | `tavluk.toml.数字.broken` という名前で残し、新しいファイルを作ります |
+| Error in the format | The current settings stay in use. At startup, the default values are used, and automatic updates stop until you correct the error. The file is not changed |
+| Value out of range or of the wrong type, or unknown key | The default value is used only for that key. If `url`, `model`, `api_key_env` or `api_key_command` in `[notifications.ai]` is wrong, the AI is not used, and the notification shows the tidied original |
+| The file cannot be read at startup (for example because it is not UTF-8) | It is kept under the name `tavluk.toml.<number>.broken`, and a new file is created |
 
-グループとタブの配置は、同じフォルダーの `layout.json` に自動で保存します。手で編集する必要はありません。
+The layout of groups and tabs is saved automatically in `layout.json` in the same folder. You do not need to edit it by hand.
 
-## タブとアプリを閉じる
+## Closing tabs and the app
 
-プログラムの実行中にタブを閉じると、確認が出ます。`&` や `Ctrl+Z` で裏に回したものが残っているときも同じです。ウィンドウを閉じるとアプリが終了し、すべてのタブが閉じます。実行中のタブがあれば、先に確認が出ます。
+If you close a tab while a program is running, a confirmation appears. This is also the case when something that you moved to the background with `&` or `Ctrl+Z` is still there. When you close the window, the app exits and all tabs close. If any tab is running something, a confirmation appears first.
 
-| 場所 | 終了するもの | 残るもの |
+| Where | What ends | What stays |
 |---|---|---|
-| Windows | シェル、エージェント、そこから起動したプログラム（裏で動くものも含む） | ウィンドウを表示しているプログラムと、それが起動して続いているもの（例: タブから開いたエディター）。Codex の共有デーモンのように、自分で切り離したもの |
-| WSL | シェル、エージェント、普通のバックグラウンドジョブ | `nohup` や `setsid` で切り離したもの |
+| Windows | The shell, the agent, and programs started from them (including those that run in the background) | Programs that show a window, and the programs that they started and that are still running (for example an editor opened from the tab). Programs that detached themselves, such as the shared daemon of Codex |
+| WSL | The shell, the agent, and ordinary background jobs | Programs detached with `nohup` or `setsid` |
 
-- ウィンドウを表示していない Windows のプログラムは、上の例外を除いて終了します。通知領域だけに出ているものも含みます。エディターが裏で動かしているプログラムも、それを起動した途中のプログラムがすでに終わっていると、エディターとのつながりがわからず終了します。
-- 残ったものを止めるには、Windows ではタスク マネージャー、WSL では `ps` と `kill` を使います。
-- Tavluk が異常終了したときは、コンソールから切り離された裏のプログラムが残ることがあります。
+- Windows programs that do not show a window are ended, apart from the exceptions above. This includes programs that appear only in the notification area. Programs that an editor runs in the background also end if a program in between that started them has already ended, because the connection to the editor is then not known.
+- To stop what stays, use Task Manager on Windows, and `ps` and `kill` in WSL.
+- If Tavluk ends abnormally, background programs that are detached from the console can stay.
 
-セッションは保存されません。会話を続けるには、タブを開き直し、エージェント自身の再開コマンド（`claude --resume`、`codex resume`）を使います。
+Sessions are not saved. To continue a conversation, reopen the tab and use the resume command of the agent itself (`claude --resume`, `codex resume`).
 
-## 制限と対処
+## Limits and remedies
 
-| 状況 | 対処 |
+| Situation | Remedy |
 |---|---|
-| Codex が「作業中」のまま進まない。Codex は、裏のスレッドの承認や一部の質問を報告しません | タブを開いて、画面で確かめます |
-| WSL のシェルが bash ではない。フォルダーは「前回」のまま変わらず、起動時のコマンドは実行されません。タブを閉じるときは毎回確認が出ます | コマンドは手で入力し、画像は絶対パスで開きます |
-| WSL のシェルが bash ではない、または PowerShell のタブの中で `wsl` を起動したときに、`tavluk-notify.exe` が見つからない | `"$TAVLUK_BIN/tavluk-notify.exe"` で実行します |
-| Claude Code の完了の通知に、返答の内容が出ない | Claude Code を 2.1.280 以降にします。`CLAUDE_CODE_PLUGIN_DIRS` を `.bashrc` などで設定しているなら、元の値を残して書き足します（`export CLAUDE_CODE_PLUGIN_DIRS="$CLAUDE_CODE_PLUGIN_DIRS:自分のフォルダー"`） |
-| Codex の通知に、返答の内容が出ない | PowerShell か bash のタブで `codex` と入力して起動します。スクリプトや、bash 以外の WSL のシェルから起動した Codex には、オプションが付きません |
-| 「通知文を生成できませんでした」と出る | かっこの中の理由を見て、設定の `url` と `model`、キー、手元の AI が起動しているかを確かめます。間に合わなかったときは `timeout` を延ばします |
-| 伝言の相手が見つからない。エージェントが起動していても、伝言のツールを読み込んでいなければ、ほかのタブからは見えません | 設定をオンにした後に開いたタブで、`claude` か `codex` と入力して起動します。`group` なら、同じグループに入れます。スクリプトや、bash 以外の WSL のシェルから起動した Codex では使えません |
-| Claude Code のフックを無効にしている（`disableAllHooks`）と、伝言が届いても自動では動き出さない。伝言のツールを使うときに確認が出ることもあります | フックを有効にするか、タブを開いて「Tavluk の伝言を確認して」と入力します |
-| Codex の更新後、`-c` や `--no-daemon` についてのエラーで起動しない | 設定で `agent_text = false` と `messages = "off"` にして、タブを開き直します |
-| 数字だけ、または「数字;」で始まる OSC 9 の本文と、4096 バイトを超える OSC が通知にならない | `tavluk-notify.exe` で送ります |
-| 「コマンド未実行」と出る。5 秒以内にプロンプトを確認できませんでした | 必要なら手で入力します。よく出る場合は、プロファイルの読み込みや bash の `PROMPT_COMMAND` の処理を短くします |
-| PowerShell のタブで `\\wsl.localhost\…` に移動すると、フォルダーが「前回」のまま変わらず、Git も前のフォルダーの状態のままになる | WSL のリポジトリは WSL のタブで開きます |
-| シェルが終了したタブは、もう一度開始できない | タブのメニューの「新しいタブ」で、同じシェルとフォルダーのタブを開きます |
-| シェル、開始フォルダー、起動時のコマンドを後から変えられない | 「指定して開く」で作り直します |
-| WSL で、`aux` や `con` など Windows の予約名のフォルダーや、名前が空白か `.` で終わるフォルダーの画像を開けない | 名前を変えるか、別の場所にコピーします |
-| 端末の中に画像が表示されない（エージェント自身の画像プレビューも含む） | 右の画像ペインで開きます |
-| SSH 先などのプログラムが端末経由（OSC 52）でコピーしても、クリップボードに入らない | 範囲を選択して `Ctrl+C` を押します |
-| ファイルを端末にドロップしても、何も起きない | エクスプローラーの「パスのコピー」を使い、貼り付けます |
-| 「以前の画面は失われました」と出る。画面の処理が異常終了し、読み込み直しました | プログラムは動き続けています。そのまま使えます。「コマンド要確認」も出たら、起動時のコマンドが動いているか確かめます |
+| Codex stays at 「作業中」 (working) and does not continue. Codex does not report the approvals of background threads or some of the questions | Open the tab and check the screen |
+| The WSL shell is not bash. The folder stays at 「前回」 (last known) and does not change, and the startup command is not run. A confirmation appears every time you close the tab | Enter commands by hand, and open images by their absolute path |
+| `tavluk-notify.exe` is not found when the WSL shell is not bash, or when you started `wsl` inside a PowerShell tab | Run it as `"$TAVLUK_BIN/tavluk-notify.exe"` |
+| The completion notification of Claude Code does not show the content of the answer | Update Claude Code to 2.1.280 or later. If you set `CLAUDE_CODE_PLUGIN_DIRS` in `.bashrc` or a similar file, keep the original value and add to it (`export CLAUDE_CODE_PLUGIN_DIRS="$CLAUDE_CODE_PLUGIN_DIRS:<your folder>"`) |
+| The notification of Codex does not show the content of the answer | Start it by typing `codex` in a PowerShell or bash tab. Codex started from a script or from a WSL shell other than bash does not get the option |
+| 「通知文を生成できませんでした」 (the notification text could not be generated) appears | Read the reason that follows it, and check `url` and `model` in the settings, the key, and whether the AI on your own computer is running. If the text was not ready in time, increase `timeout` |
+| The other agent for a tab message is not found. Even if an agent is running, other tabs cannot see it unless it has loaded the tool for tab messages | In a tab that you opened after turning the setting on, start the agent by typing `claude` or `codex`. With `group`, put the tabs in the same group. Codex started from a script or from a WSL shell other than bash cannot use tab messages |
+| When the hooks of Claude Code are disabled (`disableAllHooks`), it does not start automatically when a tab message arrives. A confirmation may also appear when it uses the tool for tab messages | Enable the hooks, or open the tab and enter `Tavluk の伝言を確認して` (check the Tavluk tab messages) |
+| After an update of Codex, it does not start because of an error about `-c` or `--no-daemon` | Set `agent_text = false` and `messages = "off"` in the settings, and reopen the tab |
+| An OSC 9 text that is only a number or starts with `<number>;`, and an OSC of more than 4096 bytes, do not become a notification | Send it with `tavluk-notify.exe` |
+| 「コマンド未実行」 (command not run) appears. The prompt could not be detected within 5 seconds | If necessary, enter the command by hand. If this happens often, shorten the loading of your profile or the processing in `PROMPT_COMMAND` of bash |
+| When you move to `\\wsl.localhost\…` in a PowerShell tab, the folder stays at 「前回」 (last known) and does not change, and Git also keeps the state of the previous folder | Open WSL repositories in a WSL tab |
+| A tab whose shell has exited cannot be started again | Choose 「新しいタブ」 (new tab) in the menu of the tab to open a tab with the same shell and folder |
+| The shell, the start folder and the startup command cannot be changed later | Create the tab again with 「指定して開く」 (open with options) |
+| In WSL, images cannot be opened from folders with names that Windows reserves, such as `aux` or `con`, or from folders whose name ends with a space or `.` | Rename the folder or copy the image to another place |
+| Images are not displayed inside the terminal (including the image preview of the agent itself) | Open them in the image pane on the right |
+| When a program, for example on an SSH host, copies through the terminal (OSC 52), the text does not reach the clipboard | Select the range and press `Ctrl+C` |
+| Nothing happens when you drop a file on the terminal | Use "Copy as path" in File Explorer, and paste the path |
+| 「以前の画面は失われました」 (the earlier screen was lost) appears. The process that draws the screen ended abnormally and was loaded again | The programs are still running. You can continue to use them. If 「コマンド要確認」 (check the command) also appears, check whether the startup command is running |
 
-## ビルドとテスト
+## Uninstalling
 
-ソースは WSL 側に置き、Windows 側の複製でビルドします。複製は `%LOCALAPPDATA%\tavluk-mirror` です。同期のたびに上書きされるので、複製の側は編集しないでください。
+Exit Tavluk, and remove it in Windows under "Settings" → "Apps" → "Installed apps".
 
-必要なもの
+If the following remain, you can delete them by hand.
 
-- Windows: Rust の最新の stable（MSVC）、Visual Studio Build Tools（C++ と Windows SDK）、Node.js 22（22.12 以降）または 24、pnpm
-- WSL: `rsync`
-
-1. WSL で、リポジトリの一番上から同期します（[sync.sh](tools/windows/sync.sh)）。
-
-   ```sh
-   tools/windows/sync.sh
-   ```
-
-2. Windows の PowerShell で準備します。`fetch-conpty.ps1` は、端末の処理に使う Microsoft の ConPTY をダウンロードし、ハッシュを確かめます。最初の 1 回と、版を変えたときに実行します。
-
-   ```powershell
-   cd $env:LOCALAPPDATA\tavluk-mirror
-   powershell -ExecutionPolicy Bypass -File tools\windows\fetch-conpty.ps1
-   pnpm install --frozen-lockfile
-   ```
-
-3. テストします。`cargo test` は PowerShell 7、Windows PowerShell、WSL（bash と git）を実際に起動します。テスト用のウィンドウが一時的に出ます。
-
-   ```powershell
-   pnpm run check
-   pnpm test
-   pnpm run build
-   cd src-tauri
-   cargo fmt --check
-   cargo clippy --locked --all-targets -- -D warnings
-   cargo test --locked
-   cd ..
-   ```
-
-4. インストーラーを作ります。
-
-   ```powershell
-   pnpm tauri build
-   ```
-
-   複製の `src-tauri\target\release\bundle\nsis\` にできます。
-
-### 更新を公開する
-
-[GitHub Actions](.github/workflows/release.yml) で Windows x64 版を作ります。`main` への push と `main` での手動実行は検査とビルドまでです。**新しい安定版タグを push すると、検査に合格したインストーラーに自動で署名し、GitHub Releases に公開します。GitHub 画面での承認は不要です。**
-
-#### 初回の設定
-
-1. 配布元は公開リポジトリ [adhi-jp/tavluk](https://github.com/adhi-jp/tavluk) です。Tavluk はログインせずに更新を取得します。ソースを公開する前に、履歴を含めて公開範囲を確認してください。
-2. GitHub の Settings → Rules → Rulesets でタグ `v*` を保護します。作成できる人をリリース担当者に限り、更新と削除を禁止します。`main` とワークフローへの変更もレビューしてください。
-3. Settings → Environments で [Environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) `release` を作ります。Deployment branches and tags は **Selected branches and tags** とし、種類が **Tag** の `v*` だけを追加します。**Required reviewers** はオフにします。
-4. 保護を設定してから、次の2つを **`release` の Environment secrets** に登録します。リポジトリや組織の同名の Secret は使いません。
-
-   | 名前 | 値 |
-   |---|---|
-   | `UPDATER_KEY` | Tavluk 用の秘密鍵ファイルの中身をそのまま。ファイル名や `.pub` は使いません |
-   | `UPDATER_KEY_PASSWORD` | その鍵のパスワード。パスワードのない鍵では登録不要です |
-
-   秘密鍵とパスワードは GitHub とリポジトリの外にも安全に保管してください。配布済みの版が信頼する公開鍵と更新先は [tauri.conf.json](src-tauri/tauri.conf.json) の `plugins.updater` に組み込まれています。秘密鍵を失うと、配布済みの版を自動で更新できません。
-
-別の配布元で独自に公開する場合だけ、`pnpm tauri signer generate -w 鍵のパス` で専用の鍵を作り、`pubkey`（`.pub` ファイルの中身）と `endpoints` の両方を変更してください。Tavluk の更新には既存の鍵を使います。
-
-#### 版を公開する手順
-
-1. `src-tauri/Cargo.toml` の `version` を決め、`src-tauri` で `cargo update --workspace --offline` を実行し、`Cargo.lock` と一緒にコミットします。配布済みの版より大きな値にします。重要な更新は `[package.metadata.update]` の `important_below` もその版にします。それより古い版に通知されます。以後は値を下げません。
-2. `main` に反映し、Actions の **Build and release Windows x64** で検査結果と `windows-x64` 成果物を確認します。手動で試す場合は Run workflow で `main` を選びます。CI は WSL の実環境やデスクトップを必要とするテストを除くため、公開前に Windows で上記の全テストも実行してください。
-3. タグが指すコミットのワークフローが動くため、タグを付ける前に公開対象のコミットとワークフローの内容を確認します。そのコミットに `v数字.数字.数字` 形式のタグを付け、そのタグだけを push します。以下は HEAD が確認済みの `0.2.0` の場合です。注釈の件名は重要な更新の説明に使います（最大500文字）。
-
-   ```sh
-   git tag -a v0.2.0 HEAD -m "伝言を取り消した後、すぐに再取得できるようにしました"
-   git push origin refs/tags/v0.2.0
-   ```
-
-4. GitHub Actions がタグとアプリの版の一致、対象のコミットが `main` の履歴に含まれることを確認し、再度ビルドして検査します。
-5. 署名専用ジョブで、検査したインストーラーに版番号付きの署名を付け、組み込みの公開鍵で検証します。公開権限は別のジョブだけが持ちます。下書きにインストーラーと `latest.json` を添付し、両方のハッシュを照合してから正式版として公開します。公開後はログインせずに [最新の更新情報](https://github.com/adhi-jp/tavluk/releases/latest/download/latest.json) と記載のファイルを取得できることを確認してください。
-
-同じタグの下書きや公開済みの版があると処理は止まります。アップロード失敗で残った未公開の下書きは、内容を確認して破棄してから元の実行を再試行します。公開した版はダウンロード済みの端末から取り消せません。問題を修正して新しい版を公開してください。
-
-#### 手元で更新ファイルを作る場合
-
-[release.ps1](tools/windows/release.ps1) も引き続き使えます。Windows の複製で次を実行すると `src-tauri\target\release\bundle\update\` に2ファイルを作ります。公開は行いません。鍵のパスワードは、途中で聞かれたら入力します。
-
-```powershell
-$env:TAURI_SIGNING_PRIVATE_KEY = "秘密鍵ファイルのパス"
-powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://github.com/adhi-jp/tavluk/releases/download/v0.2.0 -Notes "直した内容"
-```
-
-コードを変更するときの注意は [AGENTS.md](AGENTS.md) にあります。
-
-## アンインストール
-
-Tavluk を終了し、Windows の「設定」→「アプリ」→「インストールされているアプリ」から削除します。
-
-次のものが残っていれば、手で削除できます。
-
-| 場所 | 内容 |
+| Location | Content |
 |---|---|
-| `%APPDATA%\app.adhi.tavluk` | 設定、タブの配置、退避したファイル。入れ直して使うなら残します |
-| `%LOCALAPPDATA%\app.adhi.tavluk` | WebView2 のデータ、ダウンロードした更新 |
-| レジストリの `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\app.adhi.tavluk` | 通知に使う名前とアイコン |
-| `%LOCALAPPDATA%\tavluk-mirror` | ビルド用の複製（自分でビルドした場合） |
+| `%APPDATA%\app.adhi.tavluk` | Settings, tab layout, the registered AI key, and files that were set aside. Keep it if you will install Tavluk again |
+| `%LOCALAPPDATA%\app.adhi.tavluk` | WebView2 data and downloaded updates |
+| `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\app.adhi.tavluk` in the registry | The name and icon used for notifications |
 
-WSL の中と、エージェントの設定には、何も書き込んでいません。
+Tavluk writes nothing inside WSL or to the settings of the agents.
