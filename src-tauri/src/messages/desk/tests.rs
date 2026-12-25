@@ -925,6 +925,70 @@ fn claude_clear_and_resume_do_not_reuse_the_previous_turn() {
 }
 
 #[test]
+fn a_late_claude_stop_cannot_restore_the_previous_conversation() {
+    for source in [Some(Source::Clear), Some(Source::Resume), None] {
+        let mut p = Pair::new(Claude, Claude);
+        p.state(B, Done);
+        let hook = match source {
+            Some(source) => Some(p.d.rest(B, "next", source, p.now).unwrap()),
+            None => {
+                p.d.use_session(B, "next", p.now).unwrap();
+                None
+            }
+        };
+        p.post(A, "a2");
+        let _ = p.d.rest(B, B, Source::Stop, p.now);
+        assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("next"));
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        assert!(p.d.rest(B, B, Source::Stop, p.now).is_err());
+        if let Some(hook) = hook {
+            assert_eq!(p.wake().target, Target::Hook(hook));
+        } else {
+            assert!(p.calls().is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_stop_from_the_new_session_can_follow_an_early_work_report() {
+    for (source, tool_first) in [
+        (Source::Clear, false),
+        (Source::Clear, true),
+        (Source::Resume, false),
+    ] {
+        let mut p = Pair::new(Claude, Claude);
+        p.state(B, Working);
+        if tool_first {
+            p.d.use_session(B, "next", p.now).unwrap();
+        }
+        let start = p.d.rest(B, "next", source, p.now).unwrap();
+        p.post(A, "a2");
+        assert!(p.calls().is_empty());
+        p.d.gone(start, p.now);
+        assert!(p.d.rest(B, B, Source::Stop, p.now).is_err());
+        let stop = p.d.rest(B, "next", Source::Stop, p.now).unwrap();
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Hook(stop));
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn a_resume_needs_new_work_even_if_the_session_name_is_the_same() {
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Done);
+    let hook = p.rest(B, Source::Resume);
+    p.d.gone(hook, p.now);
+    p.post(A, "a2");
+    assert!(p.d.rest(B, B, Source::Stop, p.now).is_err());
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    let current = p.rest(B, Source::Stop);
+    assert_eq!(p.wake().target, Target::Hook(current));
+}
+
+#[test]
 fn claude_done_on_either_side_of_stop() {
     let mut p = Pair::new(Codex, Claude);
     p.state(B, Working);
@@ -1141,6 +1205,29 @@ fn a_call_is_not_expected_any_more_after_an_interruption() {
         p.state(B, Working);
         p.state(B, state);
         assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    }
+}
+
+#[test]
+fn the_sender_does_not_wait_for_an_obsolete_codex_lookup() {
+    for interruption in [Some(Idle), Some(Error), None] {
+        let (mut p, wake) = looking();
+        let wait = p.wait(A);
+        if let Some(state) = interruption {
+            p.state(B, state);
+        } else {
+            p.d.link(B, Codex, p.now).unwrap();
+        }
+        p.advance(10000);
+        let Reply::Read(id, v) = p.poll(A, wait) else {
+            panic!("still waiting for an obsolete lookup")
+        };
+        assert_eq!(v["sent"][0]["arrives"], "needs_user");
+        let prompt = v["sent"][0]["tell_user"].as_str().unwrap();
+        assert!(prompt.contains("窓two"));
+        p.d.settle(id);
+        assert!(!p.d.go(B, wake.id, B, p.now).unwrap());
+        assert_eq!(p.delivery(0), Delivery::Unread);
     }
 }
 
@@ -1607,6 +1694,7 @@ fn sequence(seed: u64) {
         let attempt = agent.and_then(|agent| agent.attempt.as_ref());
         let stale = rng.pick(p.d.serial as usize + 1) as u64;
         let id = attempt.map_or(stale, |a| a.wake.id);
+        let lookup = attempt.is_some_and(|a| a.stage == Stage::Lookup);
         let mut failed = Vec::new();
         match rng.pick(64) {
             0..=14 => {
@@ -1706,10 +1794,13 @@ fn sequence(seed: u64) {
                     p.d.unwritten(id, p.now);
                 }
             }
-            43..=46 => p.state(
-                t,
-                rng.one(&[Working, Done, Done, Idle, Error, Blocked, Unknown]),
-            ),
+            43..=46 => {
+                let state = rng.one(&[Working, Done, Done, Idle, Error, Blocked, Unknown]);
+                if lookup && state != Done {
+                    failed.push(id);
+                }
+                p.state(t, state);
+            }
             47..=49 => {
                 let source =
                     rng.one(&[Source::Startup, Source::Stop, Source::Resume, Source::Clear]);
@@ -1724,6 +1815,9 @@ fn sequence(seed: u64) {
                 let _ = p.d.use_session(t, session, p.now);
             }
             52 => {
+                if lookup {
+                    failed.push(id);
+                }
                 let _ = p.d.link(t, kind, p.now);
             }
             53 => {
@@ -1772,6 +1866,9 @@ fn sequence(seed: u64) {
                 if !p.d.valid(t) {
                     p.d.open(key(t), t.into(), p.now);
                     trace.charged[side] = 0;
+                }
+                if lookup {
+                    failed.push(id);
                 }
                 let _ = p.d.link(t, kind, p.now);
             }

@@ -202,7 +202,15 @@ impl Message {
 struct Hook {
     id: u64,
     source: Source,
-    wait_for_work: bool,
+}
+
+// The last OSC report may belong to the previous conversation. Keep this
+// guard even if the SessionStart hook disconnects before the next report.
+#[derive(PartialEq, Eq)]
+enum AfterSwitch {
+    Ready,
+    AwaitWorkOrStop,
+    AwaitWork,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,6 +243,7 @@ struct Tab {
     done_at: Option<Instant>,
     screen_since: Option<Instant>,
     worked: bool,
+    after_switch: AfterSwitch,
     sent: usize,
     hook: Option<Hook>,
     last_rest: u64,
@@ -283,6 +292,7 @@ impl Tab {
             done_at: None,
             screen_since: Some(now),
             worked: false,
+            after_switch: AfterSwitch::Ready,
             sent: 0,
             hook: None,
             last_rest: 0,
@@ -331,6 +341,7 @@ impl Tab {
 
     fn end(&mut self) {
         self.done_at = None;
+        self.after_switch = AfterSwitch::Ready;
         self.agent = None;
         self.session = None;
         self.hook = None;
@@ -341,6 +352,7 @@ impl Tab {
         if self.session.as_deref() != Some(session) {
             self.waits.clear();
             self.hook = None;
+            self.after_switch = AfterSwitch::Ready;
             self.session = Some(session.into());
         }
     }
@@ -373,7 +385,7 @@ impl Tab {
             Kind::Claude => {
                 if let Some(hook) = &self.hook
                     && self.link(Kind::Claude).is_some()
-                    && !hook.wait_for_work
+                    && self.after_switch == AfterSwitch::Ready
                     && (self.state == State::Working
                         || self.done_at.is_some()
                         || (self.state == State::Idle
@@ -527,10 +539,8 @@ impl Desk {
             return;
         };
         tab.worked |= state == State::Working;
-        if state == State::Working
-            && let Some(hook) = &mut tab.hook
-        {
-            hook.wait_for_work = false;
+        if state == State::Working {
+            tab.after_switch = AfterSwitch::Ready;
         }
         let busy = matches!(state, State::Working | State::Blocked);
         if state != tab.state {
@@ -601,25 +611,29 @@ impl Desk {
         now: Instant,
     ) -> Result<u64, String> {
         let key = self.key(token)?;
-        // A new startup hook can arrive before the previous link goes away.
-        let new_start = source == Source::Startup
-            && self.tabs[&key]
-                .session
-                .as_deref()
-                .is_some_and(|old| old != session);
+        let tab = &self.tabs[&key];
+        let same = tab.session.as_deref() == Some(session);
+        let different = tab.session.as_deref().is_some_and(|old| old != session);
+        // Only SessionStart and a tool call identify a switch. Stop can
+        // arrive late, after the user has moved to a different conversation.
+        if source == Source::Stop && (different || tab.after_switch == AfterSwitch::AwaitWork) {
+            return Err(ENDED.into());
+        }
         self.use_session(token, session, now)?;
         let id = self.next();
         let tab = self.tabs.get_mut(&key).unwrap();
-        if new_start {
+        if source == Source::Startup && different {
             tab.done_at = None;
         }
-        // The last main report can still belong to the previous conversation.
-        let wait_for_work = matches!(source, Source::Clear | Source::Resume);
-        tab.hook = Some(Hook {
-            id,
-            source,
-            wait_for_work,
-        });
+        // Working can precede SessionStart. Clear always creates a new id,
+        // which a tool may have reported already. Only a same-id resume
+        // makes a new Stop indistinguishable from a delayed old one.
+        tab.after_switch = match source {
+            Source::Resume if same => AfterSwitch::AwaitWork,
+            Source::Clear | Source::Resume => AfterSwitch::AwaitWorkOrStop,
+            _ => AfterSwitch::Ready,
+        };
+        tab.hook = Some(Hook { id, source });
         tab.last_rest = id;
         self.refresh(now);
         Ok(id)
@@ -989,15 +1003,18 @@ impl Desk {
         if setting == Setting::Off {
             self.tabs.clear();
         }
-        self.expire(now);
         self.refresh(now);
     }
 
     fn expire(&mut self, now: Instant) {
         for tab in self.tabs.values_mut() {
+            // Once the original Done is gone, go() can never accept this
+            // lookup. Give the sender the new delivery status immediately.
+            let done = tab.done_at.is_some();
+            let ends = tab.ends;
             if let Some(a) = tab.attempt()
                 && a.stage == Stage::Lookup
-                && now >= a.started + Duration::from_secs(70)
+                && (!done || a.ends != ends || now >= a.started + Duration::from_secs(70))
             {
                 fail(a, &mut self.messages);
             }
@@ -1005,6 +1022,7 @@ impl Desk {
     }
 
     fn refresh(&mut self, now: Instant) {
+        self.expire(now);
         let mut messages = std::mem::take(&mut self.messages);
         for m in &mut messages {
             let letter = &mut m.letter;
