@@ -105,16 +105,15 @@ jobs:
         env:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
-          pnpm.cmd tauri build --ci -- --locked
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $setup = Get-Item -LiteralPath "src-tauri/target/release/bundle/nsis/Tavluk_$($env:VERSION)_x64-setup.exe"
+          $setup = ./tools/windows/build-installer.ps1
+          if ($setup.Name -cne "tavluk-$($env:VERSION)-windows-x64.exe") { throw 'Unexpected installer name.' }
           ./tools/windows/check-installer.ps1 -Installer $setup.FullName
           $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x64
-          path: C:/tavluk/src-tauri/target/release/bundle/nsis/Tavluk_${{ needs.validate.outputs.version }}_x64-setup.exe
+          path: C:/tavluk/src-tauri/target/release/bundle/nsis/tavluk-${{ needs.validate.outputs.version }}-windows-x64.exe
           if-no-files-found: error
           overwrite: true
 
@@ -129,7 +128,7 @@ jobs:
       manifest: ${{ steps.manifest.outputs.sha256 }}
     env:
       VERSION: ${{ needs.validate.outputs.version }}
-      SETUP: Tavluk_${{ needs.validate.outputs.version }}_x64-setup.exe
+      SETUP: tavluk-${{ needs.validate.outputs.version }}-windows-x64.exe
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -202,7 +201,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          SETUP: Tavluk_${{ needs.validate.outputs.version }}_x64-setup.exe
+          SETUP: tavluk-${{ needs.validate.outputs.version }}-windows-x64.exe
           SETUP_HASH: ${{ needs.windows.outputs.sha256 }}
           MANIFEST_HASH: ${{ needs.sign.outputs.manifest }}
         run: |

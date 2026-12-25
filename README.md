@@ -17,8 +17,9 @@ Contents: [Installation](#installation) / [First steps](#first-steps) / [Reading
 
 ## Installation
 
-1. Download `Tavluk_<version>_x64-setup.exe` from [GitHub Releases](https://github.com/adhi-jp/tavluk/releases/latest).
+1. Download `tavluk-<version>-windows-x64.exe` from [GitHub Releases](https://github.com/adhi-jp/tavluk/releases/latest).
 2. Check the source and the file name, then run the file. The signature for automatic updates is separate from Windows code signing, so a SmartScreen warning can appear.
+3. Choose **English** or **日本語** for the installer. This choice does not change the language of Tavluk.
 
 Tavluk is installed for the current user only. It updates itself to new versions automatically ([Updates](#updates)). To update by hand, exit Tavluk and then run the new installer. The settings and the tab layout are in a separate folder.
 
@@ -518,7 +519,7 @@ Tavluk checks for updates directly after it starts and then every 6 hours. If a 
 | Close … to free the files Tavluk needs. … | The programs shown are using files of Tavluk. Exit them, and then restart Tavluk |
 | Could not check whether the update can be installed. … | Tavluk could not find out whether its files are in use. Restart Windows, and then start Tavluk |
 
-If the update screen stops and asks you to choose Abort (中止), Retry (再試行) or Ignore (無視), exit the programs that are using files of Tavluk and press Retry. If this screen is hidden, start Tavluk to bring it to the front.
+Automatic updates skip the language and progress screens. If the installer reports a failure, close any programs using Tavluk files and check your free disk space. Close the message, then run the installer at the path shown in the message.
 
 If the power went off during an update and Tavluk or its tabs no longer open, exit Tavluk and then run `%LOCALAPPDATA%\app.adhi.tavluk\update\setup.exe` to repair it. The settings and the tab layout are kept.
 

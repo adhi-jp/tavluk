@@ -22,7 +22,7 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 | WSL or Windows, repository root | `pnpm run check`, `pnpm test`, `pnpm run build` |
 | WSL or Windows, `src-tauri/` | `cargo fmt --check` |
 | Windows only, `src-tauri/` | `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` |
-| Windows only, repository root | `pnpm tauri build` (NSIS installer), `tools/windows/release.ps1` (signed update; needs the signing key) |
+| Windows only, repository root | `./tools/windows/build-installer.ps1` (NSIS installer), `./tools/windows/release.ps1` (signed update, needs the signing key) |
 
 - Run `pnpm run build` before clippy and the Rust tests: Tauri embeds `dist` at compile time.
 - `cargo test` needs the ConPTY files, both PowerShell versions, `node.exe` on `PATH`, and WSL with bash and git. Report what you could not run.

@@ -92,17 +92,18 @@ if ($lines[2] -cnotmatch '^trusted comment: (?:[^\t]*\t)*?version:([^\t]+)(?:\t|
     throw 'The version in the signature does not match. Check the build settings.'
 }
 
+$setupName = "tavluk-$version-windows-x64.exe"
 $manifest = [ordered]@{
     version = $version
     notes = $Notes
     important_below = $below
     platforms = @{
         'windows-x86_64' = @{
-            url = $BaseUrl.TrimEnd('/') + '/' + [Uri]::EscapeDataString($file.Name)
+            url = $BaseUrl.TrimEnd('/') + '/' + [Uri]::EscapeDataString($setupName)
             signature = $signature
         }
     }
 }
-Copy-Item -LiteralPath $file.FullName -Destination $output
+Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $output $setupName)
 [IO.File]::WriteAllText((Join-Path $output 'latest.json'), ($manifest | ConvertTo-Json -Depth 5), $utf8)
 Write-Output $output

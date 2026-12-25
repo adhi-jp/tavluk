@@ -40,13 +40,15 @@ You need:
    cd ..
    ```
 
-4. Build the installer.
+4. Build the Windows x64 installer.
 
    ```powershell
-   pnpm tauri build
+   .\tools\windows\build-installer.ps1
    ```
 
-   The installer is in `src-tauri\target\release\bundle\nsis\` in the copy.
+   The script runs Tauri and renames the installer to `tavluk-<version>-windows-x64.exe` in `src-tauri\target\release\bundle\nsis\`.
+
+   When changing Tauri or its NSIS hooks, check that manual setup offers both languages and shows progress. Test updates on a separately named build. With `/P /UPDATE /R`, the installer should skip both screens and restart the app on success. If a file cannot be replaced, check that the installer shows repair instructions, leaves the registered version unchanged and does not restart the app.
 
 ## License notices
 
@@ -110,7 +112,7 @@ The workflow stops if a draft or a published release already exists for the same
 
 ### Build the update files on your PC
 
-You can still use [release.ps1](../tools/windows/release.ps1). Run the commands below in the Windows copy. The script creates two files in `src-tauri\target\release\bundle\update\` and publishes nothing. If it asks for the password of the key, enter it.
+Use [release.ps1](../tools/windows/release.ps1) to create `tavluk-<version>-windows-x64.exe` and `latest.json` in `src-tauri\target\release\bundle\update\`. Run the commands below in the Windows copy. If the script asks for the password of the key, enter it.
 
 ```powershell
 $env:TAURI_SIGNING_PRIVATE_KEY = "<path of the private key file>"
