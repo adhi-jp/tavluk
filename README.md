@@ -13,8 +13,8 @@ Tavluk は、Codex CLI や Claude Code などの CLI エージェントを並行
 
 ## インストール
 
-1. `Tavluk_0.1.0_x64-setup.exe` を実行します。自分でビルドした場合は、`src-tauri\target\release\bundle\nsis\` にあります（[ビルドとテスト](#ビルドとテスト)）。
-2. 署名していないため、SmartScreen の警告が出ることがあります。自分でビルドしたファイルであることを確かめ、「詳細情報」→「実行」を選びます。
+1. [GitHub Releases](https://github.com/adhi-jp/tavluk/releases/latest) から `Tavluk_〈版番号〉_x64-setup.exe` をダウンロードします。自分でビルドした場合は `src-tauri\target\release\bundle\nsis\` にあります（[ビルドとテスト](#ビルドとテスト)）。
+2. 配布元とファイル名を確認して実行します。自動更新用の署名は Windows のコード署名とは別のため、SmartScreen の警告が出ることがあります。
 
 現在のユーザーだけにインストールします。新しい版には自動で更新します（[更新](#更新)）。手で更新するときは、Tavluk を終了してから新しいインストーラーを実行します。設定とタブの配置は別のフォルダーにあります。
 
@@ -630,30 +630,48 @@ Windows のパスは、`'C:\work'` のように単一引用符で囲みます。
 
 ### 更新を公開する
 
-更新は GitHub Releases で配ります。公開鍵と配布元（`adhi-jp/tavluk`）は、`src-tauri/tauri.conf.json` の `plugins.updater` に設定してあります。
+[GitHub Actions](.github/workflows/release.yml) で Windows x64 版を作ります。**`main` への push と `main` での手動実行は検査とビルドまでです。新しい安定版タグを push すると、署名の承認と検査を経て GitHub Releases に公開されます。**
 
-- **秘密鍵**は、パスワードと一緒に、リポジトリの外に控えも作って保管します。**なくすと、配布済みの Tavluk は自動で更新できなくなります。**
-- **リポジトリ**は公開しておきます。Tavluk はログインせずにダウンロードするので、非公開の間は更新が見つかりません。
+#### 初回の設定
 
-自分の配布元に変えるなら、`pnpm tauri signer generate -w 鍵のパス` で鍵を作り、`pubkey`（`.pub` ファイルの中身）と `endpoints` の両方を書き換えます。配布済みの版は、元の鍵と配布元のままです。
+1. 配布元は公開リポジトリ [adhi-jp/tavluk](https://github.com/adhi-jp/tavluk) です。Tavluk はログインせずに更新を取得します。ソースを公開する前に、履歴を含めて公開範囲を確認してください。
+2. GitHub の Settings → Rules → Rulesets でタグ `v*` を保護します。作成できる人をリリース担当者に限り、更新と削除を禁止します。`main` とワークフローへの変更もレビューしてください。
+3. Settings → Environments で [Environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) `release` を作ります。Deployment branches and tags は **Selected branches and tags** とし、種類が **Tag** の `v*` だけを追加します。Required reviewers にリリース担当者を指定します。1人で承認する場合は Prevent self-review をオフにします。
+4. 保護を設定してから、次の2つを **`release` の Environment secrets** に登録します。リポジトリや組織の同名の Secret は使いません。
 
-公開するたびに、次のことをします。
+   | 名前 | 値 |
+   |---|---|
+   | `UPDATER_KEY` | Tavluk 用の秘密鍵ファイルの中身をそのまま。ファイル名や `.pub` は使いません |
+   | `UPDATER_KEY_PASSWORD` | その鍵のパスワード。パスワードのない鍵では登録不要です |
 
-1. `src-tauri/Cargo.toml` の `version` を上げ、`src-tauri` で `cargo update --workspace --offline` を実行して `Cargo.lock` にも反映します。両方をコミットします。
+   秘密鍵とパスワードは GitHub とリポジトリの外にも安全に保管してください。配布済みの版が信頼する公開鍵と更新先は [tauri.conf.json](src-tauri/tauri.conf.json) の `plugins.updater` に組み込まれています。秘密鍵を失うと、配布済みの版を自動で更新できません。
 
-   必ず知らせたい更新なら、`[package.metadata.update]` の `important_below` もその版にします。それより古い版を使っている人には、重要な更新として出ます。次の版でも値は戻しません。
-2. 複製に同期し、Windows で作ります。`-BaseUrl` の最後は、次に作るリリースのタグです。`-Notes` は重要な更新で表示する説明です。
+別の配布元で独自に公開する場合だけ、`pnpm tauri signer generate -w 鍵のパス` で専用の鍵を作り、`pubkey`（`.pub` ファイルの中身）と `endpoints` の両方を変更してください。Tavluk の更新には既存の鍵を使います。
 
-   ```powershell
-   $env:TAURI_SIGNING_PRIVATE_KEY = "秘密鍵ファイルのパス"
-   powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://github.com/adhi-jp/tavluk/releases/download/v0.2.0 -Notes "直した内容"
+#### 版を公開する手順
+
+1. `src-tauri/Cargo.toml` の `version` を決め、`src-tauri` で `cargo update --workspace --offline` を実行し、`Cargo.lock` と一緒にコミットします。配布済みの版より大きな値にします。重要な更新は `[package.metadata.update]` の `important_below` もその版にします。それより古い版に通知されます。以後は値を下げません。
+2. `main` に反映し、Actions の **Build and release Windows x64** で検査結果と `windows-x64` 成果物を確認します。手動で試す場合は Run workflow で `main` を選びます。CI は WSL の実環境やデスクトップを必要とするテストを除くため、公開前に Windows で上記の全テストも実行してください。
+3. 確認したコミットに `v数字.数字.数字` 形式のタグを付け、そのタグだけを push します。以下は HEAD が確認済みの `0.2.0` の場合です。注釈の件名は重要な更新の説明に使います（最大500文字）。
+
+   ```sh
+   git tag -a v0.2.0 HEAD -m "伝言を取り消した後、すぐに再取得できるようにしました"
+   git push origin refs/tags/v0.2.0
    ```
 
-   鍵のパスワードは、途中で聞かれたら入力します。
+4. タグの実行では、版と `main` の履歴を確認し、再度ビルドします。Actions の Review deployments でタグのコミット、ワークフロー、検査結果を確認してから `release` を承認します。タグ先のワークフローが動くため、タグ名だけで判断しないでください。
+5. 署名専用ジョブで、検査したインストーラーに版番号付きの署名を付け、組み込みの公開鍵で検証します。公開権限は別のジョブだけが持ちます。下書きにインストーラーと `latest.json` を添付し、両方のハッシュを照合してから正式版として公開します。公開後はログインせずに [最新の更新情報](https://github.com/adhi-jp/tavluk/releases/latest/download/latest.json) と記載のファイルを取得できることを確認してください。
 
-3. GitHub でタグ `v0.2.0` のリリースを下書きとして作り、`src-tauri\target\release\bundle\update\` の 2 つのファイルを添付してから公開します。「Pre-release」にはしません。`latest.json` が最新の版として配られないためです。
+同じタグの下書きや公開済みの版があると処理は止まります。アップロード失敗で残った未公開の下書きは、内容を確認して破棄してから元の実行を再試行します。公開した版はダウンロード済みの端末から取り消せません。問題を修正して新しい版を公開してください。
 
-公開した版は取り下げられません。リリースを消しても、ダウンロード済みの Tavluk には適用されます。問題が見つかったら、直した新しい版を公開します。
+#### 手元で更新ファイルを作る場合
+
+[release.ps1](tools/windows/release.ps1) も引き続き使えます。Windows の複製で次を実行すると `src-tauri\target\release\bundle\update\` に2ファイルを作ります。公開は行いません。鍵のパスワードは、途中で聞かれたら入力します。
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = "秘密鍵ファイルのパス"
+powershell -ExecutionPolicy Bypass -File tools\windows\release.ps1 -BaseUrl https://github.com/adhi-jp/tavluk/releases/download/v0.2.0 -Notes "直した内容"
+```
 
 コードを変更するときの注意は [AGENTS.md](AGENTS.md) にあります。
 

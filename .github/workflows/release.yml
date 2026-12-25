@@ -1,0 +1,231 @@
+name: Build and release Windows x64
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: >-
+      !github.event.deleted &&
+      (github.ref == 'refs/heads/main' ||
+       (github.event_name == 'push' && github.ref_type == 'tag' &&
+        github.event.created && !github.event.forced))
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      below: ${{ steps.check.outputs.below }}
+      key: ${{ steps.check.outputs.key }}
+      notes: ${{ steps.check.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate the release commit, version and update settings
+        id: check
+        env:
+          PRIVATE: ${{ github.event.repository.private }}
+        run: python3 tools/ci/release.py
+
+  windows:
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    env:
+      RUSTUP_TOOLCHAIN: stable-x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Prepare the Windows toolchain
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy --component rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd install --global pnpm@12.23.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Path tests mark only C: as a local drive, including relative fixtures.
+          git checkout-index --all --prefix=C:/tavluk/
+      - name: Fetch the pinned ConPTY and dependencies
+        working-directory: C:\tavluk
+        run: |
+          ./tools/windows/fetch-conpty.ps1
+          pnpm.cmd install --frozen-lockfile
+      - name: Check, test and build the frontend
+        working-directory: C:\tavluk
+        run: |
+          pnpm.cmd run check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm.cmd test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          pnpm.cmd run build
+      - name: Check Rust and run tests that need no WSL distribution or desktop
+        working-directory: C:\tavluk\src-tauri
+        run: |
+          cargo fmt --check
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked -- `
+            --skip wsl_bash_ `
+            --skip wsl_repository_recent_files_and_stalled_linux_process_group `
+            --skip shutdown_stops_the_wsl_wrapper_and_its_running_queue_command `
+            --skip wsl_receives_session_environment `
+            --skip named_distribution_starts_in_a_directory_with_a_space `
+            --skip powershell_can_start_in_a_user_selected_wsl_share `
+            --skip wsl_checks_a_real_directory_before_launch `
+            --skip wsl_repeat_falls_back_for_a_nonlocal_mount_and_missing_directory `
+            --skip wsl_codex_wakes_only_the_open_main_conversation_and_stops_with_the_link `
+            --skip visible_window_breakaway_and_other_tab_survive `
+            --skip windows_toast_history_replacement_removal_and_cleanup
+      - name: Build and inspect the NSIS installer
+        id: package
+        working-directory: C:\tavluk
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          pnpm.cmd tauri build --ci -- --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = Get-Item -LiteralPath "src-tauri/target/release/bundle/nsis/Tavluk_$($env:VERSION)_x64-setup.exe"
+          ./tools/windows/check-installer.ps1 -Installer $setup.FullName
+          $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: C:/tavluk/src-tauri/target/release/bundle/nsis/Tavluk_${{ needs.validate.outputs.version }}_x64-setup.exe
+          if-no-files-found: error
+          overwrite: true
+
+  sign:
+    needs: [validate, windows]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    # Restrict this environment to v* tags. Never check out or run project code here.
+    environment: release
+    permissions: {}
+    outputs:
+      manifest: ${{ steps.manifest.outputs.sha256 }}
+    env:
+      VERSION: ${{ needs.validate.outputs.version }}
+      SETUP: Tavluk_${{ needs.validate.outputs.version }}_x64-setup.exe
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+      - name: Verify the installer and prepare the signing tool
+        env:
+          HASH: ${{ needs.windows.outputs.sha256 }}
+          PUBLIC_KEY: ${{ needs.validate.outputs.key }}
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n' "$HASH" "$SETUP" | sha256sum --check --strict
+          printf '%s' "$PUBLIC_KEY" | base64 --decode > updater.pub
+          # Ubuntu 24.04 amd64. Extract without running package install scripts.
+          curl --fail --silent --show-error --retry 3 -o minisign.deb \
+            https://archive.ubuntu.com/ubuntu/pool/universe/m/minisign/minisign_0.11-1_amd64.deb
+          echo '854c5f9dddaa99a02915f8cacd41e03442cb6cda25f7bbc53c0a3d297bcd064f  minisign.deb' | sha256sum --check --strict
+          dpkg-deb --extract minisign.deb "$RUNNER_TEMP/minisign"
+      - name: Sign the exact installer and bind its version
+        env:
+          UPDATER_KEY: ${{ secrets.UPDATER_KEY }}
+          UPDATER_KEY_PASSWORD: ${{ secrets.UPDATER_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${UPDATER_KEY:?Set UPDATER_KEY in the release environment}"
+          key=$(mktemp)
+          trap 'rm -f -- "$key"' EXIT
+          # A Tauri .key is a base64-encoded minisign secret key.
+          printf '%s' "$UPDATER_KEY" | tr -d '\r\n' | base64 --decode > "$key"
+          unset UPDATER_KEY
+          "$RUNNER_TEMP/minisign/usr/bin/minisign" -S -s "$key" -m "$SETUP" \
+            -t "version:$VERSION" <<< "$UPDATER_KEY_PASSWORD"
+      - name: Verify the signature and create latest.json
+        id: manifest
+        env:
+          BELOW: ${{ needs.validate.outputs.below }}
+          NOTES: ${{ needs.validate.outputs.notes }}
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/minisign/usr/bin/minisign" -V -p updater.pub -m "$SETUP"
+          test "$(sed -n '3p' "$SETUP.minisig")" = "trusted comment: version:$VERSION"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$SETUP"
+          jq -n --arg version "$VERSION" --arg below "$BELOW" --arg notes "$NOTES" \
+            --arg url "$url" --arg signature "$(base64 -w0 "$SETUP.minisig")" \
+            '{version: $version, notes: $notes, important_below: $below,
+              platforms: {"windows-x86_64": {url: $url, signature: $signature}}}' > latest.json
+          echo "sha256=$(sha256sum latest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: latest-json
+          path: latest.json
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [validate, windows, sign]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    concurrency: stable-windows-release
+    permissions:
+      contents: write
+    steps:
+      # No checkout or signing key on the runner with release write access.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: latest-json
+      - name: Check the tag and publish both verified assets together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SETUP: Tavluk_${{ needs.validate.outputs.version }}_x64-setup.exe
+          SETUP_HASH: ${{ needs.windows.outputs.sha256 }}
+          MANIFEST_HASH: ${{ needs.sign.outputs.manifest }}
+        run: |
+          set -euo pipefail
+          printf '%s  %s\n%s  latest.json\n' "$SETUP_HASH" "$SETUP" "$MANIFEST_HASH" | sha256sum --check --strict
+          tag=$GITHUB_REF_NAME
+          check_tag() {
+            test "$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha)" = "$GITHUB_SHA"
+          }
+          check_tag
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > releases.json
+          if jq -e --arg tag "$tag" 'any(.[][]; .tag_name == $tag)' releases.json >/dev/null; then
+            echo "A release or draft already exists for $tag. Inspect it before retrying." >&2
+            exit 1
+          fi
+          # A late run must never move latest or the important-update threshold backwards.
+          previous=$(jq -r '.[][] | select(.draft == false and .prerelease == false) | .tag_name
+            | select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))' releases.json | sort -V | tail -1)
+          if [[ -n $previous ]]; then
+            printf '%s\n%s\n' "$previous" "$tag" | sort -VC
+            gh release download "$previous" --pattern latest.json --output previous.json
+            jq -e --slurpfile old previous.json '
+              def parts: split(".") | map(tonumber);
+              (.important_below | parts) >= ($old[0].important_below | parts)' latest.json >/dev/null
+          fi
+
+          gh release create "$tag" --verify-tag --draft --generate-notes --title "Tavluk $tag" \
+            --notes "Windows x64 用のインストーラーは $SETUP です。latest.json は自動更新に使います。" \
+            "$SETUP" latest.json
+          id=$(gh release view "$tag" --json databaseId --jq .databaseId)
+          gh api "repos/$GH_REPO/releases/$id" | jq -e \
+            --arg tag "$tag" --arg setup "$SETUP" --arg exe "sha256:$SETUP_HASH" --arg manifest "sha256:$MANIFEST_HASH" '
+              .draft and .tag_name == $tag and (.assets | length == 2) and
+              any(.assets[]; .name == $setup and .digest == $exe) and
+              any(.assets[]; .name == "latest.json" and .digest == $manifest)' >/dev/null
+          check_tag
+          gh api --method PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f make_latest=true --jq .html_url
