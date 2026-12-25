@@ -363,11 +363,62 @@ fn codex_messages(page: &mut Page, bash: bool) {
     ] {
         typed(page, line, &[&format!("{text}{args}!")]);
     }
+    if !bash {
+        typed(
+            page,
+            r#"codex -m x -i a.png,b.png "a b" -- 7 'x=y'"#,
+            &[&format!(
+                "{text}{messages}[-m][x][-i][a.png,b.png][a b][--][7][x=y]!"
+            )],
+        );
+        for (line, args) in [
+            ("$verb = 'exec'; codex $verb", "[exec]"),
+            (r#"$verb = 'e'; codex "$verb""#, "[e]"),
+            ("$verbs = @('review'); codex @verbs", "[review]"),
+            ("codex $('exec')", "[exec]"),
+            ("codex ('re' + 'view')", "[review]"),
+            ("$verb = 'e'; codex -- $verb", "[--][e]"),
+            ("codex -- 'review'", "[--][review]"),
+            ("codex --% exec", "[exec]"),
+        ] {
+            typed(page, line, &[&format!("{text}{args}!")]);
+        }
+        for line in [
+            "$verb = 'exec'; codex -m:$verb",
+            "$verb = 'exec'; codex -i a.png,$verb",
+            "codex -m:exec",
+            "codex -i a.png,review",
+            "codex --% hello",
+            r#"codex 'a"b'"#,
+            "codex ''",
+        ] {
+            typed(page, line, &[&text]);
+            let output = String::from_utf8_lossy(&page.data);
+            assert!(!output.contains("mcp_servers.tavluk="), "{output:?}");
+        }
+        typed(
+            page,
+            "$verb = 'exec'; echo INPUT | codex $verb pipe",
+            &[&format!("{text}[exec][pipe]!"), "READ[INPUT]"],
+        );
+        typed(
+            page,
+            r#"$verb = 'review'; codex $verb; codex live; echo "CODE=$LASTEXITCODE!""#,
+            &[
+                &format!("{text}[review]!"),
+                &format!("{text}{messages}[live]!"),
+                "CODE=37!",
+            ],
+        );
+    }
     typed(page, disable_text, &[]);
     let options = format!("[--no-daemon]{messages}");
     codex_arguments(page, bash, &options);
     typed(page, "codex hello", &[&format!("ARGS{options}[hello]!")]);
     typed(page, "codex review", &["ARGS[review]!"]);
+    if !bash {
+        typed(page, "$verb = 'exec'; codex $verb", &["ARGS[exec]!"]);
+    }
     typed(page, disable_messages, &[]);
     typed(page, "codex plain", &["ARGS[plain]!"]);
 }
@@ -429,6 +480,59 @@ fn powershell_codex(shell: Shell) {
         "$env:TAVLUK_AGENT_TEXT = '1'; $env:TAVLUK_MESSAGES = '1'",
         &[],
     );
+    typed(&mut page, "$env:TAVLUK_TEST_VERB = 'exec'", &[]);
+    for line in ["codex 'e^xec'", "codex '%TAVLUK_TEST_VERB%'"] {
+        typed(&mut page, line, &[&format!("ARGS{TEXT}[exec]!")]);
+    }
+    typed(&mut page, "$env:TV_TEST_ARG = 'x exec'", &[]);
+    typed(
+        &mut page,
+        "codex -m%TV_TEST_ARG%",
+        &[&format!("ARGS{TEXT}[-mx][exec]!")],
+    );
+    typed(&mut page, "Set-Item 'Env:TV TEST SPACE' 'exec'", &[]);
+    for line in ["codex '%TV TEST SPACE%'", "codex %TV TEST SPACE%"] {
+        typed(&mut page, line, &[&format!("ARGS{TEXT}[exec]!")]);
+    }
+    typed(&mut page, "codex -m^x", &[&format!("ARGS{TEXT}[-mx]!")]);
+    if matches!(shell, Shell::Pwsh) {
+        typed(
+            &mut page,
+            r#"codex "`u{25}TAVLUK_TEST_VERB`u{25}""#,
+            &[&format!("ARGS{TEXT}[exec]!")],
+        );
+    }
+    let with_messages = format!("ARGS{TEXT}[-c][mcp_servers.tavluk=");
+    for (line, args) in [
+        ("codex '50%'", "[50%]!"),
+        ("codex '50% to 80%'", "[50% to 80%]!"),
+        (r#"codex 'C:\plain\'"#, r#"[C:\plain\]!"#),
+    ] {
+        typed(&mut page, line, &[&with_messages, args]);
+    }
+    let trailing_slash = r#"codex -m 'a b\' 'c exec --help'"#;
+    if matches!(shell, Shell::PowerShell) {
+        typed(
+            &mut page,
+            trailing_slash,
+            &[&format!("ARGS{TEXT}[-m]"), "[exec][--help]!"],
+        );
+    } else {
+        typed(
+            &mut page,
+            "Write-Output ('ARGMODE' + (Test-Path Variable:PSNativeCommandArgumentPassing))",
+            &[],
+        );
+        if String::from_utf8_lossy(&page.data).contains("ARGMODETrue") {
+            typed(
+                &mut page,
+                trailing_slash,
+                &[&with_messages, r#"[-m][a b\][c exec --help]!"#],
+            );
+        } else {
+            typed(&mut page, trailing_slash, &[&format!("ARGS{TEXT}[-m]")]);
+        }
+    }
     typed(
         &mut page,
         r#"function Mine { "ALIAS[$($args -join ',')]!" }; Set-Alias codex Mine"#,

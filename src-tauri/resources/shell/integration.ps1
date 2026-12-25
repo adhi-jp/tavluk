@@ -26,8 +26,14 @@ if (Test-Path Function:PSConsoleHostReadLine) {
         # A function named codex would lose "--", split "a,b" and pass no piped input.
         if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES) -and $line -like '*codex*') {
             try {
-                $type = (Get-Command codex -ErrorAction Stop).CommandType
+                $resolved = Get-Command codex -ErrorAction Stop
+                $type = $resolved.CommandType
                 if ($type -in 'Application','ExternalScript') {
+                    $batchFile = $type -eq 'Application' -and [IO.Path]::GetExtension($resolved.Path) -in '.cmd','.bat'
+                    $batchVariable = '%[^\s%][^%]*%'
+                    $batchMetacharacter = '[&|<>^]'
+                    $oldQuoting = $PSVersionTable.PSVersion.Major -le 5 -or
+                        !(Test-Path Variable:PSNativeCommandArgumentPassing)
                     $errors = $null
                     $ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$null, [ref]$errors)
                     if (!$errors) {
@@ -39,13 +45,51 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                         foreach ($command in $commands) {
                             $options = ''
                             $messages = $env:TAVLUK_MESSAGES
+                            # Batch variable names can span multiple PowerShell arguments.
+                            if ($messages -and $batchFile -and $command.Extent.Text -match $batchVariable) {
+                                $messages = $null
+                            }
                             $noDaemon = $true
                             foreach ($arg in $command.CommandElements) {
-                                if ($arg -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -and
-                                    $arg -isnot [System.Management.Automation.Language.ExpandableStringExpressionAst]) { continue }
-                                if ($arg.Value -cin 'exec','e','review') { $messages = $null }
-                                if ($arg.Value -cin 'queue','remote-control','--no-daemon' -or $arg.Value -clike '--remote*') {
+                                if (($arg -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                                    $arg -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and
+                                    ($arg.Value -cin 'queue','remote-control','--no-daemon' -or $arg.Value -clike '--remote*')) {
                                     $noDaemon = $false
+                                }
+                                # Add messages only when the arguments can be checked without evaluating the line.
+                                if (!$messages) { continue }
+                                if ($arg.Extent.Text -ceq '--%') {
+                                    $messages = $null
+                                    continue
+                                }
+                                $value = $arg
+                                if ($arg -is [System.Management.Automation.Language.CommandParameterAst]) {
+                                    if ($batchFile -and $arg.ParameterName -match $batchMetacharacter) {
+                                        $messages = $null
+                                        continue
+                                    }
+                                    $value = $arg.Argument
+                                    if ($null -eq $value) { continue }
+                                }
+                                $values = if ($value -is [System.Management.Automation.Language.ArrayLiteralAst]) {
+                                    $value.Elements
+                                } else {
+                                    $value
+                                }
+                                foreach ($element in $values) {
+                                    if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                                        # Batch expansion and older native quoting can change what Codex sees.
+                                        $literal = $element.Value
+                                        $batchExpansion = $batchFile -and ($literal -match $batchVariable -or
+                                            ($literal -notmatch '\s' -and $literal -match $batchMetacharacter))
+                                        $trailingSlash = $oldQuoting -and $literal.EndsWith('\') -and $literal -match '\s'
+                                        if ($literal -cnotin '','--%','exec','e','review' -and !$literal.Contains('"') -and
+                                            !$batchExpansion -and !$trailingSlash) { continue }
+                                    } elseif ($element -is [System.Management.Automation.Language.ConstantExpressionAst]) {
+                                        continue
+                                    }
+                                    $messages = $null
+                                    break
                                 }
                             }
                             # On the shared server Codex would run with the environment of another tab.
