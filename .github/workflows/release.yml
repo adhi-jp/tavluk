@@ -61,6 +61,11 @@ jobs:
         run: |
           ./tools/windows/fetch-conpty.ps1
           pnpm.cmd install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The license check reads the crates and uses no network itself.
+          cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tools/licenses.mjs --check
       - name: Check, test and build the frontend
         working-directory: C:\tavluk
         run: |

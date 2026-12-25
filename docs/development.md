@@ -48,6 +48,30 @@ You need:
 
    The installer is in `src-tauri\target\release\bundle\nsis\` in the copy.
 
+## License notices
+
+The installer contains the licenses of the third-party components, from `src-tauri/resources/licenses/`. [licenses.mjs](../tools/licenses.mjs) writes `THIRD-PARTY.txt` there from the crates in `Cargo.lock` and the npm packages that the page imports. Run it after every change of a lockfile or of an import from a package. CI stops if the file is out of date.
+
+1. In the Windows copy, after a sync and `pnpm install --frozen-lockfile`, run the script. It uses no network, so `cargo fetch` first gets the crates.
+
+   ```powershell
+   cargo fetch --locked --manifest-path src-tauri\Cargo.toml
+   node tools\licenses.mjs
+   ```
+
+2. Copy `src-tauri\resources\licenses\THIRD-PARTY.txt` back to the repository in WSL, and commit it. `node tools\licenses.mjs --check` only compares.
+
+If a package has no license file and the script knows no text for its license, it stops. Then add the source of the text at the top of the script.
+
+The other files in the folder are unchanged copies, and nothing checks them. Compare them by hand when their component changes:
+
+| File | Copied from |
+|---|---|
+| `RUST-STANDARD-LIBRARY.html` | `share\doc\rust\COPYRIGHT-library.html` in the folder that `rustc --print sysroot` prints |
+| `WEBVIEW2-LOADER.txt` | `LICENSE.txt` in the NuGet package `Microsoft.Web.WebView2`, in the version of the loader in `webview2-com-sys` |
+| `NSIS.txt`, `NSIS-TAURI-UTILS.txt` | `COPYING` and `LICENSE_MIT` in the NSIS folders that `pnpm tauri build` puts into `%LOCALAPPDATA%\tauri` |
+| `TINY-INFLATE.txt`, `UNICODE-TRIE.txt` | `LICENSE` in the npm packages `tiny-inflate` and `unicode-trie`. `@xterm/addon-unicode-graphemes` contains their code without the license |
+
 ## Publish an update
 
 [GitHub Actions](../.github/workflows/release.yml) builds the Windows x64 version. A push to `main` or a manual run on `main` only checks and builds. **When you push a new stable version tag, the workflow automatically signs the installer that passed the checks and publishes it on GitHub Releases. With the setup below, no approval on GitHub is needed.**

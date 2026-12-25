@@ -13,7 +13,7 @@ Requirements
 - WSL (optional). bash is the recommended shell
 - Git (optional). Windows tabs use the `git` of Windows, and WSL tabs use the `git` of the distribution
 
-Contents: [Installation](#installation) / [First steps](#first-steps) / [Reading the sidebar](#reading-the-sidebar) / [Keys and mouse](#keys-and-mouse) / [Links and images](#links-and-images) / [Notifications](#notifications) / [Messages between agents](#messages-between-agents) / [Updates](#updates) / [Settings](#settings) / [Closing tabs and the app](#closing-tabs-and-the-app) / [Limits and remedies](#limits-and-remedies) / [Uninstalling](#uninstalling)
+Contents: [Installation](#installation) / [First steps](#first-steps) / [Reading the sidebar](#reading-the-sidebar) / [Keys and mouse](#keys-and-mouse) / [Links and images](#links-and-images) / [Notifications](#notifications) / [Messages between agents](#messages-between-agents) / [Updates](#updates) / [Settings](#settings) / [Closing tabs and the app](#closing-tabs-and-the-app) / [Limits and remedies](#limits-and-remedies) / [Uninstalling](#uninstalling) / [Licenses](#licenses)
 
 ## Installation
 
@@ -630,3 +630,7 @@ If the following remain, you can delete them by hand.
 | `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\app.adhi.tavluk` in the registry | The name and icon used for notifications |
 
 Tavluk writes nothing inside WSL or to the settings of the agents.
+
+## Licenses
+
+The licenses of the third-party components in Tavluk are in `resources\licenses\THIRD-PARTY.txt` in the folder where Tavluk is installed (normally `%LOCALAPPDATA%\Tavluk`), and in the files next to it.
