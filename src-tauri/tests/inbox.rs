@@ -152,6 +152,8 @@ fn powershell(shell: Shell) {
     let script = concat!(
         "$plugin = ($env:CLAUDE_CODE_PLUGIN_DIRS -split ';')[-1]\n",
         "if (![IO.File]::Exists(\"$plugin/../../tavluk-notify.exe\")) { exit 1 }\n",
+        // The console of an English Windows cannot write Japanese by default.
+        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n",
         "[Console]::Write('\x1b]9;猫\x07\x1b]777;notify;題;犬;鳥\x1b\\')\n",
         "tavluk-notify.exe --title 完了 本文",
     );
