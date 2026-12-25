@@ -80,11 +80,12 @@ test("fences accept descriptions and close only on the same sign at least as lon
   expect(tidy("```a`b```\n- 次")).toBe("a`b\n・次");
 });
 
-test("leaving a code block in a deep quote takes no noticeable time", () => {
+test("deep quotes and long runs of spaces take no noticeable time", () => {
   // The page waits for this text, and any program in a tab can send it.
   const deep = "> ".repeat(30);
   const start = performance.now();
   expect(tidy(`${deep}\`\`\`\n${deep}a\n${deep.slice(2)}**b**`)).toBe("a\nb");
+  expect(tidy("a" + " ".repeat(65536) + "b")).toBe("a" + " ".repeat(998) + "…");
   expect(performance.now() - start).toBeLessThan(500);
 });
 

@@ -1,4 +1,5 @@
-const tags = /\s*(?:<(?:br\s*\/?|\/?(?:details|summary)(?:\s[^<>]*)?)>\s*)+/gi;
+// The first part keeps a long run of spaces from being tried again from each of them.
+const tags = /(?<!\s)\s*(?:<(?:br\s*\/?|\/?(?:details|summary)(?:\s[^<>]*)?)>\s*)+/gi;
 
 function lineText(line: string) {
   // Hide code before processing links, emphasis and table cells.
