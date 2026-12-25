@@ -28,6 +28,34 @@ test("formatting goes, words, numbers and literal code stay", () => {
   for (const [input, expected] of cases) expect(tidy(input), input).toBe(expected);
 });
 
+test("HTML folding, line breaks, images and quoted code blocks are tidied", () => {
+  const cases = [
+    ["<details>\n<summary>変更したファイル</summary>\n\n- `src/a.ts`\n\n</details>\n\n完了", "変更したファイル\n・src/a.ts\n完了"],
+    ["前<details open><summary>ログ</summary>本文</details>次", "前\nログ\n本文\n次"],
+    ["<details> <summary>ログ</summary> 本文 </details> 次", "ログ\n本文\n次"],
+    ['<DETAILS class="a"><Summary>## 見出し</SUMMARY>- 項目</Details>', "見出し\n・項目"],
+    ["成功<br>失敗", "成功\n失敗"],
+    ["a<BR/>b<br />c", "a\nb\nc"],
+    ["前**太<br>字**と[リ<br>ンク](https://e.example)", "前太\n字とリ\nンク"],
+    ["- <summary>a</summary>b\n1. <br>c", "・a\nb\n1. c"],
+    ["- <details>\n  <summary>a</summary>\n\n  b\n  </details>\n- c", "・a\nb\n・c"],
+    ["項目 | 結果\nテスト | 成功<br>警告", "項目 | 結果\nテスト | 成功 警告"],
+    ["> ```sh\n> a\n\n## 結果\n- b", "a\n結果\n・b"],
+    ["| a<br>b | c <br/> d |", "a b / c d"],
+    ["> | <summary>a</summary> | b |", "a / b"],
+    ["![画面](shot.png)", "画面"],
+    ["![](a.png)", "![](a.png)"],
+    ["> ```diff\n> - old\n> + new\n> ```\n> - 次", "- old\n+ new\n・次"],
+    ["> ```\n> > prompt\n>   x\n> ```", "> prompt\n  x"],
+    ["> > ~~~\n> > > a\n> >\n> > ~~~\n**次**", "> a\n\n次"],
+    ["```\n> - a\n> ```\n```", "> - a\n> ```"],
+    ["`<details>` と `<br>`", "<details> と <br>"],
+    ["```html\n<details>\n a<br>b\n```", "<details>\n a<br>b"],
+    ["Vec<T> と <path> と <detailsX> と <kbd>", "Vec<T> と <path> と <detailsX> と <kbd>"],
+  ] as const;
+  for (const [input, expected] of cases) expect.soft(tidy(input), input).toBe(expected);
+});
+
 test("identifiers, arithmetic, globs and indexed calls stay intact outside inline code", () => {
   for (const text of [
     "__init__ と __x__",

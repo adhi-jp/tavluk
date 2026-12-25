@@ -1,3 +1,5 @@
+const tags = /\s*(?:<(?:br\s*\/?|\/?(?:details|summary)(?:\s[^<>]*)?)>\s*)+/gi;
+
 function lineText(line: string) {
   // Hide code before processing links, emphasis and table cells.
   const code: string[] = [];
@@ -6,38 +8,49 @@ function lineText(line: string) {
       code.push(value);
       return "\0" + (code.length - 1) + "\0";
     })
-    .replace(/^(?:>\s*)+/, "")
-    .replace(/^#{1,6}\s+/, "");
+    .replace(/^(?:>\s*)+/, "");
+  // A table row stays on one line, and a list sign beside its text.
+  text = text.replace(tags, text.includes("|") ? " " : "\n").trim()
+    .replace(/^([-*+]|\d+[.)])\n/, "$1 ")
+    .replace(/^#{1,6}\s+/gm, "");
   if (/^([-*_])(?:\s*\1){2,}$/.test(text)) return "";
-  text = text.replace(/^[-*+]\s+/, "・");
+  text = text.replace(/^[-*+](?:\s+|$)/gm, "・");
   if (text.startsWith("|") && text.endsWith("|")) {
     const cells = text.slice(1, -1).split("|").map(cell => cell.trim());
     if (cells.every(cell => /^:?-+:?$/.test(cell))) return "";
     text = cells.join(" / ");
   }
-  return text.replace(/(?<!\w)\[([^\[\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
+  return text.replace(/(?<!\w)!?\[([^\[\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
     // Between two letters, digits or slashes the sign is an operator or a path.
-    .replace(/(?:(?<![a-z0-9/])\*\*|\*\*(?![a-z0-9/]))(?=\S)((?:(?!\*\*).)+?)(?<!\s)(?:\*\*(?![a-z0-9/])|(?<![a-z0-9/])\*\*)/gi, "$1")
+    .replace(/(?:(?<![a-z0-9/])\*\*|\*\*(?![a-z0-9/]))(?=\S)((?:(?!\*\*).)+?)(?<!\s)(?:\*\*(?![a-z0-9/])|(?<![a-z0-9/])\*\*)/gis, "$1")
     .replace(/\0(\d+)\0/g, (_, i: string) => code[Number(i)]!);
 }
 
 export function tidy(answer: string) {
   const lines: string[] = [];
   let fence = "";
+  let quote = /^/;
   for (const line of answer.split(/\r\n?|\n/)) {
+    // The end of a quote also ends a code block in it.
+    if (!quote.test(line)) fence = "";
     if (fence) {
-      const end = line.trim();
+      const body = line.replace(quote, "");
+      const end = body.trim();
       if (end.startsWith(fence) && /^(?:`+|~+)$/.test(end)) fence = "";
-      else lines.push(line);
+      else lines.push(body);
       continue;
     }
-    const start = /^\s*(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
+    const start = /^\s*((?:>\s*)*)(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
     if (start) {
-      fence = start[1]!;
+      // More quote signs than before the fence belong to the code.
+      quote = new RegExp(`^(?:\\s*> ?){${start[1]!.split(">").length - 1}}`);
+      fence = start[2]!;
       continue;
     }
     const text = lineText(line);
-    if (text) lines.push(text);
+    // The text of a list item can begin after a line that held only a tag.
+    if (lines.at(-1) === "・") lines[lines.length - 1] += text;
+    else if (text) lines.push(text);
   }
   const text = lines.join("\n");
   if (/^[\s\p{P}<>`~|+=]*$/u.test(text)) return "";
