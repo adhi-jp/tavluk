@@ -348,7 +348,12 @@ fn tool_answer(id: &Value, result: Result<&Value, &str>) {
     );
 }
 
-type Calls = Arc<Mutex<HashMap<Value, JoinHandle<()>>>>;
+enum Call {
+    Reading(JoinHandle<()>),
+    Writing,
+}
+
+type Calls = Arc<Mutex<HashMap<Value, Call>>>;
 
 fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
     let mut request = json!({
@@ -371,14 +376,20 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
     let calls = calls.clone();
     pending.insert(
         id.clone(),
-        thread::spawn(move || {
+        Call::Reading(thread::spawn(move || {
             let mut pipe = connect(request);
             let reply = pipe.as_mut().and_then(|p| line(p).ok());
-            // Cancellation and a reply compete to remove the same pending call.
-            if calls.lock().unwrap().remove(&id).is_none() {
-                return;
+            {
+                let mut pending = calls.lock().unwrap();
+                let Some(call) = pending.get_mut(&id) else {
+                    return;
+                };
+                // Interrupting a partial JSON line would corrupt the next reply.
+                // A cancellation during output still withholds the receipt.
+                *call = Call::Writing;
             }
             let Some(reply) = reply else {
+                calls.lock().unwrap().remove(&id);
                 return tool_answer(
                     &id,
                     Err("Could not reach Tavluk. For long messages, name a file instead."),
@@ -390,10 +401,12 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
                 None => Ok(&reply["result"]),
             };
             tool_answer(&id, result);
-            if let Some(mut pipe) = pipe {
+            if calls.lock().unwrap().remove(&id).is_some()
+                && let Some(mut pipe) = pipe
+            {
                 let _ = pipe.get_mut().write_all(b"{\"got\":true}\n");
             }
-        }),
+        })),
     );
 }
 
@@ -408,7 +421,7 @@ fn requests(agent: &str, input: mpsc::Receiver<String>) {
         let Some(id) = request.get("id") else {
             if method == "notifications/cancelled" {
                 let worker = calls.lock().unwrap().remove(&params["requestId"]);
-                if let Some(worker) = worker {
+                if let Some(Call::Reading(worker)) = worker {
                     cancel(worker);
                 }
             }

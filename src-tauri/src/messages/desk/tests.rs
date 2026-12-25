@@ -142,7 +142,7 @@ impl Pair {
     }
 
     fn calls(&mut self) -> Vec<Wake> {
-        self.d.calls(self.now)
+        self.d.calls(self.now, |_| true)
     }
 
     fn wake(&mut self) -> Wake {
@@ -648,6 +648,20 @@ fn sweep_to_the_group_ends_messages_of_a_sender_that_was_closed_before() {
 }
 
 #[test]
+fn a_sender_does_not_learn_a_new_name_outside_its_group() {
+    let mut p = Pair::new(Claude, Claude);
+    p.sweep(Setting::Group, "same");
+    p.post(A, "a2");
+    let mut moved = places("different");
+    moved.get_mut(&key(B).id).unwrap().tab = "new name".into();
+    p.d.sweep(Setting::Group, moved, p.now);
+    let sent = p.take(A)["sent"][0].clone();
+    assert_eq!(sent["state"], "undelivered");
+    assert_eq!(sent["tab"], "窓two");
+    assert!(!sent["tell_user"].as_str().unwrap().contains("new name"));
+}
+
+#[test]
 fn read_names_the_tab_of_the_other_agent_as_it_is_called_now() {
     let mut p = Pair::new(Claude, Codex);
     p.post(A, "a2");
@@ -808,6 +822,23 @@ fn sweep_between_send_lookup_go_and_result() {
             );
         }
     }
+}
+
+#[test]
+fn choosing_one_hook_leaves_the_other_hook_and_its_messages_alone() {
+    let mut p = Pair::new(Claude, Claude);
+    for t in [A, B] {
+        p.state(t, Done);
+    }
+    let first = Target::Hook(p.rest(A, Source::Stop));
+    let second = Target::Hook(p.rest(B, Source::Stop));
+    p.post(A, "a2");
+    p.post(B, "a1");
+    let calls = p.d.calls(p.now, |t| t == second);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].target, second);
+    assert!(p.d.calls(p.now, |t| t == second).is_empty());
+    assert_eq!(p.wake().target, first);
 }
 
 #[test]
@@ -1281,6 +1312,87 @@ fn codex_next_done_ends_a_search_that_still_runs() {
     assert_ne!(next.id, old.id);
     assert!(!p.d.go(B, old.id, B, p.now).unwrap());
     assert!(p.d.go(B, next.id, B, p.now).unwrap());
+}
+
+#[test]
+fn a_new_program_on_the_same_line_does_not_inherit_a_finished_turn() {
+    for (first, second) in [(Claude, Codex), (Codex, Claude)] {
+        let mut p = Pair::new(Claude, first);
+        p.state(B, Working);
+        p.state(B, Done);
+        let link = p.d.tabs[&key(B)].links[0].0;
+        p.d.unlink(link, p.now);
+        p.d.link(B, second, p.now).unwrap();
+        p.post(A, "a3");
+        assert!(p.calls().is_empty());
+        if second == Claude {
+            p.rest(B, Source::Startup);
+            assert!(p.calls().is_empty());
+            p.state(B, Idle);
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+        } else {
+            p.state(B, Working);
+            p.state(B, Done);
+        }
+        p.wake();
+    }
+}
+
+#[test]
+fn a_replacement_link_cannot_reuse_a_done_even_if_it_is_reported_again() {
+    for kind in [Claude, Codex] {
+        for overlap in [false, true] {
+            let mut p = Pair::new(Claude, kind);
+            p.state(B, Working);
+            p.state(B, Done);
+            let old = p.d.tabs[&key(B)].links[0].0;
+            if !overlap {
+                p.d.unlink(old, p.now);
+            }
+            let link = p.d.link(B, kind, p.now).unwrap();
+            let target = match kind {
+                Claude => Target::Hook(p.d.rest(B, "next", Source::Startup, p.now).unwrap()),
+                Codex => Target::Link(link),
+            };
+            p.post(A, "a2");
+            assert!(p.calls().is_empty());
+            p.state(B, Done);
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            p.state(B, Done);
+            if overlap {
+                p.d.unlink(old, p.now);
+            }
+            assert_eq!(p.wake().target, target);
+        }
+    }
+}
+
+#[test]
+fn a_new_claude_startup_hook_can_arrive_before_either_link_changes() {
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Working);
+    p.state(B, Done);
+    p.post(A, "a2");
+    let hook = p.d.rest(B, "next", Source::Startup, p.now).unwrap();
+    assert!(p.calls().is_empty());
+    p.d.link(B, Claude, p.now).unwrap();
+    p.state(B, Idle);
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    assert_eq!(p.wake().target, Target::Hook(hook));
+}
+
+#[test]
+fn a_new_codex_link_invalidates_a_lookup_on_the_old_link() {
+    let (mut p, wake) = looking();
+    let link = p.d.link(B, Codex, p.now).unwrap();
+    assert!(!p.d.go(B, wake.id, B, p.now).unwrap());
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    p.state(B, Done);
+    assert_eq!(p.wake().target, Target::Link(link));
 }
 
 #[test]

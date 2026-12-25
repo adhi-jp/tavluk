@@ -502,6 +502,42 @@ fn killing_the_reader_before_or_after_delivery_preserves_the_message() {
 }
 
 #[test]
+fn a_slow_or_cancelled_stdout_write_settles_only_after_delivery() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    agents(&b);
+    let peer = other(&a, "needs_user");
+    send(&a, &peer["to"], "once");
+    let mut blocked = Client::new(&b, "mcp claude");
+    let id = "x".repeat(1024 * 1024);
+    blocked.call(id.as_str(), READ, json!({}));
+    let out = blocked.0.stdout.as_ref().unwrap();
+    until(|| available(out).unwrap() > 0);
+    thread::sleep(Duration::from_secs(11));
+    assert_eq!(tabs.service.page()["list"][0]["state"], "read");
+    let read = lines(blocked.0.stdout.take().unwrap());
+    assert!(read().contains("once"));
+    blocked.call(2, READ, json!({}));
+    assert!(!read().contains("once"));
+
+    send(&a, &peer["to"], "cancelled");
+    let mut cancelled = Client::new(&b, "mcp claude");
+    cancelled.call(id.as_str(), READ, json!({}));
+    let out = cancelled.0.stdout.as_ref().unwrap();
+    until(|| available(out).unwrap() > 0);
+    cancelled.send(
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}}),
+    );
+    // The helper must process cancellation even while another thread holds stdout.
+    cancelled.call(3, READ, json!({"wait_seconds":100}));
+    other(&a, "now");
+    let read = lines(cancelled.0.stdout.take().unwrap());
+    assert!(read().contains("cancelled"));
+    assert!(read().contains("cancelled"));
+}
+
+#[test]
 fn a_full_batch_fits_in_the_pipe_before_the_client_reads() {
     let tabs = Tabs::new();
     let a = tabs.open(1);

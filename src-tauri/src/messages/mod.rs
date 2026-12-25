@@ -59,8 +59,18 @@ struct Room {
 
 impl Room {
     fn collect(&mut self, now: Instant) {
-        self.wakes.extend(self.desk.calls(now));
+        self.wakes
+            .extend(self.desk.calls(now, |t| matches!(t, Target::Link(_))));
         self.dirty |= self.desk.take_changed();
+    }
+
+    fn wake(&mut self, target: Target, now: Instant) -> Option<u64> {
+        match target {
+            // Unlike Codex, a hook has no later "go" check. Decide only
+            // when its pipe is ready, after any interruption or manual read.
+            Target::Hook(_) => self.desk.calls(now, |t| t == target).pop().map(|w| w.id),
+            Target::Link(_) => self.take(target),
+        }
     }
 
     fn take(&mut self, target: Target) -> Option<u64> {
@@ -326,8 +336,11 @@ impl Service {
         let mut bytes = Vec::new();
         let mut buffer = [0; 4096];
         while !self.stopped() && bytes.len() < LIMIT {
+            // The helper sends a complete receipt only after it flushes stdout.
+            // Backpressure can last longer than the limit for a partial line.
             if let Some((token, until)) = receipt
-                && (Instant::now() >= until || !self.room.lock().unwrap().desk.valid(token))
+                && ((!bytes.is_empty() && Instant::now() >= until)
+                    || !self.room.lock().unwrap().desk.valid(token))
             {
                 return None;
             }
@@ -430,8 +443,7 @@ impl Service {
     fn follow(&self, pipe: &mut File, target: Option<Target>) {
         while !self.stopped() && available(pipe).is_some() {
             let mut room = self.room.lock().unwrap();
-            // A hook stops resting as soon as its wake is queued.
-            if let Some(id) = target.and_then(|t| room.take(t)) {
+            if let Some(id) = target.and_then(|t| room.wake(t, Instant::now())) {
                 drop(room);
                 let hook = matches!(target, Some(Target::Hook(_)));
                 if !write(pipe, json!({"wake":if hook { 0 } else { id }})) {
@@ -562,5 +574,70 @@ fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
             },
         }),
         _ => Err(INVALID),
+    }
+}
+
+#[test]
+fn a_hook_checks_for_work_when_its_pipe_is_ready() {
+    let now = Instant::now();
+    let recipient = Key {
+        id: 2,
+        generation: 1,
+    };
+    for step in 0..=6 {
+        let mut room = Room::default();
+        let places = [1u32, 2].map(|id| {
+            (
+                id,
+                Place {
+                    tab: id.to_string(),
+                    group_id: 1,
+                    group: String::new(),
+                },
+            )
+        });
+        room.desk.sweep(Setting::All, places.into(), now);
+        for id in [1, 2] {
+            let key = Key { id, generation: 1 };
+            room.desk.open(key, id.to_string(), now);
+            room.desk.link(&id.to_string(), Kind::Claude, now).unwrap();
+        }
+        let hook = room.desk.rest("2", "chat", Source::Stop, now).unwrap();
+        let target = Target::Hook(hook);
+        room.desk.report(&recipient, State::Done, now);
+        let send = Tool::Send {
+            to: "a2",
+            text: "hello",
+            time: Stamp {
+                millis: 0,
+                clock: String::new(),
+            },
+        };
+        room.desk.call("1", Caller::Claude, send, now).unwrap();
+        room.collect(now);
+        assert!(room.desk.resting(hook));
+        assert!(room.take(target).is_none());
+
+        match step {
+            0 => room.desk.report(&recipient, State::Idle, now),
+            1 => room.desk.report(&recipient, State::Error, now),
+            2 => room.desk.report(&recipient, State::Blocked, now),
+            3 => {
+                room.desk.rest("2", "next", Source::Clear, now).unwrap();
+            }
+            4 => room.desk.sweep(Setting::Off, BTreeMap::new(), now),
+            5 => {
+                let read = Tool::Read { wait_seconds: 0 };
+                let Reply::Read(id, _) = room.desk.call("2", Caller::Claude, read, now).unwrap()
+                else {
+                    panic!()
+                };
+                room.desk.settle(id);
+            }
+            _ => {}
+        }
+        room.collect(now);
+        assert_eq!(room.wake(target, now).is_some(), step == 6);
+        assert!(room.wake(target, now).is_none());
     }
 }

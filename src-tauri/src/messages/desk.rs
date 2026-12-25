@@ -231,7 +231,8 @@ struct Tab {
     state: State,
     /// Counts how often the work ended, in whatever way.
     ends: u64,
-    done_at: Instant,
+    /// Only while the last Done still belongs to the current program.
+    done_at: Option<Instant>,
     screen_since: Option<Instant>,
     worked: bool,
     sent: usize,
@@ -279,7 +280,7 @@ impl Tab {
             folder: String::new(),
             state: State::Unknown,
             ends: 0,
-            done_at: now,
+            done_at: None,
             screen_since: Some(now),
             worked: false,
             sent: 0,
@@ -329,6 +330,7 @@ impl Tab {
     }
 
     fn end(&mut self) {
+        self.done_at = None;
         self.agent = None;
         self.session = None;
         self.hook = None;
@@ -372,17 +374,19 @@ impl Tab {
                 if let Some(hook) = &self.hook
                     && self.link(Kind::Claude).is_some()
                     && !hook.wait_for_work
-                    && (matches!(self.state, State::Working | State::Done)
+                    && (self.state == State::Working
+                        || self.done_at.is_some()
                         || (self.state == State::Idle
                             && hook.source == Source::Startup
                             && !self.worked))
                 {
                     return Way::Call(Target::Hook(hook.id));
                 }
-                let end = self.done_at + Duration::from_secs(5);
                 if busy {
                     Way::AfterTurn
-                } else if self.state == State::Done && now < end {
+                } else if let Some(end) = self.done_at.map(|at| at + Duration::from_secs(5))
+                    && now < end
+                {
                     Way::Soon(end)
                 } else {
                     starting().unwrap_or(Way::NeedsUser)
@@ -392,7 +396,7 @@ impl Tab {
                 let Some(link) = self.link(Kind::Codex) else {
                     return starting().unwrap_or(Way::NeedsUser);
                 };
-                if self.state == State::Done
+                if self.done_at.is_some()
                     && agent.attempt.as_ref().is_none_or(|a| a.ends != self.ends)
                 {
                     Way::Call(Target::Link(link))
@@ -529,10 +533,10 @@ impl Desk {
             hook.wait_for_work = false;
         }
         let busy = matches!(state, State::Working | State::Blocked);
-        if state != tab.state && !busy {
-            tab.ends += 1;
-            if state == State::Done {
-                tab.done_at = now;
+        if state != tab.state {
+            tab.done_at = (state == State::Done).then_some(now);
+            if !busy {
+                tab.ends += 1;
             }
         }
         if busy {
@@ -548,7 +552,13 @@ impl Desk {
         let key = self.key(token)?;
         let id = self.next();
         let tab = self.tabs.get_mut(&key).unwrap();
+        // The first link can arrive after Done. A later Codex link can belong
+        // to a new program even if the old one has not disconnected yet.
+        let replacement = tab.agent.is_some() && (kind == Kind::Codex || tab.link(kind).is_some());
         tab.ensure(kind, &mut self.agents)?;
+        if replacement {
+            tab.done_at = None;
+        }
         tab.links.push((id, kind));
         self.refresh(now);
         Ok(id)
@@ -556,6 +566,13 @@ impl Desk {
 
     pub fn unlink(&mut self, id: u64, now: Instant) {
         for tab in self.tabs.values_mut() {
+            if tab
+                .agent
+                .as_ref()
+                .is_some_and(|a| tab.link(a.kind) == Some(id))
+            {
+                tab.done_at = None;
+            }
             tab.links.retain(|&(link, _)| link != id);
             if let Some(a) = tab.attempt()
                 && a.wake.target == Target::Link(id)
@@ -583,10 +600,19 @@ impl Desk {
         source: Source,
         now: Instant,
     ) -> Result<u64, String> {
-        self.use_session(token, session, now)?;
         let key = self.key(token)?;
+        // A new startup hook can arrive before the previous link goes away.
+        let new_start = source == Source::Startup
+            && self.tabs[&key]
+                .session
+                .as_deref()
+                .is_some_and(|old| old != session);
+        self.use_session(token, session, now)?;
         let id = self.next();
         let tab = self.tabs.get_mut(&key).unwrap();
+        if new_start {
+            tab.done_at = None;
+        }
         // The last main report can still belong to the previous conversation.
         let wait_for_work = matches!(source, Source::Clear | Source::Resume);
         tab.hook = Some(Hook {
@@ -852,11 +878,15 @@ impl Desk {
         let mut more = 0;
         let mut sent = Vec::new();
         let mut left = BATCH;
+        let group = self.places.get(&key.id).map(|p| p.group_id);
         for m in &mut self.messages {
             if m.mine(address, &tab.session) {
                 let letter = &m.letter;
-                // The user looks for the tab under its present name.
-                let place = self.places.get(&letter.to.key.id);
+                // Show a new name only while the sender may still see it.
+                let place = self
+                    .places
+                    .get(&letter.to.key.id)
+                    .filter(|p| self.setting == Setting::All || Some(p.group_id) == group);
                 let to = place.map_or(&letter.to.tab, |place| &place.tab);
                 let mut item = json!({
                     "id": name(letter.id), "to": letter.to.address, "tab": to, "state": letter.state
@@ -1028,7 +1058,7 @@ impl Desk {
         });
     }
 
-    pub fn calls(&mut self, now: Instant) -> Vec<Wake> {
+    pub fn calls(&mut self, now: Instant, accept: impl Fn(Target) -> bool) -> Vec<Wake> {
         self.expire(now);
         let mut calls = Vec::new();
         for tab in self.tabs.values_mut() {
@@ -1038,6 +1068,9 @@ impl Desk {
             let Way::Call(target) = tab.way(None, now) else {
                 continue;
             };
+            if !accept(target) {
+                continue;
+            }
             let agent = tab.agent.as_mut().unwrap();
             if let Some(a) = &mut agent.attempt
                 && a.stage == Stage::Lookup
@@ -1083,15 +1116,14 @@ impl Desk {
     pub fn go(&mut self, token: &str, id: u64, thread: &str, now: Instant) -> Result<bool, String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
-        let (state, ends) = (tab.state, tab.ends);
+        let (done, ends) = (tab.done_at.is_some(), tab.ends);
         let Some(a) = tab
             .attempt()
             .filter(|a| a.wake.id == id && a.stage == Stage::Lookup)
         else {
             return Ok(false);
         };
-        let current =
-            state == State::Done && a.ends == ends && now < a.started + Duration::from_secs(70);
+        let current = done && a.ends == ends && now < a.started + Duration::from_secs(70);
         if current {
             tab.change_session(thread);
             // Answers to an earlier conversation do not arrive any more.
