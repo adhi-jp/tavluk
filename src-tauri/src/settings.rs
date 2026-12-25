@@ -36,6 +36,8 @@ pub struct Settings {
     pub agent_text: bool,
     #[serde(skip)]
     pub messages: Setting,
+    #[serde(skip)]
+    pub auto_send: bool,
     pub auto_update: bool,
     #[serde(serialize_with = "ai_for_page")]
     pub ai: Option<Ai>,
@@ -88,6 +90,7 @@ impl Default for Settings {
             enabled: true,
             agent_text: true,
             messages: Setting::Off,
+            auto_send: true,
             auto_update: true,
             ai: None,
             errors: vec![],
@@ -113,6 +116,7 @@ pub fn template() -> String {
 
 [agents]
 # messages = "group"   # 別のタブのエージェントとの伝言。group（同じグループ）/ all（全タブ）/ off。新しいタブから反映。届いた側が自動で動き出し、その分の料金がかかる
+# auto_send = true   # 頼まれなくても、必要ならエージェントが自分から伝言を送る。false なら頼まれたときだけ。新しいタブから反映
 
 [notifications]
 # enabled = true
@@ -297,6 +301,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
                     "all" => result.messages = Setting::All,
                     _ => result.errors.push(invalid(&key)),
                 },
+                ("agents.auto_send", Value::Boolean(b)) => result.auto_send = *b,
                 ("update.auto", Value::Boolean(b)) => result.auto_update = *b,
                 ("notifications.ai", Value::Table(t)) => {
                     result.ai = parse_ai(t, &mut result.errors)
@@ -336,7 +341,8 @@ impl Watcher {
     }
 
     pub(crate) fn messages(&mut self) -> Setting {
-        let (setting, stamp) = (self.settings.messages, self.stamp);
+        let (setting, auto_send) = (self.settings.messages, self.settings.auto_send);
+        let stamp = self.stamp;
         // A file that another program holds for a moment is read at the next call.
         let _ = self.refresh();
         // Many editors empty the file before they write it. Off would end every tab for good.
@@ -344,9 +350,14 @@ impl Watcher {
             && time.elapsed().is_ok_and(|age| age < Duration::from_secs(1))
         {
             self.settings.messages = setting;
+            self.settings.auto_send = auto_send;
             self.stamp = stamp;
         }
         self.settings.messages
+    }
+
+    pub(crate) fn auto_send(&self) -> bool {
+        self.settings.auto_send
     }
 
     pub fn new(dir: &Path) -> Self {

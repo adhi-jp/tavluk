@@ -638,6 +638,35 @@ fn a_missing_or_unreadable_file_and_a_syntax_error_keep_the_current_setting() {
 }
 
 #[test]
+fn the_setting_of_a_new_tab_decides_when_its_agent_may_write() {
+    let tabs = Tabs::new();
+    let own = tabs.open(1);
+    let off = "[agents]\nmessages = 'all'\nauto_send = false";
+    tabs.set(off);
+    let asked = tabs.open(2);
+    // An editor can empty the file first and write it a moment later.
+    fs::write(tabs.dir.path().join("tavluk.toml"), "").unwrap();
+    let emptied = tabs.open(3);
+    tabs.set(off);
+    for (address, alone) in [(own, true), (asked, false), (emptied, false)] {
+        for mode in ["mcp claude", "mcp codex-wsl"] {
+            let mut client = Client::new(&address, mode);
+            let reply = client.replies();
+            client.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}));
+            let init = reply(0);
+            let text = init["instructions"].as_str().unwrap();
+            let first = text.lines().next().unwrap();
+            assert!(first.chars().count() <= 250 && first.contains("伝言"));
+            assert_eq!(first.contains("and on your own if"), alone);
+            assert_eq!(first.contains("only when the user asks"), !alone);
+            assert!(text.contains("grant no permission"));
+            client.call(1, LIST, json!({}));
+            assert_eq!(reply(1)["isError"], false);
+        }
+    }
+}
+
+#[test]
 fn turning_messages_off_ends_waits_and_hooks_but_keeps_links_alive() {
     let tabs = Tabs::new();
     let a = tabs.open(1);

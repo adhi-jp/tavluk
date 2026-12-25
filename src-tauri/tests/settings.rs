@@ -210,6 +210,24 @@ fn messages_default_to_off_and_only_the_service_gets_the_range() {
 }
 
 #[test]
+fn agents_may_write_on_their_own_unless_switched_off() {
+    assert!(template().contains("\n# auto_send = true"));
+    for (text, expected) in [
+        ("", true),
+        ("[agents]\nauto_send = true", true),
+        ("[agents]\nauto_send = false", false),
+    ] {
+        let s = parse(text);
+        assert!(s.errors.is_empty());
+        assert_eq!(s.auto_send, expected);
+        assert!(serde_json::to_value(s).unwrap().get("auto_send").is_none());
+    }
+    let s = parse("[agents]\nauto_send = 'false'");
+    assert_eq!(s.errors.len(), 1);
+    assert!(s.errors[0].contains("agents.auto_send"));
+}
+
+#[test]
 fn agent_text_defaults_to_true_and_accepts_only_booleans() {
     assert!(template().contains("[notifications]\n# enabled = true\n# agent_text = true"));
     assert!(parse("").agent_text);

@@ -53,6 +53,7 @@ struct Room {
     /// The link of each connected program, by its process id.
     links: BTreeMap<u32, u64>,
     on: bool,
+    auto_send: bool,
     dirty: bool,
 }
 
@@ -153,7 +154,9 @@ impl Messages {
                 return None;
             }
             room.desk.open(key, token.clone(), now);
-            Some(format!("{token},{}", self.name))
+            // The program in the tab gives its agent another text then.
+            let asked = if room.auto_send { "" } else { ",asked" };
+            Some(format!("{token},{}{asked}", self.name))
         })
     }
 
@@ -203,11 +206,13 @@ impl Service {
         // Keep concurrent sweeps in order without holding the desk across the layout lock.
         let mut reader = self.reader.lock().unwrap();
         let setting = reader.messages();
+        let auto_send = reader.auto_send();
         let places = (self.places)();
         self.change(|room, now| {
             let on = setting != Setting::Off;
             room.dirty |= room.on != on;
             room.on = on;
+            room.auto_send = auto_send;
             room.desk.sweep(setting, places, now);
         });
     }
