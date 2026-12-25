@@ -61,9 +61,13 @@ impl Page {
     }
 
     fn start_as(shell: Shell, launch: Launch) -> Self {
+        Self::start_sized(shell, launch, SIZE)
+    }
+
+    fn start_sized(shell: Shell, launch: Launch, size: (i16, i16)) -> Self {
         let app = Sessions::new(resources());
         let epoch = app.attach().epoch;
-        app.launch(epoch, TAB, shell, SIZE, launch).unwrap();
+        app.launch(epoch, TAB, shell, size, launch).unwrap();
         Self {
             app,
             last: 0,
@@ -287,33 +291,76 @@ fn typed(page: &mut Page, line: &str, expected: &[&str]) {
     }
 }
 
-fn codex_arguments(page: &mut Page, bash: bool) {
-    const OPTION: &str = "ARGS[-c][tui.notification_method=osc9]";
+const TEXT: &str = "[-c][tui.notification_method=osc9]";
+
+fn codex_arguments(page: &mut Page, bash: bool, options: &str) {
     typed(
         page,
         "codex mcp add NAME -- npx -y PKG",
-        &[&format!("{OPTION}[mcp][add][NAME][--][npx][-y][PKG]!")],
+        &[&format!("ARGS{options}[mcp][add][NAME][--][npx][-y][PKG]!")],
     );
     typed(
         page,
         r#"codex -i a.png,b.png "a b""#,
-        &[&format!("{OPTION}[-i][a.png,b.png][a b]!")],
+        &[&format!("ARGS{options}[-i][a.png,b.png][a b]!")],
     );
     typed(
         page,
         "echo INPUT | codex pipe",
-        &[&format!("{OPTION}[pipe]!"), "READ[INPUT]"],
+        &[&format!("ARGS{options}[pipe]!"), "READ[INPUT]"],
     );
     let code = if bash { "$?" } else { "$LASTEXITCODE" };
     typed(
         page,
         &format!(r#"codex one; codex two; echo "CODE={code}!""#),
         &[
-            &format!("{OPTION}[one]!"),
-            &format!("{OPTION}[two]!"),
+            &format!("ARGS{options}[one]!"),
+            &format!("ARGS{options}[two]!"),
             "CODE=37!",
         ],
     );
+}
+
+const WSL_MESSAGES: &str = r#"[-c][mcp_servers.tavluk={command='bash',args=["/with space/resources/shell/codex-mcp.bash"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120}]"#;
+
+fn codex_messages(page: &mut Page, bash: bool) {
+    let (enable, disable_text, disable_messages, messages) = if bash {
+        (
+            "export TAVLUK_MESSAGES=1",
+            "unset TAVLUK_AGENT_TEXT",
+            "unset TAVLUK_MESSAGES",
+            WSL_MESSAGES,
+        )
+    } else {
+        (
+            "$env:TAVLUK_MESSAGES = '1'",
+            "Remove-Item Env:TAVLUK_AGENT_TEXT",
+            "Remove-Item Env:TAVLUK_MESSAGES",
+            "[-c][mcp_servers.tavluk={command='tavluk-agent.exe',args=['mcp','codex'],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME'],tool_timeout_sec=120}]",
+        )
+    };
+    typed(page, enable, &[]);
+    let text = format!("ARGS{TEXT}");
+    codex_arguments(page, bash, &format!("{TEXT}{messages}"));
+    typed(
+        page,
+        r#"codex "explain exec please""#,
+        &[&format!("{text}{messages}[explain exec please]!")],
+    );
+    for (line, args) in [
+        ("codex exec", "[exec]"),
+        ("codex -m x exec", "[-m][x][exec]"),
+        ("codex e", "[e]"),
+        ("codex review", "[review]"),
+    ] {
+        typed(page, line, &[&format!("{text}{args}!")]);
+    }
+    typed(page, disable_text, &[]);
+    codex_arguments(page, bash, messages);
+    typed(page, "codex hello", &[&format!("ARGS{messages}[hello]!")]);
+    typed(page, "codex review", &["ARGS[review]!"]);
+    typed(page, disable_messages, &[]);
+    typed(page, "codex plain", &["ARGS[plain]!"]);
 }
 
 fn powershell_codex(shell: Shell) {
@@ -340,6 +387,7 @@ fn powershell_codex(shell: Shell) {
         $env:Path = $PWD.Path
         if ((Get-Command codex).Path -ne "$PWD\codex.cmd") { exit 1 }
         $env:TAVLUK_AGENT_TEXT = '1'
+        $env:TAVLUK_MESSAGES = $null
         function global:prompt { 'TEST> ' }
         function global:PSConsoleHostReadLine { [Console]::ReadLine() }
         "#,
@@ -350,9 +398,9 @@ fn powershell_codex(shell: Shell) {
         "{exe} -NoProfile -NoLogo -NoExit -EncodedCommand {}",
         encoded(&script)
     );
-    let mut page = Page::start_as(shell, launch);
+    let mut page = Page::start_sized(shell, launch, (320, 30));
     page.until("TEST>");
-    codex_arguments(&mut page, false);
+    codex_arguments(&mut page, false, TEXT);
     typed(
         &mut page,
         "do { codex a } while ($(codex b | Out-Host; $false))",
@@ -364,6 +412,12 @@ fn powershell_codex(shell: Shell) {
     typed(&mut page, "Remove-Item Env:TAVLUK_AGENT_TEXT", &[]);
     typed(&mut page, "codex plain", &["ARGS[plain]!"]);
     typed(&mut page, "$env:TAVLUK_AGENT_TEXT = '1'", &[]);
+    codex_messages(&mut page, false);
+    typed(
+        &mut page,
+        "$env:TAVLUK_AGENT_TEXT = '1'; $env:TAVLUK_MESSAGES = '1'",
+        &[],
+    );
     typed(
         &mut page,
         r#"function Mine { "ALIAS[$($args -join ',')]!" }; Set-Alias codex Mine"#,
@@ -410,7 +464,8 @@ exit 37
             r#"
         HISTFILE=/dev/null
         PS1='TEST> '
-        unset TAVLUK_BIN
+        unset TAVLUK_MESSAGES
+        export TAVLUK_BIN='/with space'
         PATH=$HOME
         [[ $(type -P codex) == "$HOME/codex" ]] || exit 1
         export TAVLUK_AGENT_TEXT=1
@@ -430,7 +485,7 @@ exit 37
         .find(|(k, _)| k == "TAVLUK_INIT")
         .unwrap()
         .1 = init.into_os_string();
-    let mut page = Page::start_as(Shell::Wsl, launch);
+    let mut page = Page::start_sized(Shell::Wsl, launch, (320, 30));
     page.until("TEST>");
     if let Some(expected) = expected {
         typed(&mut page, "codex hello", &[expected]);
@@ -442,7 +497,8 @@ exit 37
             );
         }
     } else {
-        codex_arguments(&mut page, true);
+        codex_arguments(&mut page, true, TEXT);
+        codex_messages(&mut page, true);
     }
     page.send(b"exit\r", false);
     page.eof();
@@ -452,12 +508,24 @@ exit 37
 fn wsl_bash_codex_arguments_and_pipeline_survive() {
     bash_codex("", None);
     bash_codex("unset TAVLUK_AGENT_TEXT", Some("ARGS[hello]!"));
+    bash_codex(
+        "unset TAVLUK_AGENT_TEXT; export TAVLUK_MESSAGES=1",
+        Some(&format!("ARGS{WSL_MESSAGES}[hello]!")),
+    );
 }
 
 #[test]
 fn wsl_bash_leaves_the_users_own_alias_and_function_untouched() {
     bash_codex("alias codex='echo ALIAS'", Some("ALIAS hello"));
     bash_codex(r#"function codex { echo FUNC "$@"; }"#, Some("FUNC hello"));
+    bash_codex(
+        "alias codex='echo ALIAS'; export TAVLUK_MESSAGES=1",
+        Some("ALIAS hello"),
+    );
+    bash_codex(
+        r#"function codex { echo FUNC "$@"; }; export TAVLUK_MESSAGES=1"#,
+        Some("FUNC hello"),
+    );
 }
 
 #[test]

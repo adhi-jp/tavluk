@@ -1,0 +1,722 @@
+#![cfg(windows)]
+
+use serde_json::{Value, json};
+use std::{
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use windows::{
+    Win32::{
+        Foundation::*,
+        Storage::FileSystem::PIPE_ACCESS_DUPLEX,
+        System::{IO::CancelSynchronousIo, Pipes::*, Threading::*},
+    },
+    core::{GUID, HSTRING},
+};
+
+const AGENT: &str = env!("CARGO_BIN_EXE_tavluk-agent");
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+const NOTICE: &str = "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。";
+const TIMEOUT: Duration = Duration::from_secs(16);
+
+fn bounded<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let worker = thread::spawn(work);
+    let start = Instant::now();
+    while !worker.is_finished() {
+        if start.elapsed() >= TIMEOUT {
+            while !worker.is_finished() {
+                unsafe {
+                    let _ = CancelSynchronousIo(HANDLE(worker.as_raw_handle()));
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("pipe timeout");
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    worker.join().unwrap()
+}
+
+fn instance(name: &str) -> File {
+    unsafe {
+        let pipe = CreateNamedPipeW(
+            &HSTRING::from(name),
+            PIPE_ACCESS_DUPLEX,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            256 * 1024,
+            256 * 1024,
+            0,
+            None,
+        );
+        assert!(!pipe.is_invalid());
+        File::from_raw_handle(pipe.0)
+    }
+}
+
+struct Server {
+    name: String,
+    listening: File,
+}
+
+impl Server {
+    fn new() -> Self {
+        let name = format!(r"\\.\pipe\tavluk-agents-{:?}", GUID::new().unwrap());
+        Self {
+            listening: instance(&name),
+            name,
+        }
+    }
+
+    fn command(&self, args: &str) -> Command {
+        let mut command = Command::new(AGENT);
+        command
+            .args(args.split_whitespace())
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
+            .env("TAVLUK_MESSAGES", format!("{TOKEN},{}", self.name));
+        command
+    }
+
+    fn start(&self, args: &str) -> Client {
+        Client::start(&mut self.command(args))
+    }
+
+    fn expect(&mut self, mut request: Value) -> Pipe {
+        let file = self.listening.try_clone().unwrap();
+        request["token"] = TOKEN.into();
+        let pipe = bounded(move || {
+            if let Err(error) = unsafe { ConnectNamedPipe(HANDLE(file.as_raw_handle()), None) } {
+                assert_eq!(error.code(), ERROR_PIPE_CONNECTED.to_hresult());
+            }
+            let mut pipe = Pipe(BufReader::new(file));
+            assert_eq!(pipe.read(), request);
+            pipe
+        });
+        self.listening = instance(&self.name);
+        pipe
+    }
+
+    fn quiet(&self) {
+        thread::sleep(Duration::from_millis(750));
+        let mut bytes = 0;
+        unsafe {
+            let _ = PeekNamedPipe(
+                HANDLE(self.listening.as_raw_handle()),
+                None,
+                0,
+                None,
+                Some(&mut bytes),
+                None,
+            );
+        }
+        assert_eq!(bytes, 0, "unexpected request");
+    }
+}
+
+struct Pipe(BufReader<File>);
+
+impl Pipe {
+    fn send(&mut self, value: Value) {
+        writeln!(self.0.get_mut(), "{value}").unwrap();
+    }
+
+    fn read(&mut self) -> Value {
+        let mut line = String::new();
+        self.0.read_line(&mut line).unwrap();
+        assert!(line.ends_with('\n'), "{line:?}");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn got(mut self) {
+        bounded(move || assert_eq!(self.read(), json!({"got":true})));
+    }
+
+    fn closed(mut self) {
+        bounded(move || {
+            let mut byte = [0];
+            match self.0.read(&mut byte) {
+                Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+                result => assert_eq!(result.unwrap(), 0),
+            }
+        });
+    }
+}
+
+struct Client(Child);
+
+impl Client {
+    fn start(command: &mut Command) -> Self {
+        Self(
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap(),
+        )
+    }
+
+    fn send(&mut self, input: Value) {
+        writeln!(self.0.stdin.as_mut().unwrap(), "{input}").unwrap();
+    }
+
+    fn request(&mut self, id: impl Into<Value>, method: &str, params: Value) {
+        self.send(json!({"jsonrpc":"2.0","id":id.into(),"method":method,"params":params}));
+    }
+
+    fn cancel(&mut self, id: impl Into<Value>) {
+        self.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id.into()}}));
+    }
+
+    fn replies(&mut self) -> impl Fn() -> Value + use<> {
+        let stdout = self.0.stdout.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let reply = serde_json::from_str(&line.unwrap()).unwrap();
+                if send.send(reply).is_err() {
+                    break;
+                }
+            }
+        });
+        move || receive.recv_timeout(TIMEOUT).unwrap()
+    }
+
+    fn exit(&mut self, code: i32, ms: u32) {
+        unsafe {
+            assert_eq!(
+                WaitForSingleObject(HANDLE(self.0.as_raw_handle()), ms),
+                WAIT_OBJECT_0
+            );
+        }
+        assert_eq!(self.0.wait().unwrap().code(), Some(code));
+    }
+
+    fn hook(&mut self, code: i32, ms: u32) -> String {
+        self.exit(code, ms);
+        let out = std::io::read_to_string(self.0.stdout.take().unwrap()).unwrap();
+        let err = std::io::read_to_string(self.0.stderr.take().unwrap()).unwrap();
+        assert_eq!(
+            err,
+            if code == 2 {
+                format!("{NOTICE}\n")
+            } else {
+                String::new()
+            }
+        );
+        out
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn discovery_handshake_tools_and_acknowledgements() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp claude");
+    let link = server.expect(json!({"op":"link","agent":"claude"}));
+    let reply = client.replies();
+    client.request(0, "server/discover", json!({}));
+    let unknown = reply();
+    assert_eq!(unknown["jsonrpc"], "2.0");
+    assert_eq!(unknown["id"], 0);
+    assert_eq!(unknown["error"]["code"], -32601);
+    for version in ["2025-06-18", "2025-11-25", "older"] {
+        client.request(1, "initialize", json!({"protocolVersion":version}));
+        let init = reply();
+        let result = &init["result"];
+        assert_eq!(
+            result["protocolVersion"],
+            if version == "older" {
+                "2025-11-25"
+            } else {
+                version
+            }
+        );
+        assert_eq!(result["capabilities"], json!({"tools":{}}));
+        assert_eq!(
+            result["serverInfo"],
+            json!({"name":"tavluk","version":env!("CARGO_PKG_VERSION")})
+        );
+        let first = result["instructions"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap();
+        assert!(first.chars().count() <= 250 && first.contains("伝言"));
+    }
+    client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    client.request(2, "tools/list", json!({}));
+    let list = reply();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 3);
+    for (name, args, result) in [
+        (
+            "list_tab_agents",
+            json!({}),
+            json!({"agents":[{"to":"a2"}]}),
+        ),
+        (
+            "send_tab_message",
+            json!({"to":"a2","text":"猫\n犬"}),
+            json!({"id":"m7","arrives":"now"}),
+        ),
+        (
+            "read_tab_messages",
+            json!({"wait_seconds":100}),
+            json!({"messages":[{"text":"答え"}],"more":0}),
+        ),
+    ] {
+        let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        assert_eq!(
+            tool["annotations"],
+            json!({"readOnlyHint":name=="list_tab_agents","destructiveHint":false,"openWorldHint":false})
+        );
+        assert_eq!(tool["inputSchema"]["type"], "object");
+        client.request(name, "tools/call", json!({"name":name,"arguments":args}));
+        let mut call = server.expect(json!({"op":"call","agent":"claude","tool":name,"args":args}));
+        call.0.get_mut().write_all(b"{\"result\":").unwrap();
+        writeln!(call.0.get_mut(), "{result}}}").unwrap();
+        let response = reply();
+        assert_eq!(response["id"], name);
+        assert_eq!(
+            response["result"]["content"],
+            json!([{"type":"text","text":result.to_string()}])
+        );
+        assert_eq!(response["result"]["isError"], false);
+        call.got();
+    }
+    client.0.stdin.take();
+    client.exit(0, 1000);
+    link.closed();
+}
+
+#[test]
+fn overlapping_calls_cancel_only_the_pending_connection() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex");
+    let _link = server.expect(json!({"op":"link","agent":"codex"}));
+    let reply = client.replies();
+    for meta in [
+        json!({}),
+        json!({"threadId":"a"}),
+        json!({"sessionId":"a"}),
+        json!({"threadId":"","sessionId":""}),
+        json!({"threadId":"a","sessionId":"b"}),
+    ] {
+        client.request(
+            1,
+            "tools/call",
+            json!({"name":"list_tab_agents","_meta":meta}),
+        );
+        assert_eq!(reply()["result"]["isError"], true);
+    }
+    let meta = json!({"threadId":"main","sessionId":"main"});
+    client.request(
+        2,
+        "tools/call",
+        json!({"name":"read_tab_messages","arguments":{"wait_seconds":100},"_meta":meta}),
+    );
+    let mut waiting = server.expect(json!({"op":"call","agent":"codex","thread":"main","tool":"read_tab_messages","args":{"wait_seconds":100}}));
+    waiting.0.get_mut().write_all(b"{").unwrap();
+    client.request(
+        "next",
+        "tools/call",
+        json!({"name":"list_tab_agents","_meta":meta}),
+    );
+    let mut next = server.expect(
+        json!({"op":"call","agent":"codex","thread":"main","tool":"list_tab_agents","args":{}}),
+    );
+    next.send(json!({"error":"off"}));
+    let result = reply();
+    assert_eq!(result["id"], "next");
+    assert_eq!(result["result"]["isError"], true);
+    assert!(
+        result["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("user switched messages between tabs off")
+    );
+    next.got();
+    client.cancel("next");
+    client.cancel(2);
+    waiting.closed();
+    client.request(3, "ping", json!({}));
+    assert_eq!(reply(), json!({"jsonrpc":"2.0","id":3,"result":{}}));
+}
+
+#[test]
+fn rest_wakes_once_or_ends_silently() {
+    let mut server = Server::new();
+    for source in ["startup", "resume", "clear", "stop"] {
+        let mut client = server.start("rest");
+        if source == "stop" {
+            client.send(json!({"hook_event_name":"Stop","session_id":"s"}));
+        } else {
+            client.send(json!({"hook_event_name":"SessionStart","source":source,"session_id":"s"}));
+        }
+        let mut rest = server.expect(json!({"op":"rest","source":source,"session":"s"}));
+        match source {
+            "startup" | "stop" => rest.send(json!({"wake":0})),
+            "resume" => rest.send(json!({"error":"off"})),
+            _ => drop(rest),
+        }
+        assert_eq!(
+            client.hook(
+                if matches!(source, "startup" | "stop") {
+                    2
+                } else {
+                    0
+                },
+                1000
+            ),
+            ""
+        );
+    }
+    let mut client = server.start("rest");
+    client.send(json!({"source":"compact","session_id":"s"}));
+    assert_eq!(client.hook(0, 5000), "");
+    assert_eq!(server.start("rest").hook(0, 7000), "");
+}
+
+#[test]
+fn permission_requires_a_main_conversation_and_a_reply() {
+    let mut server = Server::new();
+    for decision in ["deny", "allow"] {
+        let mut client = server.start("use");
+        if decision == "deny" {
+            client.send(json!({"session_id":"s","agent_id":"sub"}));
+        } else {
+            client.send(json!({"session_id":"s"}));
+            let mut pipe = server.expect(json!({"op":"use","session":"s"}));
+            pipe.send(json!({}));
+            pipe.closed();
+        }
+        let response: Value = serde_json::from_str(&client.hook(0, 5000)).unwrap();
+        let hook = &response["hookSpecificOutput"];
+        assert_eq!(hook["hookEventName"], "PreToolUse");
+        assert_eq!(hook["permissionDecision"], decision);
+        assert!(
+            !hook["permissionDecisionReason"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let mut client = server.start("use");
+    client.send(json!({"session_id":"s"}));
+    let _silent = server.expect(json!({"op":"use","session":"s"}));
+    assert_eq!(client.hook(0, 5500), "");
+    for mode in ["use", "rest", "go 1 main", "woken 2 1", "mcp claude"] {
+        let mut command = Server::new().command(mode);
+        let mut client = Client::start(&mut command);
+        let hook = matches!(mode, "use" | "rest");
+        if hook {
+            client.send(json!({"session_id":"s","source":"resume"}));
+        }
+        assert_eq!(client.hook(if hook { 0 } else { 1 }, 5000), "");
+    }
+}
+
+#[test]
+fn sdk_watches_without_tools_or_hooks() {
+    let mut server = Server::new();
+    let sdk = |mode| {
+        Client::start(
+            server
+                .command(mode)
+                .env("CLAUDE_CODE_ENTRYPOINT", "sdk-cli"),
+        )
+    };
+    for mode in ["rest", "use"] {
+        let mut client = sdk(mode);
+        let _ = writeln!(
+            client.0.stdin.as_mut().unwrap(),
+            "{}",
+            json!({"session_id":"s","source":"startup","agent_id":"sub"})
+        );
+        assert_eq!(client.hook(0, 5000), "");
+    }
+    let mut client = sdk("mcp claude");
+    let _link = server.expect(json!({"op":"link","agent":"none"}));
+    client.request(1, "tools/list", json!({}));
+    let reply = client.replies();
+    assert_eq!(reply()["result"]["tools"], json!([]));
+    client.request(2, "tools/call", json!({"name":"list_tab_agents"}));
+    assert_eq!(reply()["result"]["isError"], true);
+}
+
+#[test]
+fn link_end_stops_idle_and_blocked_servers() {
+    for mode in ["claude", "codex", "codex-wsl"] {
+        let mut server = Server::new();
+        let agent = if mode == "claude" { "claude" } else { "codex" };
+        for blocked in [false, true] {
+            let mut client = server.start(&format!("mcp {mode}"));
+            let mut link = server.expect(json!({"op":"link","agent":agent}));
+            if mode == "codex-wsl" {
+                link.send(json!({"wake":72}));
+                let stderr = client.0.stderr.take().unwrap();
+                bounded(move || {
+                    let line = BufReader::new(stderr).lines().next().unwrap().unwrap();
+                    assert_eq!(line, "wake 72");
+                });
+            }
+            let waiting = blocked.then(|| {
+                client.request(1, "tools/call", json!({"name":"read_tab_messages","arguments":{"wait_seconds":100},"_meta":{"threadId":"main","sessionId":"main"}}));
+                let mut request = json!({"op":"call","agent":agent,"tool":"read_tab_messages","args":{"wait_seconds":100}});
+                if agent == "codex" {
+                    request["thread"] = "main".into();
+                }
+                let waiting = server.expect(request);
+                // A single ping response is larger than the unread stdout pipe.
+                client.request(format!("{}\n", "x".repeat(256)).repeat(4096), "ping", json!({}));
+                let handle = HANDLE(client.0.stdout.as_ref().unwrap().as_raw_handle());
+                let start = Instant::now();
+                let mut bytes = 0;
+                while bytes == 0 {
+                    assert!(start.elapsed() < TIMEOUT);
+                    thread::sleep(Duration::from_millis(20));
+                    unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut bytes), None) }.unwrap();
+                }
+                assert!(bytes < 1024 * 1024);
+                waiting
+            });
+            drop(link);
+            client.exit(0, 1000);
+            if let Some(waiting) = waiting {
+                waiting.closed();
+            }
+        }
+    }
+}
+
+#[test]
+fn wsl_queue_commands_require_complete_replies() {
+    let mut server = Server::new();
+    for (answer, code) in [
+        ("{\"go\":true}\n", 0),
+        ("{\"go\":false}\n", 1),
+        ("broken\n", 1),
+        ("{\"go\":true}", 1),
+    ] {
+        let mut client = server.start("go 31 main");
+        let mut pipe = server.expect(json!({"op":"go","id":31,"thread":"main"}));
+        pipe.0.get_mut().write_all(answer.as_bytes()).unwrap();
+        assert_eq!(client.hook(code, 5500), "");
+    }
+    for ok in [true, false] {
+        let mut client = server.start(if ok { "woken 32 1" } else { "woken 32 0" });
+        let mut pipe = server.expect(json!({"op":"woken","id":32,"ok":ok}));
+        pipe.send(json!({}));
+        assert_eq!(client.hook(0, 5000), "");
+    }
+}
+
+struct Running(OwnedHandle);
+
+impl Running {
+    fn open(pid: &Value) -> Self {
+        unsafe {
+            let handle = OpenProcess(
+                PROCESS_TERMINATE | PROCESS_SYNCHRONIZE,
+                false,
+                pid.as_u64().unwrap() as u32,
+            )
+            .unwrap();
+            Self(OwnedHandle::from_raw_handle(handle.0))
+        }
+    }
+
+    fn stopped(&self) {
+        unsafe {
+            assert_eq!(
+                WaitForSingleObject(HANDLE(self.0.as_raw_handle()), 1000),
+                WAIT_OBJECT_0
+            );
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        unsafe {
+            let handle = HANDLE(self.0.as_raw_handle());
+            if WaitForSingleObject(handle, 0) == WAIT_TIMEOUT {
+                let _ = TerminateProcess(handle, 1);
+                WaitForSingleObject(handle, 2000);
+            }
+        }
+    }
+}
+
+fn codex(dir: &Path, server: &Server) -> Client {
+    let node = Command::new("node.exe")
+        .args(["-p", "process.execPath"])
+        .output()
+        .unwrap();
+    assert!(node.status.success());
+    let exe = dir.join("codex.exe");
+    fs::copy(std::str::from_utf8(&node.stdout).unwrap().trim(), &exe).unwrap();
+    fs::write(dir.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
+    fs::write(dir.join("parent.cjs"),r#"
+        const fs = require('node:fs');
+        const sessions = 'sessions/2026/01/02/';
+        fs.mkdirSync(sessions, {recursive: true});
+        fs.writeFileSync(sessions + 'rollout-closed.jsonl', 'bad data');
+        const files = new Map();
+        const child = require('node:child_process').spawn(process.env.AGENT, ['mcp','codex'], {stdio: ['pipe','inherit','inherit']});
+        console.log(child.pid);
+        child.on('exit', code => process.exit(code));
+        const input = require('node:readline').createInterface({input: process.stdin});
+        input.on('line', line => {
+            const [name, id, session_id, incomplete] = JSON.parse(line);
+            if (files.has(name)) {
+                fs.closeSync(files.get(name));
+                files.delete(name);
+            }
+            if (id) {
+                const fd = fs.openSync(sessions + 'rollout-' + name + '.jsonl', 'w');
+                files.set(name,fd);
+                const meta = {type:'session_meta', payload:{id,session_id,text:'x'.repeat(29000)}};
+                fs.writeSync(fd, JSON.stringify(meta) + (incomplete ? '' : '\n'));
+            }
+            console.log('true');
+        });
+    "#).unwrap();
+    // Node resolves its script argument "queue" relative to this isolated working directory.
+    fs::write(
+        dir.join("queue"),
+        r#"
+        const fs = require('node:fs');
+        const args = [require('node:path').basename(process.argv[1]), ...process.argv.slice(2)];
+        fs.writeFileSync('args.tmp', JSON.stringify({args,pid:process.pid}));
+        fs.renameSync('args.tmp','args.json');
+        if (args[2] === 'fail') process.exitCode = 1;
+        if (args[2] === 'hang') setTimeout(() => {}, 30000);
+    "#,
+    )
+    .unwrap();
+    Client::start(
+        Command::new(exe)
+            .arg("parent.cjs")
+            .current_dir(dir)
+            .env("AGENT", AGENT)
+            .env("CODEX_HOME", dir)
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
+            .env("TAVLUK_MESSAGES", format!("{TOKEN},{}", server.name)),
+    )
+}
+
+fn queued(dir: &Path, thread: &str) -> Value {
+    let path = dir.join("args.json");
+    let start = Instant::now();
+    while !path.exists() {
+        assert!(start.elapsed() < TIMEOUT, "queue did not run");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        record["args"],
+        json!(["queue", "--thread", thread, "--message", NOTICE])
+    );
+    fs::remove_file(path).unwrap();
+    record["pid"].clone()
+}
+
+#[test]
+fn codex_identifies_the_open_main_conversation_before_queueing() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let dir = temp.path();
+    let mut server = Server::new();
+    let mut parent = codex(dir, &server);
+    let reply = parent.replies();
+    let helper = Running::open(&reply());
+    let mut link = server.expect(json!({"op":"link","agent":"codex"}));
+    let mut hold = |spec| {
+        parent.send(spec);
+        assert_eq!(reply(), true);
+    };
+    let go = |server: &mut Server, id: u64, thread: &str| {
+        server.expect(json!({"op":"go","id":id,"thread":thread}))
+    };
+    let done = |server: &mut Server, id: u64, ok: bool| {
+        let mut pipe = server.expect(json!({"op":"woken","id":id,"ok":ok}));
+        pipe.send(json!({}));
+        pipe.closed();
+    };
+    let delivered = |server: &mut Server, id: u64| {
+        let mut pipe = go(server, id, "main");
+        pipe.send(json!({"go":true}));
+        done(server, id, true);
+        queued(dir, "main");
+    };
+
+    hold(json!(["main", "main", "main"]));
+    link.send(json!({"wake":1}));
+    delivered(&mut server, 1);
+    hold(json!(["other", "sub", "main"]));
+    link.send(json!({"wake":2}));
+    delivered(&mut server, 2);
+    hold(json!(["other", "old", "old"]));
+    link.send(json!({"wake":3}));
+    server.quiet();
+    hold(json!(["other"]));
+    delivered(&mut server, 3);
+    hold(json!(["other", "sub", "main", true]));
+    link.send(json!({"wake":4}));
+    server.quiet();
+    hold(json!(["other", "sub", "main"]));
+    delivered(&mut server, 4);
+
+    hold(json!(["main"]));
+    link.send(json!({"wake":5}));
+    done(&mut server, 5, false);
+    hold(json!(["main", "main", "main"]));
+    for (id, answer) in [(6, "{\"go\":false}\n"), (7, ""), (8, "broken\n")] {
+        link.send(json!({"wake":id}));
+        let mut pipe = go(&mut server, id, "main");
+        pipe.0.get_mut().write_all(answer.as_bytes()).unwrap();
+        done(&mut server, id, false);
+        assert!(!dir.join("args.json").exists());
+    }
+
+    hold(json!(["main", "fail", "fail"]));
+    link.send(json!({"wake":9}));
+    let mut pipe = go(&mut server, 9, "fail");
+    pipe.send(json!({"go":true}));
+    done(&mut server, 9, false);
+    queued(dir, "fail");
+    hold(json!(["main", "hang", "hang"]));
+    link.send(json!({"wake":10}));
+    let mut pipe = go(&mut server, 10, "hang");
+    pipe.send(json!({"go":true}));
+    let command = Running::open(&queued(dir, "hang"));
+    done(&mut server, 10, false);
+    command.stopped();
+
+    hold(json!(["other", "old", "old"]));
+    link.send(json!({"wake":11}));
+    server.quiet();
+    hold(json!(["other"]));
+    link.send(json!({"wake":12}));
+    let mut pipe = go(&mut server, 12, "hang");
+    pipe.send(json!({"go":true}));
+    let command = Running::open(&queued(dir, "hang"));
+    drop(link);
+    helper.stopped();
+    command.stopped();
+    parent.exit(0, 1000);
+}

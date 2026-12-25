@@ -12,8 +12,21 @@ if [[ -n ${TAVLUK_BIN-} && :${PATH-}: != *":$TAVLUK_BIN:"* ]]; then
     export PATH=${PATH:+$PATH:}$TAVLUK_BIN
 fi
 
-if [[ -n ${TAVLUK_AGENT_TEXT-} ]] && ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
-    function codex { command codex -c tui.notification_method=osc9 "$@"; }
+if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-} ]] && ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
+    function codex {
+        local options=() arg messages=${TAVLUK_MESSAGES-}
+        if [[ -n ${TAVLUK_AGENT_TEXT-} ]]; then
+            options+=(-c tui.notification_method=osc9)
+        fi
+        for arg do
+            case $arg in exec|e|review) messages=; break ;; esac
+        done
+        if [[ -n $messages ]]; then
+            options+=(-c "mcp_servers.tavluk={command='bash',args=[\"$TAVLUK_BIN/resources/shell/codex-mcp.bash\"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120}")
+        fi
+        # An empty list counts as unset before bash 4.4.
+        command codex ${options[@]+"${options[@]}"} "$@"
+    }
 fi
 
 __tavluk_prompt() {

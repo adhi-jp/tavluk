@@ -1,0 +1,1676 @@
+use super::*;
+use Kind::{Claude, Codex};
+use State::*;
+
+const A: &str = "one";
+const B: &str = "two";
+
+fn key(token: &str) -> Key {
+    Key {
+        id: if token == A { 1 } else { 2 },
+        generation: 1,
+    }
+}
+
+fn stamp() -> Stamp {
+    Stamp {
+        millis: 1798167780000,
+        clock: "14:03".into(),
+    }
+}
+
+fn places(group: &str) -> BTreeMap<u32, Place> {
+    [(A, 1), (B, if group == "same" { 1 } else { 2 })]
+        .into_iter()
+        .map(|(token, id)| {
+            (
+                key(token).id,
+                Place {
+                    tab: format!("窓{token}"),
+                    group_id: id,
+                    group: "開発".into(),
+                },
+            )
+        })
+        .collect()
+}
+
+struct Pair {
+    d: Desk,
+    now: Instant,
+}
+
+impl Pair {
+    fn new(a: Kind, b: Kind) -> Self {
+        let mut p = Self {
+            d: Desk::default(),
+            now: Instant::now(),
+        };
+        p.sweep(Setting::All, "same");
+        for (t, kind) in [(A, a), (B, b)] {
+            p.d.open(key(t), t.into(), p.now);
+            p.d.link(t, kind, p.now).unwrap();
+            if kind == Claude {
+                p.d.use_session(t, t, p.now).unwrap();
+            }
+        }
+        p
+    }
+
+    fn sweep(&mut self, setting: Setting, group: &str) {
+        self.d.sweep(setting, places(group), self.now);
+    }
+
+    fn advance(&mut self, millis: u64) {
+        self.now += Duration::from_millis(millis);
+    }
+
+    fn state(&mut self, t: &str, state: State) {
+        self.d.report(&key(t), state, self.now);
+    }
+
+    fn call(&mut self, t: &str, tool: Tool) -> Result<Reply, String> {
+        let tab = &self.d.tabs[&key(t)];
+        let session = tab.session.clone();
+        let caller = match tab.agent.as_ref().unwrap().kind {
+            Claude => Caller::Claude,
+            Codex => Caller::Codex {
+                thread: session.as_deref().unwrap_or(t),
+                started: self.now,
+                link: None,
+            },
+        };
+        self.d.call(t, caller, tool, self.now)
+    }
+
+    fn list(&mut self, t: &str) -> Value {
+        let Reply::Result(v) = self.call(t, Tool::List).unwrap() else {
+            panic!()
+        };
+        v
+    }
+
+    fn send(&mut self, t: &str, to: &str, text: &str) -> Result<Value, String> {
+        let Reply::Result(v) = self.call(
+            t,
+            Tool::Send {
+                to,
+                text,
+                time: stamp(),
+            },
+        )?
+        else {
+            panic!()
+        };
+        Ok(v)
+    }
+
+    fn post(&mut self, t: &str, to: &str) -> Value {
+        self.send(t, to, "hello").unwrap()
+    }
+
+    fn read(&mut self, t: &str) -> (u64, Value) {
+        let r = self.call(t, Tool::Read { wait_seconds: 0 }).unwrap();
+        let Reply::Read(id, v) = r else {
+            panic!("{r:?}")
+        };
+        (id, v)
+    }
+
+    fn take(&mut self, t: &str) -> Value {
+        let (id, v) = self.read(t);
+        self.d.settle(id);
+        v
+    }
+
+    fn wait(&mut self, t: &str) -> u64 {
+        let r = self.call(t, Tool::Read { wait_seconds: 100 }).unwrap();
+        let Reply::Wait(id) = r else { panic!("{r:?}") };
+        id
+    }
+
+    fn poll(&mut self, t: &str, id: u64) -> Reply {
+        self.d.poll(t, id, self.now).unwrap()
+    }
+
+    fn rest(&mut self, t: &str, source: Source) -> u64 {
+        self.d.rest(t, t, source, self.now).unwrap()
+    }
+
+    fn delivery(&self, n: usize) -> Delivery {
+        self.d.messages[n].letter.state
+    }
+
+    fn calls(&mut self) -> Vec<Wake> {
+        self.d.calls(self.now)
+    }
+
+    fn wake(&mut self) -> Wake {
+        let calls = self.calls();
+        let [wake] = calls.as_slice() else {
+            panic!("{calls:?}")
+        };
+        *wake
+    }
+}
+
+#[test]
+fn tools_and_page() {
+    let mut p = Pair::new(Claude, Codex);
+    p.d.folder(&key(B), "/work".into());
+    p.state(B, Working);
+    assert_eq!(
+        p.list(A),
+        json!({"agents": [{
+            "to":"a2", "tab":"窓two", "folder":"/work", "group":"開発",
+            "agent":"Codex", "state":"working", "arrives":"after_turn"
+        }]})
+    );
+    assert!(!p.d.take_changed());
+    assert_eq!(p.post(A, "a2"), json!({"id":"m1","arrives":"after_turn"}));
+    assert!(p.d.take_changed());
+    let mut page = json!({
+        "id": 1, "time": 1798167780000u64, "text": "hello", "state": "unread",
+        "from": {"tab": 1, "name": "窓one", "agent": "claude"},
+        "to": {"tab": 2, "name": "窓two", "agent": "codex"}
+    });
+    assert_eq!(p.d.page(), [page.clone()]);
+    assert!(!p.d.take_changed());
+    assert_eq!(
+        p.take(A)["sent"],
+        json!([{"id":"m1","to":"a2","tab":"窓two","state":"unread","arrives":"after_turn"}])
+    );
+    let v = p.take(B);
+    assert!(v["note"].as_str().unwrap().contains("no permission"));
+    assert_eq!(
+        v["messages"],
+        json!([{"id":"m1","from":"a1","tab":"窓one","agent":"Claude Code","time":"14:03","text":"hello"}])
+    );
+    assert!(p.d.take_changed());
+    page["state"] = "read".into();
+    assert_eq!(p.d.page(), [page]);
+    let v = p.post(B, "m1");
+    assert_eq!(v["arrives"], "needs_user");
+    assert!(
+        v["tell_user"]
+            .as_str()
+            .unwrap()
+            .contains("タブ「窓one」を開き、「Tavluk の伝言を確認して」")
+    );
+    assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
+}
+
+#[test]
+fn a_folder_from_the_terminal_is_one_short_line() {
+    let mut p = Pair::new(Claude, Claude);
+    p.d.folder(&key(B), format!("/a\n\u{1b}b{}", "猫".repeat(2000)));
+    let v = p.list(A);
+    let folder = v["agents"][0]["folder"].as_str().unwrap();
+    assert!(folder.starts_with("/a  b猫"));
+    assert_eq!(folder.chars().count(), 1000);
+}
+
+#[test]
+fn send_twice_to_an_idle_agent_asks_nobody_for_help() {
+    for kind in [Claude, Codex] {
+        let mut p = Pair::new(Claude, kind);
+        p.state(B, Working);
+        p.state(B, Done);
+        if kind == Claude {
+            p.rest(B, Source::Stop);
+        }
+        p.advance(60000);
+        assert_eq!(p.post(A, "a2")["arrives"], "now");
+        let w = p.wake();
+        if kind == Codex {
+            assert_eq!(p.post(A, "a2")["arrives"], "now");
+            assert!(p.d.go(B, w.id, B, p.now).unwrap());
+        }
+        assert_eq!(p.post(A, "a2")["arrives"], "after_turn");
+        assert!(p.calls().is_empty());
+        p.advance(30000);
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        p.state(B, Working);
+        assert_eq!(p.post(A, "a2")["arrives"], "after_turn");
+        let all = p.take(B)["messages"].as_array().unwrap().len();
+        assert_eq!(all, if kind == Codex { 5 } else { 4 });
+    }
+}
+
+#[test]
+fn send_only_to_another_live_agent() {
+    let mut p = Pair::new(Claude, Claude);
+    assert!(p.send(A, "a1", "x").is_err());
+    assert!(p.send(A, "a3", "x").is_err());
+    assert!(p.send(A, "a02", "x").is_err());
+    p.post(A, "a2");
+    assert!(p.send(B, "m1", "x").is_err());
+    p.take(B);
+    assert!(p.send(A, "m1", "x").is_err());
+    assert!(p.send(B, "m01", "x").is_err());
+    p.d.prompt(&key(B), p.now);
+    assert!(p.list(A)["note"].as_str().unwrap().contains("no other"));
+    p.d.call(B, Caller::Claude, Tool::List, p.now).unwrap();
+    assert_eq!(p.list(A)["agents"][0]["to"], "a3");
+    assert!(p.send(B, "m1", "x").is_err());
+    assert!(p.send(A, "a2", "x").is_err());
+    p.post(A, "a3");
+}
+
+#[test]
+fn send_text_counts_characters_and_keeps_lines() {
+    let mut p = Pair::new(Codex, Claude);
+    assert!(p.send(A, "a2", " \r\n\0\t　").is_err());
+    let text = "🦀".repeat(4000);
+    let error = p.send(A, "a2", &format!("{text}猫")).unwrap_err();
+    assert!(error.contains("file"));
+    p.send(A, "a2", &format!("　{text}\n")).unwrap();
+    p.send(A, "a2", " 猫\r\n犬\r猫\t犬\u{1b}に\u{7f}\u{80}鳥　")
+        .unwrap();
+    let v = p.take(B);
+    assert_eq!(v["messages"][0]["text"], text);
+    assert_eq!(v["messages"][1]["text"], "猫\n犬\n猫\t犬 に  鳥");
+}
+
+#[test]
+fn send_inbox_includes_unsettled_reads() {
+    let mut p = Pair::new(Claude, Codex);
+    for _ in 0..2 {
+        p.d.enter(&key(A));
+        for _ in 0..10 {
+            p.post(A, "a2");
+        }
+    }
+    p.d.enter(&key(A));
+    assert!(p.send(A, "a2", "x").unwrap_err().contains("full"));
+    let (r, v) = p.read(B);
+    assert_eq!(v["messages"].as_array().unwrap().len(), 20);
+    assert!(p.send(A, "a2", "x").unwrap_err().contains("full"));
+    p.d.settle(r);
+    p.post(A, "a2");
+}
+
+#[test]
+fn send_budget_follows_enter_and_only_the_first_answer_is_free() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(B, "a1");
+    p.take(A);
+    p.post(A, "m1");
+    p.post(A, "m1");
+    p.take(B);
+    p.post(B, "m2");
+    p.take(A);
+    p.post(A, "m4");
+    for _ in 0..8 {
+        p.post(A, "a2");
+    }
+    assert!(p.send(A, "a2", "x").unwrap_err().contains("Enter"));
+    let id = p.post(B, "a1")["id"].as_str().unwrap().to_owned();
+    p.take(A);
+    p.post(A, &id);
+    assert!(p.send(A, &id, "x").is_err());
+    p.d.prompt(&key(A), p.now);
+    p.d.link(A, Claude, p.now).unwrap();
+    assert!(p.send(A, "a2", "x").is_err());
+    p.d.enter(&key(A));
+    p.post(A, "a2");
+}
+
+#[test]
+fn send_automatic_answers_stop() {
+    let mut p = Pair::new(Codex, Claude);
+    let mut id = p.post(A, "a2")["id"].as_str().unwrap().to_owned();
+    for turn in 0..19 {
+        let t = if turn % 2 == 0 { B } else { A };
+        assert_eq!(p.take(t)["messages"][0]["id"], id);
+        id = p.post(t, &id)["id"].as_str().unwrap().to_owned();
+    }
+    assert_eq!(p.take(A)["messages"][0]["id"], id);
+    assert!(p.send(A, &id, "again").unwrap_err().contains("Enter"));
+}
+
+#[test]
+fn send_crossing_questions_and_answers() {
+    for (a, b) in [
+        (Claude, Claude),
+        (Codex, Codex),
+        (Claude, Codex),
+        (Codex, Claude),
+    ] {
+        let mut p = Pair::new(a, b);
+        p.post(A, "a2");
+        p.post(B, "a1");
+        let (x, left) = p.read(A);
+        let (y, right) = p.read(B);
+        assert_eq!(left["messages"][0]["id"], "m2");
+        assert_eq!(right["messages"][0]["id"], "m1");
+        p.d.settle(y);
+        p.d.settle(x);
+        p.post(A, "m2");
+        p.post(B, "m1");
+        assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
+        assert_eq!(p.take(B)["messages"][0]["answers"], "m2");
+    }
+}
+
+#[test]
+fn read_in_order_once_up_to_the_character_limit() {
+    let mut p = Pair::new(Claude, Claude);
+    for _ in 0..3 {
+        p.send(A, "a2", &"猫".repeat(4000)).unwrap();
+    }
+    p.post(A, "a2");
+    p.post(A, "a2");
+    let (r, v) = p.read(B);
+    assert_eq!(v["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(v["messages"][2]["id"], "m3");
+    assert_eq!(v["more"], 2);
+    assert!(v["note"].as_str().unwrap().contains("again in this turn"));
+    let (s, v) = p.read(B);
+    assert_eq!(v["messages"][0]["id"], "m4");
+    assert_eq!(v["more"], 0);
+    assert_eq!(p.take(B)["messages"], json!([]));
+    p.d.settle(s);
+    p.d.undo(r, p.now);
+    let v = p.take(B);
+    assert_eq!(v["messages"][0]["id"], "m1");
+    assert_eq!(v["more"], 0);
+    p.d.undo(s, p.now);
+    assert_eq!(p.take(B)["messages"], json!([]));
+}
+
+#[test]
+fn read_wait_beats_both_wakes_and_can_be_cancelled() {
+    for kind in [Codex, Claude] {
+        let mut p = Pair::new(Claude, kind);
+        let first = p.wait(B);
+        let second = p.wait(B);
+        p.state(B, Done);
+        if kind == Claude {
+            p.rest(B, Source::Stop);
+        }
+        assert_eq!(p.post(A, "a2")["arrives"], "now");
+        assert!(p.calls().is_empty());
+        let Reply::Read(id, v) = p.poll(B, second) else {
+            panic!()
+        };
+        assert_eq!(v["messages"][0]["id"], "m1");
+        p.d.settle(id);
+        assert_eq!(p.poll(B, first), Reply::Wait(first));
+        p.d.cancel(first, p.now);
+        p.post(A, "a2");
+        p.wake();
+    }
+}
+
+#[test]
+fn read_wait_timeout_and_wrong_owner() {
+    let mut p = Pair::new(Claude, Claude);
+    assert!(p.call(B, Tool::Read { wait_seconds: 101 }).is_err());
+    let id = p.wait(B);
+    assert!(p.d.poll(A, id, p.now).is_err());
+    p.advance(99999);
+    assert_eq!(p.poll(B, id), Reply::Wait(id));
+    p.advance(1);
+    p.sweep(Setting::All, "same");
+    assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+    let Reply::Read(_, v) = p.poll(B, id) else {
+        panic!()
+    };
+    assert_eq!(v["messages"], json!([]));
+    assert!(p.d.poll(B, id, p.now).is_err());
+}
+
+#[test]
+fn read_wait_needs_user_then_undelivered_once_each() {
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Done);
+    p.post(A, "a2");
+    let w = p.wait(A);
+    p.advance(14999);
+    assert_eq!(p.poll(A, w), Reply::Wait(w));
+    p.advance(1);
+    let Reply::Read(r, v) = p.poll(A, w) else {
+        panic!()
+    };
+    assert_eq!(v["sent"][0]["arrives"], "needs_user");
+    assert!(
+        v["sent"][0]["tell_user"]
+            .as_str()
+            .unwrap()
+            .contains("窓two")
+    );
+    p.d.undo(r, p.now);
+    let Reply::Read(r, _) = p.call(A, Tool::Read { wait_seconds: 1 }).unwrap() else {
+        panic!()
+    };
+    p.d.settle(r);
+    let w = p.wait(A);
+    p.d.prompt(&key(B), p.now);
+    let Reply::Read(r, v) = p.poll(A, w) else {
+        panic!()
+    };
+    assert_eq!(v["sent"][0]["state"], "undelivered");
+    assert_eq!(p.take(A)["sent"], json!([]));
+    p.d.undo(r, p.now);
+    let (r, v) = p.read(A);
+    assert_eq!(v["sent"][0]["id"], "m1");
+    p.d.settle(r);
+    p.d.undo(r, p.now);
+    assert_eq!(p.take(A)["sent"], json!([]));
+    p.wait(A);
+}
+
+#[test]
+fn read_wait_needs_ten_continuous_seconds() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    let w = p.wait(A);
+    p.advance(9000);
+    p.state(B, Working);
+    p.advance(10000);
+    p.state(B, Error);
+    p.advance(9999);
+    assert_eq!(p.poll(A, w), Reply::Wait(w));
+    p.advance(1);
+    assert!(matches!(p.poll(A, w), Reply::Read(..)));
+}
+
+#[test]
+fn read_undone_starts_the_ten_seconds_again() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    p.advance(9000);
+    let (r, _) = p.read(B);
+    p.d.undo(r, p.now);
+    let w = p.wait(A);
+    p.advance(9999);
+    assert_eq!(p.poll(A, w), Reply::Wait(w));
+    p.advance(1);
+    assert!(matches!(p.poll(A, w), Reply::Read(..)));
+}
+
+#[test]
+fn read_replaced_session_ends_wait_and_keeps_sent_private() {
+    for kind in [Claude, Codex] {
+        let mut p = Pair::new(kind, Claude);
+        p.post(A, "a2");
+        let w = p.wait(A);
+        match kind {
+            Claude => p.d.use_session(A, "clear", p.now).unwrap(),
+            Codex => {
+                let caller = Caller::Codex {
+                    thread: "new",
+                    started: p.now,
+                    link: None,
+                };
+                p.d.call(A, caller, Tool::List, p.now).unwrap();
+            }
+        }
+        assert!(p.d.poll(A, w, p.now).is_err());
+        assert_eq!(p.take(A)["sent"], json!([]));
+        p.d.close(&key(B), p.now);
+        assert_eq!(p.take(A)["sent"], json!([]));
+    }
+}
+
+#[test]
+fn read_answers_stay_with_the_asking_session_even_on_undo() {
+    for kind in [Claude, Codex] {
+        let mut p = Pair::new(kind, Claude);
+        p.post(A, "a2");
+        p.take(B);
+        p.post(B, "m1");
+        let (r, _) = p.read(A);
+        p.post(B, "m1");
+        p.post(B, "a1");
+        match kind {
+            Claude => {
+                p.d.rest(A, "other", Source::Clear, p.now).unwrap();
+            }
+            Codex => {
+                let caller = Caller::Codex {
+                    thread: "other",
+                    started: p.now,
+                    link: None,
+                };
+                p.d.call(A, caller, Tool::List, p.now).unwrap();
+            }
+        }
+        assert_eq!(p.delivery(2), Delivery::Undelivered);
+        assert!(p.send(B, "m1", "x").unwrap_err().contains("a1"));
+        p.d.undo(r, p.now);
+        assert_eq!(p.delivery(1), Delivery::Undelivered);
+        let v = p.take(A);
+        assert_eq!(v["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(v["messages"][0]["id"], "m4");
+    }
+}
+
+#[test]
+fn read_unknown_asking_session_does_not_bind_the_answer() {
+    let mut p = Pair::new(Claude, Claude);
+    p.d.prompt(&key(A), p.now);
+    p.d.call(A, Caller::Claude, Tool::List, p.now).unwrap();
+    p.post(A, "a2");
+    p.take(B);
+    p.d.use_session(A, "new", p.now).unwrap();
+    p.post(B, "m1");
+    assert_eq!(p.take(A)["messages"][0]["id"], "m2");
+}
+
+#[test]
+fn read_history_protects_pending_messages() {
+    let mut p = Pair::new(Claude, Codex);
+    p.post(A, "a2");
+    let (r, _) = p.read(B);
+    p.post(A, "a2");
+    for _ in 0..205 {
+        p.d.enter(&key(B));
+        p.post(B, "a1");
+        p.take(A);
+    }
+    let ids = |p: &Pair| p.d.messages.iter().map(|m| m.letter.id).collect::<Vec<_>>();
+    assert_eq!(ids(&p).len(), 202);
+    assert_eq!(ids(&p)[..3], [1, 2, 8]);
+    p.d.settle(r);
+    assert!(p.d.take_changed());
+    assert_eq!(ids(&p).len(), 201);
+    assert_eq!(ids(&p)[0], 2);
+    p.take(B);
+    assert_eq!(p.d.page().len(), 200);
+}
+
+#[test]
+fn read_message_that_left_the_history_names_the_other_way_to_answer() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    p.take(B);
+    for _ in 0..200 {
+        p.d.enter(&key(A));
+        p.post(A, "a2");
+        p.take(B);
+    }
+    let error = p.send(B, "m1", "late").unwrap_err();
+    assert!(error.contains("address"));
+    p.post(B, "a1");
+}
+
+#[test]
+fn sweep_group_ids_and_moves() {
+    let mut p = Pair::new(Claude, Claude);
+    p.sweep(Setting::Group, "different");
+    assert!(p.list(A)["note"].as_str().unwrap().contains("group"));
+    assert!(p.send(A, "a2", "hi").is_err());
+    p.sweep(Setting::All, "different");
+    p.post(A, "a2");
+    p.sweep(Setting::Group, "different");
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    p.sweep(Setting::Group, "same");
+    p.post(A, "a2");
+    p.sweep(Setting::Group, "different");
+    p.sweep(Setting::All, "different");
+    assert_eq!(p.delivery(1), Delivery::Undelivered);
+    assert_eq!(p.take(B)["messages"], json!([]));
+
+    p.sweep(Setting::Group, "same");
+    p.post(A, "a2");
+    let mut places = places("same");
+    places.get_mut(&key(A).id).unwrap().group_id = 2;
+    p.d.sweep(Setting::Group, places, p.now);
+    assert_eq!(p.delivery(2), Delivery::Undelivered);
+}
+
+#[test]
+fn sweep_without_a_place_keeps_the_tab_and_messages_of_a_closed_sender() {
+    let mut p = Pair::new(Claude, Claude);
+    p.sweep(Setting::Group, "same");
+    p.post(A, "a2");
+    p.d.close(&key(A), p.now);
+    p.d.sweep(Setting::Group, BTreeMap::new(), p.now);
+    assert!(p.d.valid(B));
+    p.sweep(Setting::Group, "same");
+    assert_eq!(p.take(B)["messages"][0]["id"], "m1");
+}
+
+#[test]
+fn sweep_to_the_group_ends_messages_of_a_sender_that_was_closed_before() {
+    let mut p = Pair::new(Claude, Claude);
+    p.sweep(Setting::All, "different");
+    p.post(A, "a2");
+    p.d.close(&key(A), p.now);
+    let mut places = places("different");
+    places.remove(&key(A).id);
+    p.d.sweep(Setting::All, places.clone(), p.now);
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    p.d.sweep(Setting::Group, places, p.now);
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+}
+
+#[test]
+fn read_names_the_tab_of_the_other_agent_as_it_is_called_now() {
+    let mut p = Pair::new(Claude, Codex);
+    p.post(A, "a2");
+    let mut places = places("same");
+    places.get_mut(&key(B).id).unwrap().tab = "renamed".into();
+    p.d.sweep(Setting::All, places, p.now);
+    let sent = p.take(A)["sent"][0].clone();
+    assert_eq!(sent["tab"], "renamed");
+    assert!(sent["tell_user"].as_str().unwrap().contains("「renamed」"));
+    p.d.prompt(&key(B), p.now);
+    let sent = p.take(A)["sent"][0].clone();
+    assert!(sent["tell_user"].as_str().unwrap().contains("「renamed」"));
+}
+
+#[test]
+fn sweep_without_the_place_of_the_caller_shows_and_reaches_nobody() {
+    for setting in [Setting::Group, Setting::All] {
+        let mut p = Pair::new(Claude, Claude);
+        let mut places = places("different");
+        places.remove(&key(A).id);
+        p.d.sweep(setting, places, p.now);
+        let v = p.list(A);
+        assert_eq!(v["agents"], json!([]));
+        assert_eq!(v["note"], NO_PLACE);
+        assert_eq!(p.send(A, "a2", "hi"), Err(NO_PLACE.into()));
+        p.sweep(setting, "same");
+        assert_eq!(p.list(A)["agents"][0]["to"], "a2");
+    }
+}
+
+#[test]
+fn sweep_undo_after_the_sender_moved_and_closed() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    let (r, _) = p.read(B);
+    let mut places = places("same");
+    places.get_mut(&key(A).id).unwrap().group_id = 2;
+    p.d.sweep(Setting::All, places.clone(), p.now);
+    places.remove(&key(A).id);
+    p.d.sweep(Setting::All, places.clone(), p.now);
+    p.d.undo(r, p.now);
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    p.d.sweep(Setting::Group, places, p.now);
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+}
+
+#[test]
+fn sweep_undo_after_exit_prompt_or_move() {
+    for change in 0..5 {
+        let mut p = Pair::new(Claude, Claude);
+        p.post(A, "a2");
+        let (r, _) = p.read(B);
+        match change {
+            0 => p.d.close(&key(B), p.now),
+            1 => p.d.prompt(&key(B), p.now),
+            2 => p.sweep(Setting::Group, "moved"),
+            3 => p.sweep(Setting::Off, "same"),
+            _ => p.state(B, Shell),
+        }
+        assert_eq!(p.delivery(0), Delivery::Read);
+        p.d.undo(r, p.now);
+        assert_eq!(p.delivery(0), Delivery::Undelivered);
+    }
+}
+
+#[test]
+fn sweep_off_ends_waits_hooks_and_tokens_until_reopened() {
+    let mut p = Pair::new(Claude, Codex);
+    let w = p.wait(A);
+    let h = p.rest(A, Source::Stop);
+    p.post(A, "a2");
+    p.sweep(Setting::Off, "same");
+    assert!(!p.d.resting(h));
+    assert_eq!(p.d.poll(A, w, p.now).unwrap_err(), "off");
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    p.d.open(key(B), "too early".into(), p.now);
+    p.sweep(Setting::All, "same");
+    for token in [A, B, "a1", "wrong", "too early"] {
+        assert!(!p.d.valid(token));
+        assert_eq!(p.d.link(token, Claude, p.now).unwrap_err(), "off");
+        assert_eq!(
+            p.d.call(token, Caller::Claude, Tool::List, p.now)
+                .unwrap_err(),
+            "off"
+        );
+        assert!(p.d.use_session(token, "test", p.now).is_err());
+        assert!(p.d.rest(token, "test", Source::Startup, p.now).is_err());
+        assert!(p.d.go(token, h, "test", p.now).is_err());
+        assert!(p.d.woken(token, h, false, p.now).is_err());
+    }
+    p.d.open(key(A), "fresh".into(), p.now);
+    assert!(p.d.valid("fresh"));
+}
+
+#[test]
+fn sweep_late_events_cannot_reach_the_next_generation() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    let old = key(B);
+    let mut next = old;
+    next.generation += 1;
+    p.d.open(next, "new".into(), p.now);
+    p.sweep(Setting::All, "same");
+    p.d.link("new", Codex, p.now).unwrap();
+    p.d.report(&old, Done, p.now);
+    p.d.prompt(&old, p.now);
+    p.d.close(&old, p.now);
+    assert!(!p.d.valid(B));
+    assert!(p.d.valid("new"));
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert_eq!(p.list(A)["agents"][0]["state"], "unknown");
+    assert_eq!(p.list(A)["agents"][0]["to"], "a3");
+}
+
+#[test]
+fn sweep_between_send_lookup_go_and_result() {
+    for setting in [Setting::Group, Setting::Off] {
+        for step in 0..=4 {
+            let mut p = Pair::new(Claude, Codex);
+            p.state(B, Done);
+            let mut id = 0;
+            for i in 0..=4 {
+                if step == i {
+                    p.sweep(setting, "moved");
+                }
+                match i {
+                    0 => {
+                        let result = p.d.call(
+                            A,
+                            Caller::Claude,
+                            Tool::Send {
+                                to: "a2",
+                                text: "x",
+                                time: stamp(),
+                            },
+                            p.now,
+                        );
+                        assert_eq!(result.is_ok(), step > 0);
+                    }
+                    1 => {
+                        let calls = p.calls();
+                        assert_eq!(calls.len(), usize::from(step > 1));
+                        if let Some(c) = calls.first() {
+                            id = c.id;
+                        }
+                    }
+                    2 => assert_eq!(p.d.go(B, id, "b", p.now).unwrap_or(false), step > 2),
+                    3 => {
+                        let _ = p.d.woken(B, id, true, p.now);
+                    }
+                    _ => assert!(p.calls().is_empty()),
+                }
+            }
+            assert!(
+                p.d.messages
+                    .iter()
+                    .all(|m| m.letter.state == Delivery::Undelivered)
+            );
+        }
+    }
+}
+
+#[test]
+fn claude_only_startup_can_wake_idle_before_work() {
+    for source in [Source::Stop, Source::Resume, Source::Clear, Source::Startup] {
+        let mut p = Pair::new(Claude, Claude);
+        p.state(B, Idle);
+        let hook = p.rest(B, source);
+        let v = p.post(A, "a2");
+        if source == Source::Startup {
+            assert_eq!(v["arrives"], "now");
+            assert_eq!(p.wake().target, Target::Hook(hook));
+            assert!(!p.d.resting(hook));
+        } else {
+            assert_eq!(v["arrives"], "needs_user");
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            assert_eq!(p.wake().target, Target::Hook(hook));
+        }
+    }
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Working);
+    p.state(B, Idle);
+    p.rest(B, Source::Startup);
+    p.post(A, "a2");
+    assert!(p.calls().is_empty());
+    p.d.prompt(&key(B), p.now);
+    p.state(B, Idle);
+    p.rest(B, Source::Startup);
+    assert_eq!(p.list(A)["agents"], json!([]));
+    p.d.link(B, Claude, p.now).unwrap();
+    p.post(A, "a3");
+    p.wake();
+}
+
+#[test]
+fn claude_no_call_on_esc_error_block_or_unknown() {
+    for state in [Idle, Error, Blocked, Unknown] {
+        let mut p = Pair::new(Claude, Claude);
+        p.state(B, Working);
+        p.state(B, state);
+        p.rest(B, Source::Stop);
+        let expected = if state == Blocked {
+            "after_turn"
+        } else {
+            "needs_user"
+        };
+        assert_eq!(p.post(A, "a2")["arrives"], expected);
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        p.wake();
+    }
+}
+
+#[test]
+fn claude_without_its_server_is_not_called() {
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Working);
+    p.rest(B, Source::Stop);
+    let link = p.d.tabs[&key(B)].links[0].0;
+    p.d.unlink(link, p.now);
+    p.state(B, Done);
+    p.post(A, "a2");
+    p.advance(5000);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+    p.d.link(B, Claude, p.now).unwrap();
+    p.wake();
+}
+
+#[test]
+fn claude_clear_and_resume_do_not_reuse_the_previous_turn() {
+    for source in [Source::Clear, Source::Resume] {
+        for state in [Working, Done] {
+            let mut p = Pair::new(Claude, Claude);
+            p.state(B, state);
+            let hook = p.d.rest(B, "next", source, p.now).unwrap();
+            p.post(A, "a2");
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            assert_eq!(p.wake().target, Target::Hook(hook));
+        }
+    }
+}
+
+#[test]
+fn claude_done_on_either_side_of_stop() {
+    let mut p = Pair::new(Codex, Claude);
+    p.state(B, Working);
+    assert_eq!(p.post(A, "a2")["arrives"], "after_turn");
+    let h = p.rest(B, Source::Stop);
+    assert_eq!(p.wake().target, Target::Hook(h));
+    p.take(B);
+    p.post(B, "m1");
+    assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
+    p.state(B, Done);
+    p.advance(4999);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    assert!(p.calls().is_empty());
+    p.advance(1);
+    assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+    let h = p.rest(B, Source::Stop);
+    assert_eq!(p.wake().target, Target::Hook(h));
+}
+
+#[test]
+fn claude_replaced_or_refused_stop_cannot_wake() {
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Working);
+    let old = p.rest(B, Source::Stop);
+    p.d.gone(old, p.now);
+    p.post(A, "a2");
+    assert!(p.calls().is_empty());
+    let first = p.rest(B, Source::Stop);
+    let second = p.rest(B, Source::Stop);
+    assert!(!p.d.resting(first));
+    p.d.gone(first, p.now);
+    assert_eq!(p.wake().target, Target::Hook(second));
+    let h = p.rest(B, Source::Stop);
+    p.d.use_session(B, "other", p.now).unwrap();
+    p.post(A, "a2");
+    assert!(!p.d.resting(h));
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn claude_failed_write_retries_only_its_batch_on_the_next_hook() {
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Working);
+    p.post(A, "a2");
+    p.post(A, "a2");
+    p.rest(B, Source::Stop);
+    let first = p.wake();
+    p.post(A, "a2");
+    p.rest(B, Source::Stop);
+    let second = p.wake();
+    p.d.unwritten(first.id, p.now);
+    p.d.unwritten(second.id, p.now);
+    assert!(p.calls().is_empty());
+    p.rest(B, Source::Stop);
+    let last = p.wake();
+    let ids: Vec<_> =
+        p.d.messages
+            .iter()
+            .map(|m| m.called.unwrap().attempt)
+            .collect();
+    assert_eq!(ids, [first.id, first.id, last.id]);
+}
+
+#[test]
+fn claude_ignored_call_never_repeats_even_after_undo() {
+    let mut p = Pair::new(Claude, Claude);
+    for (t, address) in [(A, "a1"), (B, "a2")] {
+        p.state(t, Working);
+        p.rest(t, Source::Stop);
+        p.post(if t == A { B } else { A }, address);
+    }
+    assert_eq!(p.calls().len(), 2);
+    let (r, _) = p.read(B);
+    p.d.undo(r, p.now);
+    p.state(B, Done);
+    p.advance(9999);
+    let (r, v) = p.read(A);
+    assert_eq!(v["sent"][0]["arrives"], "after_turn");
+    p.d.undo(r, p.now);
+    p.advance(1);
+    let (r, v) = p.read(B);
+    assert_eq!(v["sent"][0]["arrives"], "after_turn");
+    p.d.undo(r, p.now);
+    for _ in 0..4 {
+        for t in [A, B] {
+            p.rest(t, Source::Stop);
+            p.state(t, Done);
+            assert!(p.calls().is_empty());
+            p.state(t, Working);
+            let (r, v) = p.read(if t == A { B } else { A });
+            assert_eq!(v["sent"][0]["arrives"], "needs_user");
+            p.d.undo(r, p.now);
+        }
+    }
+}
+
+fn looking() -> (Pair, Wake) {
+    let mut p = Pair::new(Claude, Codex);
+    p.post(A, "a2");
+    p.state(B, Done);
+    let wake = p.wake();
+    (p, wake)
+}
+
+#[test]
+fn codex_call_must_be_on_screen_within_two_seconds() {
+    for state in [Done, Idle, Error, Unknown] {
+        let mut p = Pair::new(Claude, Codex);
+        p.list(B);
+        p.state(B, Working);
+        p.state(B, state);
+        let started = p.now;
+        let call = |p: &mut Pair| {
+            p.d.call(
+                B,
+                Caller::Codex {
+                    thread: "other",
+                    started,
+                    link: None,
+                },
+                Tool::List,
+                p.now,
+            )
+        };
+        p.advance(1999);
+        assert_eq!(call(&mut p).unwrap(), Reply::Retry);
+        p.advance(1);
+        assert!(call(&mut p).unwrap_err().contains("screen"));
+        assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some(B));
+        p.advance(1);
+        p.state(B, Working);
+        assert!(call(&mut p).is_err());
+        p.list(B);
+    }
+    for state in [Working, Blocked] {
+        let mut p = Pair::new(Claude, Codex);
+        p.state(B, Idle);
+        let started = p.now;
+        p.advance(2000);
+        p.state(B, state);
+        p.advance(1);
+        let caller = Caller::Codex {
+            thread: "active",
+            started,
+            link: None,
+        };
+        assert!(matches!(
+            p.d.call(B, caller, Tool::List, p.now),
+            Ok(Reply::Result(_))
+        ));
+    }
+}
+
+#[test]
+fn codex_after_a_prompt_may_be_on_screen() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Idle);
+    p.d.prompt(&key(B), p.now);
+    p.d.link(B, Codex, p.now).unwrap();
+    p.list(B);
+}
+
+#[test]
+fn a_program_continued_after_a_prompt_is_called_again() {
+    for kind in [Claude, Codex] {
+        let mut p = Pair::new(Claude, kind);
+        let link = p.d.tabs[&key(B)].links[0].0;
+        p.d.prompt(&key(B), p.now);
+        assert_eq!(p.list(A)["agents"], json!([]));
+        p.state(B, Working);
+        let caller = match kind {
+            Claude => Caller::Claude,
+            Codex => Caller::Codex {
+                thread: B,
+                started: p.now,
+                link: None,
+            },
+        };
+        p.d.call(B, caller, Tool::List, p.now).unwrap();
+        p.post(A, "a3");
+        let target = if kind == Claude {
+            Target::Hook(p.rest(B, Source::Stop))
+        } else {
+            Target::Link(link)
+        };
+        p.state(B, Done);
+        assert_eq!(p.wake().target, target);
+    }
+}
+
+#[test]
+fn a_call_is_not_expected_any_more_after_an_interruption() {
+    for state in [Idle, Error, Unknown] {
+        let mut p = Pair::new(Claude, Claude);
+        p.rest(B, Source::Stop);
+        p.state(B, Done);
+        p.post(A, "a2");
+        p.wake();
+        p.state(B, Working);
+        p.state(B, state);
+        p.advance(3000);
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+
+        let (mut p, w) = looking();
+        assert_eq!(p.post(A, "a2")["arrives"], "now");
+        p.state(B, state);
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        assert!(!p.d.go(B, w.id, B, p.now).unwrap());
+
+        let (mut p, w) = looking();
+        assert!(p.d.go(B, w.id, B, p.now).unwrap());
+        assert_eq!(p.post(A, "a2")["arrives"], "after_turn");
+        p.state(B, Working);
+        p.state(B, state);
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    }
+}
+
+#[test]
+fn codex_latest_link_once_per_done() {
+    let mut p = Pair::new(Claude, Codex);
+    let link = p.d.link(B, Codex, p.now).unwrap();
+    for state in [Idle, Error, Working, Blocked] {
+        p.state(B, state);
+        let arrives = if matches!(state, Working | Blocked) {
+            "after_turn"
+        } else {
+            "needs_user"
+        };
+        assert_eq!(p.post(A, "a2")["arrives"], arrives);
+        assert!(p.calls().is_empty());
+    }
+    p.state(B, Done);
+    assert_eq!(p.list(A)["agents"][0]["arrives"], "now");
+    let w = p.wake();
+    assert_eq!(w.target, Target::Link(link));
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert!(!p.d.go(A, w.id, "other", p.now).unwrap());
+    assert!(p.d.go(B, w.id, "new", p.now).unwrap());
+    assert!(!p.d.go(B, w.id, "other", p.now).unwrap());
+    assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("new"));
+    p.d.woken(B, w.id, true, p.now).unwrap();
+    p.state(B, Working);
+    p.state(B, Done);
+    let next = p.wake();
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, w.id);
+    assert_eq!(p.d.messages[4].called.unwrap().attempt, next.id);
+}
+
+#[test]
+fn codex_that_called_last_is_called_instead_of_a_newer_suspended_one() {
+    let mut p = Pair::new(Claude, Codex);
+    let first = p.d.tabs[&key(B)].links[0].0;
+    p.d.link(B, Codex, p.now).unwrap();
+    p.d.link(B, Codex, p.now).unwrap();
+    let caller = Caller::Codex {
+        thread: B,
+        started: p.now,
+        link: Some(first),
+    };
+    let nobody = Tool::Send {
+        to: "a0",
+        text: "hi",
+        time: stamp(),
+    };
+    p.d.call(B, caller, nobody, p.now).unwrap_err();
+    p.post(A, "a2");
+    p.state(B, Done);
+    assert_eq!(p.wake().target, Target::Link(first));
+}
+
+#[test]
+fn codex_without_links_can_read_but_cannot_be_called() {
+    let mut p = Pair::new(Claude, Codex);
+    let id = p.d.tabs[&key(B)].links[0].0;
+    p.d.unlink(id, p.now);
+    p.state(B, Working);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    assert_eq!(p.take(B)["messages"][0]["id"], "m1");
+}
+
+#[test]
+fn codex_lookup_failures_need_a_new_done() {
+    for failure in 0..5 {
+        let (mut p, w) = looking();
+        let Target::Link(link) = w.target else {
+            panic!()
+        };
+        match failure {
+            0 => p.d.unwritten(w.id, p.now),
+            1 => p.d.woken(B, w.id, false, p.now).unwrap(),
+            2 => {
+                p.d.unlink(link, p.now);
+                p.d.link(B, Codex, p.now).unwrap();
+            }
+            3 => {
+                p.advance(70000);
+                p.sweep(Setting::All, "same");
+            }
+            _ => {
+                assert!(p.d.go(B, w.id, B, p.now).unwrap());
+                p.d.woken(B, w.id, false, p.now).unwrap();
+            }
+        }
+        assert!(!p.d.go(B, w.id, "other", p.now).unwrap());
+        assert!(p.d.messages[0].called.is_none());
+        assert!(p.calls().is_empty());
+        assert_eq!(p.take(A)["sent"][0]["arrives"], "needs_user");
+        p.state(B, Working);
+        p.state(B, Done);
+        let next = p.wake();
+        assert!(p.d.go(B, next.id, B, p.now).unwrap());
+    }
+}
+
+#[test]
+fn codex_lookup_and_grace_are_measured_from_different_events() {
+    let (mut p, w) = looking();
+    p.advance(69999);
+    p.sweep(Setting::All, "same");
+    assert_eq!(p.take(A)["sent"][0]["arrives"], "now");
+    assert!(p.d.go(B, w.id, B, p.now).unwrap());
+    let Target::Link(link) = w.target else {
+        panic!()
+    };
+    p.d.unlink(link, p.now);
+    p.advance(29999);
+    assert_eq!(p.take(A)["sent"][0]["arrives"], "after_turn");
+    p.advance(1);
+    assert_eq!(p.take(A)["sent"][0]["arrives"], "needs_user");
+    p.state(B, Blocked);
+    assert_eq!(p.take(A)["sent"][0]["arrives"], "after_turn");
+    p.d.link(B, Codex, p.now).unwrap();
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_lookup_ends_without_a_sweep() {
+    let (mut p, w) = looking();
+    p.advance(69999);
+    assert_eq!(p.take(A)["sent"][0]["arrives"], "now");
+    p.advance(1);
+    assert!(!p.d.go(B, w.id, B, p.now).unwrap());
+    let (mut p, _) = looking();
+    p.advance(70000);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.take(A)["sent"][0]["arrives"], "needs_user");
+}
+
+#[test]
+fn codex_stale_go_or_woken_cannot_change_a_new_attempt() {
+    let (mut p, old) = looking();
+    p.post(A, "a2");
+    p.state(B, Working);
+    p.state(B, Done);
+    let next = p.wake();
+    assert!(!p.d.go(B, old.id, "other", p.now).unwrap());
+    p.d.woken(B, old.id, false, p.now).unwrap();
+    p.d.unwritten(old.id, p.now);
+    assert!(
+        p.d.messages
+            .iter()
+            .all(|m| m.called.unwrap().attempt == next.id)
+    );
+    assert!(p.d.go(B, next.id, B, p.now).unwrap());
+    p.state(B, Working);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_next_done_ends_a_search_that_still_runs() {
+    let (mut p, old) = looking();
+    p.state(B, Working);
+    assert!(p.calls().is_empty());
+    p.state(B, Done);
+    let next = p.wake();
+    assert_ne!(next.id, old.id);
+    assert!(!p.d.go(B, old.id, B, p.now).unwrap());
+    assert!(p.d.go(B, next.id, B, p.now).unwrap());
+}
+
+#[test]
+fn a_program_started_in_the_same_line_takes_over_from_one_that_ended() {
+    let mut p = Pair::new(Claude, Codex);
+    assert!(p.d.link(A, Codex, p.now).is_err());
+    let link = p.d.tabs[&key(A)].links[0].0;
+    p.post(B, "a1");
+    p.d.unlink(link, p.now);
+    p.d.link(A, Codex, p.now).unwrap();
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert_eq!(p.list(B)["agents"][0]["agent"], "Codex");
+}
+
+#[test]
+fn a_claude_hook_can_come_before_the_link_after_a_codex_in_the_same_line() {
+    let mut p = Pair::new(Claude, Codex);
+    assert!(p.d.rest(B, B, Source::Startup, p.now).is_err());
+    assert!(p.d.use_session(B, B, p.now).is_err());
+    let link = p.d.tabs[&key(B)].links[0].0;
+    p.d.unlink(link, p.now);
+    let hook = p.rest(B, Source::Startup);
+    p.d.link(B, Claude, p.now).unwrap();
+    p.state(B, Idle);
+    p.post(A, "a3");
+    assert_eq!(p.wake().target, Target::Hook(hook));
+}
+
+#[test]
+fn codex_go_requires_the_same_done() {
+    for state in [Working, Idle, Blocked, Error, Done] {
+        let (mut p, w) = looking();
+        p.state(B, Working);
+        p.state(B, state);
+        assert!(!p.d.go(B, w.id, "other", p.now).unwrap());
+        assert!(p.d.tabs[&key(B)].session.is_none());
+        assert!(p.d.messages[0].called.is_none());
+    }
+    let mut p = Pair::new(Claude, Codex);
+    p.post(A, "a2");
+    p.state(B, Done);
+    let w = p.wake();
+    p.state(B, Working);
+    let (r, _) = p.read(B);
+    assert!(!p.d.go(B, w.id, B, p.now).unwrap());
+    p.d.undo(r, p.now);
+    p.state(B, Done);
+    p.wake();
+}
+
+#[test]
+fn codex_answers_to_a_replaced_conversation_end_as_soon_as_the_search_names_the_new_one() {
+    let mut p = Pair::new(Claude, Codex);
+    p.post(B, "a1");
+    p.take(A);
+    p.state(B, Done);
+    p.post(A, "m1");
+    let w = p.wake();
+    assert!(!p.d.go(B, w.id, "new", p.now).unwrap());
+    assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("new"));
+    assert_eq!(p.delivery(1), Delivery::Undelivered);
+    assert!(p.send(A, "m1", "again").is_err());
+    p.state(B, Working);
+    p.post(A, "a2");
+    p.state(B, Done);
+    let w = p.wake();
+    assert!(p.d.go(B, w.id, "new", p.now).unwrap());
+    assert_eq!(p.delivery(1), Delivery::Undelivered);
+    assert_eq!(p.delivery(2), Delivery::Unread);
+    p.state(B, Working);
+    let v = p.take(B);
+    assert_eq!(v["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(v["messages"][0]["id"], "m3");
+}
+
+#[test]
+fn codex_failure_during_read_then_undo_only_retries_the_failed_batch() {
+    let (mut p, first) = looking();
+    assert!(p.d.go(B, first.id, B, p.now).unwrap());
+    p.state(B, Working);
+    p.post(A, "a2");
+    p.state(B, Done);
+    let second = p.wake();
+    assert!(p.d.go(B, second.id, B, p.now).unwrap());
+    p.state(B, Working);
+    let (r, _) = p.read(B);
+    p.d.woken(B, second.id, false, p.now).unwrap();
+    p.d.undo(r, p.now);
+    p.state(B, Done);
+    let third = p.wake();
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+    assert_eq!(p.d.messages[1].called.unwrap().attempt, third.id);
+}
+
+struct Random(u64);
+
+impl Random {
+    fn pick(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (self.0 >> 32) as usize % n
+    }
+
+    fn one<T: Copy>(&mut self, choices: &[T]) -> T {
+        choices[self.pick(choices.len())]
+    }
+}
+
+#[derive(Default)]
+struct Trace {
+    handed: BTreeMap<u64, u64>,
+    called: BTreeMap<u64, u64>,
+    charged: [usize; 2],
+    answered: std::collections::BTreeSet<u64>,
+    reads: Vec<u64>,
+}
+
+impl Trace {
+    fn received(&mut self, d: &Desk, token: &str, reply: Result<Reply, String>) {
+        let Ok(Reply::Read(id, result)) = reply else {
+            return;
+        };
+        self.reads.push(id);
+        let tab = &d.tabs[&key(token)];
+        for item in result["messages"].as_array().unwrap() {
+            let letter = item["id"].as_str().unwrap()[1..].parse().unwrap();
+            assert!(self.handed.insert(letter, id).is_none());
+            let m = d.messages.iter().find(|m| m.letter.id == letter).unwrap();
+            assert_eq!(m.read, Some(id));
+            assert_eq!(m.letter.to.address, tab.agent.as_ref().unwrap().address);
+            if let Some(answer) = &m.letter.answers {
+                let question = d.messages.iter().find(|q| q.letter.id == *answer).unwrap();
+                if let (Some(asked), Some(current)) = (&question.session, &tab.session) {
+                    assert_eq!(asked, current);
+                }
+            }
+        }
+    }
+
+    fn sent(&mut self, d: &Desk, side: usize) {
+        let m = d.messages.last().unwrap();
+        if let Some(answer) = &m.letter.answers {
+            let q = d.messages.iter().find(|q| q.letter.id == *answer).unwrap();
+            if q.letter.answers.is_none() && self.answered.insert(*answer) {
+                return;
+            }
+        }
+        self.charged[side] += 1;
+    }
+
+    fn check(&mut self, d: &Desk, failed: &[u64]) {
+        if d.setting == Setting::Off {
+            assert!(d.tabs.is_empty() && !d.valid(A) && !d.valid(B));
+        }
+        for (i, token) in [A, B].iter().enumerate() {
+            if let Some(tab) = d.tabs.get(&key(token)) {
+                assert_eq!(tab.sent, self.charged[i]);
+                assert!(tab.sent <= 10);
+            }
+        }
+        assert_eq!(d.messages.len(), d.letters as usize);
+        for m in &d.messages {
+            let letter = &m.letter;
+            let handed = self.handed.contains_key(&letter.id);
+            match letter.state {
+                Delivery::Unread => {
+                    assert!(!handed);
+                    let tab = &d.tabs[&letter.to.key];
+                    assert_eq!(tab.agent.as_ref().unwrap().address, letter.to.address);
+                    if let (Some(bound), Some(current)) = (&m.bound, &tab.session) {
+                        assert_eq!(bound, current);
+                    }
+                    assert!(!d.apart(letter.from.group, &letter.to.key));
+                }
+                Delivery::Read => assert!(handed),
+                Delivery::Undelivered => assert!(!handed),
+            }
+            let before = self.called.get(&letter.id).copied();
+            let after = m.called.map(|c| c.attempt);
+            if before != after {
+                if let Some(old) = before {
+                    assert!(failed.contains(&old), "repeated call for {}", letter.id);
+                    self.called.remove(&letter.id);
+                }
+                if let Some(new) = after {
+                    self.called.insert(letter.id, new);
+                }
+            }
+        }
+    }
+}
+
+fn sequence(seed: u64) {
+    let mut rng = Random(seed);
+    let kinds = [rng.one(&[Claude, Codex]), rng.one(&[Claude, Codex])];
+    let mut p = Pair::new(kinds[0], kinds[1]);
+    let mut trace = Trace::default();
+    for _ in 0..100 {
+        let side = rng.pick(2);
+        let [t, other] = if side == 0 { [A, B] } else { [B, A] };
+        let kind = kinds[side];
+        let session = rng.one(&[t, t, "new"]);
+        let caller = match kind {
+            Claude => Caller::Claude,
+            Codex => Caller::Codex {
+                thread: session,
+                started: p.now,
+                link: None,
+            },
+        };
+        let tab = p.d.tabs.get(&key(t));
+        let agent = tab.and_then(|tab| tab.agent.as_ref());
+        let attempt = agent.and_then(|agent| agent.attempt.as_ref());
+        let stale = rng.pick(p.d.serial as usize + 1) as u64;
+        let id = attempt.map_or(stale, |a| a.wake.id);
+        let mut failed = Vec::new();
+        match rng.pick(64) {
+            0..=14 => {
+                let mut to =
+                    p.d.tabs
+                        .get(&key(other))
+                        .and_then(|t| t.agent.as_ref())
+                        .map_or("a0", |a| &a.address)
+                        .to_owned();
+                if rng.pick(2) == 0
+                    && let Some(q) =
+                        p.d.messages
+                            .iter()
+                            .rev()
+                            .find(|m| m.letter.to.key == key(t) && m.letter.state == Delivery::Read)
+                {
+                    to = name(q.letter.id);
+                }
+                let tool = Tool::Send {
+                    to: &to,
+                    text: "hi",
+                    time: stamp(),
+                };
+                if let Ok(Reply::Result(_)) = p.d.call(t, caller, tool, p.now) {
+                    trace.sent(&p.d, side);
+                }
+            }
+            15..=22 => {
+                let tool = Tool::Read {
+                    wait_seconds: rng.one(&[0, 0, 15, 100]),
+                };
+                let reply = p.d.call(t, caller, tool, p.now);
+                trace.received(&p.d, t, reply);
+            }
+            23..=26 => {
+                let id = tab
+                    .and_then(|tab| tab.waits.keys().next())
+                    .copied()
+                    .unwrap_or(stale);
+                if rng.pick(4) == 0 {
+                    p.d.cancel(id, p.now);
+                } else {
+                    let reply = p.d.poll(t, id, p.now);
+                    trace.received(&p.d, t, reply);
+                }
+            }
+            27..=30 if !trace.reads.is_empty() => {
+                let r = trace.reads.swap_remove(rng.pick(trace.reads.len()));
+                if rng.pick(2) == 0 {
+                    p.d.settle(r);
+                } else {
+                    p.d.undo(r, p.now);
+                    trace.handed.retain(|_, id| *id != r);
+                }
+            }
+            31..=36 => {
+                let pending: Vec<_> =
+                    p.d.tabs
+                        .iter()
+                        .filter_map(|(k, tab)| {
+                            let a = tab.agent.as_ref()?.attempt.as_ref()?;
+                            (a.stage == Stage::Lookup).then_some((*k, a.wake.id))
+                        })
+                        .collect();
+                let calls = p.calls();
+                for (k, old) in pending {
+                    let latest = p.d.tabs[&k]
+                        .agent
+                        .as_ref()
+                        .unwrap()
+                        .attempt
+                        .as_ref()
+                        .unwrap();
+                    if calls.contains(&latest.wake) {
+                        failed.push(old);
+                    }
+                }
+            }
+            37..=39 => {
+                let pending = attempt.is_some_and(|a| a.stage == Stage::Lookup);
+                if pending && p.d.go(t, id, session, p.now) == Ok(false) {
+                    failed.push(id);
+                } else if !pending {
+                    assert_ne!(p.d.go(t, id, session, p.now), Ok(true));
+                }
+            }
+            40..=41 => {
+                let ok = rng.pick(2) == 0;
+                if !ok && attempt.is_some_and(|a| a.stage != Stage::Failed && kind == Codex) {
+                    failed.push(id);
+                }
+                let _ = p.d.woken(t, id, ok, p.now);
+            }
+            42 => {
+                if attempt.is_some_and(|a| a.stage != Stage::Failed) {
+                    failed.push(id);
+                    p.d.unwritten(id, p.now);
+                }
+            }
+            43..=46 => p.state(
+                t,
+                rng.one(&[Working, Done, Done, Idle, Error, Blocked, Unknown]),
+            ),
+            47..=49 => {
+                let source =
+                    rng.one(&[Source::Startup, Source::Stop, Source::Resume, Source::Clear]);
+                let _ = p.d.rest(t, session, source, p.now);
+            }
+            50 => {
+                let hook = tab.and_then(|t| t.hook.as_ref()).map_or(stale, |h| h.id);
+                p.d.gone(hook, p.now);
+                assert!(!p.d.resting(hook));
+            }
+            51 => {
+                let _ = p.d.use_session(t, session, p.now);
+            }
+            52 => {
+                let _ = p.d.link(t, kind, p.now);
+            }
+            53 => {
+                if let Some(&(link, _)) = tab.and_then(|t| t.links.last()) {
+                    if attempt.is_some_and(|a| {
+                        a.stage == Stage::Lookup && a.wake.target == Target::Link(link)
+                    }) {
+                        failed.push(id);
+                    }
+                    p.d.unlink(link, p.now);
+                }
+            }
+            54 => p.d.prompt(&key(t), p.now),
+            55 => p.d.close(&key(t), p.now),
+            56 => {
+                p.d.enter(&key(t));
+                trace.charged[side] = 0;
+            }
+            57..=59 => {
+                p.advance(rng.one(&[1, 500, 5000, 10000, 30000, 70000]));
+                for tab in p.d.tabs.values() {
+                    if let Some(a) = tab.agent.as_ref().and_then(|a| a.attempt.as_ref())
+                        && a.stage == Stage::Lookup
+                        && p.now.duration_since(a.started).as_secs() >= 70
+                    {
+                        failed.push(a.wake.id);
+                    }
+                }
+                let setting = rng.one(&[
+                    Setting::All,
+                    Setting::All,
+                    Setting::Group,
+                    Setting::Group,
+                    Setting::Off,
+                ]);
+                p.sweep(setting, rng.one(&["same", "different"]));
+            }
+            60 => {
+                p.d.folder(&key(t), "project".into());
+                let _ = p.d.call(t, caller, Tool::List, p.now);
+            }
+            61 => {
+                assert_eq!(p.d.page().len(), p.d.messages.len());
+            }
+            _ => {
+                if !p.d.valid(t) {
+                    p.d.open(key(t), t.into(), p.now);
+                    trace.charged[side] = 0;
+                }
+                let _ = p.d.link(t, kind, p.now);
+            }
+        }
+        trace.check(&p.d, &failed);
+    }
+}
+
+#[test]
+fn randomized_sequences() {
+    for seed in 1..=2048 {
+        sequence(seed);
+    }
+}

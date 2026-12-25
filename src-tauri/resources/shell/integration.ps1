@@ -24,7 +24,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
     function global:PSConsoleHostReadLine {
         $line = & $global:TavlukReadLine @args
         # A function named codex would lose "--", split "a,b" and pass no piped input.
-        if ($env:TAVLUK_AGENT_TEXT -and $line -like '*codex*') {
+        if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES) -and $line -like '*codex*') {
             try {
                 $type = (Get-Command codex -ErrorAction Stop).CommandType
                 if ($type -in 'Application','ExternalScript') {
@@ -37,8 +37,22 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                         }, $true) | Sort-Object { $_.Extent.StartOffset } -Descending
                         $edited = $line
                         foreach ($command in $commands) {
+                            $options = ''
+                            if ($env:TAVLUK_AGENT_TEXT) {
+                                $options += ' -c tui.notification_method=osc9'
+                            }
+                            $messages = $env:TAVLUK_MESSAGES
+                            foreach ($arg in $command.CommandElements) {
+                                if ($arg -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $arg.Value -cin 'exec','e','review') {
+                                    $messages = $null
+                                    break
+                                }
+                            }
+                            if ($messages) {
+                                $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120}"'
+                            }
                             $end = $command.CommandElements[0].Extent.EndOffset
-                            $edited = $edited.Insert($end, ' -c tui.notification_method=osc9')
+                            $edited = $edited.Insert($end, $options)
                         }
                         $line = $edited
                     }

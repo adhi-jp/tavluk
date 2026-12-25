@@ -19,7 +19,7 @@ const OUTPUT: u8 = 0;
 const EXIT: u8 = 1;
 const EVENT: u8 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 pub struct Key {
     pub id: u32,
     pub generation: u32,

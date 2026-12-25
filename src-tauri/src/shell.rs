@@ -37,6 +37,7 @@ fn wslenv(inherited: &str) -> String {
         "TAVLUK_BIN",
         "TAVLUK_NOTIFY",
         "TAVLUK_AGENT_TEXT",
+        "TAVLUK_MESSAGES",
     ];
     wslenv_without(inherited, &owned)
 }
@@ -59,6 +60,7 @@ impl Launch {
         address: String,
         bin: &Path,
         agent_text: bool,
+        messages: Option<String>,
         inherited_plugins: Option<OsString>,
     ) {
         self.env.push(("TAVLUK_NOTIFY".into(), address.into()));
@@ -69,29 +71,48 @@ impl Launch {
                 &mut self.env.push_mut(("WSLENV".into(), inherited.into())).1
             }
         };
+        let mut owned = vec![
+            "TAVLUK_NOTIFY",
+            "TAVLUK_BIN",
+            "TAVLUK_MESSAGES",
+            "TAVLUK_AGENT_TEXT",
+        ];
+        if agent_text || messages.is_some() {
+            owned.extend(["CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_ENTRYPOINT"]);
+        }
+        *pass = wslenv_without(&pass.to_string_lossy(), &owned).into();
         if !pass.is_empty() {
             pass.push(":");
         }
         // A WSL shell started inside a Windows tab needs the folder as well.
         pass.push("TAVLUK_NOTIFY:TAVLUK_BIN/p");
         if agent_text {
-            let keys = [
-                "TAVLUK_AGENT_TEXT",
-                "CLAUDE_CODE_PLUGIN_DIRS",
-                "CLAUDE_CODE_ENTRYPOINT",
-            ];
-            *pass = wslenv_without(&pass.to_string_lossy(), &keys).into();
-            pass.push(":TAVLUK_AGENT_TEXT:CLAUDE_CODE_PLUGIN_DIRS/l:CLAUDE_CODE_ENTRYPOINT/w");
+            pass.push(":TAVLUK_AGENT_TEXT");
+        }
+        if messages.is_some() {
+            pass.push(":TAVLUK_MESSAGES");
+        }
+        if agent_text || messages.is_some() {
+            pass.push(":CLAUDE_CODE_PLUGIN_DIRS/l:CLAUDE_CODE_ENTRYPOINT/w");
             let mut plugins = match shell {
                 Shell::Wsl => OsString::new(),
                 _ => inherited_plugins.unwrap_or_default(),
             };
-            if !plugins.is_empty() {
-                plugins.push(";");
-            }
             // The hook uses ../.., which Windows leaves unresolved in verbatim resource paths.
-            plugins.push(bin.join(r"resources\claude"));
-            self.env.push(("TAVLUK_AGENT_TEXT".into(), "1".into()));
+            let mut append = |dir| {
+                if !plugins.is_empty() {
+                    plugins.push(";");
+                }
+                plugins.push(bin.join(dir));
+            };
+            if agent_text {
+                append(r"resources\claude");
+                self.env.push(("TAVLUK_AGENT_TEXT".into(), "1".into()));
+            }
+            if let Some(address) = messages {
+                append(r"resources\claude-messages");
+                self.env.push(("TAVLUK_MESSAGES".into(), address.into()));
+            }
             self.env.push(("CLAUDE_CODE_PLUGIN_DIRS".into(), plugins));
         }
         self.env.push(("TAVLUK_BIN".into(), bin.into()));
@@ -123,7 +144,7 @@ fn notification_variables_cross_wsl_without_translating_the_address() {
                 .iter()
                 .any(|(k, _)| k == "TAVLUK_NOTIFY" || k == "TAVLUK_BIN")
         );
-        launch.notifications(shell, "3,1,pipe".into(), bin, false, None);
+        launch.notifications(shell, "3,1,pipe".into(), bin, false, None, None);
         let get = |key| {
             launch
                 .env
@@ -143,6 +164,52 @@ fn notification_variables_cross_wsl_without_translating_the_address() {
             let inherited = env::var_os("Path").unwrap();
             let expected = env::split_paths(&inherited).chain([bin.into()]);
             assert!(env::split_paths(get("Path").unwrap()).eq(expected));
+        }
+    }
+}
+
+#[test]
+fn messages_cross_wsl_with_or_without_notification_text() {
+    assert_eq!(wslenv("A/l:tavluk_messages/p:TAVLUK_MESSAGES:B"), "A/l:B");
+    let bin = Path::new(r"C:\Program Files\Tavluk");
+    for shell in [Shell::PowerShell, Shell::Pwsh, Shell::Wsl] {
+        for agent_text in [false, true] {
+            let mut launch = shell.launch(Path::new("resources"), 3).unwrap();
+            let pass = launch.env.iter_mut().find(|(k, _)| k == "WSLENV").unwrap();
+            pass.1 = "A/p:tavluk_messages/p:TAVLUK_BIN:TAVLUK_AGENT_TEXT:CLAUDE_CODE_PLUGIN_DIRS/u:claude_code_entrypoint:B".into();
+            launch.notifications(
+                shell,
+                "3,1,notify".into(),
+                bin,
+                agent_text,
+                Some("token,pipe".into()),
+                Some(r"C:\Mine".into()),
+            );
+            let get = |key| {
+                launch
+                    .env
+                    .iter()
+                    .find(|(k, _)| k == key)
+                    .and_then(|(_, v)| v.to_str())
+            };
+            assert_eq!(get("TAVLUK_MESSAGES"), Some("token,pipe"));
+            assert_eq!(get("TAVLUK_AGENT_TEXT"), agent_text.then_some("1"));
+            let text = if agent_text { ":TAVLUK_AGENT_TEXT" } else { "" };
+            assert_eq!(
+                get("WSLENV").unwrap(),
+                format!(
+                    "A/p:B:TAVLUK_NOTIFY:TAVLUK_BIN/p{text}:TAVLUK_MESSAGES:CLAUDE_CODE_PLUGIN_DIRS/l:CLAUDE_CODE_ENTRYPOINT/w"
+                )
+            );
+            let mut dirs = vec![];
+            if !matches!(shell, Shell::Wsl) {
+                dirs.push(r"C:\Mine");
+            }
+            if agent_text {
+                dirs.push(r"C:\Program Files\Tavluk\resources\claude");
+            }
+            dirs.push(r"C:\Program Files\Tavluk\resources\claude-messages");
+            assert_eq!(get("CLAUDE_CODE_PLUGIN_DIRS").unwrap(), dirs.join(";"));
         }
     }
 }
@@ -173,6 +240,7 @@ fn agent_text_environment_respects_the_shell_and_inherited_plugins() {
                     "1,1,pipe".into(),
                     bin,
                     enabled,
+                    None,
                     plugins.map(OsString::from),
                 );
                 let get = |key| {
@@ -182,6 +250,7 @@ fn agent_text_environment_respects_the_shell_and_inherited_plugins() {
                         .find(|(k, _)| k == key)
                         .and_then(|(_, v)| v.to_str())
                 };
+                assert_eq!(get("TAVLUK_MESSAGES"), None);
                 if enabled {
                     assert_eq!(get("TAVLUK_AGENT_TEXT"), Some("1"));
                     let expected = match (shell, plugins) {

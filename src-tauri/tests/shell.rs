@@ -164,3 +164,188 @@ fn wsl_repeat_falls_back_for_a_nonlocal_mount_and_missing_directory() {
     assert_eq!(repeat("/mnt/c/Windows"), "~");
     assert_eq!(repeat("/dev/null/missing"), "~");
 }
+
+#[test]
+fn wsl_codex_wakes_only_the_open_main_conversation_and_stops_with_the_link() {
+    // Bash is the parent image. Running it with "queue" reads the stand-in below.
+    let script = r###"
+set -eu
+dir=$(mktemp -d)
+cd "$dir"
+trap 'cd /; find "$dir" -depth -delete' EXIT
+export TAVLUK_BIN="$dir/with space" CODEX_HOME="$dir/home"
+sessions=$CODEX_HOME/sessions/2026/01/02
+mkdir -p "$TAVLUK_BIN" "$sessions"
+ln -s "$BASH" "$TAVLUK_BIN/tavluk-agent.exe"
+printf '%s' "$1" > codex-mcp.bash
+mkfifo events
+exec 8<>events
+cat > mcp <<'EOF'
+[[ $1 == codex-wsl ]] || exit 1
+while read -r id; do
+    [[ $id != end ]] || exit 0
+    echo "wake $id" >&2
+    echo "sent $id"
+done
+EOF
+cat > go <<'EOF'
+echo "go $*" > events
+echo ignored
+case $1 in
+    6) exit 1 ;;
+    7) exec sleep 30 ;;
+    8) echo '{'; exit 1 ;;
+esac
+EOF
+cat > queue <<'EOF'
+[[ $# == 4 && $1 == --thread && $3 == --message && $4 == '【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。' ]] || exit 1
+echo ignored
+echo "queue $2 $$" > events
+case $2 in
+    fail) exit 1 ;;
+    hang) exec sleep 30 ;;
+esac
+EOF
+cat > woken <<'EOF'
+echo "woken $*" > events
+EOF
+export real=$(wslpath "$2")
+echo 'exec "$real" main' > main
+
+coproc MCP { exec bash codex-mcp.bash; }
+pid=$MCP_PID
+send() {
+    echo "$1" >&"${MCP[1]}"
+    read -r -t 2 line <&"${MCP[0]}"
+    [[ $line == "sent $1" ]]
+}
+expect() {
+    read -r -t 13 line <&8 || { echo "timeout waiting for $*" >&2; exit 1; }
+    [[ $line == "$*" ]] || { echo "expected $*, got $line" >&2; exit 1; }
+}
+quiet() {
+    if read -r -t "${1:-0.5}" line <&8; then
+        echo "unexpected $line" >&2
+        exit 1
+    fi
+}
+queued() {
+    expect go "$1" "$2"
+    read -r -t 2 line <&8
+    [[ $line == "queue $2 "* ]]
+    child=${line##* }
+}
+delivered() {
+    queued "$1" main
+    expect woken "$1" 1
+}
+stopped() {
+    for ((i=0; i<80; i++)); do
+        if ! kill -0 "$1" 2>/dev/null || grep -q ') Z ' "/proc/$1/stat" 2>/dev/null; then
+            return
+        fi
+        sleep 0.01
+    done
+    echo "still running $1" >&2
+    exit 1
+}
+meta() {
+    printf '{"type":"session_meta","payload":{"id":"%s","session_id":"%s"}}' "$1" "$2"
+}
+main=$sessions/rollout-main.jsonl
+other=$sessions/rollout-other.jsonl
+meta closed closed > "$sessions/rollout-closed.jsonl"
+exec 9>"$main"
+meta main main >&9; echo >&9
+send 1
+delivered 1
+exec 10>"$other"
+meta sub main >&10; echo >&10
+send 2
+delivered 2
+exec 10>"$other"
+meta old old >&10; echo >&10
+send 3
+quiet
+exec 10>&-
+delivered 3
+exec 10>"$other"
+meta sub main >&10
+send 4
+quiet
+echo >&10
+delivered 4
+exec 9>&-
+send 5
+expect woken 5 0
+exec 9>>"$main"
+for id in 6 7 8; do
+    send "$id"
+    expect go "$id" main
+    expect woken "$id" 0
+done
+exec 9>"$main"
+meta fail fail >&9; echo >&9
+send 9
+queued 9 fail
+expect woken 9 0
+exec 9>"$main"
+meta hang hang >&9; echo >&9
+send 10
+queued 10 hang
+expect woken 10 0
+stopped "$child"
+
+exec 10>"$other"
+meta old old >&10; echo >&10
+send 11
+quiet
+exec 10>&-
+send 12
+queued 12 hang
+quiet 5
+exec 10>"$other"
+meta old old >&10; echo >&10
+send 13
+quiet
+kill -0 "$child"
+if grep -q ') Z ' "/proc/$child/stat"; then exit 1; fi
+echo end >&"${MCP[1]}"
+stopped "$pid"
+stopped "$child"
+wait "$pid"
+
+# Codex ends a server with a signal to its process group, also while a search goes on.
+coproc MCP { exec setsid bash codex-mcp.bash; }
+pid=$MCP_PID
+send 14
+for ((i=0; i<500; i++)); do
+    children=($(< "/proc/$pid/task/$pid/children"))
+    [[ ${#children[@]} == 2 ]] && break
+    sleep 0.01
+done
+[[ ${#children[@]} == 2 ]]
+kill -TERM -- "-$pid"
+for child in "$pid" "${children[@]}"; do
+    stopped "$child"
+done
+quiet
+echo passed
+"###;
+    let result = std::process::Command::new("wsl.exe")
+        .args([
+            "--exec",
+            "bash",
+            "-c",
+            script,
+            "test",
+            include_str!("../resources/shell/codex-mcp.bash"),
+            env!("CARGO_BIN_EXE_tavluk-agent"),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == "passed",
+        "{result:?}"
+    );
+}

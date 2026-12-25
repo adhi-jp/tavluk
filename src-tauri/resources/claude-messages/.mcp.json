@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "tavluk": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/../../tavluk-agent.exe",
+      "args": ["mcp", "claude"],
+      "alwaysLoad": true
+    }
+  }
+}

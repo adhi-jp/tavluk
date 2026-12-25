@@ -1,6 +1,9 @@
 use serde_json::json;
 use std::fs;
-use tavluk_lib::settings::{KeySource, Watcher, parse, template};
+use tavluk_lib::{
+    messages::Setting,
+    settings::{KeySource, Watcher, parse, template},
+};
 
 #[test]
 fn only_the_ai_address_and_whether_to_enter_a_key_reach_the_page() {
@@ -185,6 +188,28 @@ fn automatic_updates_default_to_on_and_accept_only_booleans() {
 }
 
 #[test]
+fn messages_default_to_off_and_only_the_service_gets_the_range() {
+    assert!(template().contains("[agents]\n# messages = \"group\""));
+    for text in ["", &template(), "[agents]\nmessages = 'off'"] {
+        let s = parse(text);
+        assert_eq!(s.messages, Setting::Off);
+        assert!(s.errors.is_empty());
+    }
+    for (name, setting) in [("all", Setting::All), ("group", Setting::Group)] {
+        let s = parse(&format!("[agents]\nmessages = '{name}'"));
+        assert!(s.errors.is_empty());
+        assert_eq!(s.messages, setting);
+        assert!(serde_json::to_value(s).unwrap().get("messages").is_none());
+    }
+    for value in ["'ALL'", "'on'", "true", "1", "[]"] {
+        let s = parse(&format!("[agents]\nmessages = {value}"));
+        assert_eq!(s.messages, Setting::Off);
+        assert_eq!(s.errors.len(), 1);
+        assert!(s.errors[0].contains("agents.messages"));
+    }
+}
+
+#[test]
 fn agent_text_defaults_to_true_and_accepts_only_booleans() {
     assert!(template().contains("[notifications]\n# enabled = true\n# agent_text = true"));
     assert!(parse("").agent_text);
@@ -299,7 +324,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     assert!(initial.errors[0].contains("既定値"));
     fs::write(
         &path,
-        "[terminal]\nscrollback = 5000\n[notifications]\nenabled = false",
+        "[terminal]\nscrollback = 5000\n[notifications]\nenabled = false\n[agents]\nmessages = 'group'",
     )
     .unwrap();
     assert!(watcher.refresh().unwrap().unwrap().errors.is_empty());
@@ -308,6 +333,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
         let s = watcher.refresh().unwrap().unwrap();
         assert!(s.auto_update);
         assert_eq!(s.terminal.scrollback, 5000);
+        assert_eq!(s.messages, Setting::Group);
         assert!(!s.enabled);
         assert_eq!(s.errors.len(), 1);
         assert!(s.errors[0].contains("現在の設定"));
@@ -315,6 +341,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     fs::write(&path, "[terminal]\nscrollback = 1").unwrap();
     let s = watcher.refresh().unwrap().unwrap();
     assert_eq!(s.terminal.scrollback, 1);
+    assert_eq!(s.messages, Setting::Off);
     assert!(s.enabled && s.errors.is_empty());
     fs::write(&path, "[update]\nauto = false").unwrap();
     assert!(!watcher.refresh().unwrap().unwrap().auto_update);

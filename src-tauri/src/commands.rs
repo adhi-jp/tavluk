@@ -212,6 +212,15 @@ pub async fn restart_to_update(app: AppHandle, data: Data<'_>) -> Result<(), Str
 }
 
 #[tauri::command]
+pub fn letters(messages: State<'_, Option<Arc<crate::messages::Messages>>>) -> serde_json::Value {
+    messages
+        .as_ref()
+        .map_or(serde_json::json!({ "on": false, "list": [] }), |messages| {
+            messages.page()
+        })
+}
+
+#[tauri::command]
 pub fn keep_notices(
     app: App<'_>,
     data: Data<'_>,

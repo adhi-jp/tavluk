@@ -1,10 +1,13 @@
-use crate::shell::{self, Profile};
+use crate::{
+    messages::Setting,
+    shell::{self, Profile},
+};
 use serde::Serialize;
 use std::{
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use toml::Value;
 
@@ -31,6 +34,8 @@ pub struct Settings {
     pub new_tab: Profile,
     pub enabled: bool,
     pub agent_text: bool,
+    #[serde(skip)]
+    pub messages: Setting,
     pub auto_update: bool,
     #[serde(serialize_with = "ai_for_page")]
     pub ai: Option<Ai>,
@@ -82,6 +87,7 @@ impl Default for Settings {
             },
             enabled: true,
             agent_text: true,
+            messages: Setting::Off,
             auto_update: true,
             ai: None,
             errors: vec![],
@@ -104,6 +110,9 @@ pub fn template() -> String {
 
 [update]
 # auto = true   # 更新を自動でダウンロードし、次の起動時に適用
+
+[agents]
+# messages = "group"   # 別のタブのエージェントとの伝言。group（同じグループ）/ all（全タブ）/ off。新しいタブから反映。届いた側が自動で動き出し、その分の料金がかかる
 
 [notifications]
 # enabled = true
@@ -240,7 +249,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
         let Some(values) = values.as_table().filter(|_| {
             matches!(
                 section.as_str(),
-                "terminal" | "new_tab" | "notifications" | "update"
+                "terminal" | "new_tab" | "notifications" | "update" | "agents"
             )
         }) else {
             result.errors.push(invalid(section));
@@ -282,6 +291,12 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>) -> Settings {
                 }
                 ("notifications.enabled", Value::Boolean(b)) => result.enabled = *b,
                 ("notifications.agent_text", Value::Boolean(b)) => result.agent_text = *b,
+                ("agents.messages", Value::String(s)) => match s.as_str() {
+                    "off" => result.messages = Setting::Off,
+                    "group" => result.messages = Setting::Group,
+                    "all" => result.messages = Setting::All,
+                    _ => result.errors.push(invalid(&key)),
+                },
                 ("update.auto", Value::Boolean(b)) => result.auto_update = *b,
                 ("notifications.ai", Value::Table(t)) => {
                     result.ai = parse_ai(t, &mut result.errors)
@@ -312,13 +327,30 @@ pub struct Watcher {
 }
 
 impl Watcher {
-    pub fn new(dir: &Path) -> Self {
-        let path = dir.join("tavluk.toml");
-        let mut watcher = Self {
-            path,
+    pub(crate) fn reader(dir: &Path) -> Self {
+        Self {
+            path: dir.join("tavluk.toml"),
             stamp: None,
             settings: Settings::default(),
-        };
+        }
+    }
+
+    pub(crate) fn messages(&mut self) -> Setting {
+        let (setting, stamp) = (self.settings.messages, self.stamp);
+        // A file that another program holds for a moment is read at the next call.
+        let _ = self.refresh();
+        // Many editors empty the file before they write it. Off would end every tab for good.
+        if let Some((time, 0)) = self.stamp
+            && time.elapsed().is_ok_and(|age| age < Duration::from_secs(1))
+        {
+            self.settings.messages = setting;
+            self.stamp = stamp;
+        }
+        self.settings.messages
+    }
+
+    pub fn new(dir: &Path) -> Self {
+        let mut watcher = Self::reader(dir);
         let create = |path: &Path| {
             fs::create_dir_all(dir)
                 .and_then(|_| match fs::File::create_new(path) {

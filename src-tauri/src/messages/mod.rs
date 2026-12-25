@@ -1,0 +1,561 @@
+mod desk;
+
+pub use desk::{Place, Setting};
+
+use crate::{pty::transport::Key, settings::Watcher, status::State};
+use desk::{Caller, Desk, Kind, Reply, Source, Stamp, Target, Tool, Wake};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs::File,
+    io::{self, Read, Write},
+    os::windows::io::{AsRawHandle, FromRawHandle},
+    path::Path,
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows::{
+    Win32::{
+        Foundation::{ERROR_PIPE_CONNECTED, HANDLE},
+        Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
+        System::{IO::CancelSynchronousIo, Pipes::*, SystemInformation::GetLocalTime},
+    },
+    core::{GUID, HSTRING},
+};
+
+const LIMIT: usize = 64 * 1024;
+const BUFFER: u32 = 256 * 1024;
+const SWEEP: Duration = Duration::from_millis(500);
+const TICK: Duration = Duration::from_millis(10);
+const EVENT: Duration = Duration::from_millis(100);
+const INVALID: &str = "Check the tool name and arguments.";
+
+fn stamp() -> Stamp {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let local = unsafe { GetLocalTime() };
+    Stamp {
+        millis,
+        clock: format!("{:02}:{:02}", local.wHour, local.wMinute),
+    }
+}
+
+#[derive(Default)]
+struct Room {
+    desk: Desk,
+    wakes: Vec<Wake>,
+    /// The link of each connected program, by its process id.
+    links: BTreeMap<u32, u64>,
+    on: bool,
+    dirty: bool,
+}
+
+impl Room {
+    fn collect(&mut self, now: Instant) {
+        self.wakes.extend(self.desk.calls(now));
+        self.dirty |= self.desk.take_changed();
+    }
+
+    fn take(&mut self, target: Target) -> Option<u64> {
+        let i = self.wakes.iter().position(|wake| wake.target == target)?;
+        Some(self.wakes.remove(i).id)
+    }
+}
+
+struct Service {
+    room: Mutex<Room>,
+    ready: Condvar,
+    stopping: AtomicBool,
+    reader: Mutex<Watcher>,
+    places: Box<dyn Fn() -> BTreeMap<u32, Place> + Send + Sync>,
+}
+
+pub struct Messages {
+    name: String,
+    service: Arc<Service>,
+    listener: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Messages {
+    pub fn start(
+        dir: &Path,
+        places: impl Fn() -> BTreeMap<u32, Place> + Send + Sync + 'static,
+        changed: impl Fn() + Send + 'static,
+    ) -> io::Result<Arc<Self>> {
+        let name = format!(
+            r"\\.\pipe\tavluk-agents-{}-{:?}",
+            std::process::id(),
+            GUID::new().map_err(io::Error::other)?
+        );
+        let wide = HSTRING::from(&name);
+        let pipe = instance(&wide, true)?;
+        let service = Arc::new(Service {
+            room: Mutex::default(),
+            ready: Condvar::new(),
+            stopping: AtomicBool::new(false),
+            reader: Mutex::new(Watcher::reader(dir)),
+            places: Box::new(places),
+        });
+        service.sweep();
+        let server = service.clone();
+        let listener = thread::Builder::new().spawn(move || {
+            thread::scope(|scope| {
+                let service = &*server;
+                scope.spawn(move || service.watch(changed));
+                service.listen(wide, pipe, |pipe| {
+                    let _ = thread::Builder::new().spawn_scoped(scope, move || service.serve(pipe));
+                });
+            });
+        })?;
+        Ok(Arc::new(Self {
+            name,
+            service,
+            listener: Mutex::new(Some(listener)),
+        }))
+    }
+
+    pub fn stop(&self) {
+        let until = Instant::now() + Duration::from_millis(950);
+        self.service.stopping.store(true, Ordering::Release);
+        let Some(listener) = self.listener.lock().unwrap().take() else {
+            return;
+        };
+        // Cancellation can race the listener entering ConnectNamedPipe.
+        while !listener.is_finished() && Instant::now() < until {
+            self.service.ready.notify_all();
+            unsafe {
+                let _ = CancelSynchronousIo(HANDLE(listener.as_raw_handle()));
+            }
+            thread::sleep(TICK);
+        }
+        if listener.is_finished() {
+            let _ = listener.join();
+        }
+    }
+
+    pub fn page(&self) -> Value {
+        let room = self.service.room.lock().unwrap();
+        json!({"on":room.on, "list":room.desk.page()})
+    }
+
+    pub fn open(&self, key: Key) -> Option<String> {
+        let token = format!("{:032x}", GUID::new().ok()?.to_u128());
+        // The user may have switched messages on just before this tab.
+        self.service.sweep();
+        self.service.change(|room, now| {
+            if !room.on || self.service.stopped() {
+                return None;
+            }
+            room.desk.open(key, token.clone(), now);
+            Some(format!("{token},{}", self.name))
+        })
+    }
+
+    pub fn close(&self, key: Key) {
+        self.service.change(|room, now| room.desk.close(&key, now));
+    }
+
+    pub fn report(&self, key: Key, state: State) {
+        self.service
+            .change(|room, now| room.desk.report(&key, state, now));
+    }
+
+    pub fn prompt(&self, key: Key) {
+        self.service.change(|room, now| room.desk.prompt(&key, now));
+    }
+
+    pub fn folder(&self, key: Key, folder: String) {
+        self.service.room.lock().unwrap().desk.folder(&key, folder);
+    }
+
+    pub fn enter(&self, key: Key) {
+        self.service.room.lock().unwrap().desk.enter(&key);
+    }
+}
+
+impl Drop for Messages {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Service {
+    fn stopped(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    fn change<T>(&self, f: impl FnOnce(&mut Room, Instant) -> T) -> T {
+        let mut room = self.room.lock().unwrap();
+        let now = Instant::now();
+        let result = f(&mut room, now);
+        room.collect(now);
+        self.ready.notify_all();
+        result
+    }
+
+    fn sweep(&self) {
+        // Keep concurrent sweeps in order without holding the desk across the layout lock.
+        let mut reader = self.reader.lock().unwrap();
+        let setting = reader.messages();
+        let places = (self.places)();
+        self.change(|room, now| {
+            let on = setting != Setting::Off;
+            room.dirty |= room.on != on;
+            room.on = on;
+            room.desk.sweep(setting, places, now);
+        });
+    }
+
+    fn watch(&self, changed: impl Fn()) {
+        let mut event = Instant::now();
+        let mut sweep = event + SWEEP;
+        while !self.stopped() {
+            if Instant::now() >= sweep {
+                self.sweep();
+                sweep = Instant::now() + SWEEP;
+            }
+            let mut room = self.room.lock().unwrap();
+            let now = Instant::now();
+            if room.dirty && now >= event {
+                room.dirty = false;
+                drop(room);
+                changed();
+                event = Instant::now() + EVENT;
+            } else {
+                let next = if room.dirty { event.min(sweep) } else { sweep };
+                drop(
+                    self.ready
+                        .wait_timeout(room, next.saturating_duration_since(now))
+                        .unwrap(),
+                );
+            }
+        }
+    }
+}
+
+fn instance(name: &HSTRING, first: bool) -> io::Result<File> {
+    let mut flags = PIPE_ACCESS_DUPLEX;
+    if first {
+        flags |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+    }
+    unsafe {
+        let pipe = CreateNamedPipeW(
+            name,
+            flags,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS,
+            PIPE_UNLIMITED_INSTANCES,
+            BUFFER,
+            BUFFER,
+            0,
+            None,
+        );
+        if pipe.is_invalid() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(File::from_raw_handle(pipe.0))
+    }
+}
+
+fn available(pipe: &File) -> Option<usize> {
+    let mut bytes = 0;
+    unsafe {
+        PeekNamedPipe(
+            HANDLE(pipe.as_raw_handle()),
+            None,
+            0,
+            None,
+            Some(&mut bytes),
+            None,
+        )
+        .ok()?;
+    }
+    Some(bytes as usize)
+}
+
+fn client(pipe: &File) -> Option<u32> {
+    let mut id = 0;
+    unsafe { GetNamedPipeClientProcessId(HANDLE(pipe.as_raw_handle()), &mut id) }.ok()?;
+    Some(id)
+}
+
+fn write(pipe: &mut File, value: Value) -> bool {
+    let mut bytes = serde_json::to_vec(&value).unwrap();
+    bytes.push(b'\n');
+    pipe.write_all(&bytes).is_ok()
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, &'static str> {
+    value[key].as_str().filter(|s| !s.is_empty()).ok_or(INVALID)
+}
+
+impl Service {
+    fn listen(&self, name: HSTRING, mut pipe: File, serve: impl Fn(File)) {
+        while !self.stopped() {
+            let connected = unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) };
+            // Keep the name occupied even while the previous client disconnects.
+            let next = loop {
+                if self.stopped() {
+                    return;
+                }
+                if let Ok(next) = instance(&name, false) {
+                    break next;
+                }
+                thread::sleep(TICK);
+            };
+            if connected.is_ok()
+                || connected.is_err_and(|e| e.code() == ERROR_PIPE_CONNECTED.to_hresult())
+            {
+                serve(pipe);
+            }
+            pipe = next;
+        }
+    }
+
+    fn line(&self, pipe: &mut File, receipt: Option<(&str, Instant)>) -> Option<Value> {
+        let mut bytes = Vec::new();
+        let mut buffer = [0; 4096];
+        while !self.stopped() && bytes.len() < LIMIT {
+            if let Some((token, until)) = receipt
+                && (Instant::now() >= until || !self.room.lock().unwrap().desk.valid(token))
+            {
+                return None;
+            }
+            let count = available(pipe)?.min(buffer.len()).min(LIMIT - bytes.len());
+            if count == 0 {
+                let room = self.room.lock().unwrap();
+                drop(self.ready.wait_timeout(room, TICK).unwrap());
+                continue;
+            }
+            let n = pipe.read(&mut buffer[..count]).ok()?;
+            if n == 0 {
+                break;
+            }
+            if let Some(end) = buffer[..n].iter().position(|&b| b == b'\n') {
+                bytes.extend_from_slice(&buffer[..end]);
+                return serde_json::from_slice(&bytes).ok();
+            }
+            bytes.extend_from_slice(&buffer[..n]);
+        }
+        None
+    }
+
+    fn serve(&self, mut pipe: File) {
+        // A link can outlive its reader and accumulate more than one wake.
+        let mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+        if unsafe { SetNamedPipeHandleState(HANDLE(pipe.as_raw_handle()), Some(&mode), None, None) }
+            .is_err()
+        {
+            return;
+        }
+        let Some(request) = self.line(&mut pipe, None) else {
+            return;
+        };
+        self.sweep();
+        if !self.stopped()
+            && let Err(error) = self.request(&mut pipe, &request)
+        {
+            write(&mut pipe, json!({"error":error}));
+        }
+    }
+
+    fn request(&self, pipe: &mut File, request: &Value) -> Result<(), String> {
+        let token = request["token"].as_str().unwrap_or_default();
+        let op = field(request, "op")?;
+        if op == "link" {
+            let kind = match request["agent"].as_str() {
+                Some("claude") => Some(Kind::Claude),
+                Some("codex") => Some(Kind::Codex),
+                _ => None,
+            };
+            let client = client(pipe);
+            let link = kind.and_then(|kind| {
+                self.change(|room, now| {
+                    let link = room.desk.link(token, kind, now).ok()?;
+                    room.links.extend(client.map(|client| (client, link)));
+                    Some(link)
+                })
+            });
+            self.follow(pipe, link.map(Target::Link));
+            return Ok(());
+        }
+        let id = || request["id"].as_u64().ok_or(INVALID);
+        let session = || field(request, "session");
+        let answer = match op {
+            "rest" => {
+                let source = match field(request, "source")? {
+                    "startup" => Source::Startup,
+                    "resume" => Source::Resume,
+                    "clear" => Source::Clear,
+                    "stop" => Source::Stop,
+                    _ => return Err(INVALID.into()),
+                };
+                let hook =
+                    self.change(|room, now| room.desk.rest(token, session()?, source, now))?;
+                self.follow(pipe, Some(Target::Hook(hook)));
+                return Ok(());
+            }
+            "use" => {
+                self.change(|room, now| room.desk.use_session(token, session()?, now))?;
+                json!({})
+            }
+            "go" => {
+                let go = self.change(|room, now| {
+                    room.desk.go(token, id()?, field(request, "thread")?, now)
+                })?;
+                json!({"go":go})
+            }
+            "woken" => {
+                let ok = request["ok"].as_bool().ok_or(INVALID)?;
+                self.change(|room, now| room.desk.woken(token, id()?, ok, now))?;
+                json!({})
+            }
+            "call" => return self.call(pipe, token, request),
+            _ => return Err(INVALID.into()),
+        };
+        write(pipe, answer);
+        Ok(())
+    }
+
+    fn follow(&self, pipe: &mut File, target: Option<Target>) {
+        while !self.stopped() && available(pipe).is_some() {
+            let mut room = self.room.lock().unwrap();
+            // A hook stops resting as soon as its wake is queued.
+            if let Some(id) = target.and_then(|t| room.take(t)) {
+                drop(room);
+                let hook = matches!(target, Some(Target::Hook(_)));
+                if !write(pipe, json!({"wake":if hook { 0 } else { id }})) {
+                    self.change(|room, now| room.desk.unwritten(id, now));
+                    break;
+                }
+                if hook {
+                    break;
+                }
+            } else if let Some(Target::Hook(id)) = target
+                && !room.desk.resting(id)
+            {
+                break;
+            } else {
+                drop(self.ready.wait_timeout(room, SWEEP).unwrap());
+            }
+        }
+        if let Some(target) = target {
+            self.change(|room, now| {
+                while let Some(id) = room.take(target) {
+                    room.desk.unwritten(id, now);
+                }
+                match target {
+                    Target::Link(id) => {
+                        room.links.retain(|_, link| *link != id);
+                        room.desk.unlink(id, now);
+                    }
+                    Target::Hook(id) => room.desk.gone(id, now),
+                }
+            });
+        }
+    }
+
+    fn call(&self, pipe: &mut File, token: &str, request: &Value) -> Result<(), String> {
+        let started = Instant::now();
+        let client = client(pipe);
+        let mut waiting = None;
+        loop {
+            if self.stopped() || available(pipe).is_none() {
+                if let Some(id) = waiting {
+                    self.change(|room, now| room.desk.cancel(id, now));
+                }
+                return Ok(());
+            }
+            let mut room = self.room.lock().unwrap();
+            let now = Instant::now();
+            let link = client.and_then(|client| room.links.get(&client).copied());
+            let reply = match waiting {
+                Some(id) => room.desk.poll(token, id, now),
+                None => {
+                    let caller = caller(request, started, link)?;
+                    room.desk.call(token, caller, tool(request)?, now)
+                }
+            };
+            let pending = room.wakes.len();
+            room.collect(now);
+            // Two unchanged waiting reads must not wake each other.
+            let changed = match reply {
+                Ok(Reply::Retry) => false,
+                Ok(Reply::Wait(_)) => waiting.is_none(),
+                _ => true,
+            };
+            if changed || room.wakes.len() != pending {
+                self.ready.notify_all();
+            }
+            match reply? {
+                Reply::Retry => {}
+                Reply::Wait(id) => waiting = Some(id),
+                Reply::Result(result) => {
+                    drop(room);
+                    write(pipe, json!({"result":result}));
+                    return Ok(());
+                }
+                Reply::Read(id, result) => {
+                    drop(room);
+                    let got = write(pipe, json!({"result":result}))
+                        && self.line(
+                            pipe,
+                            Some((token, Instant::now() + Duration::from_secs(10))),
+                        ) == Some(json!({"got":true}));
+                    self.change(|room, now| {
+                        if got {
+                            room.desk.settle(id);
+                        } else {
+                            room.desk.undo(id, now);
+                        }
+                    });
+                    return Ok(());
+                }
+            }
+            drop(self.ready.wait_timeout(room, SWEEP).unwrap());
+        }
+    }
+}
+
+fn caller(
+    request: &Value,
+    started: Instant,
+    link: Option<u64>,
+) -> Result<Caller<'_>, &'static str> {
+    match field(request, "agent")? {
+        "claude" => Ok(Caller::Claude),
+        "codex" => Ok(Caller::Codex {
+            thread: field(request, "thread")?,
+            started,
+            link,
+        }),
+        _ => Err(INVALID),
+    }
+}
+
+fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
+    let args = &request["args"];
+    if !args.is_object() {
+        return Err(INVALID);
+    }
+    match field(request, "tool")? {
+        "list_tab_agents" => Ok(Tool::List),
+        "send_tab_message" => Ok(Tool::Send {
+            to: field(args, "to")?,
+            text: args["text"].as_str().ok_or(INVALID)?,
+            time: stamp(),
+        }),
+        "read_tab_messages" => Ok(Tool::Read {
+            wait_seconds: match args.get("wait_seconds") {
+                Some(n) => n.as_u64().ok_or("Set wait_seconds between 0 and 100.")?,
+                None => 0,
+            },
+        }),
+        _ => Err(INVALID),
+    }
+}

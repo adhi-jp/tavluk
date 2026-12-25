@@ -111,6 +111,7 @@ impl Scanner {
         &mut self,
         bytes: &[u8],
         mut reply: impl FnMut(),
+        mut report: impl FnMut(State),
         mut emit: impl FnMut(usize, Event),
     ) {
         use Mode::*;
@@ -120,7 +121,7 @@ impl Scanner {
                 (Osc, BEL) | (End, b'\\') => {
                     let terminator = if b == BEL { 1 } else { 2 };
                     if INTRO + self.body.len() + terminator <= MAX_SEQUENCE {
-                        self.complete(&mut reply, &mut send);
+                        self.complete(&mut reply, &mut report, &mut send);
                     }
                     Plain
                 }
@@ -146,6 +147,7 @@ impl Scanner {
                 (Escape | End | IgnoreEnd, b'c') => {
                     let previous = self.status.state();
                     self.status.command();
+                    report(State::Unknown);
                     if previous != State::Unknown {
                         send(Event::State(Details::default()));
                     }
@@ -156,13 +158,20 @@ impl Scanner {
         }
     }
 
-    fn complete(&mut self, reply: &mut impl FnMut(), emit: &mut impl FnMut(Event)) {
+    fn complete(
+        &mut self,
+        reply: &mut impl FnMut(),
+        report: &mut impl FnMut(State),
+        emit: &mut impl FnMut(Event),
+    ) {
         let previous = self.status.details();
         let body = self.body.as_slice();
         if body == b"7501;?" {
             reply();
         } else if let Some(value) = body.strip_prefix(b"7501;") {
-            self.status.report(value);
+            if let Some(state) = self.status.report(value) {
+                report(state);
+            }
         } else if let Some(path) = body
             .strip_prefix(b"7;")
             .or_else(|| body.strip_prefix(b"9;9;"))
@@ -202,7 +211,10 @@ impl Scanner {
                     }
                     self.status.end(true);
                 }
-                b"C" => self.status.command(),
+                b"C" => {
+                    self.status.command();
+                    report(State::Unknown);
+                }
                 b"B" | b"D" => {}
                 _ => return,
             }
@@ -225,6 +237,60 @@ impl Scanner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn main_reports_and_resets_are_independent_of_the_page_frames() {
+        use serde_json::json;
+        let mut scanner = Scanner::default();
+        let mut reports = vec![];
+        let mut frames = vec![];
+        for (index, bytes) in [
+            "\x1b]7501;id=sub:state=blocked\x07",
+            "\x1b]7501;state=done\x07",
+            "\x1b]7501;state=done\x07",
+            "\x1b]7501;state=working:id=other\x07",
+            "\x1b]7501;state=error:msg=AA\x07",
+            "\x1b]7501;state=clear:id=other\x07",
+            "\x1b]7501;state=clear\x07",
+            "\x1b]7501;state=clear\x07",
+            "\x1b]133;C\x07",
+            "\x1bc",
+            "\x1b]7501;state=working\x07",
+            "\x1bc",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for byte in bytes.bytes() {
+                scanner.feed(
+                    &[byte],
+                    || panic!(),
+                    |state| reports.push(state),
+                    |n, event| {
+                        assert_eq!(n, 1);
+                        frames.push((index, serde_json::to_string(&event).unwrap()));
+                    },
+                );
+            }
+        }
+        use State::*;
+        assert_eq!(
+            reports,
+            [
+                Done, Done, Unknown, Unknown, Unknown, Unknown, Working, Unknown
+            ]
+        );
+        assert_eq!(
+            frames,
+            [
+                (0, json!({"state":"blocked"}).to_string()),
+                (6, json!({"state":"unknown"}).to_string()),
+                (8, json!({"prompt":"C"}).to_string()),
+                (10, json!({"state":"working"}).to_string()),
+                (11, json!({"state":"unknown"}).to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn notices_survive_every_split_and_terminator_without_changing_state() {
@@ -256,7 +322,7 @@ mod tests {
                 let mut scanner = Scanner::default();
                 let mut events = vec![];
                 for part in [&bytes[..i], &bytes[i..]] {
-                    scanner.feed(part, || panic!(), |_, event| events.push(event));
+                    scanner.feed(part, || panic!(), |_| {}, |_, event| events.push(event));
                 }
                 assert_eq!(scanner.status.state(), State::Blocked);
                 assert_eq!(
@@ -303,7 +369,7 @@ mod tests {
             let mut events = vec![];
             let mut raw = vec![];
             for part in [&input[..i], &input[i..]] {
-                s.feed(part, || replies += 1, |_, e| events.push(e));
+                s.feed(part, || replies += 1, |_| {}, |_, e| events.push(e));
                 raw.extend_from_slice(part);
             }
             assert_eq!(replies, 1);
@@ -339,7 +405,7 @@ mod tests {
                 };
                 let mut events = vec![];
                 for part in [&mark.as_bytes()[..i], &mark.as_bytes()[i..]] {
-                    scanner.feed(part, || panic!(), |_, e| events.push(e));
+                    scanner.feed(part, || panic!(), |_| {}, |_, e| events.push(e));
                 }
                 assert_eq!(scanner.jobs, after);
                 assert_eq!(
@@ -363,6 +429,7 @@ mod tests {
             scanner.feed(
                 format!("\x1b]7501;state=blocked:{fields}\x07").as_bytes(),
                 || panic!(),
+                |_| {},
                 |_, e| events.push(serde_json::to_value(e).unwrap()),
             );
         }
@@ -385,7 +452,7 @@ mod tests {
             seq.resize(n - 2, b'x');
             seq.extend(b"\x1b\\");
             for b in seq {
-                s.feed(&[b], || panic!(), |_, e| events.push(e));
+                s.feed(&[b], || panic!(), |_| {}, |_, e| events.push(e));
                 assert!(s.body.len() <= MAX_SEQUENCE);
             }
             assert_eq!(events.len(), usize::from(n == MAX_SEQUENCE));

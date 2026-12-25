@@ -7,6 +7,7 @@ pub mod images;
 mod inbox;
 pub mod layout;
 mod message;
+pub mod messages;
 pub mod notify;
 mod open;
 mod osc;
@@ -46,6 +47,26 @@ impl Desktop {
             notices: Mutex::default(),
             update: None,
         }
+    }
+
+    fn places(&self) -> std::collections::BTreeMap<u32, messages::Place> {
+        let store = self.layout.lock().unwrap();
+        let mut places = std::collections::BTreeMap::new();
+        if let Some(layout) = &store.current {
+            for group in &layout.groups {
+                for tab in &group.tabs {
+                    places.insert(
+                        tab.id,
+                        messages::Place {
+                            tab: tab.name.clone(),
+                            group_id: group.id,
+                            group: group.name.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        places
     }
 
     fn flush(&self, win: &tauri::WebviewWindow) -> Result<(), String> {
@@ -114,6 +135,7 @@ pub fn run() {
         std::env::remove_var("TAVLUK_NOTIFY");
         std::env::remove_var("TAVLUK_BIN");
         std::env::remove_var("TAVLUK_AGENT_TEXT");
+        std::env::remove_var("TAVLUK_MESSAGES");
     }
     let data = std::env::var_os("TAVLUK_DATA_DIR").map(PathBuf::from);
     let context = tauri::generate_context!();
@@ -167,8 +189,22 @@ pub fn run() {
                 .current
                 .as_ref()
                 .and_then(|l| l.window);
-            app.manage(Arc::new(desktop));
-            let sessions = Sessions::new(app.path().resource_dir()?.join("resources"));
+            let desktop = Arc::new(desktop);
+            app.manage(desktop.clone());
+            let handle = app.handle().clone();
+            let messages = messages::Messages::start(
+                &dir,
+                move || desktop.places(),
+                move || {
+                    let _ = handle.emit("letters", ());
+                },
+            )
+            .ok();
+            let mut sessions = Sessions::new(app.path().resource_dir()?.join("resources"));
+            if let Some(messages) = &messages {
+                sessions = sessions.with_messages(messages.clone());
+            }
+            app.manage(messages);
             let mut bin = std::env::current_exe()?;
             bin.pop();
             app.manage(sessions.with_notifications(bin));
@@ -211,6 +247,7 @@ pub fn run() {
             commands::restart_to_update,
             commands::save_layout,
             commands::keep_notices,
+            commands::letters,
             commands::refresh_settings,
             commands::open_settings,
             commands::pick_directory,
@@ -234,6 +271,11 @@ pub fn run() {
         .expect("起動できません")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(messages) = app.try_state::<Option<Arc<messages::Messages>>>()
+                    && let Some(messages) = messages.inner()
+                {
+                    messages.stop();
+                }
                 shell::stop_probes();
                 if let Some(app) = app.try_state::<Arc<Desktop>>() {
                     if let Err(e) = app.layout.lock().unwrap().flush(None) {

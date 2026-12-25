@@ -163,14 +163,15 @@ impl Status {
         self.details().state
     }
 
-    pub fn report(&mut self, body: &[u8]) {
-        let Some(record) = parse(body) else { return };
+    pub fn report(&mut self, body: &[u8]) -> Option<State> {
+        let record = parse(body)?;
+        let main = record.id.is_empty().then_some(record.details.state);
         if record.details.state == State::Unknown {
             let prefix = format!("{}/", record.id);
             self.records.retain(|r| {
                 !record.id.is_empty() && r.id != record.id && !r.id.starts_with(&prefix)
             });
-            return;
+            return main;
         }
         if let Some(i) = self.records.iter().position(|r| r.id == record.id) {
             self.records.remove(i);
@@ -178,6 +179,7 @@ impl Status {
             self.records.pop_front();
         }
         self.records.push_back(record);
+        main
     }
 
     pub fn command(&mut self) {

@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     message::Message,
+    messages::Messages,
     osc::{Event, Scanner},
     shell::{Launch, Profile, Shell},
     status::{Details, REPLY},
@@ -50,10 +51,16 @@ struct Input {
 
 impl Input {
     fn push(&self, bytes: Vec<u8>, reply: bool) -> Result<bool, String> {
-        self.chunk(bytes, reply, 0)
+        self.chunk(bytes, reply, 0, || {})
     }
 
-    fn chunk(&self, bytes: Vec<u8>, reply: bool, remaining: usize) -> Result<bool, String> {
+    fn chunk(
+        &self,
+        bytes: Vec<u8>,
+        reply: bool,
+        remaining: usize,
+        enter: impl FnOnce(),
+    ) -> Result<bool, String> {
         let mut pending = self.pending.lock().unwrap();
         if pending.stopped {
             return Err("端末は終了しました".into());
@@ -66,6 +73,9 @@ impl Input {
         }
         if total > INPUT_LIMIT {
             return Ok(false);
+        }
+        if !reply && bytes.contains(&b'\r') {
+            enter();
         }
         pending.bytes = total;
         if reply && pending.remaining > 0 {
@@ -116,11 +126,23 @@ impl Pending {
     }
 }
 
+struct Mailbox {
+    key: Key,
+    service: Arc<Messages>,
+}
+
+impl Drop for Mailbox {
+    fn drop(&mut self) {
+        self.service.close(self.key);
+    }
+}
+
 struct Control {
     key: Key,
     console: Mutex<Option<Console>>,
     input: Input,
     scanner: Mutex<Scanner>,
+    mailbox: Mutex<Option<Mailbox>>,
     transport: Arc<Transport>,
     closing: AtomicBool,
 }
@@ -143,21 +165,40 @@ impl Control {
                 continue;
             }
             let mut events = vec![];
+            let mailbox = self.mailbox.lock().unwrap();
+            let messages = mailbox.as_ref().map(|m| &m.service);
             self.scanner.lock().unwrap().feed(
                 &buffer[..n],
                 || {
                     let _ = self.input.push(REPLY.to_vec(), true);
                 },
-                |offset, e| events.push((offset, e)),
+                |state| {
+                    if let Some(messages) = messages {
+                        messages.report(self.key, state);
+                    }
+                },
+                |offset, e| {
+                    if let Some(messages) = messages {
+                        match &e {
+                            Event::Prompt('A' | 'D') => messages.prompt(self.key),
+                            Event::Cwd(folder) => messages.folder(self.key, folder.clone()),
+                            _ => {}
+                        }
+                    }
+                    events.push((offset, e));
+                },
             );
+            drop(mailbox);
             self.transport.publish(self.key, &buffer[..n], events);
         }
+        self.mailbox.lock().unwrap().take();
         self.scanner.lock().unwrap().exit()
     }
 
     fn close(&self) {
         self.input.stop();
         self.closing.store(true, Ordering::Release);
+        self.mailbox.lock().unwrap().take();
         self.transport.discard(self.key);
     }
 
@@ -277,6 +318,7 @@ pub struct Existing {
 pub struct Sessions {
     resources: PathBuf,
     inbox: Option<(String, PathBuf)>,
+    messages: Option<Arc<Messages>>,
     pub transport: Arc<Transport>,
     registry: Mutex<Registry>,
     finished: Condvar,
@@ -287,10 +329,16 @@ impl Sessions {
         Self {
             resources,
             inbox: None,
+            messages: None,
             transport: Arc::default(),
             registry: Mutex::default(),
             finished: Condvar::new(),
         }
+    }
+
+    pub fn with_messages(mut self, messages: Arc<Messages>) -> Self {
+        self.messages = Some(messages);
+        self
     }
 
     pub fn with_notifications(mut self, bin: PathBuf) -> Arc<Self> {
@@ -394,19 +442,30 @@ impl Sessions {
         if registry.shutdown || registry.sessions.contains_key(&key.id) || key.generation != epoch {
             return Err("この端末は開始できません".into());
         }
+        let (console, reader, writer) = Console::open(&self.resources, size.0, size.1)?;
+        let mut mailbox = None;
         if let Some((address, bin)) = self.notification_env(key) {
+            let messages = self.messages.as_ref().and_then(|service| {
+                let address = service.open(key)?;
+                mailbox = Some(Mailbox {
+                    key,
+                    service: service.clone(),
+                });
+                Some(address)
+            });
             launch.notifications(
                 shell,
                 address,
                 bin,
                 agent_text,
+                messages,
                 std::env::var_os("CLAUDE_CODE_PLUGIN_DIRS"),
             );
         }
-        let (console, reader, writer) = Console::open(&self.resources, size.0, size.1)?;
         let child =
             Child::spawn(&launch, console.handle).map_err(|e| format!("CreateProcessW: {e}"))?;
         if let Err(e) = console.release() {
+            drop(mailbox);
             drop(registry);
             drop(console);
             let _ = child.finish_job();
@@ -417,6 +476,7 @@ impl Sessions {
             console: Mutex::new(Some(console)),
             input: Input::default(),
             scanner: Mutex::default(),
+            mailbox: Mutex::new(mailbox),
             transport: self.transport.clone(),
             closing: AtomicBool::new(false),
         });
@@ -463,7 +523,11 @@ impl Sessions {
         let registry = self.registry.lock().unwrap();
         self.control(&registry, epoch, key)?
             .input
-            .chunk(data, reply, remaining)
+            .chunk(data, reply, remaining, || {
+                if let Some(messages) = &self.messages {
+                    messages.enter(key);
+                }
+            })
     }
 
     pub fn resize(&self, epoch: u32, key: Key, cols: i16, rows: i16) -> Result<(), String> {
@@ -571,15 +635,17 @@ mod tests {
             console: Mutex::new(None),
             input: Input::default(),
             scanner: Mutex::default(),
+            mailbox: Mutex::default(),
             transport: app.transport.clone(),
             closing: AtomicBool::new(false),
         });
         app.transport.add(key);
-        control
-            .scanner
-            .lock()
-            .unwrap()
-            .feed(b"\x1b]133;A;jobs=1\x07", || panic!(), |_, _| {});
+        control.scanner.lock().unwrap().feed(
+            b"\x1b]133;A;jobs=1\x07",
+            || panic!(),
+            |_| {},
+            |_, _| {},
+        );
         app.registry.lock().unwrap().sessions.insert(
             key.id,
             Session {
@@ -637,13 +703,29 @@ mod tests {
     }
 
     #[test]
+    fn enter_is_counted_only_in_accepted_user_input() {
+        let input = Input::default();
+        let mut count = 0;
+        let mut send = |bytes, reply| input.chunk(bytes, reply, 0, || count += 1).unwrap();
+        assert!(send(b"one\r\ntwo".to_vec(), false));
+        assert!(send(b"\r".to_vec(), true));
+        assert!(send(b"\n".to_vec(), false));
+        assert!(!send(vec![b'\r'; INPUT_LIMIT], false));
+        assert_eq!(count, 1);
+    }
+
+    #[test]
     fn replies_follow_the_entire_paste_and_share_its_limit() {
         let input = Input::default();
-        assert!(input.chunk(vec![1], false, INPUT_LIMIT).unwrap());
+        assert!(
+            input
+                .chunk(vec![1], false, INPUT_LIMIT, || panic!())
+                .unwrap()
+        );
         assert!(input.push(vec![2], true).unwrap());
-        assert!(input.chunk(vec![3], false, 1).unwrap());
+        assert!(input.chunk(vec![3], false, 1, || panic!()).unwrap());
         assert!(input.push(vec![4], true).unwrap());
-        assert!(input.chunk(vec![5], false, 0).unwrap());
+        assert!(input.chunk(vec![5], false, 0, || panic!()).unwrap());
         assert_eq!(
             input.pending.lock().unwrap().queue,
             [vec![1], vec![3], vec![5], vec![4]]
