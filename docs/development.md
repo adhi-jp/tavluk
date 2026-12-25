@@ -74,7 +74,7 @@ The other files in the folder are unchanged copies, and nothing checks them. Com
 
 ## Publish an update
 
-[GitHub Actions](../.github/workflows/release.yml) builds the Windows x64 version. A push to `main` or a manual run on `main` only checks and builds. A push that changes only Markdown files starts nothing. **When you push a new stable version tag, the workflow automatically signs the installer that passed the checks and publishes it on GitHub Releases. If a check or the build fails, nothing is published. With the setup below, no approval on GitHub is needed.**
+[GitHub Actions](../.github/workflows/release.yml) builds the Windows x64 version. A push to `main` or a manual run on `main` only checks and builds. A push that changes only Markdown files starts nothing. The workflow uses the Rust version in its `RUSTUP_TOOLCHAIN`: raise it only after all checks above have passed with the new version, and then also compare `RUST-STANDARD-LIBRARY.html` ([License notices](#license-notices)). **When you push a new stable version tag, the workflow automatically signs the installer that passed the checks and publishes it on GitHub Releases. If a check or the build fails, nothing is published. With the setup below, no approval on GitHub is needed.**
 
 ### Set up GitHub once
 
