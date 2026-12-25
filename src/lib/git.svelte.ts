@@ -72,7 +72,10 @@ export class Git {
   }
 
   interval(focused: boolean) {
-    if (this.shown && focused && !this.querying) this.schedule("refresh");
+    if (this.shown && focused && !this.querying) {
+      // A subdirectory can become its own worktree without a change of cwd.
+      this.schedule(this.directory.directory === this.repo?.root ? "refresh" : "discover");
+    }
   }
 
   stateChanged() {

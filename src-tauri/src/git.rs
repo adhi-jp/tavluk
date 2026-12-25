@@ -156,6 +156,7 @@ pub(crate) struct Output {
 }
 
 pub(crate) fn run(command: &mut Command, deadline: Instant) -> io::Result<Output> {
+    let started = Instant::now();
     let mut child = command
         .creation_flags((CREATE_NO_WINDOW | CREATE_SUSPENDED).0)
         .stdin(Stdio::null())
@@ -196,11 +197,25 @@ pub(crate) fn run(command: &mut Command, deadline: Instant) -> io::Result<Output
         incomplete: stdout.len() > MAX_OUTPUT,
         timed_out: expired
             || Instant::now() >= deadline
-            || matches!(status.code(), Some(124 | 137)),
+            || matches!(status.code(), Some(124 | 137))
+            || (command.get_program() == "wsl.exe"
+                && killed_near_deadline(status.code(), started, deadline, Instant::now())),
         status,
         stdout,
         stderr: String::from_utf8_lossy(&stderr).trim().into(),
     })
+}
+
+// wsl.exe can report SIGKILL as 9 rather than 128 + 9. The VM clock
+// sometimes runs ahead of Windows. Don't mask an early process failure.
+fn killed_near_deadline(
+    code: Option<i32>,
+    start: Instant,
+    deadline: Instant,
+    now: Instant,
+) -> bool {
+    code == Some(9)
+        && deadline.saturating_duration_since(now) <= deadline.saturating_duration_since(start) / 10
 }
 
 pub(crate) fn wsl(distro: &str, directory: &str, duration: Duration) -> Command {
@@ -450,6 +465,20 @@ mod tests {
             (s.staged, s.unstaged, s.conflicted, s.untracked),
             (1, 2, 1, 1)
         );
+    }
+
+    #[test]
+    fn a_fast_wsl_clock_can_end_timeout_with_signal_nine() {
+        let start = Instant::now();
+        let deadline = start + LIMIT;
+        assert!(killed_near_deadline(
+            Some(9),
+            start,
+            deadline,
+            deadline - Duration::from_millis(300)
+        ));
+        assert!(!killed_near_deadline(Some(9), start, deadline, start));
+        assert!(!killed_near_deadline(Some(1), start, deadline, deadline));
     }
 
     #[test]

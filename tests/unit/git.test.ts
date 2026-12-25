@@ -49,7 +49,7 @@ test("only started tabs refresh and only the focused shown tab polls", async () 
   expect(ipc.git).toHaveBeenCalledTimes(4);
 });
 
-test("only polling and state changes reuse a successful root, even when requests overlap", async () => {
+test("polling a subdirectory rediscovers its root while state changes reuse it", async () => {
   const git = make();
   git.show(true, false);
   git.start();
@@ -73,8 +73,24 @@ test("only polling and state changes reuse a successful root, even when requests
   git.stateChanged();
   await flush();
   expect(vi.mocked(ipc.git).mock.calls.map(([location]) => location.root)).toEqual([
-    undefined, "/a", "/a", undefined, undefined, undefined, "/a", undefined,
+    undefined, undefined, "/a", undefined, undefined, undefined, undefined, undefined,
   ]);
+});
+
+test("polling notices a new nested repository and then reuses that root", async () => {
+  const git = make();
+  git.show(true, false);
+  git.start();
+  await flush();
+  vi.mocked(ipc.git).mockImplementation(async location =>
+    location.root ? repo : { ...repo, root: "/a/sub", branch: "nested" });
+  git.interval(true);
+  await flush();
+  expect(git.repo?.branch).toBe("nested");
+  expect(git.location().root).toBe("/a/sub");
+  git.interval(true);
+  await flush();
+  expect(vi.mocked(ipc.git).mock.lastCall![0].root).toBe("/a/sub");
 });
 
 test("a new directory clears a timeout and looks up its own repository", async () => {
