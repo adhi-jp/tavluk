@@ -459,6 +459,26 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         assert!(!list.incomplete);
         assert_eq!(list.images.len(), 1);
     }
+    temp.shell("ln -s real/sub alias; touch real/picture.png picture.png");
+    assert_eq!(
+        files.resolve("aux/../picture.png", &ctx).unwrap(),
+        files.resolve("picture.png", &ctx).unwrap()
+    );
+    temp.shell("ln -s missing child/alias");
+    let child = format!("{path}/child");
+    let nested = Context {
+        directory: &child,
+        root: Some(&path),
+        ..ctx
+    };
+    assert_eq!(
+        files.resolve("alias/../picture.png", &nested).unwrap(),
+        files.resolve("real/picture.png", &ctx).unwrap()
+    );
+    assert_eq!(
+        files.resolve("alias/../picture.png", &ctx).unwrap(),
+        files.resolve("real/picture.png", &ctx).unwrap()
+    );
     assert!(matches!(
         service.refresh(&env, &format!("{path}/child")),
         Report::NoRepository { .. }

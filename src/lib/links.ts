@@ -60,6 +60,30 @@ function stripPunctuation(text: string) {
   return text.slice(0, end);
 }
 
+function webTarget(text: string): string {
+  const token = stripPunctuation(text);
+  const start = token.indexOf("://") + 3;
+  const authority = token.slice(start).split(/[\\/?#]/, 1)[0]!;
+  // Leave the whole authority for classifyTarget to reject when it contains userinfo.
+  if (authority.includes("@")) return token;
+  const bare = start + authority.length === token.length;
+  const firstDot = authority.indexOf(".");
+  const lastDot = authority.lastIndexOf(".");
+  const port = authority.indexOf(":", authority.indexOf("]") + 1);
+  for (const { index } of authority.matchAll(/[a-z0-9\]](?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/giu)) {
+    const end = index + 1;
+    const afterPort = port !== -1 && end > port;
+    // An ASCII suffix can be followed by prose and a local path. Preserve
+    // mixed labels before the suffix, as in studio猫.example.
+    const afterSuffix = firstDot !== -1 && end > firstDot;
+    const prose = bare && afterSuffix && (authority.startsWith("から", end) || authority.startsWith("と", end));
+    if (authority[index] === "]" || afterPort || (end > lastDot && (bare || afterSuffix)) || prose) {
+      return stripPunctuation(token.slice(0, start + end));
+    }
+  }
+  return token;
+}
+
 function pathText(prefix: string, next: string): string {
   const pairs: Record<string, string> = {
     '"': '"', "'": "'", ")": "(", "]": "[", "}": "{", ">": "<",
@@ -75,7 +99,14 @@ function pathText(prefix: string, next: string): string {
       } else if (prefix[i] === next) depth++;
     }
   }
-  const value = prefix.split(/[\t\r\n"'<>|*?=「」【】（），。、\x60]/).at(-1)!.trimStart();
+  const tail = prefix.split(/[\t\r\n"<>|*?=「」【】（），。\x60]/).at(-1)!.trimStart();
+  const value = tail.split(/['、]/).at(-1)!.trimStart();
+  // These punctuation marks can also be part of an absolute filename.
+  const absoluteStart = /(?:^|[\s:：'、])(?=[a-z]:[\\/]|[\\/])/i.exec(tail);
+  if (absoluteStart) {
+    const start = absoluteStart.index + absoluteStart[0].length;
+    if (start < tail.length - value.length) return tail.slice(start);
+  }
   const anchor = /(?:^|\s)(?=[a-z]:[\\/]|[\\/]|~[\\/]|\.{1,2}[\\/]|file:)/i.exec(value);
   if (anchor) return value.slice(anchor.index + anchor[0].length);
   return value.split(": ").at(-1)!;
@@ -84,7 +115,8 @@ function pathText(prefix: string, next: string): string {
 function pathCandidates(prefix: string, next: string): string[] {
   const path = pathText(prefix.replace(/^(?:[,;!?)\]}>]|\.(?!\.?[\\/]))+\s*/, ""), next);
   // A rejected UNC host must not turn into a local path by dropping the host.
-  const rejected = /^[\\/]{2}/.test(path) && classifyTarget(path) === "refused";
+  const unc = /^[\\/]{2}\S/.test(path);
+  const rejected = unc && classifyTarget(path) === "refused";
   const skip = rejected ? /^\S*/.exec(path)![0].length : 0;
   const allowed = (index: number) => index === 0 || /[\s:=(\[{,;'"\x60<>|*@]|[^\x00-\x7f]/.test(prefix[index - 1]!);
   const base = prefix.length - path.length;
@@ -97,9 +129,9 @@ function pathCandidates(prefix: string, next: string): string[] {
       starts.push(labels[0].length);
     }
   }
-  const boundary = /(?<=\s)(?=\S)|(?<![a-z0-9])(?=[a-z]:[\\/])|(?=~[\\/]|\.{1,2}[\\/]|\/|\\\\)|(?<=[^\x00-\x7f])(?=[!-~])(?!\.(?:png|jpe?g|webp|gif)\b)/gi;
+  const boundary = /(?<=[\s'、])(?=\S)|(?<![a-z0-9])(?=[a-z]:[\\/])|(?=~[\\/]|\.{1,2}[\\/]|\/|\\\\)|(?<=[^\x00-\x7f])(?=[!-~])(?!\.(?:png|jpe?g|webp|gif)\b)/gi;
   for (const match of path.matchAll(boundary)) {
-    if (match.index <= skip) continue;
+    if (match.index <= skip || (unc && /['、]/.test(path[match.index - 1]!))) continue;
     if (allowed(base + match.index) || /^[a-z]:[\\/]/i.test(path.slice(match.index))) {
       starts.push(match.index);
     }
@@ -133,13 +165,21 @@ export function findLinks(text: string): TextLink[] {
     offset = end;
   }
   function pathsUntil(stop: number) {
+    // After a URL, a Japanese connective before an absolute image path
+    // belongs to the sentence, not the directory.
+    if (links.at(-1)?.kind === "web") {
+      const prose = /^\p{Script=Hiragana}+(?=[a-z]:[\\/]|[\\/])/iu.exec(text.slice(offset, stop));
+      if (prose) offset += prose[0].length;
+    }
     const start = offset;
     for (const match of text.slice(start, stop).matchAll(extension)) {
       const end = start + match.index + match[0].length;
       add(end, pathCandidates(text.slice(offset, end), text[end] ?? ""));
     }
   }
-  for (const match of text.matchAll(/(?<![a-z0-9+.-])(?:https?:\/\/[^\s"'<>\x60「」『』【】（）〈〉《》“”‘’、。，！？；：…]+|file:(?=[^\s"'<>\x60]))/gi)) {
+  // A Japanese conjunction can separate two URLs without whitespace.
+  const targets = /(?<![a-z0-9+.-])(?:https?:\/\/(?:(?!(?<=[^\x00-\x7f])https?:\/\/)[^\s"'<>\x60「」『』【】（）〈〉《》“”‘’、。，！？；：…])+|file:(?=[^\s"'<>\x60]))/gi;
+  for (const match of text.matchAll(targets)) {
     if (match.index < offset) continue;
     pathsUntil(match.index);
     if (/^file:/i.test(match[0])) {
@@ -150,8 +190,7 @@ export function findLinks(text: string): TextLink[] {
       add(match.index + url.length, [url]);
       continue;
     }
-    const host = /^https?:\/\/[^/?#]*?[a-z0-9\]](?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])/iu.exec(match[0]);
-    const url = stripPunctuation(host?.[0] ?? match[0]);
+    const url = webTarget(match[0]);
     add(match.index + url.length, [url]);
   }
   pathsUntil(text.length);

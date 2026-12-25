@@ -238,6 +238,58 @@ test("Japanese prose leaves local paths and URL endpoints usable", () => {
   ] as const) expect(findLinks(line).map(l => l.text)).toEqual([url]);
 });
 
+test("web hostnames keep Japanese letters mixed with ASCII", () => {
+  for (const [line, url] of [
+    ["https://studio猫.example/path", "https://studio猫.example/path"],
+    ["https://東京2026案内.example/猫", "https://東京2026案内.example/猫"],
+    ["https://studio猫.example", "https://studio猫.example"],
+    ["https://studio猫.exampleを参照", "https://studio猫.example"],
+  ] as const) expect(findLinks(line).map(link => link.text)).toEqual([url]);
+});
+
+test("Japanese prose after a web host can contain another dotted name", () => {
+  const links = findLinks("http://localhost:5173を開いてout.pngと比較");
+  expect(links.map(link => link.kind)).toEqual(["web", "relative"]);
+  expect(links[0]?.text).toBe("http://localhost:5173");
+  expect(links[1]?.candidates).toContain("out.png");
+  expect(findLinks("https://example.comからgithub.comへ移行").map(link => link.text))
+    .toEqual(["https://example.com"]);
+  expect(findLinks("https://example.comからname@example.invalid/")).toEqual([]);
+  expect(findLinks("https://example.comとhttps://example.orgを比較").map(link => link.text))
+    .toEqual(["https://example.com", "https://example.org"]);
+  expect(findLinks("https://example.com/?next=https://example.org").map(link => link.text))
+    .toEqual(["https://example.com/?next=https://example.org"]);
+  expect(findLinks("https://example.comのミラーhttps://example.org").map(link => link.text))
+    .toEqual(["https://example.com", "https://example.org"]);
+  for (const url of ["http://localhost:5173", "https://example.com", "http://[::1]"]) {
+    expect(findLinks("[" + url + "]を開いて").map(link => link.text)).toEqual([url]);
+  }
+  for (const path of ["/tmp/out.png", "C:/shots/a.png", "C:\\shots\\a.png"]) {
+    const links = findLinks("https://example.comから" + path + "を取得");
+    expect(links.map(link => link.kind)).toEqual(["web", "file"]);
+    expect(links[0]?.text).toBe("https://example.com");
+    expect(links[1]?.candidates).toContain(path);
+  }
+});
+
+test("absolute image paths keep punctuation inside the filename", () => {
+  for (const [line, path] of [
+    ["C:/shots/図、表.png", "C:/shots/図、表.png"],
+    ["保存先：C:\\絵、写真\\結果 1.png。", "C:\\絵、写真\\結果 1.png"],
+    ["saved /tmp/pics/July's.png", "/tmp/pics/July's.png"],
+  ] as const) expect(findLinks(line)[0]?.candidates[0]).toBe(path);
+  for (const path of ["\\\\foreign\\share\\図、表.png", "//foreign/share/July's.png"]) {
+    expect(findLinks(path)).toEqual([]);
+  }
+  const local = "C:\\work\\memo.txt、結果.png";
+  expect(findLinks(local)[0]?.candidates).toEqual([local, "結果.png"]);
+  const wsl = "\\\\wsl.localhost\\Ubuntu\\work\\memo.txt、結果.png";
+  expect(findLinks(wsl)[0]?.candidates).toEqual([wsl]);
+  for (const path of ["out.png", "/tmp/out.png"]) {
+    expect(findLinks("// 比較、" + path)[0]?.candidates).toContain(path);
+  }
+});
+
 test("keeps short candidates under the cap and filters each spelling", () => {
   const line = "log ".repeat(100) + "out.png";
   const link = findLinks(line)[0]!;

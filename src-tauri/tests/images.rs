@@ -203,6 +203,43 @@ fn an_incomplete_second_frame_is_not_a_valid_preview() {
 }
 
 #[test]
+fn a_replacement_with_the_same_size_and_modification_time_is_reloaded() {
+    let (_dir, base) = temp();
+    let path = base.join("picture.png");
+    let replacement = base.join("new.png");
+    let (tx, rx) = mpsc::channel();
+    let store = Images::new(files(), move |event| {
+        let _ = tx.send(event);
+    });
+    let mut first = sample(ImageFormat::Png, 2);
+    let mut second = sample(ImageFormat::Png, 8);
+    let size = first.len().max(second.len());
+    first.resize(size, 0);
+    second.resize(size, 0);
+    fs::write(&path, first).unwrap();
+    let modified = SystemTime::now() - Duration::from_secs(60);
+    File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let id = store.open(&path).unwrap().id;
+    fs::write(&replacement, &second).unwrap();
+    File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    fs::rename(replacement, path).unwrap();
+    let change = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(change, Change::Updated(info) if info.width == 8));
+    assert_eq!(store.response(&id).body(), &second);
+    store.close(&id);
+}
+
+#[test]
 fn changed_partial_gone_and_recreated() {
     let (_dir, base) = temp();
     let path = base.join("画像 テスト.png");

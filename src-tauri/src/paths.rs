@@ -177,12 +177,29 @@ impl LocalFiles {
         true
     }
 
-    pub(crate) fn relative_base(&self, distro: &str, directory: &str) -> io::Result<String> {
-        let path = self.normalize(&linux_to_windows(distro, directory)?)?;
+    pub(crate) fn relative_base(
+        &self,
+        distro: &str,
+        directory: &str,
+        deadline: Instant,
+    ) -> io::Result<String> {
+        if Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let windows = linux_to_windows(distro, directory)?;
+        let path = match self.normalize(&windows) {
+            Ok(path) => path,
+            // A Linux prefix may contain a name such as "aux". Only resolve it
+            // inside that distribution. Keep the drive checks on /mnt/<drive>.
+            Err(_) if windows.starts_with(r"\\") => {
+                return self.realpath(distro, directory, deadline);
+            }
+            Err(e) => return Err(e),
+        };
         match self.open(&path, false, false) {
             Ok(_) => Ok(directory.into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(directory.into()),
-            Err(_) => self.realpath(distro, directory, Instant::now() + Duration::from_secs(5)),
+            Err(_) => self.realpath(distro, directory, deadline),
         }
     }
 
@@ -295,8 +312,17 @@ impl LocalFiles {
     }
 
     pub fn resolve(&self, text: &str, context: &Context<'_>) -> Result<PathBuf, ResolveError> {
+        self.resolve_before(text, context, Instant::now() + Duration::from_secs(5))
+    }
+
+    pub(crate) fn resolve_before(
+        &self,
+        text: &str,
+        context: &Context<'_>,
+        deadline: Instant,
+    ) -> Result<PathBuf, ResolveError> {
         let mut tried = Vec::new();
-        let result = self.search(text, context, &mut tried);
+        let result = self.search(text, context, &mut tried, deadline);
         match result {
             Ok(Some(path)) => Ok(path),
             Ok(None) => Err(ResolveError::NotFound(tried)),
@@ -309,6 +335,7 @@ impl LocalFiles {
         text: &str,
         context: &Context<'_>,
         tried: &mut Vec<PathBuf>,
+        deadline: Instant,
     ) -> io::Result<Option<PathBuf>> {
         let raw = context.parse(text)?;
         let decoded = if is_url(text) {
@@ -323,9 +350,21 @@ impl LocalFiles {
             for value in std::iter::once(&raw).chain(decoded.iter()) {
                 let stripped = without_position(value);
                 // Never probe an NTFS stream, even to see whether it exists.
-                let path = self.normalize(&context.windows_path(stripped, base)?)?;
+                let spelling = match context.path_for_open(stripped, base, Some((self, deadline))) {
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        continue;
+                    }
+                    result => result?,
+                };
+                let path = self.normalize(&spelling)?;
                 let literal = if value != stripped && path.to_string_lossy().starts_with(r"\\") {
-                    self.normalize(&context.windows_path(value, base)?).ok()
+                    self.normalize(&context.path_for_open(value, base, Some((self, deadline)))?)
+                        .ok()
                 } else {
                     None
                 };
@@ -495,6 +534,15 @@ impl Context<'_> {
     }
 
     pub fn windows_path(&self, value: &str, base: &str) -> io::Result<String> {
+        self.path_for_open(value, base, None)
+    }
+
+    fn path_for_open(
+        &self,
+        value: &str,
+        base: &str,
+        files: Option<(&LocalFiles, Instant)>,
+    ) -> io::Result<String> {
         if value.is_empty() {
             return Err(refused());
         }
@@ -518,6 +566,33 @@ impl Context<'_> {
         let Environment::Wsl(distro) = self.environment else {
             return Err(refused());
         };
+        if let Some((files, deadline)) = files
+            && full.split('/').any(|part| part == "..")
+        {
+            // Linux follows a link before taking its parent. Never hand '..'
+            // to realpath: validate the prefix at each such boundary first.
+            let mut path = String::new();
+            let mut resolved = true;
+            for part in full.split('/') {
+                match part {
+                    "" | "." => (),
+                    ".." if path.is_empty() => (),
+                    ".." => {
+                        if !resolved {
+                            path = files.relative_base(distro, &path, deadline)?;
+                            resolved = true;
+                        }
+                        path.truncate(path.rfind('/').ok_or_else(refused)?);
+                    }
+                    _ => {
+                        path.push('/');
+                        path.push_str(part);
+                        resolved = false;
+                    }
+                }
+            }
+            return linux_to_windows(distro, &path);
+        }
         linux_to_windows(distro, &full)
     }
 }
@@ -595,6 +670,26 @@ mod tests {
         ctx.environment = &wsl;
         assert!(ctx.relative(r"~\Pictures\a.png"));
         assert!(!ctx.relative("~/Pictures/a.png"));
+    }
+
+    #[test]
+    fn parent_lookups_stop_at_the_deadline_of_the_search() {
+        let files = LocalFiles::new(vec![]);
+        let ctx = Context {
+            environment: &Environment::Wsl("D".into()),
+            hostname: None,
+            home: None,
+            directory: "/",
+            root: None,
+        };
+        let error = ctx
+            .path_for_open(
+                "alias/../alias/../a.png",
+                "/",
+                Some((&files, Instant::now())),
+            )
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     }
 
     #[test]

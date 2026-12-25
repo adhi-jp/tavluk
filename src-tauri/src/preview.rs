@@ -176,6 +176,8 @@ impl Projects {
         let mut root = None;
         let mut home = None;
         let mut refused = false;
+        // All candidates and parent traversals share one budget for WSL links.
+        let deadline = Instant::now() + Duration::from_secs(5);
         for text in candidates {
             let mut context = Context {
                 environment: env,
@@ -191,9 +193,11 @@ impl Projects {
                     let dir = self.directory(env, &location.directory)?;
                     base = Some(match env {
                         Environment::Windows => dir,
-                        Environment::Wsl(name) => files.relative_base(name, &dir).map_err(
-                            |_| "フォルダーを確認できません。絶対パスを指定してください。",
-                        )?,
+                        Environment::Wsl(name) => {
+                            files.relative_base(name, &dir, deadline).map_err(
+                                |_| "フォルダーを確認できません。絶対パスを指定してください。",
+                            )?
+                        }
                     });
                     root = self.root(env, base.as_deref().unwrap(), location.root.clone());
                 }
@@ -204,7 +208,7 @@ impl Projects {
                 home = Some(self.home(env)?);
             }
             context.home = home.as_deref();
-            match files.resolve(&text, &context) {
+            match files.resolve_before(&text, &context, deadline) {
                 Ok(path) if images::image_name(&path) => return Ok(path),
                 Ok(_) => return Err(UNSUPPORTED.into()),
                 Err(ResolveError::Refused(_)) => refused = true,

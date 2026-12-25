@@ -9,16 +9,21 @@ use image::{
 use serde::Serialize;
 use std::{
     collections::HashMap,
-    fs::{self, File, Metadata},
+    fs::{self, File},
     io::{self, Cursor, Read},
-    os::windows::fs::MetadataExt,
+    os::windows::{fs::MetadataExt, io::AsRawHandle},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::http::{Response, header};
-use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+use windows::Win32::{
+    Foundation::HANDLE,
+    Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
+    },
+};
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_PIXELS: u64 = 100_000_000;
@@ -49,14 +54,30 @@ pub enum Change {
 struct Stamp {
     time: SystemTime,
     size: u64,
+    identity: Option<(u32, u32, u32)>,
 }
 
 impl Stamp {
-    fn read(meta: Metadata) -> io::Result<Self> {
+    fn read(file: &File) -> io::Result<Self> {
+        let meta = file.metadata()?;
         if !meta.is_file() {
             return Err(io::Error::other("通常のファイルではありません"));
         }
+        // A replacement may preserve both size and mtime. Some filesystems
+        // cannot report a file index, so keep watching those by time and size.
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        let identity =
+            unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) }
+                .ok()
+                .map(|_| {
+                    (
+                        info.dwVolumeSerialNumber,
+                        info.nFileIndexHigh,
+                        info.nFileIndexLow,
+                    )
+                });
         Ok(Self {
+            identity,
             time: meta.modified()?,
             size: meta.len(),
         })
@@ -189,13 +210,13 @@ fn decode(decoder: impl ImageDecoder) -> io::Result<()> {
 }
 
 fn load(file: File, id: String, path: PathBuf) -> io::Result<Image> {
-    let stamp = Stamp::read(file.metadata()?)?;
+    let stamp = Stamp::read(&file)?;
     if stamp.size > MAX_BYTES {
         return Err(io::Error::other("画像が 64 MiB を超えています"));
     }
     let mut bytes = Vec::with_capacity(stamp.size as usize);
     (&file).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != stamp.size || Stamp::read(file.metadata()?)? != stamp {
+    if bytes.len() as u64 != stamp.size || Stamp::read(&file)? != stamp {
         return Err(io::Error::other("ファイルの更新中です"));
     }
     drop(file);
@@ -306,7 +327,7 @@ impl Images {
         let (file, resolved) = self.0.files.checked_open(&path, false, true)?;
         // ShellExecute chooses the application by extension, even for files
         // that decoded successfully under a different name.
-        if !image_name(&resolved) || stamp != Stamp::read(file.metadata()?)? {
+        if !image_name(&resolved) || stamp != Stamp::read(&file)? {
             return Err(io::Error::other(
                 "画像の更新または拡張子を確認してください。",
             ));
@@ -340,7 +361,7 @@ impl WatchPath {
     fn poll(&mut self, files: &LocalFiles, now: Instant) -> io::Result<(Stamp, bool)> {
         let inspect = |path: &Path| -> io::Result<_> {
             let (file, resolved) = files.checked_open(path, false, true)?;
-            Ok((Stamp::read(file.metadata()?)?, resolved))
+            Ok((Stamp::read(&file)?, resolved))
         };
         let mut target = inspect(&self.resolved);
         let missing = target
@@ -466,18 +487,11 @@ mod tests {
                 .unwrap();
             assert!(output.status.success(), "{output:?}");
         };
-        let time = SystemTime::now();
-        for dir in ["first", "second"] {
-            fs::create_dir(base.join(dir)).unwrap();
-            let file = base.join(dir).join("a.png");
-            fs::write(&file, b"image").unwrap();
-            File::options()
-                .write(true)
-                .open(file)
-                .unwrap()
-                .set_modified(time)
-                .unwrap();
-        }
+        // A junction change must be noticed even if both paths name the same file.
+        fs::create_dir(base.join("first")).unwrap();
+        fs::create_dir(base.join("second")).unwrap();
+        fs::write(base.join("first/a.png"), b"image").unwrap();
+        fs::hard_link(base.join("first/a.png"), base.join("second/a.png")).unwrap();
         link("first");
         let original = base.join("latest").join("a.png");
         let (_, resolved) = files.checked_open(&original, true, true).unwrap();
@@ -558,6 +572,7 @@ mod tests {
         let stamp = Stamp {
             time: UNIX_EPOCH,
             size: 3,
+            identity: None,
         };
         let mut now = Instant::now();
         for delay in [1, 2, 4, 8] {
