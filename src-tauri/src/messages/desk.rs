@@ -63,7 +63,7 @@ pub enum Source {
 }
 
 pub enum Caller<'a> {
-    Claude,
+    Claude(Option<u64>),
     Codex {
         thread: &'a str,
         started: Instant,
@@ -246,6 +246,13 @@ impl Agent {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LinkState {
+    Ready,
+    Pending,
+    Suspended,
+}
+
 struct Tab {
     token: String,
     folder: String,
@@ -262,8 +269,10 @@ struct Tab {
     last_rest: u64,
     session: Option<String>,
     agent: Option<Agent>,
-    /// The open connections of the programs, also of one that the user suspended.
-    links: Vec<(u64, Kind)>,
+    /// The last registered or foreground program comes last.
+    links: Vec<(u64, Kind, LinkState)>,
+    /// A disconnect alone cannot tell us which program is on screen.
+    paused: bool,
     waits: BTreeMap<u64, Instant>,
 }
 
@@ -274,6 +283,10 @@ enum Way {
     AfterTurn,
     Grace(Instant),
     NeedsUser,
+}
+
+fn read_prompt(tab: &str) -> String {
+    format!("タブ「{tab}」を開き、「Tavluk の伝言を確認して」と入力してください。")
 }
 
 impl Way {
@@ -288,9 +301,7 @@ impl Way {
     fn describe(&self, result: &mut Value, tab: &str) {
         result["arrives"] = self.arrives().into();
         if matches!(self, Self::NeedsUser) {
-            result["tell_user"] =
-                format!("タブ「{tab}」を開き、「Tavluk の伝言を確認して」と入力してください。")
-                    .into();
+            result["tell_user"] = read_prompt(tab).into();
         }
     }
 }
@@ -312,20 +323,70 @@ impl Tab {
             session: None,
             agent: None,
             links: Vec::new(),
+            paused: false,
             waits: BTreeMap::new(),
         }
     }
 
     fn link(&self, kind: Kind) -> Option<u64> {
-        let link = self.links.iter().rev().find(|(_, k)| *k == kind);
-        link.map(|&(id, _)| id)
+        self.links
+            .iter()
+            .rev()
+            .find_map(|&(id, k, state)| (k == kind && state == LinkState::Ready).then_some(id))
+    }
+
+    fn connected(&self, kind: Kind) -> bool {
+        self.links
+            .iter()
+            .any(|&(_, k, state)| k == kind && state != LinkState::Suspended)
+    }
+
+    fn blockers(&self, kind: Kind) -> impl Iterator<Item = u64> + '_ {
+        self.links.iter().filter_map(move |&(id, k, state)| {
+            (k != kind && state != LinkState::Suspended).then_some(id)
+        })
+    }
+
+    fn pause(&mut self) {
+        // Reports identify a tab, not a program. Neither the previous Done
+        // nor a waiting hook can establish who owns the next turn.
+        self.paused = true;
+        self.done_at = None;
+        self.hook = None;
+        for (_, _, state) in &mut self.links {
+            if *state == LinkState::Ready {
+                *state = LinkState::Pending;
+            }
+        }
+    }
+
+    fn foreground(&mut self, kind: Kind, link: Option<u64>) {
+        let id = match (link, self.links.as_slice()) {
+            (Some(id), _) => id,
+            // After fg there may be just one suspended program and no client id.
+            (None, [(id, _, LinkState::Suspended)]) if !self.paused && self.agent.is_none() => *id,
+            _ => return,
+        };
+        if let Some(i) = self
+            .links
+            .iter()
+            .position(|&(l, k, _)| l == id && k == kind)
+        {
+            self.links[i].2 = LinkState::Ready;
+            self.links[i..].rotate_left(1);
+            if self.blockers(kind).next().is_some() {
+                self.pause();
+            } else {
+                self.paused = false;
+            }
+        }
     }
 
     fn make_room(&mut self, kind: Kind) -> Result<(), String> {
         if let Some(agent) = &self.agent
             && agent.kind != kind
         {
-            if self.link(agent.kind).is_some() {
+            if self.blockers(kind).next().is_some() {
                 return Err("Use the main agent in this tab.".into());
             }
             // One line can start both programs without a prompt between them.
@@ -376,8 +437,12 @@ impl Tab {
 
     fn way(&self, called: Option<Called>, now: Instant) -> Way {
         let agent = self.agent.as_ref().unwrap();
-        if self.waits.values().any(|&end| end > now) {
+        if self.waits.values().any(|&end| end > now) && (!self.paused || self.connected(agent.kind))
+        {
             return Way::Now;
+        }
+        if self.paused {
+            return Way::NeedsUser;
         }
         let busy = matches!(self.state, State::Working | State::Blocked);
         if let Some(call) = called {
@@ -550,6 +615,10 @@ impl Desk {
             tab.screen_since = Some(now);
             tab.worked = false;
             tab.end();
+            tab.paused = false;
+            for (_, _, state) in &mut tab.links {
+                *state = LinkState::Suspended;
+            }
             self.refresh(now);
         }
     }
@@ -567,7 +636,7 @@ impl Desk {
         }
         let busy = matches!(state, State::Working | State::Blocked);
         if state != tab.state {
-            tab.done_at = (state == State::Done).then_some(now);
+            tab.done_at = (state == State::Done && !tab.paused).then_some(now);
             if !busy {
                 tab.ends += 1;
             }
@@ -581,18 +650,39 @@ impl Desk {
         self.refresh(now);
     }
 
+    pub fn blockers(&self, token: &str, kind: Kind) -> Vec<u64> {
+        self.tabs
+            .values()
+            .find(|tab| tab.token == token)
+            .into_iter()
+            .flat_map(|tab| tab.blockers(kind))
+            .collect()
+    }
+
     pub fn link(&mut self, token: &str, kind: Kind, now: Instant) -> Result<u64, String> {
         let key = self.key(token)?;
         let id = self.next();
         let tab = self.tabs.get_mut(&key).unwrap();
-        // The first link can arrive after Done. A later Codex link can belong
-        // to a new program even if the old one has not disconnected yet.
-        let replacement = tab.agent.is_some() && (kind == Kind::Codex || tab.link(kind).is_some());
-        tab.ensure(kind, &mut self.agents)?;
-        if replacement {
-            tab.done_at = None;
+        // The helper registers only once. Keep an overlapping connection for
+        // its next tool call without letting it take over the current address.
+        if tab.blockers(kind).next().is_none() {
+            // The first link can arrive after Done. A later Codex link can
+            // belong to a new program even before the old one disconnects.
+            let replacement =
+                tab.agent.is_some() && (kind == Kind::Codex || tab.link(kind).is_some());
+            tab.ensure(kind, &mut self.agents)?;
+            if replacement {
+                tab.done_at = None;
+            }
+        } else {
+            tab.pause();
         }
-        tab.links.push((id, kind));
+        let state = if tab.paused {
+            LinkState::Pending
+        } else {
+            LinkState::Ready
+        };
+        tab.links.push((id, kind, state));
         self.refresh(now);
         Ok(id)
     }
@@ -606,7 +696,7 @@ impl Desk {
             {
                 tab.done_at = None;
             }
-            tab.links.retain(|&(link, _)| link != id);
+            tab.links.retain(|&(link, _, _)| link != id);
             if let Some(a) = tab.attempt()
                 && a.wake.target == Target::Link(id)
                 && a.stage == Stage::Lookup
@@ -634,13 +724,31 @@ impl Desk {
         now: Instant,
     ) -> Result<u64, String> {
         let key = self.key(token)?;
-        let tab = &self.tabs[&key];
+        let tab = self.tabs.get_mut(&key).unwrap();
         let same = tab.session.as_deref() == Some(session);
         let different = tab.session.as_deref().is_some_and(|old| old != session);
         // Only SessionStart and a tool call identify a switch. Stop can
         // arrive late, after the user has moved to a different conversation.
-        if source == Source::Stop && (different || tab.after_switch == AfterSwitch::AwaitWork) {
+        if source == Source::Stop
+            && (tab.paused
+                || different
+                || tab.after_switch == AfterSwitch::AwaitWork
+                || tab.agent.as_ref().is_some_and(|a| a.kind != Kind::Claude))
+        {
             return Err(ENDED.into());
+        }
+        if tab.paused {
+            // SessionStart runs in a separate process. It cannot choose
+            // between two live servers, and can precede its own server.
+            let mut live = tab.links.iter().filter(|l| l.2 != LinkState::Suspended);
+            match (live.next(), live.next()) {
+                (Some(&(id, Kind::Claude, _)), None) => {
+                    tab.foreground(Kind::Claude, Some(id));
+                    tab.ensure(Kind::Claude, &mut self.agents)?;
+                }
+                (None, None) => tab.paused = false,
+                _ => return Err(ENDED.into()),
+            }
         }
         self.use_session(token, session, now)?;
         let id = self.next();
@@ -703,10 +811,8 @@ impl Desk {
     ) -> Result<Reply, String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
-        match caller {
-            Caller::Claude => {
-                tab.ensure(Kind::Claude, &mut self.agents)?;
-            }
+        let (kind, link, session) = match caller {
+            Caller::Claude(link) => (Kind::Claude, link, None),
             Caller::Codex {
                 thread,
                 started,
@@ -722,13 +828,17 @@ impl Desk {
                             .into(),
                     );
                 }
-                tab.ensure(Kind::Codex, &mut self.agents)?;
-                tab.change_session(thread);
-                // The program that called last is the one on the screen, also after `fg`.
-                if let Some(i) = tab.links.iter().position(|&(id, _)| Some(id) == link) {
-                    tab.links[i..].rotate_left(1);
-                }
+                (Kind::Codex, link, Some(thread))
             }
+        };
+        tab.foreground(kind, link);
+        if let Err(error) = tab.ensure(kind, &mut self.agents) {
+            // A suspended program can create an overlap even on a refused call.
+            self.refresh(now);
+            return Err(error);
+        }
+        if let Some(thread) = session {
+            tab.change_session(thread);
         }
         self.refresh(now);
         match tool {
@@ -834,6 +944,17 @@ impl Desk {
             .ok_or(RECIPIENT)?;
         if other == key || !self.in_range(key, other) {
             return Err(RECIPIENT.into());
+        }
+        // A tool call from the other kind of agent would end this address.
+        let kind = target.agent.as_ref().unwrap().kind;
+        if !target.connected(kind) && target.blockers(kind).next().is_some() {
+            if answer.is_some() {
+                return Err("The asking agent disconnected. If it reconnects, use the same message id. Do not reply to another agent.".into());
+            }
+            let prompt = read_prompt(&self.places[&other.id].tab);
+            return Err(format!(
+                "The recipient disconnected. Tell the user “{prompt}” Then call list_tab_agents again."
+            ));
         }
         if replaced(&bound, &target.session) {
             return Err(format!(

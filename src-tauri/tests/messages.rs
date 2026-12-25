@@ -414,6 +414,34 @@ fn a_program_that_calls_again_is_woken_instead_of_a_newer_one() {
 }
 
 #[test]
+fn overlapping_links_keep_the_new_servers_wake_pipe() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let old = link(&b);
+    tabs.service.report(key(2), State::Working);
+    let previous = other(&a, "after_turn");
+    assert_eq!(previous["agent"], "Claude Code");
+
+    let mut codex = Client::new(&b, "mcp codex-wsl");
+    let reply = codex.replies();
+    let wake = lines(codex.0.stderr.take().unwrap());
+    codex.call(1, LIST, json!({}));
+    assert_eq!(reply(1)["isError"], true);
+    assert_eq!(agents(&a)[0]["to"], previous["to"]);
+    drop(old);
+    codex.call(2, LIST, json!({}));
+    assert_eq!(reply(2)["isError"], false);
+    let current = other(&a, "after_turn");
+    assert_eq!(current["agent"], "Codex");
+    assert_ne!(current["to"], previous["to"]);
+    send(&a, &current["to"], "next");
+    tabs.service.report(key(2), State::Done);
+    let id = wake().strip_prefix("wake ").unwrap().to_owned();
+    Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
+}
+
+#[test]
 fn both_reads_wait_and_cancellation_and_a_new_session_release_them() {
     let tabs = Tabs::new();
     let a = tabs.open(1);

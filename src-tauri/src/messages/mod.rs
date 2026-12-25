@@ -12,7 +12,7 @@ use std::{
     os::windows::io::{AsRawHandle, FromRawHandle},
     path::Path,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
@@ -20,7 +20,7 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{ERROR_PIPE_CONNECTED, HANDLE},
+        Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, HANDLE},
         Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
         System::{IO::CancelSynchronousIo, Pipes::*, SystemInformation::GetLocalTime},
     },
@@ -52,6 +52,7 @@ struct Room {
     wakes: Vec<Wake>,
     /// The link of each connected program, by its process id.
     links: BTreeMap<u32, u64>,
+    pipes: BTreeMap<u64, Weak<File>>,
     on: bool,
     auto_send: bool,
     dirty: bool,
@@ -76,6 +77,20 @@ impl Room {
     fn take(&mut self, target: Target) -> Option<u64> {
         let i = self.wakes.iter().position(|wake| wake.target == target)?;
         Some(self.wakes.remove(i).id)
+    }
+
+    fn disconnect(&mut self, target: Target, now: Instant) {
+        while let Some(id) = self.take(target) {
+            self.desk.unwritten(id, now);
+        }
+        match target {
+            Target::Link(id) => {
+                self.pipes.remove(&id);
+                self.links.retain(|_, link| *link != id);
+                self.desk.unlink(id, now);
+            }
+            Target::Hook(id) => self.desk.gone(id, now),
+        }
     }
 }
 
@@ -284,6 +299,10 @@ fn instance(name: &HSTRING, first: bool) -> io::Result<File> {
 }
 
 fn available(pipe: &File) -> Option<usize> {
+    peek(pipe).ok()
+}
+
+fn peek(pipe: &File) -> windows::core::Result<usize> {
     let mut bytes = 0;
     unsafe {
         PeekNamedPipe(
@@ -293,10 +312,9 @@ fn available(pipe: &File) -> Option<usize> {
             None,
             Some(&mut bytes),
             None,
-        )
-        .ok()?;
+        )?;
     }
-    Some(bytes as usize)
+    Ok(bytes as usize)
 }
 
 fn client(pipe: &File) -> Option<u32> {
@@ -305,7 +323,7 @@ fn client(pipe: &File) -> Option<u32> {
     Some(id)
 }
 
-fn write(pipe: &mut File, value: Value) -> bool {
+fn write(pipe: &mut impl Write, value: Value) -> bool {
     let mut bytes = serde_json::to_vec(&value).unwrap();
     bytes.push(b'\n');
     pipe.write_all(&bytes).is_ok()
@@ -381,33 +399,62 @@ impl Service {
             return;
         };
         self.sweep();
-        if !self.stopped()
-            && let Err(error) = self.request(&mut pipe, &request)
-        {
-            write(&mut pipe, json!({"error":error}));
+        if self.stopped() {
+            return;
         }
-    }
-
-    fn request(&self, pipe: &mut File, request: &Value) -> Result<(), String> {
         let token = request["token"].as_str().unwrap_or_default();
-        let op = field(request, "op")?;
-        if op == "link" {
-            let kind = match request["agent"].as_str() {
+        let kind = match request["op"].as_str() {
+            Some("rest" | "use") => Some(Kind::Claude),
+            Some("link" | "call") => match request["agent"].as_str() {
                 Some("claude") => Some(Kind::Claude),
                 Some("codex") => Some(Kind::Codex),
                 _ => None,
-            };
-            let client = client(pipe);
+            },
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            self.check_links(token, kind);
+        }
+        if request["op"] == "link" {
+            let pipe = Arc::new(pipe);
+            let client = client(&pipe);
             let link = kind.and_then(|kind| {
                 self.change(|room, now| {
                     let link = room.desk.link(token, kind, now).ok()?;
                     room.links.extend(client.map(|client| (client, link)));
+                    room.pipes.insert(link, Arc::downgrade(&pipe));
                     Some(link)
                 })
             });
-            self.follow(pipe, link.map(Target::Link));
-            return Ok(());
+            self.follow(&pipe, link.map(Target::Link));
+        } else if let Err(error) = self.request(&mut pipe, token, &request) {
+            write(&mut pipe, json!({"error":error}));
         }
+    }
+
+    // A client can close its link while follow() is asleep. Check only
+    // conflicting links, outside the room lock, before deciding who owns the tab.
+    fn check_links(&self, token: &str, kind: Kind) {
+        let links: Vec<_> = {
+            let room = self.room.lock().unwrap();
+            room.desk
+                .blockers(token, kind)
+                .into_iter()
+                .filter_map(|id| Some((id, room.pipes.get(&id)?.upgrade()?)))
+                .collect()
+        };
+        for (id, pipe) in links {
+            if let Err(error) = peek(&pipe)
+                && (error.code() == ERROR_BROKEN_PIPE.to_hresult()
+                    || error.code() == ERROR_PIPE_NOT_CONNECTED.to_hresult())
+            {
+                self.change(|room, now| room.disconnect(Target::Link(id), now));
+            }
+        }
+    }
+
+    fn request(&self, pipe: &mut File, token: &str, request: &Value) -> Result<(), String> {
+        let op = field(request, "op")?;
         let id = || request["id"].as_u64().ok_or(INVALID);
         let session = || field(request, "session");
         let answer = match op {
@@ -446,13 +493,13 @@ impl Service {
         Ok(())
     }
 
-    fn follow(&self, pipe: &mut File, target: Option<Target>) {
+    fn follow(&self, mut pipe: &File, target: Option<Target>) {
         while !self.stopped() && available(pipe).is_some() {
             let mut room = self.room.lock().unwrap();
             if let Some(id) = target.and_then(|t| room.wake(t, Instant::now())) {
                 drop(room);
                 let hook = matches!(target, Some(Target::Hook(_)));
-                if !write(pipe, json!({"wake":if hook { 0 } else { id }})) {
+                if !write(&mut pipe, json!({"wake":if hook { 0 } else { id }})) {
                     self.change(|room, now| room.desk.unwritten(id, now));
                     break;
                 }
@@ -468,18 +515,7 @@ impl Service {
             }
         }
         if let Some(target) = target {
-            self.change(|room, now| {
-                while let Some(id) = room.take(target) {
-                    room.desk.unwritten(id, now);
-                }
-                match target {
-                    Target::Link(id) => {
-                        room.links.retain(|_, link| *link != id);
-                        room.desk.unlink(id, now);
-                    }
-                    Target::Hook(id) => room.desk.gone(id, now),
-                }
-            });
+            self.change(|room, now| room.disconnect(target, now));
         }
     }
 
@@ -551,7 +587,7 @@ fn caller(
     link: Option<u64>,
 ) -> Result<Caller<'_>, &'static str> {
     match field(request, "agent")? {
-        "claude" => Ok(Caller::Claude),
+        "claude" => Ok(Caller::Claude(link)),
         "codex" => Ok(Caller::Codex {
             thread: field(request, "thread")?,
             started,
@@ -619,7 +655,9 @@ fn a_hook_checks_for_work_when_its_pipe_is_ready() {
                 clock: String::new(),
             },
         };
-        room.desk.call("1", Caller::Claude, send, now).unwrap();
+        room.desk
+            .call("1", Caller::Claude(None), send, now)
+            .unwrap();
         room.collect(now);
         assert!(room.desk.resting(hook));
         assert!(room.take(target).is_none());
@@ -634,7 +672,10 @@ fn a_hook_checks_for_work_when_its_pipe_is_ready() {
             4 => room.desk.sweep(Setting::Off, BTreeMap::new(), now),
             5 => {
                 let read = Tool::Read { wait_seconds: 0 };
-                let Reply::Read(id, _) = room.desk.call("2", Caller::Claude, read, now).unwrap()
+                let Reply::Read(id, _) = room
+                    .desk
+                    .call("2", Caller::Claude(None), read, now)
+                    .unwrap()
                 else {
                     panic!()
                 };
