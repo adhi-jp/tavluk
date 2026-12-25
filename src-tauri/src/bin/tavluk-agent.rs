@@ -350,7 +350,7 @@ fn tool_answer(id: &Value, result: Result<&Value, &str>) {
 
 enum Call {
     Reading(JoinHandle<()>),
-    Writing,
+    Writing(thread::ThreadId, File),
 }
 
 type Calls = Arc<Mutex<HashMap<Value, Call>>>;
@@ -377,23 +377,28 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
     pending.insert(
         id.clone(),
         Call::Reading(thread::spawn(move || {
-            let mut pipe = connect(request);
-            let reply = pipe.as_mut().and_then(|p| line(p).ok());
-            {
+            let response = connect(request).and_then(|mut pipe| {
+                let reply = line(&mut pipe).ok()?;
+                Some((pipe.into_inner(), reply))
+            });
+            let writer = thread::current().id();
+            let reply = {
                 let mut pending = calls.lock().unwrap();
-                let Some(call) = pending.get_mut(&id) else {
+                let Some(call @ Call::Reading(_)) = pending.get_mut(&id) else {
                     return;
                 };
-                // Interrupting a partial JSON line would corrupt the next reply.
-                // A cancellation during output still withholds the receipt.
-                *call = Call::Writing;
-            }
-            let Some(reply) = reply else {
-                calls.lock().unwrap().remove(&id);
-                return tool_answer(
-                    &id,
-                    Err("Could not reach Tavluk. For long messages, name a file instead."),
-                );
+                let Some((pipe, reply)) = response else {
+                    pending.remove(&id);
+                    drop(pending);
+                    return tool_answer(
+                        &id,
+                        Err("Could not reach Tavluk. For long messages, name a file instead."),
+                    );
+                };
+                // Cancellation drops the receipt pipe immediately, even if
+                // stdout is blocked. The writer must finish its JSON line.
+                *call = Call::Writing(writer, pipe);
+                reply
             };
             let result = match reply["error"].as_str() {
                 Some("off") => Err(OFF),
@@ -401,10 +406,13 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
                 None => Ok(&reply["result"]),
             };
             tool_answer(&id, result);
-            if calls.lock().unwrap().remove(&id).is_some()
-                && let Some(mut pipe) = pipe
+            // The client may have cancelled this call and reused its id.
+            let mut pending = calls.lock().unwrap();
+            if matches!(pending.get(&id), Some(Call::Writing(owner, _)) if *owner == writer)
+                && let Some(Call::Writing(_, mut pipe)) = pending.remove(&id)
             {
-                let _ = pipe.get_mut().write_all(b"{\"got\":true}\n");
+                drop(pending);
+                let _ = pipe.write_all(b"{\"got\":true}\n");
             }
         })),
     );

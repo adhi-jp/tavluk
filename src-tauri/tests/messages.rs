@@ -529,9 +529,10 @@ fn a_slow_or_cancelled_stdout_write_settles_only_after_delivery() {
     cancelled.send(
         json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}}),
     );
-    // The helper must process cancellation even while another thread holds stdout.
+    // The receipt must be withdrawn before anyone drains the partial reply.
+    until(|| tabs.service.page()["list"][0]["state"] == "unread");
     cancelled.call(3, READ, json!({"wait_seconds":100}));
-    other(&a, "now");
+    until(|| tabs.service.page()["list"][0]["state"] == "read");
     let read = lines(cancelled.0.stdout.take().unwrap());
     assert!(read().contains("cancelled"));
     assert!(read().contains("cancelled"));
@@ -658,6 +659,8 @@ fn a_missing_or_unreadable_file_and_a_syntax_error_keep_the_current_setting() {
     assert!(!file.exists());
     // An editor can empty the file first and write it a moment later.
     fs::write(&file, "").unwrap();
+    agents(&address);
+    fs::write(&file, "[terminal]\nfont_size = 16\n").unwrap();
     agents(&address);
     for text in [&[255, 254][..], b"[agents"] {
         tabs.set(text);
