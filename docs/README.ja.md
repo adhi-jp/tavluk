@@ -631,4 +631,6 @@ WSL の中と、エージェントの設定には、何も書き込んでいま�
 
 ## ライセンス
 
+Tavluk 自体は [MIT License](../LICENSE) で利用できます。
+
 Tavluk に含まれる第三者のソフトウェアのライセンスは、インストール先のフォルダー（通常は `%LOCALAPPDATA%\Tavluk`）の `resources\licenses\THIRD-PARTY.txt` と、同じ場所のほかのファイルにあります。

@@ -633,4 +633,6 @@ Tavluk writes nothing inside WSL or to the settings of the agents.
 
 ## Licenses
 
+Tavluk itself is licensed under the [MIT License](LICENSE).
+
 The licenses of the third-party components in Tavluk are in `resources\licenses\THIRD-PARTY.txt` in the folder where Tavluk is installed (normally `%LOCALAPPDATA%\Tavluk`), and in the files next to it.
