@@ -1,6 +1,6 @@
 [package]
 name = "tavluk"
-version = "0.1.0"
+version = "0.1.1"
 description = "Agent terminal for Windows"
 edition = "2024"
 publish = false
