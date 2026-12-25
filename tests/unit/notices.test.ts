@@ -1,3 +1,4 @@
+import { noticeLabel } from "../../src/lib/notices.svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { render } from "svelte/server";
 import { tick } from "svelte";
@@ -72,7 +73,7 @@ test("only blocked reports and their messages lose approval prefixes, a lone que
   tab.event({ notice: { title: "題", text: "Question: X" } });
   tab.event({ notice: { text: "Question: `X`" } });
   vi.advanceTimersByTime(300);
-  expect(ws.notices.list.map(n => [n.label, n.text]).reverse()).toEqual([
+  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text]).reverse()).toEqual([
     ["承認待ち", command], ["エラー", "answer: **a**"], ["質問", "X"], ["承認待ち", command],
     ["承認待ち", "X"], ["題", "Question: X"], ["質問", "`X`"],
   ]);
@@ -198,7 +199,7 @@ async function attachedWithAi() {
   const ws = new Workspace();
   ws.settings.ai = ai;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings: ws.settings, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings: ws.settings, update: null });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();
   vi.spyOn(ipc, "settings").mockResolvedValue({ ...ws.settings });
@@ -352,7 +353,7 @@ test("a state with details and a titled message each release a waiting state fir
   const tab = terminal(ws);
   tab.event({ state: "done" });
   tab.event({ state: "error", msg: "失敗" });
-  expect(ws.notices.list.map(n => [n.label, n.text])).toEqual([["エラー", "失敗"], ["完了", ""]]);
+  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([["エラー", "失敗"], ["完了", ""]]);
   await vi.advanceTimersByTimeAsync(100);
   tab.event({ state: "blocked" });
   tab.event({ notice: { title: "結果", text: "本文" } });
@@ -558,7 +559,7 @@ test("disabled notifications or a pending exit still record messages and notifyi
   tab.event({ state: "blocked", kind: "question" });
   tab.event({ state: "done", msg: "詳細" });
   expect(tab.unread).toBe(true);
-  expect(ws.notices.list.map(n => [n.label, n.text])).toEqual([["完了", "詳細"], ["認証待ち", ""], ["", "本文"]]);
+  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([["完了", "詳細"], ["認証待ち", ""], ["", "本文"]]);
   expect(ws.notices.unread).toBe(3);
   const other = terminal(ws);
   ws.settings.enabled = true;
@@ -725,7 +726,7 @@ test("reload restores unread tabs before seeing the active one and reserves clos
   const notices = [1, 47, 2].map((tab, i) => ({
     id: 9 - i, name: "A", tab, text: "前", label: "", time: 1, unread: tab !== 47, state: false,
   }));
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ settings: ws.settings, layout, notices, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, settings: ws.settings, layout, notices, update: null });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 7, sessions: [1, 2].map(id => ({
     key: { id, generation: 5 }, shell: "wsl", state: "working", modes: "", exited: false,
   })) });
@@ -756,11 +757,12 @@ test("reattachment restores only matching marks and keeps an urgent banner ahead
     state, key: { id: i + 1, generation: 5 }, shell: "wsl" as const, modes: "", exited: i === 5,
     kind: state === "blocked" ? "question" as const : undefined,
   }));
+  const statuses = ["done", "blocked", "error", "done", "done", "blocked"] as const;
   const notices = ["完了", "認証待ち", "エラー", "完了", "完了", "質問"].map((label, i) => ({
-    tab: i + 1, id: i + 1, name: "WSL", label, text: "前", time: 1, unread: true, state: true,
+    tab: i + 1, id: i + 1, name: "WSL", label, status: statuses[i], text: "前", time: 1, unread: true, state: true,
   })).reverse();
-  for (const tab of [2, 3, 4]) notices.unshift({ ...notices[0]!, tab, id: 6 + tab, state: false, label: "後" });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ settings: ws.settings, layout, notices, update: null });
+  for (const tab of [2, 3, 4]) notices.unshift({ ...notices[0]!, tab, id: 6 + tab, status: undefined, state: false, label: "後" });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, settings: ws.settings, layout, notices, update: null });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 7, sessions });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   ws.focused = true;
@@ -844,7 +846,7 @@ test("the bell selects the same renamed, moved list after a layout reload withou
   ws.repeat(ws.layout.groups[0]);
   group.collapsed = true;
   const restored = new Workspace();
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: JSON.parse(JSON.stringify(ws.layout)), settings: ws.settings, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: JSON.parse(JSON.stringify(ws.layout)), settings: ws.settings, update: null });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 3, sessions: [] });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   const focus = vi.fn();

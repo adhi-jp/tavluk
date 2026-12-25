@@ -1,3 +1,4 @@
+use crate::language::{Locale, Text, text};
 use crate::{files, shell::parse_shell};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -63,11 +64,11 @@ impl Layout {
             || !(220..=8192).contains(&self.preview_width)
             || self.window.is_some_and(|w| w.width == 0 || w.height == 0)
         {
-            return Err("配置の形式が無効です".into());
+            return Err(Text::InvalidLayout.get().into());
         }
         for g in &self.groups {
             if g.id == 0 || !groups.insert(g.id) || g.name.trim().is_empty() {
-                return Err("グループが無効です".into());
+                return Err(Text::InvalidGroup.get().into());
             }
             for t in &g.tabs {
                 if t.id == 0
@@ -81,7 +82,7 @@ impl Layout {
                         .as_ref()
                         .is_some_and(|s| s.contains(['\0', '\r', '\n']))
                 {
-                    return Err("タブの設定が無効です".into());
+                    return Err(Text::InvalidTab.get().into());
                 }
             }
         }
@@ -89,7 +90,7 @@ impl Layout {
             .active
             .map_or(!tabs.is_empty(), |id| !tabs.contains(&id))
         {
-            return Err("選択中のタブが無効です".into());
+            return Err(Text::InvalidSelection.get().into());
         }
         Ok(())
     }
@@ -125,7 +126,7 @@ impl Store {
         };
         match result {
             Ok(layout) => store.current = Some(layout),
-            Err(e) => match files::preserve(&store.path, e) {
+            Err(e) => match files::preserve(&store.path, e, Locale::current()) {
                 Ok(w) => store.warning = Some(w),
                 Err(w) => {
                     store.warning = Some(w);
@@ -160,12 +161,11 @@ impl Store {
             return Ok(());
         }
         if self.blocked {
-            return Err("元の layout.json を退避できないため配置を保存できません。保存先を確認してください。".into());
+            return Err(Text::LayoutPreserveFailed.get().into());
         }
         let data = serde_json::to_vec_pretty(layout).map_err(|e| e.to_string())?;
-        files::replace(&self.path, &data).map_err(|e| {
-            format!("配置を保存できません。空き容量と書き込み権限を確認してください。({e})")
-        })?;
+        files::replace(&self.path, &data)
+            .map_err(|e| text::layout_save_failed(Locale::current(), e))?;
         self.dirty = false;
         Ok(())
     }

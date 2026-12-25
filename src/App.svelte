@@ -23,6 +23,8 @@
     if (ws.ready && !ws.quitting) ws.saver?.changed(ws.layout);
   });
 
+  $effect(() => { document.documentElement.lang = ws.locale; });
+
   function focus() {
     ws.focused = document.hasFocus() && !document.hidden;
     ws.seen();
@@ -77,16 +79,16 @@
     <div class="empty">
       <Icon name="terminal" size={30}/>
       {#if ws.ready}
-        <button onclick={() => ws.repeat()}>新しいタブ <kbd>Ctrl + Shift + T</kbd></button>
+        <button onclick={() => ws.repeat()}>{ws.words.newTab} <kbd>Ctrl + Shift + T</kbd></button>
       {:else}
-        <p>接続中…</p>
+        <p>{ws.words.connecting}</p>
       {/if}
     </div>
   {/if}
   <aside class="messages" aria-live="polite">
     {#each ws.messages as message (message)}
       <div role="alert">{message}
-        <button aria-label="メッセージを閉じる" onclick={() => {
+        <button aria-label={ws.words.closeMessage} onclick={() => {
           ws.messages = ws.messages.filter(m => m !== message);
           ws.focus();
         }}>
@@ -95,16 +97,16 @@
       </div>
     {/each}
     {#if ws.sessions.streamError}
-      <div role="alert">出力を再取得しています。 {ws.sessions.streamError}</div>
+      <div role="alert">{ws.words.retryingOutput} {ws.sessions.streamError}</div>
     {/if}
     {#if current?.warning}
       <div role="alert">{current.warning}
-        <button aria-label="メッセージを閉じる" onclick={() => { if (current) current.warning = ""; ws.focus(); }}><Icon name="close"/></button>
+        <button aria-label={ws.words.closeMessage} onclick={() => { if (current) current.warning = ""; ws.focus(); }}><Icon name="close"/></button>
       </div>
     {/if}
     {#if current?.error}
       <div role="alert">{current.error}
-        <button aria-label="メッセージを閉じる" onclick={() => { if (current) current.error = ""; ws.focus(); }}><Icon name="close"/></button>
+        <button aria-label={ws.words.closeMessage} onclick={() => { if (current) current.error = ""; ws.focus(); }}><Icon name="close"/></button>
       </div>
     {/if}
   </aside>

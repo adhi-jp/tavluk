@@ -1,18 +1,20 @@
 import { ipc, type Directory, type GitReport, type Key, type Location, type Repository } from "./ipc";
 
-export function upstream(repo: Repository) {
-  if (!repo.upstream) return "Upstream なし";
-  if (repo.ahead === null || repo.behind === null) return "差分不明";
-  if (!repo.ahead && !repo.behind) return "差分なし";
+import { messages, type Locale } from "./language";
+
+export function upstream(repo: Repository, locale: Locale = "ja") {
+  if (!repo.upstream) return messages[locale].noUpstream;
+  if (repo.ahead === null || repo.behind === null) return messages[locale].divergenceUnknown;
+  if (!repo.ahead && !repo.behind) return messages[locale].noDivergence;
   return "↑" + repo.ahead + " ↓" + repo.behind;
 }
 
-export function description(repo: Repository) {
+export function description(repo: Repository, locale: Locale = "ja") {
+  const words = messages[locale];
   return [
-    (repo.detached ? "コミット " : "ブランチ ") + repo.branch,
-    [repo.upstream, upstream(repo)].filter(Boolean).join("　"),
-    "ステージ済み " + repo.staged + "　未ステージ " + repo.unstaged +
-      "　未追跡 " + repo.untracked + "　競合 " + repo.conflicted,
+    repo.detached ? words.commit(repo.branch) : words.branch(repo.branch),
+    [repo.upstream, upstream(repo, locale)].filter(Boolean).join(" · "),
+    words.changes(repo.staged, repo.unstaged, repo.untracked, repo.conflicted),
   ].join("\n");
 }
 

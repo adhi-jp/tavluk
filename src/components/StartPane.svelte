@@ -8,11 +8,11 @@
 <div class="start">
   <h2><Icon name="terminal" size={20}/>{entry.name}</h2>
   <dl>
-    <dt>シェル</dt><dd>{shellName(entry.shell)}</dd>
-    <dt>開始フォルダー</dt><dd>{entry.directory}</dd>
-    {#if entry.command}<dt>コマンド</dt><dd><code>{entry.command}</code></dd>{/if}
+    <dt>{ws.words.state.shell}</dt><dd>{shellName(entry.shell)}</dd>
+    <dt>{ws.words.startDirectory}</dt><dd>{entry.directory}</dd>
+    {#if entry.command}<dt>{ws.words.command}</dt><dd><code>{entry.command}</code></dd>{/if}
   </dl>
   <button id="start" class="primary" onclick={() => ws.start(entry)}>
-    <Icon name="start" size={14}/>開始 <kbd>Enter</kbd>
+    <Icon name="start" size={14}/>{ws.words.start} <kbd>Enter</kbd>
   </button>
 </div>

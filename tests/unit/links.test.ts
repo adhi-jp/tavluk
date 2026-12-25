@@ -5,9 +5,9 @@ import { createTerminal } from "../../src/lib/terminal";
 import { ipc } from "../../src/lib/ipc";
 
 const hints = {
-  link: "Ctrl + クリック 開く　Ctrl + Shift + C リンク先をコピー",
-  selection: "Ctrl + クリック 開く　Ctrl + Shift + C 選択した文字をコピー",
-  copied: "リンク先をコピーしました",
+  link: "copyLinkHint",
+  selection: "copySelectionHint",
+  copied: "copiedLink",
 };
 
 function mouse(type: string, ctrlKey = true, button = 0) {

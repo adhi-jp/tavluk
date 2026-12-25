@@ -30,16 +30,16 @@
 
 <dialog bind:this={dialog} aria-labelledby="ai-key-title" oncancel={dismiss}>
   <form onsubmit={event => { event.preventDefault(); void save(input.value); }}>
-    <h2 id="ai-key-title">AI のキー</h2>
+    <h2 id="ai-key-title">{ws.words.aiKey}</h2>
     <fieldset disabled={working}>
-      <p>接続先　<bdi>{url}</bdi></p>
-      <label>キー<input type="password" autocomplete="off" bind:this={input} required/></label>
+      <p>{ws.words.endpoint} <bdi>{url}</bdi></p>
+      <label>{ws.words.key}<input type="password" autocomplete="off" bind:this={input} required/></label>
     </fieldset>
     {#if error}<p class="problem" role="alert">{error}</p>{/if}
     <div class="buttons">
-      {#if stored}<button type="button" disabled={working} onclick={() => save(null)}>削除</button>{/if}
-      <button type="button" onclick={dismiss}>キャンセル</button>
-      <button class="primary" disabled={working}>保存</button>
+      {#if stored}<button type="button" disabled={working} onclick={() => save(null)}>{ws.words.delete}</button>{/if}
+      <button type="button" onclick={dismiss}>{ws.words.cancel}</button>
+      <button class="primary" disabled={working}>{ws.words.save}</button>
     </div>
   </form>
 </dialog>

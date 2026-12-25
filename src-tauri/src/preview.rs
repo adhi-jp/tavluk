@@ -1,3 +1,4 @@
+use crate::language::{Locale, Text, text};
 use crate::{
     git::{self, Report},
     images::{self, ImageInfo, Images},
@@ -38,9 +39,6 @@ pub struct Projects {
     pub images: OnceLock<Images>,
 }
 
-const INVALID: &str = "ローカルのフォルダーを指定してください。";
-const UNSUPPORTED: &str = "このファイルは開けません。PNG、JPEG、WebP、GIF を指定してください。";
-
 impl Projects {
     pub(crate) fn files(&self) -> &LocalFiles {
         self.files
@@ -60,7 +58,7 @@ impl Projects {
     }
 
     fn home(&self, env: &Environment) -> Result<String, String> {
-        let error = "ホームフォルダーを確認できません。絶対パスを指定してください。";
+        let error = Text::ImageHomeUnknown.get();
         let Environment::Wsl(name) = env else {
             return std::env::home_dir()
                 .and_then(|p| p.into_os_string().into_string().ok())
@@ -68,7 +66,7 @@ impl Projects {
         };
         let files = self.files();
         if !files.installed(name) {
-            return Err(INVALID.into());
+            return Err(Text::LocalFolder.get().into());
         }
         let home = self
             .homes
@@ -111,11 +109,13 @@ impl Projects {
             home: None,
             root: None,
         };
-        let dir = context.directory_path().map_err(|_| INVALID)?;
+        let dir = context
+            .directory_path()
+            .map_err(|_| Text::LocalFolder.get())?;
         if let Environment::Wsl(name) = env
             && !self.files().wsl_directory(name, &dir)
         {
-            return Err(INVALID.into());
+            return Err(Text::LocalFolder.get().into());
         }
         Ok(dir)
     }
@@ -145,7 +145,7 @@ impl Projects {
             Environment::Wsl(_) => self.files(),
         };
         images::recent_since(files, &env, root.as_deref().unwrap_or(&dir), start)
-            .map_err(|_| "一覧を取得できません。パスを入力してください。".into())
+            .map_err(|_| Text::CannotList.get().into())
     }
 
     fn root(&self, env: &Environment, dir: &str, known: Option<String>) -> Option<String> {
@@ -169,7 +169,7 @@ impl Projects {
                 .iter()
                 .any(|s| s.len() > 32767 || s.chars().any(char::is_control))
         {
-            return Err(INVALID.into());
+            return Err(Text::LocalFolder.get().into());
         }
         let files = self.files();
         let mut base = None;
@@ -198,10 +198,7 @@ impl Projects {
                             // A vanished working directory still allows a retry at the Git root.
                             Err(e) if e.kind() == std::io::ErrorKind::NotFound => dir,
                             Err(_) => {
-                                return Err(
-                                    "フォルダーを確認できません。絶対パスを指定してください。"
-                                        .into(),
-                                );
+                                return Err(Text::ImageFolderUnknown.get().into());
                             }
                         },
                     });
@@ -216,15 +213,15 @@ impl Projects {
             context.home = home.as_deref();
             match files.resolve_before(&text, &context, deadline) {
                 Ok(path) if images::image_name(&path) => return Ok(path),
-                Ok(_) => return Err(UNSUPPORTED.into()),
+                Ok(_) => return Err(Text::SupportedImage.get().into()),
                 Err(ResolveError::Refused(_)) => refused = true,
                 Err(ResolveError::NotFound(_)) => {}
             }
         }
         if refused {
-            Err("開けないパスです。ローカルの画像を指定してください。".into())
+            Err(Text::ImagePathRefused.get().into())
         } else {
-            Err("画像が見つかりません。絶対パスを指定してください。".into())
+            Err(Text::ImageNotFound.get().into())
         }
     }
 
@@ -245,7 +242,7 @@ impl Projects {
         });
         let info = images
             .open(&path)
-            .map_err(|e| format!("画像を開けません。形式とサイズを確認してください。({e})"))?;
+            .map_err(|e| text::image_open_failed(Locale::current(), e))?;
         // The renderer may have been replaced while decoding the image.
         if let Err(error) = sessions.transport.check(epoch) {
             images.close(&info.id);
@@ -332,7 +329,10 @@ mod tests {
             base.join("1 猫.png")
         );
         fs::write(sub.join("file.txt"), []).unwrap();
-        assert_eq!(lookup(&["file.txt", "猫.png"]).unwrap_err(), UNSUPPORTED);
+        assert_eq!(
+            lookup(&["file.txt", "猫.png"]).unwrap_err(),
+            Text::SupportedImage.get()
+        );
         let message = lookup(&["missing.png", "other.png"]).unwrap_err();
         assert!(!message.contains("missing") && !message.contains("other"));
     }

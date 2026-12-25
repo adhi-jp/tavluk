@@ -76,6 +76,24 @@ nav footer .jump { min-height: 41px; justify-content: start; gap: 6px; padding-i
   nav footer .jump { grid-column: 1 / -1; }
   nav footer .jump + button { grid-column: 2; }
 }
+nav .language {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 0 10px 8px;
+  color: var(--secondary);
+  font-size: 12px;
+}
+nav .language select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 4px;
+  color: var(--text);
+  background: var(--raised);
+  border-color: var(--line);
+}
 #app:has(.preview) nav { max-width: calc(100vw - 400px); }
 .grip { position: absolute; inset: 0 -4px 0 auto; width: 8px; z-index: 2; cursor: ew-resize; touch-action: none; }
 .grip:hover::before, .grip:active::before {

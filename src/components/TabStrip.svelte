@@ -6,18 +6,19 @@
   import { label, priority } from "../lib/attention";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
   import { ipc } from "../lib/ipc";
+  import type { LanguagePreference } from "../lib/language";
   import Icon from "./Icon.svelte";
   import Update from "./Update.svelte";
   import Context from "./Menu.svelte";
 
   let { ws }: { ws: Workspace } = $props();
   let groups = $derived(ws.layout.groups);
-  let bell = $derived("通知の一覧" + (ws.notices.unread ? "（未読 " + ws.notices.unread + " 件）" : ""));
+  const bell = $derived(ws.notices.unread ? ws.words.noticesWithUnread(ws.notices.unread) : ws.words.notices);
   const next = $derived(ws.nextAttention);
   const nextTab = $derived(next && ws.sessions.get(next.id));
-  const nextLabel = $derived(nextTab && label(nextTab));
-  const jumpLabel = $derived(next && nextLabel ? "次の要確認タブ：" + next.name + "（" + nextLabel + "）" : "次の要確認タブ");
-  let menu = $state<Menu>();
+  const nextLabel = $derived(nextTab && label(nextTab, ws.locale));
+  const jumpLabel = $derived(next && nextLabel ? ws.words.nextAttentionDetail(next.name, nextLabel) : ws.words.nextAttention);
+  let menu = $state.raw<Menu>();
   let dragged = $state.raw<Item>();
   let target = $state.raw<Item>();
   let after = $state(false);
@@ -39,30 +40,30 @@
       else moveGroup(ws.layout, g, gap);
     };
     const list: Action[] = [
-      { label: "新しいタブ", run: () => ws.repeat(g, t) },
-      { label: "指定して開く…", run: () => ws.creating = g },
-      { label: "新しいグループ", run: () => ws.newGroup() },
-      { label: "名前を変更　F2", run: () => beginRename(g, t) },
-      { label: "上に移動", disabled: !i, run: () => move(i - 1) },
-      { label: "下に移動", disabled: i === (t ? g.tabs : groups).length - 1, run: () => move(i + 2) },
+      { get label() { return ws.words.newTab; }, run: () => ws.repeat(g, t) },
+      { get label() { return ws.words.openWithOptions + "…"; }, run: () => ws.creating = g },
+      { get label() { return ws.words.newGroup; }, run: () => ws.newGroup() },
+      { get label() { return ws.words.renameShortcut; }, run: () => beginRename(g, t) },
+      { get label() { return ws.words.moveUp; }, disabled: !i, run: () => move(i - 1) },
+      { get label() { return ws.words.moveDown; }, disabled: i === (t ? g.tabs : groups).length - 1, run: () => move(i + 2) },
     ];
     if (t) {
       const tab = ws.sessions.get(t.id);
-      if (tab) list.unshift({ label: "Git の状態を更新", disabled: tab.exited, run: () => {
+      if (tab) list.unshift({ get label() { return ws.words.refreshGit; }, disabled: tab.exited, run: () => {
         tab.git.request(true);
         ws.focus();
       } });
-      else if (ws.sessions.canStart(t)) list.unshift({ label: "開始", run: () => ws.start(t) });
+      else if (ws.sessions.canStart(t)) list.unshift({ get label() { return ws.words.start; }, run: () => ws.start(t) });
       for (const other of groups) {
-        if (other !== g) list.push({ label: "移動先　" + other.name, run: () => moveTab(ws.layout, t, other) });
+        if (other !== g) list.push({ get label() { return ws.words.moveTo(other.name); }, run: () => moveTab(ws.layout, t, other) });
       }
-      list.push({ label: "タブを閉じる", run: () => ws.close(t) });
+      list.push({ get label() { return ws.words.closeTab; }, run: () => ws.close(t) });
     } else {
       list.push(
-        { label: g.collapsed ? "展開" : "折りたたむ", run: () => g.collapsed = !g.collapsed },
-        { label: "未起動のタブをすべて開始", disabled: !g.tabs.some(tab => ws.sessions.canStart(tab)),
+        { get label() { return g.collapsed ? ws.words.expand : ws.words.collapse; }, run: () => g.collapsed = !g.collapsed },
+        { get label() { return ws.words.startAll; }, disabled: !g.tabs.some(tab => ws.sessions.canStart(tab)),
           run: () => ws.startAll(g) },
-        { label: "グループを削除", disabled: groups.length === 1, run: () => ws.deleteGroup(g) },
+        { get label() { return ws.words.deleteGroup; }, disabled: groups.length === 1, run: () => ws.deleteGroup(g) },
       );
     }
     return list;
@@ -81,7 +82,7 @@
     const row = document.getElementById("tab-" + ws.active.id);
     const box = row?.getBoundingClientRect();
     menu = { x: 24, y: box?.bottom ?? 40, name: ws.active.name, actions: [
-      { label: "サイドバーに移動", run: async () => {
+      { get label() { return ws.words.focusSidebar; }, run: async () => {
         ws.current.collapsed = false;
         await tick();
         document.getElementById("tab-" + ws.layout.active)?.focus();
@@ -146,7 +147,7 @@
 </script>
 
 {#snippet rename(item: Item)}
-  <input aria-label="名前を変更" class="rename" use:edit value={item.name}
+  <input aria-label={ws.words.rename} class="rename" use:edit value={item.name}
     onblur={e => finish(item, e.currentTarget.value)}
     onkeydown={e => {
       if (e.isComposing) return;
@@ -161,20 +162,20 @@
 
 <svelte:window oncontextmenu={terminalMenu}/>
 
-<nav aria-label="端末" inert={ws.quitting} style:width={ws.layout.sidebarWidth + "px"}>
+<nav aria-label={ws.words.terminal} inert={ws.quitting} style:width={ws.layout.sidebarWidth + "px"}>
   <header>
     <div class="split">
-      <button class="new" disabled={!ws.ready} title="新しいタブ (Ctrl+Shift+T)" onclick={() => ws.repeat()}>
-        <Icon name="plus"/> 新しいタブ
+      <button class="new" disabled={!ws.ready} title={ws.words.newTab + " (Ctrl+Shift+T)"} onclick={() => ws.repeat()}>
+        <Icon name="plus"/> {ws.words.newTab}
       </button>
-      <button aria-label="指定して開く" title="指定して開く" disabled={!ws.ready}
+      <button aria-label={ws.words.openWithOptions} title={ws.words.openWithOptions} disabled={!ws.ready}
         onclick={() => ws.creating = ws.current}><Icon name="down"/></button>
     </div>
-    <button aria-label="新しいグループ" title="新しいグループ" disabled={!ws.ready}
+    <button aria-label={ws.words.newGroup} title={ws.words.newGroup} disabled={!ws.ready}
       onclick={() => ws.newGroup()}><Icon name="group" size={18}/></button>
   </header>
 
-  <div role="tree" aria-label="グループとタブ" class="tree" bind:this={tree}>
+  <div role="tree" aria-label={ws.words.groupsAndTabs} class="tree" bind:this={tree}>
     {#each groups as group, gi (group.id)}
       {@const count = group.tabs.filter(t => priority(ws.sessions.get(t.id))).length}
       <div class="group row" id={"group-" + group.id} role="treeitem" aria-level="1" aria-selected="false" aria-expanded={!group.collapsed}
@@ -192,10 +193,10 @@
         {:else}
           <span class="name" title={group.name}>{group.name}</span>
         {/if}
-        {#if count}<span class="count" aria-label={count + " 件の要確認"}>{count}</span>{/if}
-        <button class="minor" title="このグループにタブを追加" aria-label={group.name + " にタブを追加"}
+        {#if count}<span class="count" aria-label={ws.words.attentionCount(count)}>{count}</span>{/if}
+        <button class="minor" title={ws.words.addToGroup} aria-label={ws.words.addToNamedGroup(group.name)}
           tabindex="-1" onclick={() => ws.repeat(group)}><Icon name="plus"/></button>
-        <button class="minor" aria-label={group.name + " のメニュー"} title="グループのメニュー" tabindex="-1"
+        <button class="minor" aria-label={ws.words.namedGroupMenu(group.name)} title={ws.words.groupMenu} tabindex="-1"
           onclick={e => context(e, group)}><Icon name="more"/></button>
       </div>
       {#if !group.collapsed}
@@ -221,21 +222,21 @@
             {:else}
               <span class="name" title={tab?.msg ?? entry.name}>{entry.name}</span>
             {/if}
-            {#if tab?.unread || ws.notices.has(entry.id)}<span class="unread" role="img" aria-label="未読"></span>{/if}
+            {#if tab?.unread || ws.notices.has(entry.id)}<span class="unread" role="img" aria-label={ws.words.unread}></span>{/if}
             {#if mail}
-              {@const description = "未取得の伝言 " + mail + " 件"}
+              {@const description = ws.words.unclaimedMessages(mail)}
               <span class="mail" role="img" aria-label={description} title={description}><Icon name="mail" size={14}/>{mail}</span>
             {/if}
-            <span class="state" title={tab?.msg}>{entry.kind ? "未読 " + ws.notices.unread : tab?.label ?? "未起動"}</span>
-            <button class="minor close" aria-label={entry.name + " を閉じる"} title="タブを閉じる" tabindex="-1"
+            <span class="state" title={tab?.msg}>{entry.kind ? ws.words.unreadCount(ws.notices.unread) : tab?.label ?? ws.words.notStarted}</span>
+            <button class="minor close" aria-label={ws.words.closeNamedTab(entry.name)} title={ws.words.closeTab} tabindex="-1"
               onclick={() => ws.close(entry)}><Icon name="close" size={14}/></button>
             {#if tab && !tab.exited}
-              <button class="minor refresh" title="Git の状態を更新" aria-label={entry.name + " の Git の状態を更新"}
+              <button class="minor refresh" title={ws.words.refreshGit} aria-label={ws.words.refreshNamedGit(entry.name)}
                 tabindex="-1" onclick={() => { tab.git.request(true); ws.focus(); }}><Icon name="refresh" size={13}/></button>
             {/if}
-            {#if !entry.kind}<GitLine {tab} {entry}/>{/if}
-            {#if tab?.restored}<span class="note">以前の画面は失われました</span>{/if}
-            {#if tab?.warning}<span class="note" title={tab.warning}>{tab.restored ? 'コマンド要確認' : 'コマンド未実行'}</span>{/if}
+            {#if !entry.kind}<GitLine {tab} {entry} locale={ws.locale}/>{/if}
+            {#if tab?.restored}<span class="note">{ws.words.previousScreenLost}</span>{/if}
+            {#if tab?.warning}<span class="note" title={tab.warning}>{tab.restored ? ws.words.checkCommand : ws.words.skippedCommand}</span>{/if}
           </div>
         {/each}
       {/if}
@@ -251,20 +252,33 @@
       {#if next}
         <span class="jump-target"><bdi>{next.name}</bdi><span class="state">{nextLabel}</span></span>
       {:else}
-        <span class="jump-empty">次の要確認タブ</span>
+        <span class="jump-empty">{ws.words.nextAttention}</span>
       {/if}
     </button>
     <button title={bell} aria-label={bell} disabled={!ws.ready} onclick={() => ws.openNotices()}>
       <Icon name="bell" size={18}/>
       {#if ws.notices.unread}<span class="count">{ws.notices.unread}</span>{/if}
     </button>
-    <button title="画像を開く (Ctrl+Shift+O)" aria-label="画像を開く" disabled={!ws.active || !ws.sessions.get(ws.active.id)}
+    <button title={ws.words.openImage + " (Ctrl+Shift+O)"} aria-label={ws.words.openImage} disabled={!ws.active || !ws.sessions.get(ws.active.id)}
       onclick={() => ws.chooseImage()}><Icon name="image" size={18}/></button>
-    <button title="設定を開く" aria-label="設定を開く" onclick={() => ipc.edit().catch(ws.report)}>
+    <button title={ws.words.openSettings} aria-label={ws.words.openSettings} onclick={() => ipc.edit().catch(ws.report)}>
       <Icon name="settings" size={18}/>
     </button>
   </footer>
-  <div class="grip" role="slider" aria-label="サイドバーの幅" aria-orientation="horizontal"
+  <label class="language">
+    <span>{ws.words.language}</span>
+    <select value={ws.language.preference} disabled={!ws.ready} aria-busy={ws.savingLanguage}
+      onchange={e => {
+        const choice = e.currentTarget.value as LanguagePreference;
+        e.currentTarget.value = ws.language.preference;
+        void ws.setLanguage(choice);
+      }}>
+      <option value="system">{ws.words.systemLanguage}</option>
+      <option value="en" lang="en">English</option>
+      <option value="ja" lang="ja">日本語</option>
+    </select>
+  </label>
+  <div class="grip" role="slider" aria-label={ws.words.sidebarWidth} aria-orientation="horizontal"
     aria-valuemin="200" aria-valuemax="600" aria-valuenow={ws.layout.sidebarWidth} tabindex="0"
     onpointerdown={e => e.currentTarget.setPointerCapture(e.pointerId)}
     onpointermove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX); }}

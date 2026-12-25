@@ -1,9 +1,7 @@
 use std::{env, process::ExitCode, sync::mpsc, thread, time::Duration};
+use tavluk_lib::language::{self, Locale, NotifyText};
 use windows::{Win32::System::Pipes::CallNamedPipeW, core::HSTRING};
 
-const TAB: &str = "Tavluk のタブ内で実行してください。";
-const EMPTY: &str = "本文を指定してください。";
-const RETRY: &str = "Tavluk の起動を確認して、もう一度実行してください。";
 const TIMEOUT: Duration = Duration::from_secs(5);
 
 fn call(pipe: String, request: String) -> Option<String> {
@@ -27,7 +25,7 @@ fn call(pipe: String, request: String) -> Option<String> {
     String::from_utf8(answer[..count as usize].to_vec()).ok()
 }
 
-fn run() -> Result<(), String> {
+fn run(locale: Locale) -> Result<(), String> {
     let mut args = env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -36,12 +34,14 @@ fn run() -> Result<(), String> {
     while let Some(arg) = args.peek() {
         match arg.as_str() {
             "--help" => {
-                println!("使い方：tavluk-notify.exe [--title タイトル] [--] 本文...");
+                println!("{}", NotifyText::Usage.in_locale(locale));
                 return Ok(());
             }
             "--title" => {
                 args.next();
-                title = args.next().ok_or("タイトルと本文を指定してください。")?;
+                title = args
+                    .next()
+                    .ok_or(NotifyText::TitleAndMessage.in_locale(locale))?;
             }
             "--" => {
                 args.next();
@@ -51,10 +51,10 @@ fn run() -> Result<(), String> {
         }
     }
     let text = args.collect::<Vec<_>>().join(" ");
-    send(&title, &text, false)
+    send(&title, &text, false, locale)
 }
 
-fn claude_stop() {
+fn claude_stop(locale: Locale) {
     let Ok(input) = std::io::read_to_string(std::io::stdin()) else {
         return;
     };
@@ -75,22 +75,23 @@ fn claude_stop() {
                 c => c,
             })
             .collect();
-        let _ = send("", &text, true);
+        let _ = send("", &text, true, locale);
     }
 }
 
-fn send(title: &str, text: &str, answer: bool) -> Result<(), String> {
+fn send(title: &str, text: &str, answer: bool, locale: Locale) -> Result<(), String> {
     if text.trim().is_empty() {
-        return Err(EMPTY.into());
+        return Err(NotifyText::Empty.in_locale(locale).into());
     }
-    let address = env::var("TAVLUK_NOTIFY").map_err(|_| TAB)?;
+    let tab = NotifyText::UseTab.in_locale(locale);
+    let address = env::var("TAVLUK_NOTIFY").map_err(|_| tab)?;
     let mut fields = address.splitn(3, ',');
-    let id: u32 = fields.next().ok_or(TAB)?.parse().map_err(|_| TAB)?;
-    let generation: u32 = fields.next().ok_or(TAB)?.parse().map_err(|_| TAB)?;
+    let id: u32 = fields.next().ok_or(tab)?.parse().map_err(|_| tab)?;
+    let generation: u32 = fields.next().ok_or(tab)?.parse().map_err(|_| tab)?;
     let pipe = fields
         .next()
         .filter(|p| p.starts_with(r"\\.\pipe\tavluk-"))
-        .ok_or(TAB)?
+        .ok_or(tab)?
         .to_owned();
     let mut request = serde_json::json!({
         "id": id, "generation": generation, "title": title, "text": text
@@ -100,7 +101,7 @@ fn send(title: &str, text: &str, answer: bool) -> Result<(), String> {
     }
     let request = request.to_string();
     if request.len() > 16 * 1024 {
-        return Err("通知を短くしてください。".into());
+        return Err(NotifyText::TooLong.in_locale(locale).into());
     }
     // CallNamedPipe's timeout covers only the wait for a free instance.
     let (send, receive) = mpsc::channel();
@@ -110,16 +111,21 @@ fn send(title: &str, text: &str, answer: bool) -> Result<(), String> {
     match receive.recv_timeout(TIMEOUT).ok().flatten() {
         Some(answer) if answer == "ok" => Ok(()),
         Some(answer) if !answer.is_empty() => Err(answer),
-        _ => Err(RETRY.into()),
+        _ => Err(NotifyText::Retry.in_locale(locale).into()),
     }
 }
 
 fn main() -> ExitCode {
+    let locale = env::var(language::ENV)
+        .ok()
+        .as_deref()
+        .and_then(Locale::from_code)
+        .unwrap_or_else(Locale::system);
     if env::args_os().skip(1).eq(["--claude-stop"]) {
-        claude_stop();
+        claude_stop(locale);
         return ExitCode::SUCCESS;
     }
-    match run() {
+    match run(locale) {
         Ok(()) => ExitCode::SUCCESS,
         Err(reason) => {
             eprintln!("{reason}");

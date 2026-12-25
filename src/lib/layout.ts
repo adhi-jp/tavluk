@@ -1,9 +1,10 @@
 import { ipc } from "./ipc";
 import { entries, initial, shellName, type Layout } from "./model";
 import type { Existing } from "./ipc";
+import type { Locale } from "./language";
 
-export function restore(saved: Layout | null, sessions: Existing[]) {
-  const layout = saved ?? initial();
+export function restore(saved: Layout | null, sessions: Existing[], locale: Locale = "ja") {
+  const layout = saved ?? initial(locale);
   // A renderer can disappear between native session creation and the layout update.
   const ids = new Set(entries(layout).map(t => t.id));
   for (const { key, shell } of sessions) {

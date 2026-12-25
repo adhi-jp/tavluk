@@ -1,4 +1,5 @@
 import type { Shell } from "./ipc";
+import { messages, type Locale } from "./language";
 
 export type Profile = { shell: Shell; directory: string };
 export type Launch = Profile & { command?: string; name?: string };
@@ -6,8 +7,8 @@ export type Entry = Launch & { id: number; name: string; kind?: "notices" };
 export type Group = { id: number; name: string; collapsed: boolean; tabs: Entry[] };
 export type Layout = { version: 1; groups: Group[]; active: number | null; sidebarWidth: number; previewWidth: number };
 
-export function initial(): Layout {
-  return { version: 1, groups: [{ id: 1, name: "メイン", collapsed: false, tabs: [] }],
+export function initial(locale: Locale = "ja"): Layout {
+  return { version: 1, groups: [{ id: 1, name: messages[locale].mainGroup, collapsed: false, tabs: [] }],
     active: null, sidebarWidth: 280, previewWidth: 420 };
 }
 

@@ -21,6 +21,6 @@
   });
 </script>
 
-<section class:hidden={!visible} inert={!visible} aria-label="端末画面">
+<section class:hidden={!visible} inert={!visible} aria-label={tab.words.terminalScreen}>
   <div class="host" bind:this={host}></div>
 </section>

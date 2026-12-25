@@ -1,6 +1,7 @@
 import type { Workspace } from "./workspace.svelte";
 import type { Launch } from "./model";
 import { findLinks, linksOnLine } from "./links";
+import { noticeLabel } from "./notices.svelte";
 import { upstream } from "./git.svelte";
 
 function api(ws: Workspace) {
@@ -16,7 +17,7 @@ function api(ws: Workspace) {
     },
     get active() { return ws.layout.active; },
     get notices() {
-      return ws.notices.list.map(({ id, tab, label, text, unread }) => ({ id, tab, label, text, unread }));
+      return ws.notices.list.map(n => ({ id: n.id, tab: n.tab, label: noticeLabel(n, ws.locale), text: n.text, unread: n.unread }));
     },
     get letters() { return structuredClone(ws.letters.list); },
     get groups() {
@@ -25,10 +26,10 @@ function api(ws: Workspace) {
           const tab = ws.sessions.get(entry.id);
           return {
             ...entry, state: entry.kind ?? tab?.state ?? "stopped", kind: entry.kind ?? tab?.kind, msg: tab?.msg,
-            label: entry.kind ? String(ws.notices.unread) : tab?.label ?? "未起動",
+            label: entry.kind ? String(ws.notices.unread) : tab?.label ?? ws.words.notStarted,
             unread: !!tab?.unread || ws.notices.has(entry.id), cwd: tab?.cwd, stale: tab?.stale,
             git: tab?.git.repo, gitError: tab?.git.reason,
-            upstream: tab?.git.repo && upstream(tab.git.repo),
+            upstream: tab?.git.repo && upstream(tab.git.repo, ws.locale),
             gitLine: document.querySelector("#tab-" + entry.id + " .directory")?.textContent,
             linkTarget: tab?.target,
             exited: !!tab?.exited, code: tab?.code, busy: !!tab?.busy,

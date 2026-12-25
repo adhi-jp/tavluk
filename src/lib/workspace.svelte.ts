@@ -2,21 +2,26 @@ import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { ipc, type Location, type Status, type Toast, type Update } from "./ipc";
 import { Letters } from "./letters.svelte";
-import { generatedLabel, Notices, type Notice } from "./notices.svelte";
+import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
 import { classifyTarget } from "./links";
 import { Previews } from "./preview.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
-import { label, matchesState, next } from "./attention";
+import { label, next } from "./attention";
 import { defaults, type Settings } from "./settings";
 import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName,
   type Entry, type Group, type Launch, type Layout } from "./model";
 import { workspaceKey } from "./keys";
+import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
 
 type Confirmation = { message: string; action: string; accept: () => void };
 
 export class Workspace implements Actions {
+  language = $state.raw<Language>(startupLanguage(globalThis.window?.navigator?.language ?? "ja"));
+  savingLanguage = $state(false);
+  get locale() { return this.language.locale; }
+  get words() { return messages[this.locale]; }
   layout = $state<Layout>(initial());
   settings = $state<Settings>({
     terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true,
@@ -37,7 +42,7 @@ export class Workspace implements Actions {
   quitting = $state(false);
   focused = $state(false);
   messages = $state<string[]>([]);
-  confirm = $state<Confirmation>();
+  confirm = $state.raw<Confirmation>();
   creating = $state<Group>();
   openingImage = $state<Tab>();
   editing = $state<Entry | Group>();
@@ -74,7 +79,7 @@ export class Workspace implements Actions {
     if (kind === "web") {
       void ipc.openWeb(target).catch(this.report);
     } else if (kind === "refused" || (osc && kind === "relative" && /^[a-z][a-z0-9+.-]*:/i.test(target))) {
-      this.report("このリンクは開けません。ローカルの画像か HTTP・HTTPS のリンクを指定してください。");
+      this.report(this.words.refusedLink);
     } else {
       void this.previews.open(location, candidates).catch(this.report);
     }
@@ -83,7 +88,7 @@ export class Workspace implements Actions {
   chooseImage() {
     if (this.active?.kind === "notices") return;
     if (this.active) this.openingImage = this.sessions.get(this.active.id);
-    if (!this.openingImage) this.report("画像を開くにはタブを開始してください。");
+    if (!this.openingImage) this.report(this.words.startToOpenImage);
   }
 
   closePreview() {
@@ -104,17 +109,31 @@ export class Workspace implements Actions {
     this.settings = settings;
   }
 
+  async setLanguage(preference: LanguagePreference) {
+    if (!this.ready || this.savingLanguage || this.quitting || this.stopped ||
+        preference === this.language.preference) return;
+    this.savingLanguage = true;
+    try {
+      this.language = await ipc.setLanguage(preference);
+    } catch (error) {
+      this.report(error);
+    } finally {
+      this.savingLanguage = false;
+    }
+  }
+
   async attach() {
     try {
       const attached = await ipc.attach();
       this.sessions.epoch = attached.epoch;
       const [data] = await Promise.all([ipc.desktop(), this.letters.refresh()]);
       if (this.stopped) return;
+      this.language = data.language;
       this.apply(data.settings);
       // An event may have already superseded the desktop snapshot.
       this.pendingUpdate ??= data.update;
       if (data.warning) this.report(data.warning);
-      this.layout = restore(data.layout, attached.sessions);
+      this.layout = restore(data.layout, attached.sessions, this.locale);
       for (const g of this.layout.groups) this.nextGroup = Math.max(this.nextGroup, g.id + 1);
       for (const t of this.tabs) this.nextId = Math.max(this.nextId, t.id + 1);
       this.notices.restore(attached.epoch, data.notices);
@@ -125,7 +144,7 @@ export class Workspace implements Actions {
         const latest = this.notices.list.find(n => n.tab === id);
         // A later message can replace a completion, but never a request or error.
         this.notified.set(id, "message");
-        if (state?.unread && matchesState(old.state, state.label) && !(old.exited && old.state === "blocked")) {
+        if (state?.unread && state.status === old.state && !(old.exited && old.state === "blocked")) {
           this.sessions.get(id)!.stateNotice = state.id;
           if (old.state !== "done" || latest === state) this.notified.set(id, old.state);
         }
@@ -141,7 +160,7 @@ export class Workspace implements Actions {
         if (this.active && !this.quitting) this.sessions.get(this.active.id)?.git.interval(this.focused);
       }, 10000);
     } catch (e) {
-      this.report("端末に接続できません。アプリを再起動してください。 " + e);
+      this.report(this.words.connectionFailed + " " + e);
     }
   }
 
@@ -205,7 +224,7 @@ export class Workspace implements Actions {
   notificationError = () => {
     if (this.noticeFailed) return;
     this.noticeFailed = true;
-    this.report("通知を表示できません。Windows の通知設定を確認してください。タブで状態を確認できます。");
+    this.report(this.words.noticesFailed);
   };
 
   private notice(id: number, value: Toast | null) {
@@ -237,10 +256,13 @@ export class Workspace implements Actions {
   notify(tab: Tab, notice: Notification) {
     const entry = this.tabs.find(t => t.id === tab.key.id);
     if (!entry) return;
-    const { state, label } = notice;
+    const { state, status, kind, heading } = notice;
     const unread = !notice.seen && !this.looking(entry.id);
     const text = notice.text ?? (this.settings.agent_text ? notice.agentText : undefined);
-    const added = this.notices.add({ tab: entry.id, name: entry.name, label, text: text ?? "", unread, state });
+    const added = this.notices.add({
+      tab: entry.id, name: entry.name, label: notice.label,
+      text: text ?? "", unread, state, status, kind, heading,
+    });
     if (state) {
       if (tab.stateNotice !== "pending") return;
       tab.stateNotice = unread ? added.id : undefined;
@@ -267,14 +289,14 @@ export class Workspace implements Actions {
       const result = await ipc.writeNotice(answer);
       if (result !== null) {
         generated = tidy(result);
-        if (!generated) throw "AI の返答が空です。モデルを確認してください。";
+        if (!generated) throw this.words.emptyAiReply;
         this.notices.generated(entry.id, generated);
         state.failed = false;
       }
     } catch (error) {
       if (state === this.writingState && !state.failed) {
         state.failed = true;
-        this.report("通知文を生成できませんでした。原文を表示します。 " + error);
+        this.report(this.words.aiNoticeFailed + " " + error);
       }
     } finally {
       this.writing.delete(entry.tab);
@@ -287,7 +309,7 @@ export class Workspace implements Actions {
   }
 
   private showNotice(tab: Tab, entry: Notice, generated?: string) {
-    const title = generated ? generatedLabel : entry.state ? label(tab) : entry.label;
+    const title = generated ? this.words.generatedNotice : entry.state ? label(tab, this.locale) : noticeLabel(entry, this.locale);
     const body = generated || entry.text || this.notices.latestText(entry.tab);
     this.notified.set(entry.tab, entry.state ? tab.state : "message");
     this.notice(entry.tab, { lines: [entry.name, title, body ?? ""].filter(Boolean) });
@@ -309,7 +331,7 @@ export class Workspace implements Actions {
 
   failed(tab: Tab, error: unknown, droppedInput: boolean) {
     const entry = this.tabs.find(t => t.id === tab.key.id);
-    this.report((entry?.name ?? "端末") + " を起動できません。シェルと開始フォルダーを確認してください。 " + error);
+    this.report(this.words.terminalStartFailed(entry?.name ?? this.words.terminal) + " " + error);
     void this.sessions.close(tab).catch(this.report);
     if (!droppedInput && this.layout.active === tab.key.id) void tick().then(() => this.focus());
   }
@@ -367,8 +389,18 @@ export class Workspace implements Actions {
 
   newGroup() {
     const id = this.nextGroup++;
-    this.layout.groups.push({ id, name: "グループ " + id, collapsed: false, tabs: [] });
+    this.layout.groups.push({ id, name: this.words.defaultGroup(id), collapsed: false, tabs: [] });
     this.editing = this.layout.groups.at(-1);
+  }
+
+  private confirmation(message: (words: Messages) => string, action: (words: Messages) => string,
+                       accept: () => void): Confirmation {
+    const ws = this;
+    return {
+      get message() { return message(ws.words); },
+      get action() { return action(ws.words); },
+      accept,
+    };
   }
 
   deleteGroup(group: Group) {
@@ -378,18 +410,18 @@ export class Workspace implements Actions {
       removeGroup(this.layout, group);
       void tick().then(() => this.focus());
     };
-    if (group.tabs.length) this.confirm = {
-      message: "「" + group.name + "」の " + group.tabs.length + " 個のタブを「" + to.name + "」に移動してグループを削除しますか？",
-      action: "移動して削除", accept,
-    };
+    if (group.tabs.length) this.confirm = this.confirmation(
+      words => words.confirmDeleteGroup(group.name, group.tabs.length, to.name),
+      words => words.moveAndDelete, accept,
+    );
     else accept();
   }
 
   async open(launch: Launch, group = this.current) {
     await ipc.validate({ shell: launch.shell, directory: launch.directory });
-    if (!this.layout.groups.includes(group)) throw new Error("グループが削除されました。移動先を選び直してください。");
+    if (!this.layout.groups.includes(group)) throw new Error(this.words.groupRemoved);
     const id = this.create(launch, group, true);
-    if (id === undefined) throw new Error("もう一度「開く」を押してください。");
+    if (id === undefined) throw new Error(this.words.retryOpen);
     return id;
   }
 
@@ -409,7 +441,7 @@ export class Workspace implements Actions {
     const existing = this.tabs.find(t => t.kind === "notices");
     if (existing) return this.select(existing.id);
     const id = this.nextId++;
-    this.current.tabs.push({ id, kind: "notices", name: "通知", shell: "powershell", directory: "~" });
+    this.current.tabs.push({ id, kind: "notices", name: this.words.defaultNoticesName, shell: "powershell", directory: "~" });
     this.select(id);
   }
 
@@ -452,7 +484,7 @@ export class Workspace implements Actions {
       this.visited.delete(entry.id);
       remove(this.layout, entry.id);
       this.seen();
-      if (tab) void this.sessions.close(tab).catch(e => this.report("端末の終了に失敗しました。プロセスを確認してください。 " + e));
+      if (tab) void this.sessions.close(tab).catch(e => this.report(this.words.terminalCloseFailed + " " + e));
       void tick().then(() => this.focus());
     };
     let work = false;
@@ -464,10 +496,10 @@ export class Workspace implements Actions {
       this.checkingClose.delete(tab);
       if (!current()) return;
     }
-    if (tab && !tab.exited && (tab.busy || work)) this.confirm ??= {
-      message: "「" + entry.name + "」の実行中のプログラムを終了してタブを閉じますか？",
-      action: "終了して閉じる", accept,
-    };
+    if (tab && !tab.exited && (tab.busy || work)) this.confirm ??= this.confirmation(
+      words => words.confirmCloseTab(entry.name),
+      words => words.endAndClose, accept,
+    );
     else accept();
   }
 
@@ -500,10 +532,10 @@ export class Workspace implements Actions {
       try { await this.saver?.flush(this.layout); exit(); }
       catch {
         this.quitting = false;
-        this.confirm = {
-          message: update ? "配置を保存できません。変更を保存せずに更新しますか？" : "配置を保存できません。変更を保存せずに終了しますか？",
-          action: update ? "保存せず更新" : "保存せず終了", accept: exit,
-        };
+        this.confirm = this.confirmation(
+          words => update ? words.confirmUnsavedUpdate : words.confirmUnsavedExit,
+          words => update ? words.updateWithoutSaving : words.exitWithoutSaving, exit,
+        );
       }
     };
     const tabs = this.sessions.tabs.filter(tab => !tab.exited);
@@ -514,11 +546,10 @@ export class Workspace implements Actions {
     const open = this.sessions.tabs.filter(tab => !tab.exited);
     const count = open.filter(tab => tab.busy || !tabs.includes(tab) || work.has(tab.key.id)).length;
     if (count || (update && open.length)) {
-      const running = count ? count + " 個のタブでプログラムが実行中です。" : "";
-      this.confirm = {
-        message: running + (update ? "開いているタブをすべて終了して更新しますか？" : "すべて終了してウィンドウを閉じますか？"),
-        action: update ? "終了して更新" : "すべて終了", accept,
-      };
+      this.confirm = this.confirmation(
+        words => (count ? words.runningTabs(count) : "") + (update ? words.confirmUpdate : words.confirmExit),
+        words => update ? words.closeAndUpdate : words.closeAll, accept,
+      );
     } else void accept();
   }
 

@@ -1,16 +1,10 @@
 import type { Details, Status } from "./ipc";
 
-const waits = { permission: "承認待ち", auth: "認証待ち", question: "質問" };
-const words = { unknown: "不明", shell: "シェル", idle: "待機", working: "作業中",
-  blocked: waits.permission, done: "完了", error: "エラー" };
+import { messages, type Locale } from "./language";
 
-export function label({ state, kind }: Details) {
-  return state === "blocked" && kind ? waits[kind] : words[state];
-}
-
-// History keeps the first label even if the kind of a live wait changes.
-export function matchesState(state: Status, title: string) {
-  return state === "blocked" ? Object.values(waits).includes(title) : title === words[state];
+export function label({ state, kind }: Details, locale: Locale = "ja") {
+  const words = messages[locale];
+  return state === "blocked" && kind ? words.wait[kind] : words.state[state];
 }
 
 export function notifies(before: Status, state: Status, looking: boolean) {

@@ -200,7 +200,7 @@ test.each(["from", "to"])("reload reserves the closed tab id in %s even when let
   const ws = new Workspace();
   const list: Letter[] = [{ ...letter, id: 2 }, { ...letter, [side]: { ...from, tab: 47 }, state: "read" }];
   vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings: ws.settings, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings: ws.settings, update: null });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();

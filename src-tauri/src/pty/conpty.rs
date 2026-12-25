@@ -1,3 +1,4 @@
+use crate::language::{Locale, Text, text};
 use std::{
     fs::File,
     os::windows::{
@@ -54,7 +55,7 @@ fn pipe() -> Result<(File, File), String> {
 
 fn size(cols: i16, rows: i16) -> Result<COORD, String> {
     if cols < 1 || rows < 1 {
-        return Err("端末サイズが不正です".into());
+        return Err(Text::TerminalSizeInvalid.get().into());
     }
     Ok(COORD { X: cols, Y: rows })
 }
@@ -65,9 +66,9 @@ impl Console {
         for name in ["conpty.dll", "OpenConsole.exe"] {
             let path = dir.join(name);
             if !path.is_absolute() || !path.is_file() {
-                return Err(format!(
-                    "端末に必要なファイルが見つかりません: {}",
-                    path.display()
+                return Err(text::conpty_required_file(
+                    Locale::current(),
+                    path.display(),
                 ));
             }
         }
@@ -93,7 +94,7 @@ impl Console {
                 // The module is live and each name is paired with its published ABI.
                 let proc =
                     unsafe { GetProcAddress(module, PCSTR(name.as_ptr())) }.ok_or_else(|| {
-                        format!("conpty.dll: {} がありません", name.trim_end_matches('\0'))
+                        text::conpty_missing_export(Locale::current(), name.trim_end_matches('\0'))
                     })?;
                 // These exports are function pointers of the indicated system ABI.
                 unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, $ty>(proc) }

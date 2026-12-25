@@ -46,7 +46,7 @@
     try {
       const result = await ipc.pickImage();
       if (result) await open(result);
-    } catch { error = "選択できません。パスを入力してください。"; }
+    } catch { error = ws.words.pickFileFailed; }
   }
 
   function navigate(event: KeyboardEvent) {
@@ -63,38 +63,38 @@
     event.preventDefault();
     void open(recent?.images[index]?.path ?? pathInput(path));
   }}>
-    <h2 id="image-title"><Icon name="image" size={20}/>画像を開く</h2>
-    <label for="image-path">パス</label>
+    <h2 id="image-title"><Icon name="image" size={20}/>{ws.words.openImage}</h2>
+    <label for="image-path">{ws.words.path}</label>
     <div class="path">
-      <input id="image-path" spellcheck="false" placeholder="画像のパスを入力" bind:value={path}
+      <input id="image-path" spellcheck="false" placeholder={ws.words.imagePathPlaceholder} bind:value={path}
         role="combobox" aria-controls="recent" aria-expanded={!!recent?.images.length}
         aria-activedescendant={index >= 0 ? "recent-" + index : undefined}
         readonly={working} oninput={() => index = -1} onkeydown={navigate}/>
-      <button type="button" disabled={working} aria-label="ファイルを選択" title="ファイルを選択"
+      <button type="button" disabled={working} aria-label={ws.words.pickFile} title={ws.words.pickFile}
         onclick={pick}><Icon name="folder" size={18}/></button>
     </div>
-    <h3>最近の画像 ・ 24 時間以内</h3>
-    {#if listError}<p>一覧を取得できません。パスを入力してください。</p>
-    {:else if !recent}<p>検索中…</p>
+    <h3>{ws.words.recentImagesDay}</h3>
+    {#if listError}<p>{ws.words.imageListFailed}</p>
+    {:else if !recent}<p>{ws.words.searching}</p>
     {:else}
-      {#if recent.incomplete}<p>一部のフォルダーを検索できませんでした。</p>{/if}
-      {#if !recent.images.length}<p>最近の画像はありません。</p>{/if}
+      {#if recent.incomplete}<p>{ws.words.imageListIncomplete}</p>{/if}
+      {#if !recent.images.length}<p>{ws.words.noRecentImages}</p>{/if}
     {/if}
-    <div role="listbox" id="recent" aria-label="最近の画像" tabindex="-1" onkeydown={navigate}>
-      {#each recent?.images ?? [] as item, i}
+    <div role="listbox" id="recent" aria-label={ws.words.recentImages} tabindex="-1" onkeydown={navigate}>
+      {#each recent?.images ?? [] as item, i (i)}
         {@const name = folder(item.path)}
         <button type="button" role="option" id={"recent-" + i} aria-selected={i === index}
           disabled={working} title={item.path} tabindex="-1" onclick={() => open(item.path)}>
-          <span class="name">{name}</span><time>{modified(item.modified)}</time>
+          <span class="name">{name}</span><time>{modified(item.modified, ws.locale)}</time>
           <small class="name">{item.path.slice(0, -name.length)}</small>
         </button>
       {/each}
     </div>
     {#if error}<p role="alert" class="problem">{error}</p>{/if}
     <div class="buttons">
-      <button type="button" onclick={dismiss}>キャンセル</button>
+      <button type="button" onclick={dismiss}>{ws.words.cancel}</button>
       <button class="primary" disabled={working || (index < 0 && !pathInput(path))}>
-        {working ? "確認中…" : "開く"}
+        {working ? ws.words.checking : ws.words.open}
       </button>
     </div>
   </form>

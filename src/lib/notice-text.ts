@@ -69,5 +69,5 @@ export function blocked(text: string, fromMessage: boolean) {
 
 export function untitled(text: string) {
   const rest = text.replace(/^Question: /, "");
-  return rest !== text && rest.trim() ? { label: "質問", text: rest } : { label: "", text };
+  return rest !== text && rest.trim() ? { heading: "question" as const, text: rest } : { text };
 }

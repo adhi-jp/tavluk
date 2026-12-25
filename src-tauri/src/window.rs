@@ -1,3 +1,4 @@
+use crate::language::{Locale, Text, text};
 use crate::layout::Bounds;
 use std::{sync::Mutex, thread, time::Duration};
 use tauri::{
@@ -55,13 +56,14 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
             }
             requests.asking = true;
             drop(requests);
+            let locale = Locale::current();
             window
                 .dialog()
-                .message("画面が応答しません。終了すると、実行中のプログラムもすべて終了します。")
+                .message(Text::ScreenUnresponsive.in_locale(locale))
                 .parent(&window)
                 .buttons(MessageDialogButtons::OkCancelCustom(
-                    "終了".into(),
-                    "待つ".into(),
+                    Text::Quit.in_locale(locale).into(),
+                    Text::Wait.in_locale(locale).into(),
                 ))
                 .show(move |exit| {
                     if exit {
@@ -212,10 +214,5 @@ pub fn open_file(path: &std::path::Path) -> Result<(), String> {
         .arg(path)
         .spawn()
         .map(|_| ())
-        .map_err(|e| {
-            format!(
-                "設定を開けません。{} をエディターで開いてください。({e})",
-                path.display()
-            )
-        })
+        .map_err(|e| text::settings_open_failed(Locale::current(), path.display(), e))
 }

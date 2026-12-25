@@ -1,3 +1,4 @@
+use crate::language::{self, Locale, Text};
 use crate::paths::LocalFiles;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
@@ -38,6 +39,7 @@ fn wslenv(inherited: &str) -> String {
         "TAVLUK_NOTIFY",
         "TAVLUK_AGENT_TEXT",
         "TAVLUK_MESSAGES",
+        language::ENV,
     ];
     wslenv_without(inherited, &owned)
 }
@@ -125,6 +127,30 @@ impl Launch {
             self.env.push(("Path".into(), path));
         }
     }
+}
+
+#[test]
+fn new_wsl_shells_pass_the_current_language_to_windows_cli_programs() {
+    let launch = Shell::Wsl.launch(Path::new("resources"), 1).unwrap();
+    let get = |name: &str| {
+        launch
+            .env
+            .iter()
+            .find(|(key, _)| key == name)
+            .unwrap()
+            .1
+            .to_str()
+            .unwrap()
+    };
+    assert_eq!(get(language::ENV), Locale::current().code());
+    assert_eq!(
+        get("WSLENV")
+            .split(':')
+            .filter(|&entry| entry == language::ENV)
+            .count(),
+        1
+    );
+    assert_eq!(wslenv("A/l:tavluk_language/p:B"), "A/l:B");
 }
 
 #[test]
@@ -312,7 +338,7 @@ pub fn default_shell() -> &'static str {
 
 fn powershell(modern: bool) -> Result<String, String> {
     let exe = if modern {
-        pwsh().ok_or("pwsh.exe が見つかりません。Windows PowerShell を選んでください。")?
+        pwsh().ok_or(Text::PwshMissing.get())?
     } else {
         system32().join(r"WindowsPowerShell\v1.0\powershell.exe")
     };
@@ -370,10 +396,9 @@ pub(crate) fn stop_probes() {
 fn probe(mut cmd: Command) -> Result<Vec<u8>, String> {
     let _guard = PROBES.read().unwrap();
     if EXITING.load(Ordering::Acquire) {
-        return Err("終了中です".into());
+        return Err(Text::ShuttingDown.get().into());
     }
-    let failure =
-        "WSL を確認できません。ディストリビューションと開始フォルダーを確認してください。";
+    let failure = Text::WslCheckFailed.get();
     let mut child = cmd
         .stdout(Stdio::piped())
         .spawn()
@@ -500,9 +525,9 @@ impl Profile {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let (shell, distro) = parse_shell(&self.shell).ok_or("シェルを選び直してください。")?;
+        let (shell, distro) = parse_shell(&self.shell).ok_or(Text::ChooseShell.get())?;
         let dir = &self.directory;
-        let bad = "開始フォルダーが見つかりません。絶対パスか ~ を指定してください。";
+        let bad = Text::ShellFolderMissing.get();
         if dir.contains(char::is_control) {
             return Err(bad.into());
         }
@@ -532,16 +557,14 @@ impl Profile {
                 return Err(bad.into());
             }
             if matches!(shell, Shell::Pwsh) && pwsh().is_none() {
-                return Err(
-                    "pwsh.exe が見つかりません。Windows PowerShell を選んでください。".into(),
-                );
+                return Err(Text::PwshMissing.get().into());
             }
         }
         Ok(())
     }
 
     pub fn launch(&self, resources: &Path, id: u32) -> Result<(Shell, Launch), String> {
-        let (shell, distro) = parse_shell(&self.shell).ok_or("シェルを選び直してください。")?;
+        let (shell, distro) = parse_shell(&self.shell).ok_or(Text::ChooseShell.get())?;
         let launch = shell.at(resources, id, distro, &self.directory)?;
         Ok((shell, launch))
     }
@@ -580,16 +603,18 @@ impl Shell {
         distro: Option<&str>,
         directory: &str,
     ) -> Result<Launch, String> {
-        let mut cwd = env::home_dir().ok_or("ホームフォルダーが見つかりません")?;
+        let mut cwd = env::home_dir().ok_or(Text::ShellHomeMissing.get())?;
         let mut vars = vec![
             ("TERM_PROGRAM".into(), OsString::from("tavluk")),
             ("COLORTERM".into(), OsString::from("truecolor")),
+            (language::ENV.into(), Locale::current().code().into()),
         ];
         let mut pass = wslenv(&env::var("WSLENV").unwrap_or_default());
         if !pass.is_empty() {
             pass.push(':');
         }
-        pass.push_str("TERM_PROGRAM/u:COLORTERM/u");
+        pass.push_str("TERM_PROGRAM/u:COLORTERM/u:");
+        pass.push_str(language::ENV);
         let command = match self {
             Self::PowerShell | Self::Pwsh => {
                 if directory != "~" {

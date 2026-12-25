@@ -1,3 +1,4 @@
+use crate::language::Text;
 use crate::{
     osc::{Event, PrivateModes},
     status::Details,
@@ -152,7 +153,7 @@ struct Inner {
 impl Inner {
     fn check(&self, epoch: u32) -> Result<(), String> {
         if self.epoch != epoch {
-            Err("古いページです".into())
+            Err(Text::PageOutdated.get().into())
         } else {
             Ok(())
         }
@@ -349,7 +350,7 @@ impl Transport {
                 return if last.wrapping_add(1) == inner.last && !inner.kept.is_empty() {
                     Ok(inner.kept.clone())
                 } else {
-                    Err("出力の受信番号が一致しません".into())
+                    Err(Text::OutputSequenceMismatch.get().into())
                 };
             }
             let now = Instant::now();

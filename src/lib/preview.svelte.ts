@@ -1,5 +1,7 @@
 import { ipc, type ImageChange, type Location, type PreviewImage } from "./ipc";
 
+import type { Locale } from "./language";
+
 export type Picture = PreviewImage & {
   tab: number;
   version: number;
@@ -11,8 +13,8 @@ export function pathInput(text: string) {
   return /^(?:"[^"]*"|'[^']*')$/.test(path) ? path.slice(1, -1) : path;
 }
 
-export function modified(time: number) {
-  return new Date(time).toLocaleString("ja-JP", { hour12: false });
+export function modified(time: number, locale: Locale) {
+  return new Date(time).toLocaleString(locale, { hourCycle: "h23" });
 }
 
 export class Previews {

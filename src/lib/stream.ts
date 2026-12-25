@@ -1,5 +1,7 @@
 import { ipc, type Details, type Key, type Total } from "./ipc";
 
+import { messages, type Locale } from "./language";
+
 const HEADER = 13;
 const RETRY_MS = 100;
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -12,7 +14,7 @@ type Frame = { key: Key } & (
   | { kind: "event"; value: SessionEvent }
 );
 
-export function decode(buffer: ArrayBuffer) {
+export function decode(buffer: ArrayBuffer, locale: Locale = "ja") {
   const view = new DataView(buffer);
   const u32 = (offset: number) => view.getUint32(offset, true);
   const batch = u32(0);
@@ -28,7 +30,7 @@ export function decode(buffer: ArrayBuffer) {
     if (kind === 0) frames.push({ key, kind: "output", bytes });
     else if (kind === 1 && length === 4) frames.push({ key, kind: "exit", code: u32(offset - 4) });
     else if (kind === 2) frames.push({ key, kind: "event", value: JSON.parse(decoder.decode(bytes)) });
-    else throw new Error("不正な端末データです");
+    else throw new Error(messages[locale].invalidTerminalData);
   }
   return { batch, frames };
 }
@@ -49,6 +51,7 @@ export class Stream {
     private readonly epoch: number,
     private readonly receiver: (id: number) => Receiver | undefined,
     private readonly channel: Pick<typeof ipc, "poll" | "ack"> = ipc,
+    private readonly locale: () => Locale = () => "ja",
   ) {}
 
   forget(id: number) {
@@ -75,7 +78,7 @@ export class Stream {
     const totals = Array.from(this.totals.values());
     const buffer = await this.channel.poll(this.epoch, this.last, totals);
     if (this.stopped) return;
-    const { batch, frames } = decode(buffer);
+    const { batch, frames } = decode(buffer, this.locale());
     for (const frame of frames) {
       const key = frame.key;
       const tab = this.receiver(key.id);

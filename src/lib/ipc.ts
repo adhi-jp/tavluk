@@ -1,3 +1,4 @@
+import type { Language, LanguagePreference } from "./language";
 import type { Layout, Profile } from "./model";
 import type { Letter } from "./letters.svelte";
 import type { Notice } from "./notices.svelte";
@@ -12,7 +13,8 @@ export type Details = { state: Status; kind?: "permission" | "question" | "auth"
 export type Existing = Details & { key: Key; shell: Shell; modes: string; exited: boolean; code?: number; running?: boolean; cwd?: string };
 export type Total = { key: Key; bytes: number };
 export type Toast = { lines: string[] };
-export type Update = { version: string; notes: string; important: boolean; problem: string | null };
+export type UpdateProblem = "previousFailure" | "checkFailed" | { inUse: string[] };
+export type Update = { version: string; notes: string; important: boolean; problem: UpdateProblem | null };
 export type Directory = { directory: string; hostname?: string };
 export type Location = Directory & { epoch: number; key: Key; root?: string };
 export type Repository = {
@@ -38,8 +40,9 @@ export const ipc = {
   acknowledgeClose: (id: number) => invoke<boolean>("acknowledge_close", { id }),
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
   desktop: () => invoke<{
-    settings: Settings; layout: Layout | null; warning?: string; notices?: Notice[] | null; update: Update | null;
+    language: Language; settings: Settings; layout: Layout | null; warning?: string; notices?: Notice[] | null; update: Update | null;
   }>("desktop"),
+  setLanguage: (preference: LanguagePreference) => invoke<Language>("set_language", { preference }),
   restartToUpdate: () => invoke<void>("restart_to_update"),
   save: (epoch: number, layout: Layout | null, flush: boolean) =>
     invoke<void>("save_layout", { epoch, layout, flush }),

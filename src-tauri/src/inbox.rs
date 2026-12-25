@@ -1,4 +1,5 @@
 use crate::{
+    language::{Locale, NotifyText},
     message::Message,
     pty::{Sessions, transport::Key},
 };
@@ -54,35 +55,37 @@ fn instance(name: &HSTRING, first: bool) -> Option<File> {
     }
 }
 
-fn receive(pipe: &mut File, app: &Weak<Sessions>) -> Result<(), &'static str> {
+fn receive(pipe: &mut File, app: &Weak<Sessions>) -> Result<(), NotifyText> {
     let mut bytes = [0; LIMIT];
     let count = pipe.read(&mut bytes).map_err(|e| {
         if e.raw_os_error() == Some(ERROR_MORE_DATA.0 as i32) {
-            "通知を短くしてください。"
+            NotifyText::TooLong
         } else {
-            "通知を送り直してください。"
+            NotifyText::Resend
         }
     })?;
     let request: Request =
-        serde_json::from_slice(&bytes[..count]).map_err(|_| "通知の形式を確認してください。")?;
+        serde_json::from_slice(&bytes[..count]).map_err(|_| NotifyText::Invalid)?;
     let message = if request.answer {
         Message::answer(&request.text)
     } else {
         Message::new(&request.title, &request.text)
     }
-    .ok_or("本文を指定してください。")?;
+    .ok_or(NotifyText::Empty)?;
     if app
         .upgrade()
         .is_some_and(|app| app.deliver(request.key, message))
     {
         Ok(())
     } else {
-        Err("タブは閉じられています。")
+        Err(NotifyText::ClosedTab)
     }
 }
 
 fn serve(mut pipe: File, app: Weak<Sessions>) {
-    let answer = receive(&mut pipe, &app).err().unwrap_or("ok");
+    let answer = receive(&mut pipe, &app)
+        .err()
+        .map_or("ok", |text| text.in_locale(Locale::current()));
     if pipe.write_all(answer.as_bytes()).is_ok() {
         // Wait for this client to read the reply only on its detached thread.
         unsafe {

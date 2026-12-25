@@ -95,6 +95,6 @@ test("only one fixed beginning from the right source goes and only if text remai
   expect(blocked("Approval requested: **a**", true)).toBe("**a**");
   for (const s of ["approve ", "answer:  ", "X answer: a", "Approval requested: X"]) expect(blocked(s, false)).toBe(s);
   for (const s of ["answer: a", "approve a", "Approval requested: "]) expect(blocked(s, true)).toBe(s);
-  expect(untitled("Question: Question: X")).toEqual({ label: "質問", text: "Question: X" });
-  for (const text of ["Question: ", "X Question: a"]) expect(untitled(text)).toEqual({ label: "", text });
+  expect(untitled("Question: Question: X")).toEqual({ heading: "question", text: "Question: X" });
+  for (const text of ["Question: ", "X Question: a"]) expect(untitled(text)).toEqual({ text });
 });

@@ -9,17 +9,20 @@ import { blocked, tidy, untitled } from "./notice-text";
 import type { Entry } from "./model";
 import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
-import { bindLinks } from "./links";
+import { bindLinks, type LinkHint } from "./links";
+import { messages, type Locale } from "./language";
 import type { Font } from "./settings";
 
 export type Notification = {
   state: boolean; label: string; text?: string; agentText?: string; answer?: string;
   seen?: boolean; focused?: boolean;
+  status?: Status; kind?: Details["kind"]; heading?: "question";
 };
 
 export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
   focused: boolean;
+  readonly locale?: Locale;
   looking(id: number): boolean;
   notify(tab: Tab, notice: Notification): void;
   stateChanged(tab: Tab): void;
@@ -40,13 +43,16 @@ export class Tab implements Receiver {
   get repeatDirectory() { return this.inherited ?? this.cwd; }
   history?: DirectoryHistory;
   target = $state("");
-  targetHint = $state("");
+  private linkHint = $state<LinkHint>();
+  targetHint = $derived(this.linkHint ? this.words[this.linkHint] : "");
   private unbindLinks?: () => void;
   running = $state<boolean>();
   stale = $state(true);
   warning = $state("");
   error = $state("");
-  label = $derived(this.exited ? (this.code ? "終了 (" + this.code + ")" : "終了") : label(this));
+  get locale() { return this.actions?.locale ?? "ja"; }
+  get words() { return messages[this.locale]; }
+  label = $derived(this.exited ? this.words.exited(this.code) : label(this, this.locale));
   busy = $derived(!this.exited && (this.running !== false || this.state === "working" ||
     this.state === "blocked" || this.state === "idle"));
   display?: Display;
@@ -84,7 +90,7 @@ export class Tab implements Receiver {
       this.code = old.code ?? 0;
       this.running = old.running;
       if (entry?.command && old.running === undefined) {
-        this.warning = "以前のコマンドの実行を確認できません。端末を確認してください。";
+        this.warning = this.words.previousCommandUnknown;
       }
       if (this.exited) this.input.stop();
     } else if (entry?.command) {
@@ -94,13 +100,13 @@ export class Tab implements Receiver {
   }
 
   private report = (error: unknown) => {
-    if (!this.closing && !this.exited) this.error = "端末との通信に失敗しました。接続を確認してください。 " + error;
+    if (!this.closing && !this.exited) this.error = this.words.terminalCommunicationFailed + " " + error;
   };
 
   private completePrompt(found: boolean) {
     if (!this.pending) return;
     clearTimeout(this.timer);
-    if (!found) this.warning = "プロンプトを確認できず、コマンドを実行しませんでした。必要なら手動で入力してください。";
+    if (!found) this.warning = this.words.commandNotRun;
     this.input.release(found ? this.pending : undefined);
     this.pending = undefined;
   }
@@ -112,9 +118,9 @@ export class Tab implements Receiver {
       this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
     };
     if (this.restored) trackDirectory();
-    this.unbindLinks = bindLinks(screen.terminal, (text, hint = "") => {
+    this.unbindLinks = bindLinks(screen.terminal, (text, hint) => {
       this.target = text;
-      this.targetHint = hint;
+      this.linkHint = hint;
     }, (candidates, row, osc) => {
       if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc);
     }, this.report);
@@ -240,7 +246,8 @@ export class Tab implements Receiver {
         if (value.msg || (value.state === "done" && answer)) this.flushNotice();
         if (notify) this.stateNotice = "pending";
         const message = this.takeNotice();
-        const notice = { state: true, label: label(value), focused: this.actions?.focused,
+        const notice = { state: true, label: label(value, this.locale), status: value.state, kind: value.kind,
+          focused: this.actions?.focused,
           seen: !notify || (splitAnswer && message?.seen) };
         if (message?.text) this.join(notice, message.text, answer);
         else if (value.msg) {
@@ -336,7 +343,8 @@ export class Sessions {
   async connect() {
     await tick();
     // A retry shares the previous session's key until the page is reloaded.
-    this.stream = new Stream(this.epoch, id => this.closing.has(id) ? undefined : this.get(id));
+    this.stream = new Stream(this.epoch, id => this.closing.has(id) ? undefined : this.get(id),
+      ipc, () => this.actions.locale ?? "ja");
     void this.stream.run(message => { this.streamError = message; });
   }
 

@@ -66,9 +66,9 @@
 </script>
 
 <svelte:window bind:innerWidth={viewport}/>
-<aside class="preview" id="preview" aria-label="画像プレビュー" tabindex="-1"
+<aside class="preview" id="preview" aria-label={ws.words.imagePreview} tabindex="-1"
   style:width={width + "px"} inert={ws.quitting}>
-  <div class="grip" role="slider" tabindex="0" aria-label="プレビューの幅"
+  <div class="grip" role="slider" tabindex="0" aria-label={ws.words.previewWidth}
     aria-valuemin="220" aria-valuemax={limit} aria-valuenow={width}
     onpointerdown={e => {
       if (e.button) return;
@@ -93,20 +93,20 @@
   {/if}
   <header>
     <strong class="name" title={name}>{name}</strong>
-    <button aria-pressed={ws.previews.fixed} title={ws.previews.fixed ? "固定を解除" : "画像を固定"}
-      aria-label={ws.previews.fixed ? "固定を解除" : "画像を固定"} onclick={togglePin}><Icon name="pin"/></button>
-    <button title="既定のアプリで開く" aria-label="既定のアプリで開く"
+    <button aria-pressed={ws.previews.fixed} title={ws.previews.fixed ? ws.words.unpinImage : ws.words.pinImage}
+      aria-label={ws.previews.fixed ? ws.words.unpinImage : ws.words.pinImage} onclick={togglePin}><Icon name="pin"/></button>
+    <button title={ws.words.openDefaultApp} aria-label={ws.words.openDefaultApp}
       onclick={() => ipc.viewImage(info.id).catch(ws.report)}><Icon name="external"/></button>
-    <button title="プレビューを閉じる (Esc)" aria-label="プレビューを閉じる"
+    <button title={ws.words.closePreview + " (Esc)"} aria-label={ws.words.closePreview}
       onclick={() => ws.closePreview()}><Icon name="close"/></button>
   </header>
   <div class="preview-path" title={picture.path}>{picture.path}</div>
   <div class="zoom">
-    <button aria-pressed={zoom === undefined} onclick={() => reset()}>全体表示</button>
-    <button aria-pressed={zoom === 1} onclick={() => reset(1)}>原寸</button>
-    <span title="Ctrl + ホイールで拡大・縮小">{Math.round(scale * 100)}%</span>
+    <button aria-pressed={zoom === undefined} onclick={() => reset()}>{ws.words.fitImage}</button>
+    <button aria-pressed={zoom === 1} onclick={() => reset(1)}>{ws.words.actualSize}</button>
+    <span title={ws.words.zoomHint}>{Math.round(scale * 100)}%</span>
   </div>
-  <div class="canvas" role="group" aria-label="画像表示領域" class:enlarged class:moving={!!panning} use:wheel
+  <div class="canvas" role="group" aria-label={ws.words.imageArea} class:enlarged class:moving={!!panning} use:wheel
     bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}
     onpointerdown={e => {
       if (e.button) return;
@@ -124,13 +124,13 @@
     <img alt={name} draggable="false" style:width={imageWidth + "px"} style:height={imageHeight + "px"}
       style:transform={"translate(calc(-50% + " + dx + "px), calc(-50% + " + dy + "px))"}
       src={"http://tavluk-image.localhost/" + info.id + "?v=" + picture.version}
-      onerror={() => ws.report("画像を表示できません。もう一度開いてください。")}/>
+      onerror={() => ws.report(ws.words.imageDisplayFailed)}/>
     {#if picture.note}
-      <span role="status">{picture.note === "gone" ? "削除されました" : "更新待ち"} ・ 前の画像を表示中</span>
+      <span role="status">{picture.note === "gone" ? ws.words.imageRemoved : ws.words.imageWaiting}</span>
     {/if}
   </div>
   <footer>
-    <span>{info.width} × {info.height} px　{info.size.toLocaleString("ja-JP")} B</span>
-    <span>更新 {modified(info.modified)}</span>
+    <span>{info.width} × {info.height} px · {info.size.toLocaleString(ws.locale)} B</span>
+    <span>{ws.words.modified(modified(info.modified, ws.locale))}</span>
   </footer>
 </aside>

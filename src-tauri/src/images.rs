@@ -1,3 +1,4 @@
+use crate::language::Text;
 use crate::{
     git,
     paths::{Environment, LocalFiles},
@@ -61,7 +62,7 @@ impl Stamp {
     fn read(file: &File) -> io::Result<Self> {
         let meta = file.metadata()?;
         if !meta.is_file() {
-            return Err(io::Error::other("通常のファイルではありません"));
+            return Err(io::Error::other(Text::NotRegularFile.get()));
         }
         // A replacement may preserve both size and mtime. Some filesystems
         // cannot report a file index, so keep watching those by time and size.
@@ -108,7 +109,7 @@ fn frames<'a>(decoder: impl AnimationDecoder<'a>) -> io::Result<()> {
         }
     }
     if !any {
-        return Err(io::Error::other("フレームがありません"));
+        return Err(io::Error::other(Text::ImageHasNoFrames.get()));
     }
     Ok(())
 }
@@ -164,12 +165,12 @@ fn check_image(bytes: &[u8], modified: SystemTime) -> io::Result<(&'static str, 
         {
             "image/webp"
         }
-        _ => return Err(io::Error::other("未対応の形式または書き込み途中の画像です")),
+        _ => return Err(io::Error::other(Text::UnsupportedOrIncompleteImage.get())),
     };
     let reader = || ImageReader::with_format(Cursor::new(bytes), format);
     let (width, height) = reader().into_dimensions().map_err(io::Error::other)?;
     if !(1..=MAX_PIXELS).contains(&(u64::from(width) * u64::from(height))) {
-        return Err(io::Error::other("画像の画素数が上限を超えています"));
+        return Err(io::Error::other(Text::ImagePixelLimit.get()));
     }
     let input = Cursor::new(bytes);
     match format {
@@ -212,12 +213,12 @@ fn decode(decoder: impl ImageDecoder) -> io::Result<()> {
 fn load(file: File, id: String, path: PathBuf) -> io::Result<Image> {
     let stamp = Stamp::read(&file)?;
     if stamp.size > MAX_BYTES {
-        return Err(io::Error::other("画像が 64 MiB を超えています"));
+        return Err(io::Error::other(Text::ImageSizeLimit.get()));
     }
     let mut bytes = Vec::with_capacity(stamp.size as usize);
     (&file).take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 != stamp.size || Stamp::read(&file)? != stamp {
-        return Err(io::Error::other("ファイルの更新中です"));
+        return Err(io::Error::other(Text::FileChanging.get()));
     }
     drop(file);
     let (media_type, width, height) = check_image(&bytes, stamp.time)?;
@@ -328,9 +329,7 @@ impl Images {
         // ShellExecute chooses the application by extension, even for files
         // that decoded successfully under a different name.
         if !image_name(&resolved) || stamp != Stamp::read(&file)? {
-            return Err(io::Error::other(
-                "画像の更新または拡張子を確認してください。",
-            ));
+            return Err(io::Error::other(Text::CheckImageFile.get()));
         }
         Ok(resolved)
     }
@@ -648,7 +647,7 @@ pub(crate) fn recent_since(
             let root = files.normalize(directory)?;
             if !matches!(root.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
             {
-                return Err(io::Error::other("Windows のドライブを指定してください"));
+                return Err(io::Error::other(Text::WindowsDrive.get()));
             }
             let (_, root) = files.checked_open(&root, false, true)?;
             result.walk(files, root, since, end)?;

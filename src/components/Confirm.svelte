@@ -16,7 +16,7 @@
 <dialog bind:this={dialog} aria-labelledby="confirm-text" oncancel={cancel}>
   <p id="confirm-text">{ws.confirm?.message}</p>
   <div class="buttons">
-    <button onclick={cancel}>キャンセル</button>
+    <button onclick={cancel}>{ws.words.cancel}</button>
     <button class="primary" onclick={() => {
       const action = ws.confirm?.accept;
       dialog.close();

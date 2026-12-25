@@ -1,11 +1,19 @@
-import { ipc } from "./ipc";
-
-export const generatedLabel = "完了（AI）";
+import { label } from "./attention";
+import { ipc, type Details, type Status } from "./ipc";
+import { messages, type Locale } from "./language";
 
 export type Notice = {
   id: number; tab: number; name: string; label: string; text: string; time: number; unread: boolean; state: boolean;
   generated?: string;
+  status?: Status;
+  kind?: Details["kind"];
+  heading?: "question";
 };
+
+export function noticeLabel(notice: Notice, locale: Locale) {
+  if (notice.status) return label({ state: notice.status, kind: notice.kind }, locale);
+  return notice.heading === "question" ? messages[locale].wait.question : notice.label;
+}
 
 export class Notices {
   list = $state.raw<Notice[]>([]);

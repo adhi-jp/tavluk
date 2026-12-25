@@ -30,7 +30,8 @@ const TAB: Key = Key {
 
 fn client(address: &str) -> Command {
     let mut cmd = Command::new(EXE);
-    cmd.env("TAVLUK_NOTIFY", address);
+    cmd.env("TAVLUK_NOTIFY", address)
+        .env("TAVLUK_LANGUAGE", "ja");
     cmd
 }
 
@@ -185,6 +186,7 @@ fn wsl_bash_sends_both_sequences_and_the_command_with_or_without_a_terminal() {
 fn help_and_missing_arguments_or_environment_need_no_pipe() {
     let help = Command::new(EXE)
         .env_remove("TAVLUK_NOTIFY")
+        .env("TAVLUK_LANGUAGE", "ja")
         .arg("--help")
         .output()
         .unwrap();
@@ -194,11 +196,32 @@ fn help_and_missing_arguments_or_environment_need_no_pipe() {
     assert!(!help.contains("--claude-stop"));
     let missing = Command::new(EXE)
         .env_remove("TAVLUK_NOTIFY")
+        .env("TAVLUK_LANGUAGE", "ja")
         .arg("猫")
         .output()
         .unwrap();
     assert!(failure(missing).contains("タブ"));
     assert!(failure(client("").args(["--title", "題"]).output().unwrap()).contains("本文"));
+}
+
+#[test]
+fn help_and_command_errors_follow_the_tab_language() {
+    let output = client("")
+        .env("TAVLUK_LANGUAGE", "en")
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(output.status.success() && output.stderr.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap().trim_end(),
+        "Usage: tavluk-notify.exe [--title TITLE] [--] MESSAGE..."
+    );
+    let output = client("")
+        .env("TAVLUK_LANGUAGE", "en")
+        .arg("--title")
+        .output()
+        .unwrap();
+    assert_eq!(failure(output), "Enter a title and a message.");
 }
 
 fn stop(address: Option<&str>, entry: &str, input: &str) {

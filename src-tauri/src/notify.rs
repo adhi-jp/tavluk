@@ -1,3 +1,4 @@
+use crate::language::Text;
 use std::{
     collections::HashMap,
     path::Path,
@@ -144,7 +145,7 @@ impl Notifications {
         failed: impl Fn() + Send + 'static,
     ) -> Result<(), String> {
         if !(1..=3).contains(&lines.len()) {
-            return Err("通知は 1～3 行で指定してください。".into());
+            return Err(Text::ToastLineCount.get().into());
         }
         if let Some(e) = &self.error {
             return Err(e.clone());
@@ -156,7 +157,7 @@ impl Notifications {
             .Setting()
             .is_ok_and(|setting| setting != NotificationSetting::Enabled)
         {
-            return Err("Windows の通知が無効です".into());
+            return Err(Text::ToastDisabled.get().into());
         }
         let handler = Activation::new(move |_, _| {
             activate(tab);
@@ -181,7 +182,7 @@ impl Notifications {
     }
 
     pub fn clear(&mut self) {
-        self.error = Some("終了中です".into());
+        self.error = Some(Text::ShuttingDown.get().into());
         if let Ok(history) = Manager::History() {
             let _ = history.ClearWithId(&self.id.as_str().into());
         }

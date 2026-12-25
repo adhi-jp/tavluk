@@ -1,3 +1,4 @@
+use crate::language::{Locale, Text, text};
 use crate::{
     messages::Setting,
     shell::{self, Profile},
@@ -99,44 +100,58 @@ impl Default for Settings {
 }
 
 pub fn template() -> String {
+    template_for(Locale::current())
+}
+
+fn template_for(locale: Locale) -> String {
+    let label = |text: Text| text.in_locale(locale);
     format!(
-        r#"# Tavluk 設定   行頭の # を外して保存すると反映されます。
+        r#"# {header}
 [terminal]
 # scrollback = 1000
 # font_size = 15
 # line_height = 1.0
-# font_families = {}
+# font_families = {fonts}
 
 [new_tab]
-# shell = "{}"   # pwsh / powershell / wsl / wsl:Ubuntu
-# directory = '~'   # ホーム、Windows の絶対パス、または WSL の / から始まるパス
+# shell = "{shell}"   # pwsh / powershell / wsl / wsl:Ubuntu
+# directory = '~'   # {directory}
 
 [update]
-# auto = true   # 更新を自動でダウンロードし、次の起動時に適用
+# auto = true   # {update}
 
 [agents]
-# messages = "group"   # 別のタブのエージェントとの伝言。group（同じグループ）/ all（全タブ）/ off。新しいタブから反映。届いた側が自動で動き出し、その分の料金がかかる
-# auto_send = true   # 頼まれなくても、必要ならエージェントが自分から伝言を送る。false なら頼まれたときだけ。新しいタブから反映
+# messages = "group"   # {messages}
+# auto_send = true   # {auto_send}
 
 [notifications]
 # enabled = true
-# agent_text = true   # 返答・質問・承認の内容を通知に入れる。新しいタブから反映
+# agent_text = true   # {agent_text}
 
-# [notifications.ai]   # 完了時に返答を下記の接続先に送り、通知文を生成する
+# [notifications.ai]   # {ai}
 # url = "http://127.0.0.1:11434/v1"
 # model = "qwen3:8b"
-# timeout = 10   # 秒
+# timeout = 10   # {seconds}
 # options = {{ reasoning_effort = "none" }}
-# api_key_env = "TAVLUK_AI_KEY"   # 「AI のキー」で入力する代わりに、どちらか一方を指定
+# api_key_env = "TAVLUK_AI_KEY"   # {key_source}
 # api_key_command = ["op", "read", "op://Private/AI/credential"]
 "#,
-        serde_json::to_string(&FONTS).unwrap(),
-        shell::default_shell()
+        header = label(Text::SettingsHeader),
+        fonts = serde_json::to_string(&FONTS).unwrap(),
+        shell = shell::default_shell(),
+        directory = label(Text::SettingsDirectory),
+        update = label(Text::SettingsUpdate),
+        messages = label(Text::SettingsMessages),
+        auto_send = label(Text::SettingsAutoSend),
+        agent_text = label(Text::SettingsAgentContent),
+        ai = label(Text::SettingsAi),
+        seconds = label(Text::SettingsSeconds),
+        key_source = label(Text::SettingsKeySource),
     )
 }
 
 fn invalid(key: &str) -> String {
-    format!("tavluk.toml の {key} が無効です。設定例に合わせて修正してください。既定値を使います。")
+    text::settings_invalid(Locale::current(), key)
 }
 
 pub fn parse(text: &str) -> Settings {
@@ -164,15 +179,12 @@ fn key_source(table: &toml::Table, errors: &mut Vec<String>) -> Option<KeySource
             .filter(|s| !s.is_empty() && !s.contains('=') && !s.contains(char::is_control))
             .map(|name| KeySource::Env(name.into()));
         if key.is_none() {
-            errors.push(
-                "tavluk.toml の notifications.ai.api_key_env に環境変数名を指定してください。"
-                    .into(),
-            );
+            errors.push(Text::SettingsKeyEnvRequired.get().into());
         }
     }
     if let Some(value) = table.get("api_key_command") {
         if table.contains_key("api_key_env") {
-            errors.push("tavluk.toml の notifications.ai.api_key_command と api_key_env はどちらか一方を指定してください。".into());
+            errors.push(Text::SettingsOneKeySource.get().into());
             return None;
         }
         key = value
@@ -184,7 +196,7 @@ fn key_source(table: &toml::Table, errors: &mut Vec<String>) -> Option<KeySource
             })
             .map(|args| KeySource::Command(args.into_iter().map(String::from).collect()));
         if key.is_none() {
-            errors.push("tavluk.toml の notifications.ai.api_key_command にプログラム名と引数を配列で指定してください。".into());
+            errors.push(Text::SettingsKeyCommandRequired.get().into());
         }
     }
     key
@@ -230,19 +242,22 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         Ok(t) => t,
         Err(e) => {
             let mut result = previous.cloned().unwrap_or_default();
+            let locale = Locale::current();
             let action = if previous.is_some() {
-                "現在の設定を使い続けます。"
+                Text::SettingsRetained
             } else {
                 result.auto_update = false;
-                "自動更新を停止し、ほかは既定値を使います。"
+                Text::SettingsDefaults
             };
             // A parser excerpt could expose the AI settings to the page.
             let line = e
                 .span()
                 .map_or(1, |s| text[..s.start].matches('\n').count() + 1);
-            result.errors = vec![format!(
-                "tavluk.toml の {line} 行目（{}）の書式を修正してください。{action}",
-                e.message()
+            result.errors = vec![text::settings_parse_failed(
+                locale,
+                line,
+                e.message(),
+                action.in_locale(locale),
             )];
             return (result, false);
         }
@@ -397,15 +412,13 @@ impl Watcher {
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
                     Err(e) => Err(e),
                 })
-                .map_err(|e| {
-                    format!("tavluk.toml を作成できません。保存先の権限を確認してください。({e})")
-                })
+                .map_err(|e| text::settings_create_failed(Locale::current(), e))
         };
         if let Err(e) = create(&watcher.path) {
             watcher.settings.auto_update = false;
             watcher.settings.errors.push(e);
         } else if let Err(e) = watcher.refresh() {
-            match crate::files::preserve(&watcher.path, e) {
+            match crate::files::preserve(&watcher.path, e, Locale::current()) {
                 Ok(warning) => {
                     if let Err(e) = create(&watcher.path).and_then(|_| watcher.refresh()) {
                         watcher.settings.errors.push(e);
@@ -424,8 +437,7 @@ impl Watcher {
     }
 
     pub fn refresh(&mut self) -> Result<Option<Settings>, String> {
-        let error =
-            |e| format!("tavluk.toml を読めません。ファイルと権限を確認してください。({e})");
+        let error = |e| text::settings_read_failed(Locale::current(), e);
         let meta = fs::metadata(&self.path).map_err(error)?;
         let modified = meta.modified().map_err(error)?;
         let stamp = Some((modified, meta.len()));
@@ -455,4 +467,21 @@ impl Watcher {
         self.retry_at = retry.then(|| Instant::now() + GRACE);
         Ok(Some(self.settings()))
     }
+}
+
+#[test]
+fn generated_settings_localize_comments_and_keep_the_same_examples() {
+    let ja = template_for(Locale::Ja);
+    let en = template_for(Locale::En);
+    assert!(ja.starts_with("# Tavluk 設定"));
+    assert!(en.starts_with("# Tavluk settings."));
+    assert!(ja.contains("# timeout = 10   # 秒"));
+    assert!(en.contains("# timeout = 10   # Seconds"));
+    let examples = |text: &str| -> Vec<String> {
+        text.lines()
+            .skip(1)
+            .map(|line| line.split("   # ").next().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(examples(&ja), examples(&en));
 }

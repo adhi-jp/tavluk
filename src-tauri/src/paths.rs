@@ -1,4 +1,5 @@
 use crate::git;
+use crate::language::Text;
 use serde::Serialize;
 use std::{
     fs::{self, File, OpenOptions},
@@ -40,10 +41,7 @@ pub enum ResolveError {
 }
 
 fn refused() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::PermissionDenied,
-        "ローカルのパスだけを開けます",
-    )
+    io::Error::new(io::ErrorKind::PermissionDenied, Text::LocalPathsOnly.get())
 }
 
 #[derive(Clone)]

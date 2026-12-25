@@ -1,3 +1,4 @@
+use language::Text;
 pub mod ai;
 mod commands;
 mod files;
@@ -5,6 +6,7 @@ pub mod git;
 mod holders;
 pub mod images;
 mod inbox;
+pub mod language;
 pub mod layout;
 mod message;
 pub mod messages;
@@ -30,6 +32,7 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler
 
 struct Desktop {
     layout: Mutex<layout::Store>,
+    language: Mutex<language::Store>,
     settings: Mutex<settings::Watcher>,
     ai: ai::Service,
     toasts: Mutex<notify::Notifications>,
@@ -38,11 +41,12 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new(dir: &std::path::Path, test: bool, identifier: &str) -> Self {
+    fn new(dir: &std::path::Path, test: bool, identifier: &str, language: language::Store) -> Self {
         Self {
             settings: Mutex::new(settings::Watcher::new(dir)),
             ai: ai::Service::new(dir),
             layout: Mutex::new(layout::Store::load(dir)),
+            language: Mutex::new(language),
             toasts: Mutex::new(notify::Notifications::new(dir, test, identifier)),
             notices: Mutex::default(),
             update: None,
@@ -136,7 +140,10 @@ pub fn run() {
         std::env::remove_var("TAVLUK_BIN");
         std::env::remove_var("TAVLUK_AGENT_TEXT");
         std::env::remove_var("TAVLUK_MESSAGES");
+        std::env::remove_var(language::ENV);
     }
+    let system = language::Locale::system();
+    system.apply();
     let data = std::env::var_os("TAVLUK_DATA_DIR").map(PathBuf::from);
     let context = tauri::generate_context!();
     let updates = data.is_none() && update::configured(context.config());
@@ -177,7 +184,10 @@ pub fn run() {
                 Some(path) => path.clone(),
                 None => app.path().app_data_dir()?,
             };
-            let mut desktop = Desktop::new(&dir, data.is_some(), &app.config().identifier);
+            let language = language::Store::load(&dir, system);
+            language.current.locale.apply();
+            let mut desktop =
+                Desktop::new(&dir, data.is_some(), &app.config().identifier, language);
             if updates {
                 let auto = desktop.settings.lock().unwrap().settings().auto_update;
                 desktop.update = update::Service::start(app.handle(), auto);
@@ -227,7 +237,7 @@ pub fn run() {
             }
             window.show()?;
             window.with_webview(|view| {
-                recovery(view).expect("WebView2 の復旧処理を登録できません")
+                recovery(view).unwrap_or_else(|e| panic!("{} ({e})", Text::WebviewRecovery.get()))
             })?;
             update::check_loop(app.handle());
             Ok(())
@@ -244,6 +254,7 @@ pub fn run() {
             commands::copy_text,
             commands::paste_text,
             commands::desktop,
+            commands::set_language,
             commands::restart_to_update,
             commands::save_layout,
             commands::keep_notices,
@@ -268,7 +279,7 @@ pub fn run() {
             commands::acknowledge_close
         ])
         .build(context)
-        .expect("起動できません")
+        .unwrap_or_else(|e| panic!("{} ({e})", Text::StartupFailed.get()))
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(messages) = app.try_state::<Option<Arc<messages::Messages>>>()

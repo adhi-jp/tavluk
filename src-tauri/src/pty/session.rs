@@ -3,6 +3,7 @@ use super::{
     process::Child,
     transport::{Key, Screen, Transport},
 };
+use crate::language::{Locale, Text, text};
 use crate::{
     message::Message,
     messages::Messages,
@@ -63,7 +64,7 @@ impl Input {
     ) -> Result<bool, String> {
         let mut pending = self.pending.lock().unwrap();
         if pending.stopped {
-            return Err("端末は終了しました".into());
+            return Err(Text::TerminalExited.get().into());
         }
         // The page holds the unsent tail of a paste. Reserve its position before
         // accepting native replies so they can never land inside the paste.
@@ -247,7 +248,7 @@ impl Control {
         }
         let cleanup = child
             .finish_job()
-            .map_err(|e| format!("プロセスの終了に失敗しました: {e}"));
+            .map_err(|e| text::terminal_process_close(Locale::current(), e));
         self.input.stop();
         self.close_console();
         // Cancellation can race the worker entering WriteFile. Repeat until it returns.
@@ -255,7 +256,7 @@ impl Control {
             cancel(&write);
             thread::sleep(TICK);
         }
-        write.join().map_err(|_| "端末への書き込みに失敗しました")?;
+        write.join().map_err(|_| Text::TerminalWriteFailed.get())?;
         // A normal exit can still be waiting for the page to acknowledge the tail.
         while !read.is_finished() {
             if closing() && Instant::now() >= deadline {
@@ -263,7 +264,7 @@ impl Control {
             }
             thread::sleep(TICK);
         }
-        let state = read.join().map_err(|_| "端末の読み取りに失敗しました")?;
+        let state = read.join().map_err(|_| Text::TerminalReadFailed.get())?;
         let mut code = 0;
         // The root handle remains ours until the supervisor returns.
         unsafe {
@@ -287,7 +288,9 @@ struct Session {
 
 impl Session {
     fn join(self) -> Result<(), String> {
-        self.worker.join().map_err(|_| "端末の終了に失敗しました")?
+        self.worker
+            .join()
+            .map_err(|_| Text::TerminalCloseFailed.get())?
     }
 }
 
@@ -417,12 +420,14 @@ impl Sessions {
         self.control(&registry, epoch, key)?;
         let session = &registry.sessions[&key.id];
         if require_running && session.worker.is_finished() {
-            return Err("端末は終了しました".into());
+            return Err(Text::TerminalExited.get().into());
         }
         match session.shell {
-            Shell::Wsl => session.distro.clone().map(Environment::Wsl).ok_or_else(|| {
-                "WSL を確認できません。ディストリビューションを指定して開始してください。".into()
-            }),
+            Shell::Wsl => session
+                .distro
+                .clone()
+                .map(Environment::Wsl)
+                .ok_or_else(|| Text::NeedWslDistribution.get().into()),
             _ => Ok(Environment::Windows),
         }
     }
@@ -450,7 +455,7 @@ impl Sessions {
         let mut registry = self.registry.lock().unwrap();
         self.transport.check(epoch)?;
         if registry.shutdown || registry.sessions.contains_key(&key.id) || key.generation != epoch {
-            return Err("この端末は開始できません".into());
+            return Err(Text::TerminalStartFailed.get().into());
         }
         let (console, reader, writer) = Console::open(&self.resources, size.0, size.1)?;
         let mut mailbox = None;
@@ -515,7 +520,7 @@ impl Sessions {
             .get(&key.id)
             .filter(|s| s.control.key == key)
             .map(|s| s.control.clone())
-            .ok_or_else(|| "端末が見つかりません".into())
+            .ok_or_else(|| Text::TerminalMissing.get().into())
     }
 
     pub fn input(&self, epoch: u32, key: Key, data: Vec<u8>, reply: bool) -> Result<bool, String> {
@@ -572,7 +577,7 @@ impl Sessions {
                 return Ok(());
             };
             if session.control.key != key {
-                return Err("端末が見つかりません".into());
+                return Err(Text::TerminalMissing.get().into());
             }
             session.control.close();
             registry.closing += 1;

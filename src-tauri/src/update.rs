@@ -1,3 +1,4 @@
+use crate::language::{Locale, Text, text};
 use crate::{
     Desktop, files,
     holders::{image, users},
@@ -28,10 +29,6 @@ use windows::{
     },
     core::{BOOL, HSTRING},
 };
-
-const FAILED: &str = "自動では適用しません。前回の更新が完了していないか、前の版に戻したためです。";
-const WRITE_ERROR: &str = "更新の記録を保存できません。空き容量と書き込み権限を確認してください。";
-const DAMAGED: &str = "更新ファイルが壊れています。次の確認でダウンロードし直します。";
 
 #[derive(Serialize, Deserialize)]
 pub struct Stage {
@@ -252,11 +249,19 @@ pub fn blockers(dir: &Path) -> io::Result<Vec<String>> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Problem {
+    PreviousFailure,
+    CheckFailed,
+    InUse(Vec<String>),
+}
+
 #[derive(Debug, PartialEq)]
 enum Action<F> {
     Open,
     Exit(u32),
-    Problem(String),
+    Problem(Problem),
     Install(F),
 }
 
@@ -277,17 +282,12 @@ fn decide<F>(
         return Action::Open;
     };
     if tried {
-        return Action::Problem(FAILED.to_owned());
+        return Action::Problem(Problem::PreviousFailure);
     }
     match blockers() {
         Ok(names) if names.is_empty() => Action::Install(file),
-        Ok(names) => Action::Problem(format!(
-            "次の起動時にもう一度試します。{} が Tavluk のファイルを使用中です。終了してください。",
-            names.join("、")
-        )),
-        Err(_) => Action::Problem(
-            "更新できるか確認できません。Windows を再起動してから、もう一度お試しください。".into(),
-        ),
+        Ok(names) => Action::Problem(Problem::InUse(names)),
+        Err(_) => Action::Problem(Problem::CheckFailed),
     }
 }
 
@@ -341,13 +341,13 @@ pub(crate) struct Card {
     version: String,
     notes: String,
     important: bool,
-    problem: Option<String>,
+    problem: Option<Problem>,
     #[serde(skip)]
     threshold: Option<Version>,
 }
 
 impl Card {
-    fn new(current: &Version, update: &Update, problem: Option<String>) -> Self {
+    fn new(current: &Version, update: &Update, problem: Option<Problem>) -> Self {
         let threshold = threshold(current, &update.raw_json);
         Self {
             version: update.version.clone(),
@@ -358,9 +358,9 @@ impl Card {
         }
     }
 
-    fn problem(previous: Option<&Card>, version: &str, tried: bool) -> Option<String> {
+    fn problem(previous: Option<&Card>, version: &str, tried: bool) -> Option<Problem> {
         if tried {
-            return Some(FAILED.to_owned());
+            return Some(Problem::PreviousFailure);
         }
         previous
             .filter(|card| card.version == version)
@@ -466,7 +466,7 @@ impl Service {
                 {
                     exit(app);
                 }
-                FAILED.to_owned()
+                Problem::PreviousFailure
             }
         };
         Some(Card::new(current, &update?, Some(problem)))
@@ -545,11 +545,12 @@ impl Service {
             && let Ok(mut toasts) = data.toasts.lock()
         {
             let app = app.clone();
+            let locale = Locale::current();
             let _ = toasts.show(
                 0,
                 &[
-                    format!("重要な更新 {}", card.version),
-                    "Tavluk を再起動すると適用します。".into(),
+                    text::important_update(locale, &card.version),
+                    Text::RestartToApply.in_locale(locale).into(),
                 ],
                 move |_| window::show(&app),
                 || {},
@@ -558,15 +559,21 @@ impl Service {
     }
 
     fn restart(&self, app: &AppHandle, data: &Desktop) -> Result<(), String> {
-        let lock = self.stage.lock().map_err(|_| WRITE_ERROR)?;
-        let mut stage = Stage::read(&self.dir).ok_or(DAMAGED)?;
-        let update = Self::restore(app, &stage, self.complete(app)).ok_or(DAMAGED)?;
-        let _file = verified(&self.dir, &update).ok_or(DAMAGED)?;
+        let lock = self
+            .stage
+            .lock()
+            .map_err(|_| Text::SaveUpdateFailed.get())?;
+        let mut stage = Stage::read(&self.dir).ok_or(Text::UpdateDamaged.get())?;
+        let update =
+            Self::restore(app, &stage, self.complete(app)).ok_or(Text::UpdateDamaged.get())?;
+        let _file = verified(&self.dir, &update).ok_or(Text::UpdateDamaged.get())?;
         if !enabled(data) || install_folder(&self.key, &self.install).is_none() {
-            return Err("自動更新が無効です。設定とインストール先を確認してください。".into());
+            return Err(Text::UpdateDisabled.get().into());
         }
         stage.tried = false;
-        stage.save(&self.dir).map_err(|_| WRITE_ERROR)?;
+        stage
+            .save(&self.dir)
+            .map_err(|_| Text::SaveUpdateFailed.get())?;
         // No replacement between consent and exit. The exit handler never takes this lock.
         std::mem::forget(lock);
         app.request_restart();
@@ -601,7 +608,10 @@ pub(crate) fn check_loop(app: &AppHandle) {
 }
 
 pub(crate) fn restart(app: &AppHandle, data: &Desktop) -> Result<(), String> {
-    data.update.as_ref().ok_or(DAMAGED)?.restart(app, data)
+    data.update
+        .as_ref()
+        .ok_or(Text::UpdateDamaged.get())?
+        .restart(app, data)
 }
 
 #[cfg(test)]
@@ -701,10 +711,7 @@ mod tests {
                     || Some(()),
                     || panic!("checked files")
                 ),
-                Action::Problem(
-                    "自動では適用しません。前回の更新が完了していないか、前の版に戻したためです。"
-                        .into()
-                )
+                Action::Problem(Problem::PreviousFailure)
             );
         }
     }
@@ -748,14 +755,14 @@ mod tests {
         let unavailable = || Err(io::Error::other("unavailable"));
         assert_eq!(
             decide(true, false, installer, verify, unavailable),
-            Action::Problem(
-                "更新できるか確認できません。Windows を再起動してから、もう一度お試しください。"
-                    .into()
-            )
+            Action::Problem(Problem::CheckFailed)
         );
         assert_eq!(
-            decide(true, false, installer, verify, || Ok(vec!["a.exe".into(), "b.exe".into()])),
-            Action::Problem("次の起動時にもう一度試します。a.exe、b.exe が Tavluk のファイルを使用中です。終了してください。".into())
+            decide(true, false, installer, verify, || Ok(vec![
+                "a.exe".into(),
+                "b.exe".into()
+            ])),
+            Action::Problem(Problem::InUse(vec!["a.exe".into(), "b.exe".into()]))
         );
         assert_eq!(
             decide(true, false, installer, verify, || Ok(vec![])),
@@ -795,10 +802,7 @@ mod tests {
     #[test]
     fn the_card_keeps_a_failed_attempt_even_after_another_download() {
         let problem = Card::problem(None, "2.0.0", true);
-        assert_eq!(
-            problem.as_deref(),
-            Some("自動では適用しません。前回の更新が完了していないか、前の版に戻したためです。")
-        );
+        assert_eq!(problem, Some(Problem::PreviousFailure));
         let card = Card {
             version: "2.0.0".into(),
             notes: String::new(),
@@ -806,22 +810,36 @@ mod tests {
             problem,
             threshold: None,
         };
+        assert_eq!(
+            Card::problem(Some(&card), "2.0.0", false),
+            Some(Problem::PreviousFailure)
+        );
         assert_eq!(Card::problem(Some(&card), "3.0.0", false), None);
     }
 
     #[test]
     fn the_page_gets_only_the_version_notes_importance_and_problem() {
-        let card = Card {
-            version: "1.5.0".into(),
-            notes: String::new(),
-            important: true,
-            problem: None,
-            threshold: Some(Version::new(1, 4, 0)),
-        };
-        assert_eq!(
-            serde_json::to_value(card).unwrap(),
-            json!({"version":"1.5.0","notes":"","important":true,"problem":null})
-        );
+        for (problem, expected) in [
+            (None, Value::Null),
+            (Some(Problem::PreviousFailure), json!("previousFailure")),
+            (Some(Problem::CheckFailed), json!("checkFailed")),
+            (
+                Some(Problem::InUse(vec!["a.exe".into(), "b.exe".into()])),
+                json!({"inUse":["a.exe","b.exe"]}),
+            ),
+        ] {
+            let card = Card {
+                version: "1.5.0".into(),
+                notes: String::new(),
+                important: true,
+                problem,
+                threshold: Some(Version::new(1, 4, 0)),
+            };
+            assert_eq!(
+                serde_json::to_value(card).unwrap(),
+                json!({"version":"1.5.0","notes":"","important":true,"problem":expected})
+            );
+        }
     }
 
     #[test]

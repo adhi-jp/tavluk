@@ -1,3 +1,4 @@
+use crate::language::Text;
 use crate::{
     pty::{
         Attached, Sessions,
@@ -163,7 +164,12 @@ pub async fn paste_text() -> Result<Option<String>, String> {
     .await
 }
 
-use crate::{Desktop, layout::Layout, settings::Settings};
+use crate::{
+    Desktop,
+    language::{Language, Locale, Preference},
+    layout::Layout,
+    settings::Settings,
+};
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
@@ -185,6 +191,7 @@ pub fn tab_selected(app: AppHandle, id: Option<u32>) {
 #[derive(serde::Serialize)]
 pub struct Startup {
     settings: Settings,
+    language: Language,
     update: Option<crate::update::Card>,
     layout: Option<Layout>,
     warning: Option<String>,
@@ -194,13 +201,32 @@ pub struct Startup {
 #[tauri::command]
 pub fn desktop(data: Data<'_>) -> Startup {
     let store = data.layout.lock().unwrap();
+    let language = data.language.lock().unwrap();
+    let warning = match (&language.warning, &store.warning) {
+        (Some(language), Some(layout)) => Some(format!("{language}\n{layout}")),
+        (Some(warning), None) | (None, Some(warning)) => Some(warning.clone()),
+        (None, None) => None,
+    };
     Startup {
+        language: language.current,
         settings: data.settings.lock().unwrap().settings(),
         update: data.update.as_ref().and_then(|service| service.card()),
         layout: store.current.clone(),
-        warning: store.warning.clone(),
+        warning,
         notices: data.notices.lock().unwrap().clone(),
     }
+}
+
+#[tauri::command]
+pub async fn set_language(data: Data<'_>, preference: Preference) -> Result<Language, String> {
+    let data = data.inner().clone();
+    blocking(move || {
+        let mut store = data.language.lock().unwrap();
+        let language = store.save(preference, Locale::system())?;
+        language.locale.apply();
+        Ok(language)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -208,7 +234,7 @@ pub async fn restart_to_update(app: AppHandle, data: Data<'_>) -> Result<(), Str
     let data = data.inner().clone();
     spawn_blocking(move || crate::update::restart(&app, &data))
         .await
-        .map_err(|_| "更新を開始できません。もう一度お試しください。")?
+        .map_err(|_| Text::RestartUpdateFailed.get())?
 }
 
 #[tauri::command]
@@ -288,6 +314,7 @@ pub async fn pick_directory(app: AppHandle) -> Result<Option<String>, String> {
         Ok(app
             .dialog()
             .file()
+            .set_title(Text::PickFolder.get())
             .blocking_pick_folder()
             .and_then(|p| p.into_path().ok())
             .map(|p| p.to_string_lossy().into_owned()))
@@ -377,7 +404,7 @@ pub async fn view_image(projects: ProjectState<'_>, id: String) -> Result<(), St
             .images
             .get()
             .and_then(|images| images.viewer_path(&id).ok())
-            .ok_or("画像を開き直し、拡張子を確認してください。")?;
+            .ok_or(Text::ReopenImage.get())?;
         crate::open::viewer(&path)
     })
     .await
@@ -389,7 +416,8 @@ pub async fn pick_image(app: AppHandle) -> Result<Option<String>, String> {
         Ok(app
             .dialog()
             .file()
-            .add_filter("画像", &["png", "jpg", "jpeg", "webp", "gif"])
+            .set_title(Text::PickImage.get())
+            .add_filter(Text::Images.get(), &["png", "jpg", "jpeg", "webp", "gif"])
             .blocking_pick_file()
             .and_then(|file| file.into_path().ok())
             .and_then(|path| path.into_os_string().into_string().ok()))

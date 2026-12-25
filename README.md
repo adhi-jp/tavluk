@@ -4,7 +4,7 @@ English | [日本語](docs/README.ja.md)
 
 Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. Images that appear in the terminal can be viewed in the pane on the right.
 
-The interface is in Japanese, so this guide gives each label as it appears on the screen, followed by its meaning in English.
+Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar. Tavluk remembers your choice. Saved tab and group names stay the same.
 
 Requirements
 
@@ -28,16 +28,16 @@ Tavluk is installed for the current user only. It updates itself to new versions
 
 | How to open | Tab that opens |
 |---|---|
-| 「新しいタブ」 (new tab) or `Ctrl+Shift+T` | The same shell as the selected tab, in its current folder (if that folder cannot be used or is on the network, in the start folder of that tab). When there is no tab, or when the [notification list](#notification-list) is shown, `[new_tab]` in the settings applies |
-| 「∨」 to the right of it: 指定して開く (open with options) | You specify the following items |
+| **New tab** or `Ctrl+Shift+T` | The same shell as the selected tab, in its current folder (if that folder cannot be used or is on the network, in the start folder of that tab). When there is no tab, or when the [notification list](#notification-list) is shown, `[new_tab]` in the settings applies |
+| **∨** to the right of it: **Open with options** | You specify the following items |
 
 | Item | Content |
 |---|---|
-| シェル (shell) | PowerShell (pwsh), Windows PowerShell, WSL（既定） (WSL, default distribution), or one of the WSL distributions |
-| 開始フォルダー (start folder) | `~` (home), an absolute Windows path, or for WSL a path that starts with `/` |
-| タブ名 (tab name) | If empty, the name of the shell |
-| 起動時のコマンド (startup command) | For example `claude` or `codex`. It is entered at the first prompt of the shell. The shell stays open after the command ends |
-| グループ (group) | The group that the tab goes into |
+| **Shell** | PowerShell (pwsh), Windows PowerShell, **WSL (default)**, or one of the WSL distributions |
+| **Starting folder** | `~` (home), an absolute Windows path, or for WSL a path that starts with `/` |
+| **Tab name** | If empty, the name of the shell |
+| **Startup command** | For example `claude` or `codex`. It is entered at the first prompt of the shell. The shell stays open after the command ends |
+| **Group** | The group that the tab goes into |
 
 Only one Tavluk runs at a time. If you start it again, the open window comes to the front.
 
@@ -47,12 +47,12 @@ Every tab belongs to a group. Create a group with the button at the top right of
 
 ### The next time you start Tavluk
 
-Groups, the order of groups and tabs, tab names, shells, start folders, startup commands, and the position and size of the window are restored. **No program is started.** The tabs show 「未起動」 (not started).
+Groups, the order of groups and tabs, tab names, shells, start folders, startup commands, and the position and size of the window are restored. **No program is started.** The tabs show **Not started**.
 
-- To start one tab: select the tab and press 「開始」 (start). `Enter` also works
-- To start all tabs in a group: choose 「未起動のタブをすべて開始」 (start all tabs that have not been started) in the menu of the group
+- To start one tab: select the tab and press **Start**. `Enter` also works
+- To start all tabs in a group: choose **Start all stopped tabs** in the menu of the group
 
-Starting a tab also runs its registered 「起動時のコマンド」 (startup command). The folder is the start folder from when the tab was created, not the folder you were in last. The earlier text on the screen and the image that was open do not come back.
+Starting a tab also runs its registered **Startup command**. The folder is the start folder from when the tab was created, not the folder you were in last. The earlier text on the screen and the image that was open do not come back.
 
 ## Reading the sidebar
 
@@ -60,30 +60,30 @@ Starting a tab also runs its registered 「起動時のコマンド」 (startup 
 
 | Label | Mark | Meaning |
 |---|---|---|
-| 承認待ち (approval needed) | Orange, diamond with "!" | The agent is waiting for permission |
-| 質問 (question) | Orange, speech bubble with "?" | The agent is waiting for an answer |
-| 認証待ち (sign-in needed) | Orange, padlock | The agent is waiting for authentication, such as a login |
-| 作業中 (working) | Blue, rotating arc | The agent is working |
-| エラー (error) | Red, octagon with "×" | The agent reported a failure |
-| 完了 (done) | Green, check mark | The work has finished |
-| 待機 (idle) | Gray, two vertical lines | The agent is waiting for input |
-| シェル (shell) | Gray, `>_` | The prompt is shown and nothing is running |
-| 不明 (unknown) | Gray, "?" | A program that does not report its state is running, or there is no report yet |
-| 終了 (exited) | Gray, square | The shell has ended. An exit code other than 0 is shown like this: 「終了 (1)」 (exited, code 1) |
-| 未起動 (not started) | Gray, circle | The tab has not been started yet |
+| **Approval needed** | Orange, diamond with "!" | The agent is waiting for permission |
+| **Question** | Orange, speech bubble with "?" | The agent is waiting for an answer |
+| **Sign-in needed** | Orange, padlock | The agent is waiting for authentication, such as a login |
+| **Working** | Blue, rotating arc | The agent is working |
+| **Error** | Red, octagon with "×" | The agent reported a failure |
+| **Done** | Green, check mark | The work has finished |
+| **Idle** | Gray, two vertical lines | The agent is waiting for input |
+| **Shell** | Gray, `>_` | The prompt is shown and nothing is running |
+| **Unknown** | Gray, "?" | A program that does not report its state is running, or there is no report yet |
+| **Exited** | Gray, square | The shell has ended. An exit code other than 0 is shown like this: **Exited (1)** |
+| **Not started** | Gray, circle | The tab has not been started yet |
 
 If the agent sent an explanation, you can read it by placing the pointer on the tab.
 
-「不明」 (unknown) is not a fault. While a program that does not report its state is running, such as a build or a development server, the state is 「不明」. Tavluk does not interpret output that has stopped as 「完了」 (done) or 「承認待ち」 (approval needed).
+**Unknown** is not a fault. While a program that does not report its state is running, such as a build or a development server, the state is **Unknown**. Tavluk does not interpret output that has stopped as **Done** or **Approval needed**.
 
 ### Unread
 
-The white dot to the right of the tab name means 「未読」 (unread). This mark is separate from the state.
+The white dot to the right of the tab name means **Unread**. This mark is separate from the state.
 
-- It appears when, while you were not looking at the tab, the state became 「承認待ち」 (approval needed), 「質問」 (question), 「認証待ち」 (sign-in needed), 「完了」 (done) or 「エラー」 (error), a [message to you](#send-notifications-from-an-agent) arrived from the agent, or a tab in the state 「不明」 (unknown) produced output
-- It disappears when you bring Tavluk to the front and show that tab. Unread notifications can also be cleared with 「すべて既読にする」 (mark all as read) in the notification list. Output of a tab in the state 「不明」 (unknown) stays unread until you look at the tab
+- It appears when, while you were not looking at the tab, the state became **Approval needed**, **Question**, **Sign-in needed**, **Done** or **Error**, a [message to you](#send-notifications-from-an-agent) arrived from the agent, or a tab in the state **Unknown** produced output
+- It disappears when you bring Tavluk to the front and show that tab. Unread notifications can also be cleared with **Mark all as read** in the notification list. Output of a tab in the state **Unknown** stays unread until you look at the tab
 
-The states 「承認待ち」 (approval needed), 「質問」 (question) and 「認証待ち」 (sign-in needed) do not go away when you only look at the tab.
+The states **Approval needed**, **Question** and **Sign-in needed** do not go away when you only look at the tab.
 
 The number to the right of a group name is the number of tabs that need your attention. It counts approval needed, question and sign-in needed, and also unread done and error. Tabs that have only received a message to you are not counted.
 
@@ -112,26 +112,26 @@ tavluk · feature/a ↑2 ↓1 S3 M2 ?4 !1
 | `tavluk` | The current folder. Place the pointer on it to see the full path and the details |
 | `feature/a` | The branch. When you are not on a branch, the first 8 characters of the commit |
 | `↑2 ↓1` | 2 commits ahead of the upstream and 1 commit behind it |
-| 差分なし (no difference) | Same as the upstream |
-| Upstream なし (no upstream) | No upstream branch is set |
-| 差分不明 (difference unknown) | An upstream is set, but the comparison is not possible |
+| **Up to date** | Same as the upstream |
+| **No upstream** | No upstream branch is set |
+| **Divergence unknown** | An upstream is set, but the comparison is not possible |
 | `S3` | Number of staged files |
 | `M2` | Number of files that are changed but not staged |
 | `?4` | Number of untracked files. An untracked folder counts as 1 |
 | `!1` | Number of files with conflicts |
-| 前回 (last known) | The current folder cannot be determined or the shell has exited, and the last known folder is shown |
-| 古い情報 (outdated) | The update failed, and the previous result is shown |
-| Git 取得不可 (Git unavailable) | The state cannot be read, and there is no previous result |
+| **Last known** | The current folder cannot be determined or the shell has exited, and the last known folder is shown |
+| **Stale Git info** | The update failed, and the previous result is shown |
+| **Git unavailable** | The state cannot be read, and there is no previous result |
 
 `S`, `M`, `?` and `!` are not shown when the number is 0. Outside a repository, only the folder name is shown.
 
-The Git state is updated when the prompt returns, when the folder or the state of the agent changes, and when you show the tab. The tab that is shown is also updated every 10 seconds while Tavluk is in front. To update immediately, press 「↻」 on the tab (it appears when you place the pointer on the tab). Tabs in a collapsed group are not updated until you show them or expand the group.
+The Git state is updated when the prompt returns, when the folder or the state of the agent changes, and when you show the tab. The tab that is shown is also updated every 10 seconds while Tavluk is in front. To update immediately, press **↻** on the tab (it appears when you place the pointer on the tab). Tabs in a collapsed group are not updated until you show them or expand the group.
 
 `↑` and `↓` compare with the upstream information in your local repository. Tavluk does not run `git fetch`, so changes on the remote do not appear until you fetch yourself.
 
 Do not enter a folder from an unknown source, such as an unpacked archive, in a tab: Tavluk runs `git status` there automatically, and the settings of a repository in it can make Git start a program or contact an outside server.
 
-To see the reason for 「古い情報」 (outdated) or 「Git 取得不可」 (Git unavailable), place the pointer on it. If the update does not finish within 15 seconds, it is canceled. It is not tried again until you show the tab again, press 「↻」, or move to another folder.
+To see the reason for **Stale Git info** or **Git unavailable**, place the pointer on it. If the update does not finish within 15 seconds, it is canceled. It is not tried again until you show the tab again, press **↻**, or move to another folder.
 
 ## Keys and mouse
 
@@ -162,7 +162,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | `Shift+Enter` | Send a line break (LF). Use this to start a new line in the input box of an agent |
 | `Ctrl+click` | Open a link or an image |
 | Place the pointer on a link | Show the link target, and what `Ctrl+Shift+C` copies, at the bottom of the screen |
-| Menu key (`≣`) | Menu of the selected tab. With 「サイドバーに移動」 (move to the sidebar) you can move keyboard control to the sidebar |
+| Menu key (`≣`) | Menu of the selected tab. With **Focus sidebar** you can move keyboard control to the sidebar |
 
 - When you copy the selected text, the selection is cleared. Press `Ctrl+C` again to interrupt the program.
 - There is no confirmation when you paste several lines. Programs that support bracketed paste, such as Claude Code and Codex, receive them as one paste. In a shell that does not support it, a command runs at every line break.
@@ -191,7 +191,7 @@ The table shows the default keys of the agents. If you have changed the key bind
 | Double-click / `F2` | Rename. `Enter` confirms, `Esc` cancels |
 | Drag | Reorder tabs, move them between groups, and reorder groups |
 | Right-click / `Shift+F10` / Menu key | Menu |
-| 「×」 / `Delete` | Close the tab. `Delete` on a group deletes the group |
+| **×** / `Delete` | Close the tab. `Delete` on a group deletes the group |
 | `↑` `↓` `Home` `End` | Move between rows |
 | `←` / `→` | Collapse (on a tab, move to the row of its group) / expand |
 | Drag the right edge | Change the width |
@@ -204,7 +204,7 @@ If you opened a menu or a confirmation from a row of the sidebar and close it wi
 |---|---|
 | `Ctrl+wheel` | Zoom in or out |
 | Drag | Move an image that is larger than the pane |
-| 「全体表示」 (fit) and 「原寸」 (actual size) | Switch the size |
+| **Fit** and **Actual size** | Switch the size |
 | `Esc` | Close. This works only while you are operating the image pane. `Esc` in the terminal goes to the program |
 | Drag the left edge | Change the width |
 
@@ -238,23 +238,23 @@ It is the same when the text of the link is selected. If you need the text inste
 Press `Ctrl+Shift+O` or the image button at the bottom of the sidebar.
 
 - Enter a path. It can stay enclosed in quotation marks
-- Choose from 「最近の画像」 (recent images). You can also choose with `↑` `↓` and `Enter`. The list shows up to 30 images, newest first, that were updated within the last 24 hours under the working tree (or under the current folder if there is no working tree). `.git`, `node_modules`, `target`, `.venv`, the targets of symbolic links, and locations that are mounted separately in WSL are not searched. The search stops after 5 seconds, and then 「一部のフォルダーを検索できませんでした。」 (some folders could not be searched) is shown
+- Choose from **Recent images**. You can also choose with `↑` `↓` and `Enter`. The list shows up to 30 images, newest first, that were updated within the last 24 hours under the working tree (or under the current folder if there is no working tree). `.git`, `node_modules`, `target`, `.venv`, the targets of symbolic links, and locations that are mounted separately in WSL are not searched. The search stops after 5 seconds, and then **Some folders could not be searched.** is shown
 - Choose a file with the folder button
 
-You can also open images for a tab whose shell has exited. For a tab that has not been started, press 「開始」 (start) first.
+You can also open images for a tab whose shell has exited. For a tab that has not been started, press **Start** first.
 
 ### When links from Codex do not open
 
 In its default full-screen display, Codex sometimes shows only the text of a link to a file and does not pass the target to the terminal. This is the case for Codex in WSL. You can open the file in one of these ways.
 
-- Press `Ctrl+Shift+O` and choose from 「最近の画像」 (recent images)
+- Press `Ctrl+Shift+O` and choose from **Recent images**
 - Start Codex with `codex --no-alt-screen`. The path is then also shown after the link, so you can use `Ctrl+click`
 
 ### Image pane
 
 - One image is remembered for each tab. When you switch tabs, the image also changes.
 - When you press the pin button, the same image stays visible even when you switch tabs. To unpin it, press the button again or open another image.
-- When the file is updated, the display changes in about 1 second. While the file is being written, 「更新待ち」 (waiting for the update) is shown, and when the file is gone, 「削除されました」 (deleted). In both cases the previous image stays visible.
+- When the file is updated, the display changes in about 1 second. While the file is being written, **Waiting for changes** is shown, and when the file is gone, **File deleted**. In both cases the previous image stays visible.
 - The arrow button opens the image in the default Windows app.
 
 ### What you cannot open
@@ -274,17 +274,17 @@ While you are using Tavluk, work that finishes in another tab does not interrupt
 
 | What arrived | While you work in another tab of Tavluk | While you use another app |
 |---|---|---|
-| 完了 (done) | In the app | In the app and in Windows |
-| 承認待ち (approval needed), 質問 (question), 認証待ち (sign-in needed), エラー (error) | In the app and in Windows | In the app and in Windows |
+| **Done** | In the app | In the app and in Windows |
+| **Approval needed**, **Question**, **Sign-in needed**, **Error** | In the app and in Windows | In the app and in Windows |
 | Message from an agent to you | In the app and in Windows | In the app and in Windows |
 
-There is no Windows notification for the tab that you are looking at in front. When only the kind of waiting changes, for example from 「質問」 (question) to 「承認待ち」 (approval needed), you are not notified again. If you move to another app after work has finished, you do not get a batch of notifications for earlier completions.
+There is no Windows notification for the tab that you are looking at in front. When only the kind of waiting changes, for example from **Question** to **Approval needed**, you are not notified again. If you move to another app after work has finished, you do not get a batch of notifications for earlier completions.
 
 Press a Windows notification to go to its tab. There is one notification per tab. If a message to you arrives from the same tab while a notification for approval needed, another waiting state or an error is shown, the message is only added to the [notification list](#notification-list). When the work resumes, the notification of the old state is withdrawn from Windows. The history stays in the list.
 
 A notification contains only the tab name, the state, the [content of answers and questions](#content-of-answers-and-questions), and messages that the agent sent to you. If a state notification has no text and the tab has an unread message to you, that message is shown on the third line.
 
-To stop the notifications, set `enabled = false` in `[notifications]` in the settings. The [notification list](#notification-list) still records them while they are stopped. If you turn off the notifications of Tavluk in the Windows settings, the warning 「通知を表示できません」 (notifications cannot be shown) appears when Tavluk first tries to show a notification (once per start).
+To stop the notifications, set `enabled = false` in `[notifications]` in the settings. The [notification list](#notification-list) still records them while they are stopped. If you turn off the notifications of Tavluk in the Windows settings, the warning **Could not show notifications** appears when Tavluk first tries to show a notification (once per start).
 
 ### Content of answers and questions
 
@@ -292,8 +292,8 @@ Notifications from Claude Code and Codex also include the content. No settings a
 
 | State | Content included |
 |---|---|
-| 完了 (done) | The last answer |
-| 質問 (question), 承認待ち (approval needed) | The text of the question, or the operation that needs approval |
+| **Done** | The last answer |
+| **Question**, **Approval needed** | The text of the question, or the operation that needs approval |
 
 From answers, Tavluk removes Markdown symbols such as those for headings, bold, quotes and inline code, and the tags for folding and line breaks (`<details>`, `<summary>`, `<br>`). Paragraphs, list items and table rows are separated by line breaks. The inside of code blocks stays as written, including the `+` and `-` of diffs. Only the text of links is kept, so go to the tab to open a link or to [copy its target](#copy-a-link-target). A Windows notification shows about 3 lines of the text. The [notification list](#notification-list) holds up to 1000 characters. Questions and approvals are shown exactly as written, so that their content is not misunderstood.
 
@@ -310,7 +310,7 @@ When Tavluk adds this option or the option for [messages between agents](#messag
 
 ### Let an AI write the notification text
 
-You can also have an AI of your choice write a short text, only for 「完了」 (done) notifications. You can use spare API credits or an AI that runs on your own computer. This is off by default.
+You can also have an AI of your choice write a short text, only for **Done** notifications. You can use spare API credits or an AI that runs on your own computer. This is off by default.
 
 1. Write the address and the model in the settings.
 
@@ -333,7 +333,7 @@ You can also have an AI of your choice write a short text, only for 「完了」
 
 2. If a key is needed, provide it in one of the following ways. You cannot write the key itself in `tavluk.toml`.
 
-   - **Register it in Tavluk:** Press 「AI のキー」 (AI key) in the [notification list](#notification-list), paste the key and save it. It is encrypted with a Windows function and stored in `%APPDATA%\app.adhi.tavluk\ai-key.bin`. It cannot be decrypted on another PC or by another user. Programs that run as the same user can decrypt it.
+   - **Register it in Tavluk:** Press **AI key** in the [notification list](#notification-list), paste the key and save it. It is encrypted with a Windows function and stored in `%APPDATA%\app.adhi.tavluk\ai-key.bin`. It cannot be decrypted on another PC or by another user. Programs that run as the same user can decrypt it.
    - **Use an environment variable:** Write the name of the variable in the settings. After you change the variable, restart Tavluk.
 
      ```toml
@@ -350,11 +350,11 @@ You can also have an AI of your choice write a short text, only for 「完了」
 
      Write a command inside WSL like `["wsl.exe", "pass", "show", "openai"]`, and write a `.cmd` program with its extension. No shell is used, so `|` and `$variable` do not work. A sign-in that you made in a terminal is not carried over, so the command must work without keyboard input when Tavluk starts it. The command runs in your Windows home folder. It must print only the key, on one line, and end with exit code 0. The key that is received is not kept in a file, and it is reused until you exit Tavluk. If the service rejects the key, the command is run again the next time an answer ends. If authentication takes long, increase `timeout`.
 
-   You can write only one of `api_key_env` and `api_key_command`. While one of them is written, the registered key is not used. To delete the registered key, press 「削除」 (delete) in 「AI のキー」 (AI key) before you write one of them.
+   You can write only one of `api_key_env` and `api_key_command`. While one of them is written, the registered key is not used. To delete the registered key, press **Delete** in **AI key** before you write one of them.
 
    The registered key is used only for the `url` for which it was registered. If you change `url`, register the key again, or change `api_key_env` or `api_key_command` to the one for the new address.
 
-A notification that the AI wrote is labeled 「完了（AI）」 (done, AI). **Its content can be wrong.** In the [notification list](#notification-list), the tidied original appears immediately, and it is replaced when the text of the AI is ready. Press 「原文を表示」 (show the original) to read the original instead of the summary. If Tavluk is in front when the text is ready, the completion is not shown in Windows.
+A notification that the AI wrote is labeled **Done (AI)**. **Its content can be wrong.** In the [notification list](#notification-list), the tidied original appears immediately, and it is replaced when the text of the AI is ready. Press **Show original** to read the original instead of the summary. If Tavluk is in front when the text is ready, the completion is not shown in Windows.
 
 An untitled message to you that coincides with a completion report without text cannot be told apart from an answer of Codex, even if another program sent it, and it may be sent to the AI. Give a title to the notifications of other programs that send them.
 
@@ -375,13 +375,13 @@ options = { reasoning_effort = "none" }
 
 ### Notification list
 
-Press the bell at the bottom of the sidebar to open the notification list (通知の一覧) as a tab. The number on the bell is the number of unread notifications.
+Press the bell at the bottom of the sidebar to open the notification list as a tab. The number on the bell is the number of unread notifications.
 
-- **対応待ち** (needs you) lists the tabs that are waiting for approval, an answer or authentication now. Press one to go to that tab. It stays here until the wait is over, even if you mark it as read.
-- **通知履歴** (notification history) lists up to 200 notifications as they were when they were received, newest first. You can filter them with 「未読のみ」 (unread only). A message to you that arrives in the tab that you are looking at in front is listed as read.
-- The text is shown up to 3 lines. Open a longer text with 「続きを読む」 (read more), and an AI summary with 「原文を表示」 (show the original). You can also select and copy the text.
-- To go to the original tab, press 「タブを開く」 (open the tab). You can also read the notifications of closed tabs.
-- When you look at the original tab or close it, the notifications of that tab become read. When you have finished checking them in the list, press 「すべて既読にする」 (mark all as read). If you clear 「未読のみ」 (unread only), you can also read the notifications that are already read.
+- **Needs attention** lists the tabs that are waiting for approval, an answer or authentication now. Press one to go to that tab. It stays here until the wait is over, even if you mark it as read.
+- **Notification history** lists up to 200 notifications as they were when they were received, newest first. You can filter them with **Unread only**. A message to you that arrives in the tab that you are looking at in front is listed as read.
+- The text is shown up to 3 lines. Open a longer text with **Read more**, and an AI summary with **Show original**. You can also select and copy the text.
+- To go to the original tab, press **Open tab**. You can also read the notifications of closed tabs.
+- When you look at the original tab or close it, the notifications of that tab become read. When you have finished checking them in the list, press **Mark all as read**. If you clear **Unread only**, you can also read the notifications that are already read.
 
 There is only one list tab. You can move and rename it like other tabs. If you close the list, you can open it again from the bell. The history is deleted when you exit Tavluk.
 
@@ -421,7 +421,7 @@ If a notification without a title and a state report without text arrive in the 
 
 ## Messages between agents
 
-Claude Code and Codex that run in different tabs can send each other messages and receive replies. This guide calls such a message between agents (伝言) a "tab message". Tab messages also work between two Claude Code agents or two Codex agents, and between Windows and WSL. They are off by default.
+Claude Code and Codex that run in different tabs can send each other messages and receive replies. This guide calls such a message between agents a "tab message". Tab messages also work between two Claude Code agents or two Codex agents, and between Windows and WSL. They are off by default.
 
 1. In the settings, write the range in which tab messages can be exchanged. If the settings file already has `[agents]`, you only need to delete the leading `# ` from the `# messages` line below it.
 
@@ -473,17 +473,17 @@ Both the conditions for sending on its own and `auto_send = false` are instructi
 | Stopped with an error, was interrupted with `Esc`, or switched the conversation | It waits until your next input | It waits until your next input |
 | Has unfinished text in the input box | It starts automatically and reads it. The unfinished text stays | It waits until your next input |
 
-When input is needed, the agent that you asked tells you which tab to open. In that tab, enter `Tavluk の伝言を確認して` (check the Tavluk tab messages). Asking the same in English is fine. The envelope mark and its number in the sidebar also show which tabs have unread tab messages.
+When input is needed, the agent that you asked tells you which tab to open. In that tab, enter `Check the Tavluk tab messages`. The envelope mark and its number in the sidebar also show which tabs have unread tab messages.
 
-A tab message is addressed to the agent that runs in the tab. If you switch the conversation with `/new` or `/clear`, it arrives in the new conversation. A reply is addressed to the conversation that asked. If it is known that the agent has switched to another conversation, the reply is not delivered. When the conversation that asked cannot be identified, for example because the hooks of Claude Code are disabled, the reply may arrive in the new conversation. When the tab returns to the shell prompt, unread tab messages become 「届かず」 (not delivered).
+A tab message is addressed to the agent that runs in the tab. If you switch the conversation with `/new` or `/clear`, it arrives in the new conversation. A reply is addressed to the conversation that asked. If it is known that the agent has switched to another conversation, the reply is not delivered. When the conversation that asked cannot be identified, for example because the hooks of Claude Code are disabled, the reply may arrive in the new conversation. When the tab returns to the shell prompt, unread tab messages become **Undelivered**.
 
-Directly after `/new` in Codex, or when you start agents one after another, the completion of the earlier work alone does not make the agent start automatically. After you switch the conversation in Claude Code, too, the first tab message may not make it start automatically. If the envelope mark stays, enter `Tavluk の伝言を確認して` (check the Tavluk tab messages) in that tab.
+Directly after `/new` in Codex, or when you start agents one after another, the completion of the earlier work alone does not make the agent start automatically. After you switch the conversation in Claude Code, too, the first tab message may not make it start automatically. If the envelope mark stays, enter `Check the Tavluk tab messages` in that tab.
 
 ### List of tab messages
 
-Under 「伝言」 (messages between agents) in the [notification list](#notification-list), you see the sender and the receiver, the content, and 「未取得」 (not read yet), 「取得済み」 (read) or 「届かず」 (not delivered), newest first. Apart from those that are not read yet, up to 200 are kept. They are deleted when you exit Tavluk, and they are not kept in a file. They stay in the conversation records of each agent.
+Under **Messages** in the [notification list](#notification-list), you see the sender and the receiver, the content, and **Unclaimed**, **Claimed** or **Undelivered**, newest first. Apart from those that are not read yet, up to 200 are kept. They are deleted when you exit Tavluk, and they are not kept in a file. They stay in the conversation records of each agent.
 
-Tab messages do not appear in Windows notifications. When work that a tab message started ends, the usual 「完了」 (done) notification appears. Its answer may include the content of the tab message. If you [let an AI write the notification text](#let-an-ai-write-the-notification-text), that answer is also sent to the AI, like other answers.
+Tab messages do not appear in Windows notifications. When work that a tab message started ends, the usual **Done** notification appears. Its answer may include the content of the tab message. If you [let an AI write the notification text](#let-an-ai-write-the-notification-text), that answer is also sent to the AI, like other answers.
 
 ### What agents can see
 
@@ -492,7 +492,7 @@ Tab messages do not appear in Windows notifications. When work that a tab messag
 - One tab message can have up to 4000 characters. For long content, the agent writes a file and sends its location.
 - Only the conversation that is on the screen can exchange tab messages. Subagents, `claude -p` and `codex exec` are excluded.
 
-When you set `messages = "off"`, tab messages stop within 1 second, and unread ones become 「届かず」 (not delivered). To use tab messages again, reopen the tabs.
+When you set `messages = "off"`, tab messages stop within 1 second, and unread ones become **Undelivered**. To use tab messages again, reopen the tabs.
 
 Inside the tabs, Tavluk does the following.
 
@@ -505,18 +505,18 @@ A new version is downloaded while you use Tavluk. It is installed **the next tim
 
 | Update | How you are told |
 |---|---|
-| Normal | 「… に更新できます」 (you can update to …) appears at the bottom of the sidebar |
-| Important | 「重要な更新 …」 (important update …) and its content appear at the bottom of the sidebar in a color that stands out. If you are using another app when the update is ready, a Windows notification also tells you (not with `enabled = false` in `[notifications]`) |
+| Normal | **Update … available** appears at the bottom of the sidebar |
+| Important | **Important update …** and its content appear at the bottom of the sidebar in a color that stands out. If you are using another app when the update is ready, a Windows notification also tells you (not with `enabled = false` in `[notifications]`) |
 
-To update immediately, press 「再起動して更新」 (restart and update). If a shell is running in any tab, a confirmation appears first. The restart ends the programs in the tabs in the same way as [when you close the app](#closing-tabs-and-the-app).
+To update immediately, press **Restart to update**. If a shell is running in any tab, a confirmation appears first. The restart ends the programs in the tabs in the same way as [when you close the app](#closing-tabs-and-the-app).
 
 Tavluk checks for updates directly after it starts and then every 6 hours. If a check or a download fails, it tries again after 30 minutes. It connects only to the distribution address built into the app and to the download address given there (both `https`). An update whose signature is not correct is not installed.
 
 | Text in the sidebar | Meaning and remedy |
 |---|---|
-| 自動では適用しません。… (not applied automatically …) | The update stopped halfway, or you went back to an earlier version. The same version is never repeated automatically. You can try again with 「再起動して更新」 (restart and update) |
-| 次の起動時にもう一度試します。… (trying again at the next start …) | The programs shown are using files of Tavluk. Exit them, and then restart Tavluk |
-| 更新できるか確認できません。… (cannot check whether the update is possible …) | Tavluk could not find out whether its files are in use. Restart Windows, and then start Tavluk |
+| This update will not install automatically. … | The update stopped halfway, or you went back to an earlier version. The same version is never repeated automatically. You can try again with **Restart to update** |
+| Close … to free the files Tavluk needs. … | The programs shown are using files of Tavluk. Exit them, and then restart Tavluk |
+| Could not check whether the update can be installed. … | Tavluk could not find out whether its files are in use. Restart Windows, and then start Tavluk |
 
 If the update screen stops and asks you to choose Abort (中止), Retry (再試行) or Ignore (無視), exit the programs that are using files of Tavluk and press Retry. If this screen is hidden, start Tavluk to bring it to the front.
 
@@ -551,7 +551,7 @@ If you delete the whole line of an item such as tab messages or automatic update
 | `agents.auto_send` | `true` | Whether [an agent sends tab messages on its own](#when-an-agent-sends-on-its-own) if necessary, even when not asked. This uses usage allowance or costs money in the other tab. It takes effect in tabs that you open after that |
 | `update.auto` | `true` | Whether to check for [updates](#updates) and install them automatically |
 
-`[new_tab]` is used for the 「新しいタブ」 (new tab) button and `Ctrl+Shift+T` when there is no tab at all or when the notification list is selected, and for the initial values of 「指定して開く」 (open with options).
+`[new_tab]` is used for the **New tab** button and `Ctrl+Shift+T` when there is no tab at all or when the notification list is selected, and for the initial values of **Open with options**.
 
 ```toml
 [terminal]
@@ -578,7 +578,7 @@ If there is a mistake, the reason appears at the bottom of the screen. It disapp
 | Value out of range or of the wrong type, or unknown key | The default value is used only for that key. If `url`, `model`, `api_key_env` or `api_key_command` in `[notifications.ai]` is wrong, the AI is not used, and the notification shows the tidied original |
 | The file cannot be read at startup (for example because it is not UTF-8) | It is kept under the name `tavluk.toml.<number>.broken`, and a new file is created |
 
-The layout of groups and tabs is saved automatically in `layout.json` in the same folder. You do not need to edit it by hand.
+Your language choice is saved in `language.json` in the same folder. The layout of groups and tabs is saved automatically in `layout.json` in the same folder. You do not need to edit it by hand.
 
 ## Closing tabs and the app
 
@@ -599,25 +599,25 @@ Sessions are not saved. To continue a conversation, reopen the tab and use the r
 
 | Situation | Remedy |
 |---|---|
-| Codex stays at 「作業中」 (working) and does not continue. Codex does not report the approvals of background threads or some of the questions | Open the tab and check the screen |
-| The WSL shell is not bash. The folder stays at 「前回」 (last known) and does not change, and the startup command is not run. A confirmation appears every time you close the tab | Enter commands by hand, and open images by their absolute path |
+| Codex stays at **Working** and does not continue. Codex does not report the approvals of background threads or some of the questions | Open the tab and check the screen |
+| The WSL shell is not bash. The folder stays at **Last known** and does not change, and the startup command is not run. A confirmation appears every time you close the tab | Enter commands by hand, and open images by their absolute path |
 | `tavluk-notify.exe` is not found when the WSL shell is not bash, or when you started `wsl` inside a PowerShell tab | Run it as `"$TAVLUK_BIN/tavluk-notify.exe"` |
 | The completion notification of Claude Code does not show the content of the answer | Update Claude Code to 2.1.280 or later. If you set `CLAUDE_CODE_PLUGIN_DIRS` in `.bashrc` or a similar file, keep the original value and add to it (`export CLAUDE_CODE_PLUGIN_DIRS="$CLAUDE_CODE_PLUGIN_DIRS:<your folder>"`) |
 | The notification of Codex does not show the content of the answer | Start it by typing `codex` in a PowerShell or bash tab. Codex started from a script or from a WSL shell other than bash does not get the option |
-| 「通知文を生成できませんでした」 (the notification text could not be generated) appears | Read the reason that follows it, and check `url` and `model` in the settings, the key, and whether the AI on your own computer is running. If the text was not ready in time, increase `timeout` |
+| **Could not generate notification text** appears | Read the reason that follows it, and check `url` and `model` in the settings, the key, and whether the AI on your own computer is running. If the text was not ready in time, increase `timeout` |
 | The other agent for a tab message is not found. Even if an agent is running, other tabs cannot see it unless it has loaded the tool for tab messages | In a tab that you opened after turning the setting on, start the agent by typing `claude` or `codex`. With `group`, put the tabs in the same group. Codex started from a script or from a WSL shell other than bash cannot use tab messages |
-| When the hooks of Claude Code are disabled (`disableAllHooks`), it does not start automatically when a tab message arrives. A confirmation may also appear when it uses the tool for tab messages | Enable the hooks, or open the tab and enter `Tavluk の伝言を確認して` (check the Tavluk tab messages) |
+| When the hooks of Claude Code are disabled (`disableAllHooks`), it does not start automatically when a tab message arrives. A confirmation may also appear when it uses the tool for tab messages | Enable the hooks, or open the tab and enter `Check the Tavluk tab messages` |
 | Codex does not start because of an error about `-c` or `--no-daemon`, which Tavluk adds | Update Codex to 0.156.0 or later. If the error appears with a newer version, set `agent_text = false` and `messages = "off"` in the settings, and reopen the tab |
 | An OSC 9 text that is only a number or starts with `<number>;`, and an OSC of more than 4096 bytes, do not become a notification | Send it with `tavluk-notify.exe` |
-| 「コマンド未実行」 (command not run) appears. The prompt could not be detected within 5 seconds | If necessary, enter the command by hand. If this happens often, shorten the loading of your profile or the processing in `PROMPT_COMMAND` of bash |
-| When you move to `\\wsl.localhost\…` in a PowerShell tab, the folder stays at 「前回」 (last known) and does not change, and Git also keeps the state of the previous folder | Open WSL repositories in a WSL tab |
-| A tab whose shell has exited cannot be started again | Choose 「新しいタブ」 (new tab) in the menu of the tab to open a tab with the same shell and folder |
-| The shell, the start folder and the startup command cannot be changed later | Create the tab again with 「指定して開く」 (open with options) |
+| **Command skipped** appears. The prompt could not be detected within 5 seconds | If necessary, enter the command by hand. If this happens often, shorten the loading of your profile or the processing in `PROMPT_COMMAND` of bash |
+| When you move to `\\wsl.localhost\…` in a PowerShell tab, the folder stays at **Last known** and does not change, and Git also keeps the state of the previous folder | Open WSL repositories in a WSL tab |
+| A tab whose shell has exited cannot be started again | Choose **New tab** in the menu of the tab to open a tab with the same shell and folder |
+| The shell, the start folder and the startup command cannot be changed later | Create the tab again with **Open with options** |
 | In WSL, images cannot be opened from folders with names that Windows reserves, such as `aux` or `con`, or from folders whose name ends with a space or `.` | Rename the folder or copy the image to another place |
 | Images are not displayed inside the terminal (including the image preview of the agent itself) | Open them in the image pane on the right |
 | When a program, for example on an SSH host, copies through the terminal (OSC 52), the text does not reach the clipboard | Select the range and press `Ctrl+C` |
 | Nothing happens when you drop a file on the terminal | Use "Copy as path" in File Explorer, and paste the path |
-| 「以前の画面は失われました」 (the earlier screen was lost) appears. The process that draws the screen ended abnormally and was loaded again | The programs are still running. You can continue to use them. If 「コマンド要確認」 (check the command) also appears, check whether the startup command is running |
+| **Previous screen unavailable** appears. The process that draws the screen ended abnormally and was loaded again | The programs are still running. You can continue to use them. If **Check command** also appears, check whether the startup command is running |
 
 ## Uninstalling
 

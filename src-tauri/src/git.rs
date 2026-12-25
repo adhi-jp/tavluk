@@ -1,3 +1,4 @@
+use crate::language::Text;
 use crate::paths::{Environment, LocalFiles};
 use serde::Serialize;
 use std::{
@@ -52,12 +53,12 @@ fn failed(reason: impl ToString) -> Report {
 
 fn timeout() -> Report {
     Report::Timeout {
-        reason: "Git の処理が 15 秒以内に終了しませんでした".into(),
+        reason: Text::GitTimeout.get().into(),
     }
 }
 
 fn parse(root: String, bytes: &[u8]) -> Report {
-    let invalid = || failed("Git の出力を読み取れません");
+    let invalid = || failed(Text::GitInvalidOutput.get());
     if !bytes.ends_with(&[0]) {
         return invalid();
     }
@@ -189,7 +190,7 @@ pub(crate) fn run(command: &mut Command, deadline: Instant) -> io::Result<Output
     // Close the entire tree before joining. A helper can inherit either pipe.
     drop(job);
     let status = child.wait()?;
-    let interrupted = |_| io::Error::other("Git の出力の読み取りが中断されました");
+    let interrupted = |_| io::Error::other(Text::GitOutputInterrupted.get());
     let stdout = stdout.join().map_err(interrupted)??;
     let stderr = stderr.join().map_err(interrupted)??;
     waited?;
@@ -291,7 +292,7 @@ fn git(
             || output.stderr.contains("must be run in a work tree")
         {
             Err(Report::NoRepository {
-                reason: "Git の作業ツリーではありません".into(),
+                reason: Text::GitOutsideWorktree.get().into(),
             })
         } else if output.stderr.is_empty() {
             Err(failed(format!("Git: {}", output.status)))
@@ -299,7 +300,7 @@ fn git(
             Err(failed(output.stderr))
         }
     } else if output.incomplete {
-        Err(failed("Git の出力が大きすぎます"))
+        Err(failed(Text::GitOutputTooLarge.get()))
     } else {
         Ok(output.stdout)
     }
@@ -326,7 +327,7 @@ fn directory(files: &LocalFiles, env: &Environment, path: &str) -> Result<String
             Ok(path.to_string_lossy().into())
         }
         Environment::Wsl(distro) if files.wsl_directory(distro, path) => Ok(path.into()),
-        Environment::Wsl(_) => Err(failed("WSL のパスが不正です")),
+        Environment::Wsl(_) => Err(failed(Text::InvalidWslPath.get())),
     }
 }
 
@@ -411,7 +412,7 @@ impl Service {
                 match rx.recv() {
                     Ok(Dispatch::Done(report)) => return report,
                     Ok(Dispatch::Run(batch)) => (false, batch),
-                    Err(_) => return failed("Git の処理が中断されました"),
+                    Err(_) => return failed(Text::GitInterrupted.get()),
                 }
             }
             Entry::Vacant(entry) => {

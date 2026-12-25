@@ -1,0 +1,265 @@
+use crate::files;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+use windows::Win32::Globalization::GetUserDefaultUILanguage;
+
+pub(crate) mod text;
+pub use text::NotifyText;
+pub(crate) use text::Text;
+
+pub const ENV: &str = "TAVLUK_LANGUAGE";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Locale {
+    Ja,
+    En,
+}
+
+// Keep the historical language for library callers that do not start a desktop.
+static JAPANESE: AtomicBool = AtomicBool::new(true);
+
+impl Locale {
+    fn from_language_id(id: u16) -> Self {
+        // LANGID uses its low ten bits for the primary language.
+        if id & 0x03ff == 0x11 {
+            Self::Ja
+        } else {
+            Self::En
+        }
+    }
+
+    pub fn system() -> Self {
+        // This API reads the user's Windows UI language and takes no arguments.
+        Self::from_language_id(unsafe { GetUserDefaultUILanguage() })
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "ja" => Some(Self::Ja),
+            "en" => Some(Self::En),
+            _ => None,
+        }
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Ja => "ja",
+            Self::En => "en",
+        }
+    }
+
+    pub(crate) fn current() -> Self {
+        if JAPANESE.load(Ordering::Relaxed) {
+            Self::Ja
+        } else {
+            Self::En
+        }
+    }
+
+    pub(crate) fn apply(self) {
+        JAPANESE.store(self == Self::Ja, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Preference {
+    System,
+    Ja,
+    En,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Language {
+    pub preference: Preference,
+    pub locale: Locale,
+}
+
+impl Language {
+    fn resolve(preference: Preference, system: Locale) -> Self {
+        let locale = match preference {
+            Preference::System => system,
+            Preference::Ja => Locale::Ja,
+            Preference::En => Locale::En,
+        };
+        Self { preference, locale }
+    }
+}
+
+pub(crate) struct Store {
+    path: PathBuf,
+    pub(crate) current: Language,
+    pub(crate) warning: Option<String>,
+}
+
+impl Store {
+    pub(crate) fn load(dir: &Path, system: Locale) -> Self {
+        let path = dir.join("language.json");
+        let (preference, warning) = match read(&path) {
+            Ok(preference) => (preference, None),
+            Err(e) => (
+                Preference::System,
+                Some(files::preserve(&path, e, system).unwrap_or_else(|warning| warning)),
+            ),
+        };
+        Self {
+            path,
+            current: Language::resolve(preference, system),
+            warning,
+        }
+    }
+
+    pub(crate) fn save(
+        &mut self,
+        preference: Preference,
+        system: Locale,
+    ) -> Result<Language, String> {
+        if let Err(e) = read(&self.path) {
+            // A temporarily locked or unreadable file must never be overwritten.
+            files::preserve(&self.path, e, self.current.locale)?;
+        }
+        let result = fs::create_dir_all(self.path.parent().unwrap()).and_then(|()| {
+            let data = serde_json::to_vec(&preference).map_err(io::Error::other)?;
+            files::replace(&self.path, &data)
+        });
+        result.map_err(|e| text::language_save(self.current.locale, e))?;
+        self.current = Language::resolve(preference, system);
+        Ok(self.current)
+    }
+}
+
+fn read(path: &Path) -> io::Result<Preference> {
+    match fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|_| io::ErrorKind::InvalidData.into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Preference::System),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    #[test]
+    fn windows_primary_ui_language_selects_japanese_or_english() {
+        assert_eq!(Locale::from_language_id(0x0411), Locale::Ja);
+        assert_eq!(Locale::from_language_id(0x0811), Locale::Ja);
+        assert_eq!(Locale::from_language_id(0x0409), Locale::En);
+        assert_eq!(Locale::from_language_id(0x0407), Locale::En);
+        assert_eq!(Locale::from_language_id(0), Locale::En);
+    }
+
+    #[test]
+    fn missing_preferences_follow_windows_without_creating_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::load(dir.path(), Locale::Ja);
+        assert_eq!(
+            store.current,
+            Language::resolve(Preference::System, Locale::Ja)
+        );
+        assert!(store.warning.is_none());
+        assert!(!store.path.exists());
+    }
+
+    #[test]
+    fn field_values_and_override_round_trip_independently_of_windows_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path(), Locale::Ja);
+        for (preference, locale, system, expected) in [
+            (
+                Preference::En,
+                Locale::En,
+                Locale::Ja,
+                json!({"preference":"en","locale":"en"}),
+            ),
+            (
+                Preference::Ja,
+                Locale::Ja,
+                Locale::En,
+                json!({"preference":"ja","locale":"ja"}),
+            ),
+            (
+                Preference::System,
+                Locale::En,
+                Locale::En,
+                json!({"preference":"system","locale":"en"}),
+            ),
+        ] {
+            let saved = store.save(preference, system).unwrap();
+            assert_eq!(saved.locale, locale);
+            assert_eq!(serde_json::to_value(saved).unwrap(), expected);
+            assert_eq!(Store::load(dir.path(), system).current, saved);
+        }
+        assert_eq!(
+            Store::load(dir.path(), Locale::Ja).current.locale,
+            Locale::Ja
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn invalid_and_unreadable_preferences_are_backed_up_before_the_next_save() {
+        for invalid in [br#""de""#.as_slice(), b"ja", b"{}", &[0xff, 0xfe]] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("language.json");
+            fs::write(&path, invalid).unwrap();
+            let mut store = Store::load(dir.path(), Locale::En);
+            assert_eq!(
+                store.current,
+                Language::resolve(Preference::System, Locale::En)
+            );
+            assert!(
+                store
+                    .warning
+                    .as_deref()
+                    .is_some_and(|warning| warning.contains("Check the backup"))
+            );
+            assert!(!path.exists());
+            let backup = fs::read_dir(dir.path())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path();
+            assert_eq!(backup.extension().unwrap(), "broken");
+
+            store.save(Preference::Ja, Locale::En).unwrap();
+            assert_eq!(fs::read(backup).unwrap(), invalid);
+            assert_eq!(
+                Store::load(dir.path(), Locale::En).current.locale,
+                Locale::Ja
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_replacement_keeps_the_active_preference_and_can_be_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::load(dir.path(), Locale::Ja);
+        let before = store.save(Preference::En, Locale::Ja).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ.0)
+            .open(&store.path)
+            .unwrap();
+
+        let error = store.save(Preference::Ja, Locale::Ja).unwrap_err();
+        assert!(error.starts_with("Could not save the display language."));
+        assert_eq!(store.current, before);
+        assert_eq!(Store::load(dir.path(), Locale::Ja).current, before);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        drop(lock);
+
+        let after = store.save(Preference::Ja, Locale::En).unwrap();
+        assert_eq!(after.locale, Locale::Ja);
+        assert_eq!(Store::load(dir.path(), Locale::En).current, after);
+    }
+}

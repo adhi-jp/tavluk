@@ -1,3 +1,4 @@
+use crate::language::Text;
 use std::{ffi::OsStr, path::Path};
 use windows::{
     Win32::{
@@ -15,7 +16,7 @@ pub(crate) fn execute(target: &OsStr) -> Result<(), String> {
     let result = unsafe {
         let init = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         if init.is_err() && init != RPC_E_CHANGED_MODE {
-            return Err("開けません。もう一度試してください。".into());
+            return Err(Text::OpenRetry.get().into());
         }
         let result = ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL);
         if init.is_ok() {
@@ -26,7 +27,7 @@ pub(crate) fn execute(target: &OsStr) -> Result<(), String> {
     if result.0 as usize > 32 {
         Ok(())
     } else {
-        Err("開けません。Windows の既定のアプリを確認してください。".into())
+        Err(Text::OpenDefaultApp.get().into())
     }
 }
 
@@ -47,7 +48,7 @@ fn web_url(text: &str) -> Option<tauri::Url> {
 }
 
 pub(crate) fn browser(text: &str) -> Result<(), String> {
-    let url = web_url(text).ok_or("HTTP または HTTPS のリンクを指定してください。")?;
+    let url = web_url(text).ok_or(Text::WebLink.get())?;
     execute(OsStr::new(url.as_str()))
 }
 

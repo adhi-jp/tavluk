@@ -202,7 +202,9 @@ export function findLinks(text: string): TextLink[] {
 export type Cell = { text: string; width: number };
 export type CellLink = TextLink & { range: IBufferRange };
 
-export function bindLinks(terminal: Terminal, show: (target: string, hint?: string) => void,
+export type LinkHint = "copiedLink" | "copyLinkHint" | "copySelectionHint";
+
+export function bindLinks(terminal: Terminal, show: (target: string, hint?: LinkHint) => void,
                           open: (candidates: string[], row: number, osc: boolean) => void,
                           report: (error: unknown) => void) {
   type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange };
@@ -221,8 +223,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: stri
       cell(selected.end.x, selected.end.y) <= cell(range.end.x, range.end.y - 1);
   };
   const describe = (hit: Hit, copied = false) => {
-    const hint = copied ? "リンク先をコピーしました"
-      : `Ctrl + クリック 開く　Ctrl + Shift + C ${copiesTarget(hit) ? "リンク先" : "選択した文字"}をコピー`;
+    const hint = copied ? "copiedLink" : copiesTarget(hit) ? "copyLinkHint" : "copySelectionHint";
     show(hit.candidates[0]!.slice(0, maxLength), hint);
   };
   const hover = (hit: Hit) => {

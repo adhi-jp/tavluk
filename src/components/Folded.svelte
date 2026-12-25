@@ -1,14 +1,15 @@
 <script lang="ts">
+  import type { Messages } from "../lib/language";
   import type { Snippet } from "svelte";
   import Icon from "./Icon.svelte";
 
-  let { id, text, title, generated, open = $bindable(false), actions }: {
-    id: string; text: string; title?: string; generated?: string; open?: boolean; actions?: Snippet;
+  let { id, words, text, title, generated, open = $bindable(false), actions }: {
+    id: string; words: Messages; text: string; title?: string; generated?: string; open?: boolean; actions?: Snippet;
   } = $props();
   let cut = $state(false);
   const body = $derived(open ? text : generated ?? text);
   const folds = $derived(open || cut || !!generated);
-  const disclosure = $derived(generated ? (open ? "AI の文に戻す" : "原文を表示") : (open ? "折りたたむ" : "続きを読む"));
+  const disclosure = $derived(generated ? (open ? words.showGenerated : words.showOriginal) : (open ? words.collapse : words.readMore));
 
   function watchFold(node: HTMLElement) {
     // Recheck after text changes even if the clamped box has the same size.

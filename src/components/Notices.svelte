@@ -39,19 +39,19 @@
 
 <section id="notices" aria-labelledby="notices-title" tabindex="-1">
   <header>
-    <h2 id="notices-title"><Icon name="bell" size={20}/>通知の一覧</h2>
+    <h2 id="notices-title"><Icon name="bell" size={20}/>{ws.words.notices}</h2>
     {#if ws.settings.ai?.entered}
-      <button onclick={() => editKey().catch(ws.report)}>AI のキー</button>
+      <button onclick={() => editKey().catch(ws.report)}>{ws.words.aiKey}</button>
     {/if}
   </header>
 
   <section class="notice-group" aria-labelledby="waiting-title">
-    <h3 id="waiting-title">対応待ち</h3>
+    <h3 id="waiting-title">{ws.words.needsAttention}</h3>
     {#if waiting.length}
       <ul class="waiting">
         {#each waiting as { entry, tab } (entry.id)}
           <li>
-            <button data-state="blocked" title={entry.name} aria-label={entry.name + "（" + tab.label + "）を開く"}
+            <button data-state="blocked" title={entry.name} aria-label={ws.words.openWaitingTab(entry.name, tab.label)}
               onclick={() => ws.select(entry.id)}>
               <span class="mark"><Icon name={tab.kind === "auth" || tab.kind === "question" ? tab.kind : "blocked"}/></span>
               <bdi class="name">{entry.name}</bdi>
@@ -62,29 +62,29 @@
         {/each}
       </ul>
     {:else}
-      <p class="notice-empty">対応待ちのタブはありません</p>
+      <p class="notice-empty">{ws.words.noWaiting}</p>
     {/if}
   </section>
 
   <section class="notice-group" aria-labelledby={title}>
     <div class="history-bar">
       {#if switchable}
-        <div role="tablist" aria-label="履歴">
+        <div role="tablist" aria-label={ws.words.history}>
           <button role="tab" id="history-title" aria-controls="history" aria-selected={!letters}
-            tabindex={letters ? -1 : 0} onkeydown={navigate} onclick={() => ws.letters.selected = false}>通知履歴</button>
+            tabindex={letters ? -1 : 0} onkeydown={navigate} onclick={() => ws.letters.selected = false}>{ws.words.notificationHistory}</button>
           <button role="tab" id="letters-title" aria-controls="letters" aria-selected={letters}
             tabindex={letters ? 0 : -1} onkeydown={navigate} onclick={() => ws.letters.selected = true}>
-            伝言{#if unread}<span class="count" aria-label={"未取得 " + unread + " 件"}>{unread}</span>{/if}
+            {ws.words.messages}{#if unread}<span class="count" aria-label={ws.words.unclaimedCount(unread)}>{unread}</span>{/if}
           </button>
         </div>
       {:else}
-        <h3 id="history-title">通知履歴</h3>
+        <h3 id="history-title">{ws.words.notificationHistory}</h3>
       {/if}
       {#if !letters}
         <div class="history-tools">
-          <label class="unread-filter"><input type="checkbox" bind:checked={unreadOnly}/>未読のみ</label>
+          <label class="unread-filter"><input type="checkbox" bind:checked={unreadOnly}/>{ws.words.unreadOnly}</label>
           <button class="read-all" aria-disabled={!canRead}
-            onclick={() => { if (canRead) ws.readAllNotices(); }}>すべて既読にする</button>
+            onclick={() => { if (canRead) ws.readAllNotices(); }}>{ws.words.markAllRead}</button>
         </div>
       {/if}
     </div>
@@ -93,7 +93,7 @@
       {#each history as notice (notice.id)}
         <NoticeEntry {ws} {notice}/>
       {:else}
-        <p class="notice-empty">{unreadOnly ? "未読の通知はありません" : "通知はありません"}</p>
+        <p class="notice-empty">{unreadOnly ? ws.words.noUnreadNotices : ws.words.noNotices}</p>
       {/each}
     </div>
     {#if switchable}
@@ -102,7 +102,7 @@
           {#each ws.letters.list as letter (letter.id)}
             <Letter {ws} {letter}/>
           {:else}
-            <p class="notice-empty">伝言はありません</p>
+            <p class="notice-empty">{ws.words.noMessages}</p>
           {/each}
         {/if}
       </div>

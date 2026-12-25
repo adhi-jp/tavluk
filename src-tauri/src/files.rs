@@ -1,3 +1,4 @@
+use crate::language::{Locale, text};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -16,24 +17,21 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     ))
 }
 
-pub fn preserve(path: &Path, error: impl std::fmt::Display) -> Result<String, String> {
+pub fn preserve(
+    path: &Path,
+    error: impl std::fmt::Display,
+    locale: Locale,
+) -> Result<String, String> {
     let backup = sibling(path, "broken");
     if !path.is_file() || backup.exists() {
-        return Err(format!(
-            "{} を読めません。ファイルと権限を確認してください。({error})",
-            path.display()
-        ));
+        return Err(text::file_read_failed(locale, path.display(), error));
     }
-    fs::rename(path, &backup).map_err(|e| {
-        format!(
-            "{} を退避できません。権限を確認してください。({e})",
-            path.display()
-        )
-    })?;
-    Ok(format!(
-        "{} を読めないため {} に退避しました。内容を確認してください。({error})",
+    fs::rename(path, &backup).map_err(|e| text::file_preserve_failed(locale, path.display(), e))?;
+    Ok(text::file_preserved(
+        locale,
         path.display(),
-        backup.display()
+        backup.display(),
+        error,
     ))
 }
 
