@@ -334,6 +334,11 @@ export class Workspace implements Actions {
     });
   }
 
+  focusAfterCancel() {
+    // Closing a dialog can already have restored the row used for keyboard navigation.
+    if (!document.activeElement?.matches('nav [role="treeitem"]')) this.focus();
+  }
+
   focus(target: "terminal" | "preview" | "imagePath" = "terminal") {
     if (target === "imagePath" && this.openingImage && !this.confirm) {
       document.getElementById("image-path")?.focus();

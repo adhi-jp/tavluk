@@ -49,6 +49,20 @@ test.each([
   expect(ws.active).toMatchObject({ shell, directory });
 });
 
+test("cancelling a menu or confirmation keeps a restored sidebar row focused", () => {
+  const ws = new Workspace();
+  const focus = vi.spyOn(ws, "focus");
+  const matches = vi.fn().mockReturnValue(true);
+  vi.stubGlobal("document", { ...document, activeElement: { matches } });
+  ws.focusAfterCancel();
+  expect(matches).toHaveBeenCalledWith('nav [role="treeitem"]');
+  expect(focus).not.toHaveBeenCalled();
+
+  matches.mockReturnValue(false);
+  ws.focusAfterCancel();
+  expect(focus).toHaveBeenCalledOnce();
+});
+
 test("held new and close shortcuts are consumed without repeating", () => {
   const ws = new Workspace();
   ws.ready = true;

@@ -9,7 +9,7 @@
   function cancel() {
     dialog.close();
     ws.confirm = undefined;
-    ws.focus();
+    ws.focusAfterCancel();
   }
 </script>
 

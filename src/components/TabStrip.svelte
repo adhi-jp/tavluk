@@ -276,4 +276,4 @@
     }}></div>
 </nav>
 
-{#if menu}<Context {menu} dismiss={() => menu = undefined} cancel={() => ws.focus()}/>{/if}
+{#if menu}<Context {menu} dismiss={() => menu = undefined} cancel={() => ws.focusAfterCancel()}/>{/if}
