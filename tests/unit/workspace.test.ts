@@ -85,7 +85,9 @@ test("settings messages clear on repair and dismissed errors wait for recovery o
   const ws = new Workspace();
   const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, agent_text: true, auto_update: true, ai: null, errors: ["syntax"] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings, warning: "layout", update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, layout: null, settings, warning: "layout", update: null, retained: { tab: 0, group: 0 },
+  });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();
   const read = vi.spyOn(ipc, "settings").mockResolvedValue(settings);
@@ -123,7 +125,7 @@ test("the sidebar restores an update, replaces it on an event and follows the se
   const ws = new Workspace();
   const sidebar = () => render(TabStrip, { props: { ws } }).body;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings: ws.settings,
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings: ws.settings, retained: { tab: 0, group: 0 },
     update: { version: "0.2.0", important: false, notes: "ordinary notes", problem: null } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();
@@ -166,7 +168,7 @@ test("an update event received before desktop answers wins", async () => {
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "desktop").mockImplementation(async () => {
     ws.pendingUpdate = { version: "0.3.0", important: false, notes: "", problem: null };
-    return { language: ws.language, layout: null, settings: ws.settings,
+    return { language: ws.language, layout: null, settings: ws.settings, retained: { tab: 0, group: 0 },
       update: { version: "0.2.0", important: true, notes: "old", problem: null } };
   });
   try {
@@ -182,7 +184,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.groups[0]!.tabs.push(saved);
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout, update: null, settings: {
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout, update: null, retained: { tab: 0, group: 0 }, settings: {
     terminal: defaults, new_tab: saved, enabled: true, agent_text: true, auto_update: true, ai: null, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));

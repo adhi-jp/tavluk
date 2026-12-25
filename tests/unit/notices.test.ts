@@ -199,7 +199,9 @@ async function attachedWithAi() {
   const ws = new Workspace();
   ws.settings.ai = ai;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings: ws.settings, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, layout: null, settings: ws.settings, update: null, retained: { tab: 0, group: 0 },
+  });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();
   vi.spyOn(ipc, "settings").mockResolvedValue({ ...ws.settings });
@@ -726,7 +728,9 @@ test("reload restores unread tabs before seeing the active one and reserves clos
   const notices = [1, 47, 2].map((tab, i) => ({
     id: 9 - i, name: "A", tab, text: "前", label: "", time: 1, unread: tab !== 47, state: false,
   }));
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, settings: ws.settings, layout, notices, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, settings: ws.settings, layout, notices, update: null, retained: { tab: 0, group: 0 },
+  });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 7, sessions: [1, 2].map(id => ({
     key: { id, generation: 5 }, shell: "wsl", state: "working", modes: "", exited: false,
   })) });
@@ -762,7 +766,9 @@ test("reattachment restores only matching marks and keeps an urgent banner ahead
     tab: i + 1, id: i + 1, name: "WSL", label, status: statuses[i], text: "前", time: 1, unread: true, state: true,
   })).reverse();
   for (const tab of [2, 3, 4]) notices.unshift({ ...notices[0]!, tab, id: 6 + tab, status: undefined, state: false, label: "後" });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, settings: ws.settings, layout, notices, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, settings: ws.settings, layout, notices, update: null, retained: { tab: 0, group: 0 },
+  });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 7, sessions });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   ws.focused = true;
@@ -846,7 +852,10 @@ test("the bell selects the same renamed, moved list after a layout reload withou
   ws.repeat(ws.layout.groups[0]);
   group.collapsed = true;
   const restored = new Workspace();
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: JSON.parse(JSON.stringify(ws.layout)), settings: ws.settings, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, layout: JSON.parse(JSON.stringify(ws.layout)), settings: ws.settings, update: null,
+    retained: { tab: 0, group: 0 },
+  });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 3, sessions: [] });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   const focus = vi.fn();

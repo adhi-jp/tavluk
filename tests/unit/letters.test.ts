@@ -200,7 +200,9 @@ test.each(["from", "to"])("reload reserves the closed tab id in %s even when let
   const ws = new Workspace();
   const list: Letter[] = [{ ...letter, id: 2 }, { ...letter, [side]: { ...from, tab: 47 }, state: "read" }];
   vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list });
-  vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings: ws.settings, update: null });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, layout: null, settings: ws.settings, update: null, retained: { tab: 47, group: 0 },
+  });
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();
@@ -208,5 +210,51 @@ test.each(["from", "to"])("reload reserves the closed tab id in %s even when let
     await ws.attach();
     expect(ws.letters.list).toEqual(list);
     expect(ws.repeat()).toBe(48);
+  } finally { ws.stop(); }
+});
+
+test("group row creation controls wait for the startup reservations", () => {
+  const ws = new Workspace();
+  const html = render(TabStrip, { props: { ws } }).body;
+  expect(html).toMatch(/title="このグループにタブを追加"[^>]* disabled/);
+  expect(html).toMatch(/title="グループのメニュー"[^>]* disabled/);
+});
+
+test.each(["from", "to"] as const)("reload reserves the closed %s and its group when the first letters request fails", async side => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const other = side === "from" ? "to" : "from";
+  const closed = { ...letter[side], tab: 2 };
+  const open = { ...letter[other], tab: 1 };
+  const list: Letter[] = [{ ...letter, [side]: closed, [other]: open, state: "undelivered" }];
+  const desktop = {
+    language: ws.language, settings: ws.settings, update: null,
+    layout: {
+      ...ws.layout, active: open.tab,
+      groups: [{ ...ws.current, tabs: [{ id: open.tab, name: open.name, shell: "powershell" as const, directory: "~" }] }],
+    },
+    retained: { tab: closed.tab, group: 2 },
+  };
+  const error = "伝言を取得できません。";
+  vi.spyOn(ipc, "letters").mockRejectedValueOnce(error).mockResolvedValue({ on: true, list });
+  vi.spyOn(ipc, "desktop").mockResolvedValue(desktop);
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "save").mockResolvedValue();
+  try {
+    await ws.attach();
+    expect(ws.ready).toBe(true);
+    expect(ws.messages).toContain(error);
+    expect(ws.letters.list).toEqual([]);
+    expect(ws.repeat()).toBe(3);
+    ws.newGroup();
+    expect(ws.layout.groups.at(-1)?.id).toBe(3);
+
+    await ws.letters.refresh();
+    expect(ws.letters.list).toEqual(list);
+    ws.letters.selected = true;
+    const html = page(ws);
+    expect(html.includes("送信元を開く")).toBe(side !== "from");
+    expect(html.includes("宛先を開く")).toBe(side !== "to");
   } finally { ws.stop(); }
 });

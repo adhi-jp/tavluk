@@ -30,6 +30,7 @@ test("the Windows startup locale and both language choices update controls and l
   const ws = new Workspace();
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: { preference: "system", locale: "en" }, layout: null, settings: ws.settings, update: null,
+    retained: { tab: 0, group: 0 },
   });
   const set = vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({
     preference, locale: preference === "ja" ? "ja" : "en",
@@ -125,7 +126,7 @@ test.each([
   const reloaded = new Workspace();
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: { preference: to, locale: to }, layout: JSON.parse(JSON.stringify(source.layout)),
-    settings: source.settings, notices, update: null,
+    settings: source.settings, notices, update: null, retained: { tab: 0, group: 0 },
   });
 
   try {

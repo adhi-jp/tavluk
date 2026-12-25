@@ -434,10 +434,17 @@ pub struct Desk {
     places: BTreeMap<u32, Place>,
     tabs: BTreeMap<Key, Tab>,
     messages: Vec<Message>,
+    retained: RetainedIds,
     agents: u64,
     letters: u64,
     serial: u64,
     changed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct RetainedIds {
+    pub tab: u32,
+    pub group: u32,
 }
 
 fn replaced(bound: &Option<String>, session: &Option<String>) -> bool {
@@ -479,6 +486,10 @@ impl Desk {
     /// Whether the page's list changed since the last call.
     pub fn take_changed(&mut self) -> bool {
         std::mem::take(&mut self.changed)
+    }
+
+    pub fn retained_ids(&self) -> RetainedIds {
+        self.retained
     }
 
     /// The newest first.
@@ -999,6 +1010,12 @@ fn fail(attempt: &mut Attempt, messages: &mut [Message]) {
 impl Desk {
     pub fn sweep(&mut self, setting: Setting, places: BTreeMap<u32, Place>, now: Instant) {
         self.setting = setting;
+        // Both sides of every letter come from these places. Keep the maxima
+        // after a tab or group disappears, including while a delivery is in flight.
+        for (&tab, place) in &places {
+            self.retained.tab = self.retained.tab.max(tab);
+            self.retained.group = self.retained.group.max(place.group_id);
+        }
         self.places = places;
         if setting == Setting::Off {
             self.tabs.clear();

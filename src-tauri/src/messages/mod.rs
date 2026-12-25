@@ -1,6 +1,6 @@
 mod desk;
 
-pub use desk::{Place, Setting};
+pub use desk::{Place, RetainedIds, Setting};
 
 use crate::{pty::transport::Key, settings::Watcher, status::State};
 use desk::{Caller, Desk, Kind, Reply, Source, Stamp, Target, Tool, Wake};
@@ -153,6 +153,12 @@ impl Messages {
     pub fn page(&self) -> Value {
         let room = self.service.room.lock().unwrap();
         json!({"on":room.on, "list":room.desk.page()})
+    }
+
+    pub fn retained_ids(&self) -> RetainedIds {
+        // Wait for any sweep that already took a snapshot of the layout.
+        let _reader = self.service.reader.lock().unwrap();
+        self.service.room.lock().unwrap().desk.retained_ids()
     }
 
     pub fn open(&self, key: Key) -> Option<String> {

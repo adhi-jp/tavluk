@@ -71,6 +71,7 @@
 
   function context(e: MouseEvent | KeyboardEvent, g: Group, t?: Entry) {
     e.preventDefault();
+    if (!ws.ready) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e instanceof MouseEvent && e.clientX || rect.left + 24;
     const y = e instanceof MouseEvent && e.clientY || rect.bottom;
@@ -78,7 +79,7 @@
   }
 
   function terminalMenu(e: MouseEvent) {
-    if (e.button > 0 || !ws.active || !(e.target as Element)?.closest(".host")) return;
+    if (e.button > 0 || !ws.ready || !ws.active || !(e.target as Element)?.closest(".host")) return;
     const row = document.getElementById("tab-" + ws.active.id);
     const box = row?.getBoundingClientRect();
     menu = { x: 24, y: box?.bottom ?? 40, name: ws.active.name, actions: [
@@ -195,9 +196,9 @@
         {/if}
         {#if count}<span class="count" aria-label={ws.words.attentionCount(count)}>{count}</span>{/if}
         <button class="minor" title={ws.words.addToGroup} aria-label={ws.words.addToNamedGroup(group.name)}
-          tabindex="-1" onclick={() => ws.repeat(group)}><Icon name="plus"/></button>
+          disabled={!ws.ready} tabindex="-1" onclick={() => ws.repeat(group)}><Icon name="plus"/></button>
         <button class="minor" aria-label={ws.words.namedGroupMenu(group.name)} title={ws.words.groupMenu} tabindex="-1"
-          onclick={e => context(e, group)}><Icon name="more"/></button>
+          disabled={!ws.ready} onclick={e => context(e, group)}><Icon name="more"/></button>
       </div>
       {#if !group.collapsed}
         {#each group.tabs as entry, ti (entry.id)}

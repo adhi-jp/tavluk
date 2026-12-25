@@ -41,6 +41,7 @@ export const ipc = {
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
   desktop: () => invoke<{
     language: Language; settings: Settings; layout: Layout | null; warning?: string; notices?: Notice[] | null; update: Update | null;
+    retained: { tab: number; group: number };
   }>("desktop"),
   setLanguage: (preference: LanguagePreference) => invoke<Language>("set_language", { preference }),
   restartToUpdate: () => invoke<void>("restart_to_update"),

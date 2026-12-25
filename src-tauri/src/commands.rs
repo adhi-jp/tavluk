@@ -168,12 +168,14 @@ use crate::{
     Desktop,
     language::{Language, Locale, Preference},
     layout::Layout,
+    messages::{Messages, RetainedIds},
     settings::Settings,
 };
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 type Data<'a> = State<'a, Arc<Desktop>>;
+type MessageState<'a> = State<'a, Option<Arc<Messages>>>;
 
 #[tauri::command]
 pub fn acknowledge_close(
@@ -196,24 +198,33 @@ pub struct Startup {
     layout: Option<Layout>,
     warning: Option<String>,
     notices: serde_json::Value,
+    retained: RetainedIds,
 }
 
 #[tauri::command]
-pub fn desktop(data: Data<'_>) -> Startup {
-    let store = data.layout.lock().unwrap();
-    let language = data.language.lock().unwrap();
-    let warning = match (&language.warning, &store.warning) {
-        (Some(language), Some(layout)) => Some(format!("{language}\n{layout}")),
-        (Some(warning), None) | (None, Some(warning)) => Some(warning.clone()),
-        (None, None) => None,
+pub fn desktop(data: Data<'_>, messages: MessageState<'_>) -> Startup {
+    let (layout, language, warning) = {
+        let store = data.layout.lock().unwrap();
+        let language = data.language.lock().unwrap();
+        let warning = match (&language.warning, &store.warning) {
+            (Some(language), Some(layout)) => Some(format!("{language}\n{layout}")),
+            (Some(warning), None) | (None, Some(warning)) => Some(warning.clone()),
+            (None, None) => None,
+        };
+        (store.current.clone(), language.current, warning)
     };
+    let retained = messages
+        .as_ref()
+        .map(|messages| messages.retained_ids())
+        .unwrap_or_default();
     Startup {
-        language: language.current,
+        language,
         settings: data.settings.lock().unwrap().settings(),
         update: data.update.as_ref().and_then(|service| service.card()),
-        layout: store.current.clone(),
+        layout,
         warning,
         notices: data.notices.lock().unwrap().clone(),
+        retained,
     }
 }
 
@@ -238,7 +249,7 @@ pub async fn restart_to_update(app: AppHandle, data: Data<'_>) -> Result<(), Str
 }
 
 #[tauri::command]
-pub fn letters(messages: State<'_, Option<Arc<crate::messages::Messages>>>) -> serde_json::Value {
+pub fn letters(messages: MessageState<'_>) -> serde_json::Value {
     messages
         .as_ref()
         .map_or(serde_json::json!({ "on": false, "list": [] }), |messages| {

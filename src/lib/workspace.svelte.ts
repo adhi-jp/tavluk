@@ -134,6 +134,8 @@ export class Workspace implements Actions {
       this.pendingUpdate ??= data.update;
       if (data.warning) this.report(data.warning);
       this.layout = restore(data.layout, attached.sessions, this.locale);
+      this.nextId = Math.max(this.nextId, data.retained.tab + 1);
+      this.nextGroup = Math.max(this.nextGroup, data.retained.group + 1);
       for (const g of this.layout.groups) this.nextGroup = Math.max(this.nextGroup, g.id + 1);
       for (const t of this.tabs) this.nextId = Math.max(this.nextId, t.id + 1);
       this.notices.restore(attached.epoch, data.notices);
@@ -150,7 +152,6 @@ export class Workspace implements Actions {
         }
       }
       for (const n of this.notices.list) this.nextId = Math.max(this.nextId, n.tab + 1);
-      for (const { from, to } of this.letters.list) this.nextId = Math.max(this.nextId, from.tab + 1, to.tab + 1);
       this.saver = new Saver(attached.epoch, this.report);
       this.seen();
       await this.sessions.connect();

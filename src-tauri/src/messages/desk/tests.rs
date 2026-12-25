@@ -648,6 +648,66 @@ fn sweep_to_the_group_ends_messages_of_a_sender_that_was_closed_before() {
 }
 
 #[test]
+fn sweep_to_a_new_group_after_the_sender_moved_and_closed() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    let mut places = places("same");
+    places.get_mut(&key(A).id).unwrap().group_id = 2;
+    p.d.sweep(Setting::All, places.clone(), p.now);
+    p.d.close(&key(A), p.now);
+    places.remove(&key(A).id);
+    p.d.sweep(Setting::All, places.clone(), p.now);
+    assert_eq!(p.delivery(0), Delivery::Unread);
+
+    let recipient = places.get_mut(&key(B).id).unwrap();
+    recipient.group_id = recipient.group_id.max(p.d.retained_ids().group) + 1;
+    assert_eq!(recipient.group_id, 3);
+    p.d.sweep(Setting::Group, places, p.now);
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert_eq!(p.take(B)["messages"], json!([]));
+}
+
+#[test]
+fn retained_ids_include_both_parties_in_every_delivery_state() {
+    for (sender, recipient, address) in [(A, B, "a2"), (B, A, "a1")] {
+        for state in [Delivery::Unread, Delivery::Read, Delivery::Undelivered] {
+            let mut p = Pair::new(Claude, Claude);
+            p.post(sender, address);
+            let mut places = places("same");
+            places.get_mut(&key(B).id).unwrap().group_id = 3;
+            p.d.sweep(Setting::All, places.clone(), p.now);
+            places.remove(&key(B).id);
+            p.d.sweep(Setting::All, places, p.now);
+
+            let expected = RetainedIds { tab: 2, group: 3 };
+            match state {
+                Delivery::Read => {
+                    let (id, _) = p.read(recipient);
+                    assert_eq!(p.delivery(0), Delivery::Read);
+                    assert_eq!(p.d.retained_ids(), expected);
+                    p.d.settle(id);
+                }
+                Delivery::Undelivered => p.d.close(&key(recipient), p.now),
+                Delivery::Unread => (),
+            }
+            assert_eq!(p.delivery(0), state);
+            assert_eq!(p.d.retained_ids(), expected);
+        }
+    }
+}
+
+#[test]
+fn retained_ids_keep_seen_places_without_any_messages() {
+    let mut desk = Desk::default();
+    let now = Instant::now();
+    assert_eq!(desk.retained_ids(), RetainedIds::default());
+    desk.sweep(Setting::All, places("different"), now);
+    desk.sweep(Setting::Off, BTreeMap::new(), now);
+    assert!(desk.page().is_empty());
+    assert_eq!(desk.retained_ids(), RetainedIds { tab: 2, group: 2 });
+}
+
+#[test]
 fn a_sender_does_not_learn_a_new_name_outside_its_group() {
     let mut p = Pair::new(Claude, Claude);
     p.sweep(Setting::Group, "same");
