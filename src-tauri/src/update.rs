@@ -1,4 +1,8 @@
-use crate::{Desktop, files, window};
+use crate::{
+    Desktop, files,
+    holders::{image, users},
+    window,
+};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -6,10 +10,7 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{self, Read},
-    os::windows::{
-        fs::OpenOptionsExt,
-        io::{FromRawHandle, OwnedHandle},
-    },
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{self, Command},
     sync::{Arc, Mutex},
@@ -20,12 +21,12 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_updater::{RemoteRelease, Update, Updater, UpdaterExt};
 use windows::{
     Win32::{
-        Foundation::{ERROR_MORE_DATA, HWND, LPARAM},
+        Foundation::{HWND, LPARAM},
         Storage::FileSystem::FILE_SHARE_READ,
-        System::{Registry::*, RestartManager::*, Threading::*},
+        System::Registry::*,
         UI::WindowsAndMessaging::*,
     },
-    core::{BOOL, HSTRING, PCWSTR, PWSTR},
+    core::{BOOL, HSTRING},
 };
 
 const FAILED: &str = "自動では適用しません。前回の更新が完了していないか、前の版に戻したためです。";
@@ -179,61 +180,6 @@ fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-struct Session(u32);
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = RmEndSession(self.0);
-        }
-    }
-}
-
-fn users(files: &[PathBuf]) -> io::Result<Vec<RM_PROCESS_INFO>> {
-    let names: Vec<_> = files.iter().map(|p| HSTRING::from(p.as_os_str())).collect();
-    let paths: Vec<_> = names.iter().map(|name| PCWSTR(name.as_ptr())).collect();
-    let mut key = [0; CCH_RM_SESSION_KEY as usize + 1];
-    let mut handle = 0;
-    // The strings stay alive through registration. The process list can grow between calls.
-    unsafe {
-        RmStartSession(&mut handle, None, PWSTR(key.as_mut_ptr())).ok()?;
-        let session = Session(handle);
-        RmRegisterResources(session.0, Some(&paths), None, None).ok()?;
-        let mut list = Vec::new();
-        let mut needed = 0;
-        let mut reasons = 0;
-        loop {
-            let mut count = list.len() as u32;
-            let buffer = (!list.is_empty()).then_some(list.as_mut_ptr());
-            let result = RmGetList(session.0, &mut needed, &mut count, buffer, &mut reasons);
-            if result != ERROR_MORE_DATA {
-                result.ok()?;
-                list.truncate(count as usize);
-                list.retain(|info: &RM_PROCESS_INFO| info.Process.dwProcessId != process::id());
-                return Ok(list);
-            }
-            list.resize(needed as usize, RM_PROCESS_INFO::default());
-        }
-    }
-}
-
-fn image(pid: u32) -> Option<PathBuf> {
-    let mut path = vec![0; 32768];
-    let mut size = path.len() as u32;
-    unsafe {
-        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let _owned = OwnedHandle::from_raw_handle(handle.0);
-        QueryFullProcessImageNameW(
-            handle,
-            PROCESS_NAME_WIN32,
-            PWSTR(path.as_mut_ptr()),
-            &mut size,
-        )
-        .ok()?;
-    }
-    Some(String::from_utf16(&path[..size as usize]).ok()?.into())
 }
 
 pub fn running_installer(setup: &Path) -> Option<u32> {

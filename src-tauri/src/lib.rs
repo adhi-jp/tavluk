@@ -2,6 +2,7 @@ pub mod ai;
 mod commands;
 mod files;
 pub mod git;
+mod holders;
 pub mod images;
 mod inbox;
 pub mod layout;
