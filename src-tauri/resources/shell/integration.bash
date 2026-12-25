@@ -14,13 +14,20 @@ fi
 
 if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-} ]] && ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
     function codex {
-        local options=() arg messages=${TAVLUK_MESSAGES-}
+        local options=() arg messages=${TAVLUK_MESSAGES-} no_daemon=1
+        for arg do
+            case $arg in
+                exec|e|review) messages= ;;
+                queue|remote-control|--no-daemon|--remote*) no_daemon= ;;
+            esac
+        done
+        # On the shared server Codex would run with the environment of another tab.
+        if [[ -n $no_daemon && -n ${TAVLUK_AGENT_TEXT-}$messages ]]; then
+            options+=(--no-daemon)
+        fi
         if [[ -n ${TAVLUK_AGENT_TEXT-} ]]; then
             options+=(-c tui.notification_method=osc9)
         fi
-        for arg do
-            case $arg in exec|e|review) messages=; break ;; esac
-        done
         if [[ -n $messages ]]; then
             options+=(-c "mcp_servers.tavluk={command='bash',args=[\"$TAVLUK_BIN/resources/shell/codex-mcp.bash\"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120}")
         fi

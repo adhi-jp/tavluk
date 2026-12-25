@@ -62,7 +62,7 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - Input belongs to the tab and generation of the key press, also when a paste is still being read. Never look up the active tab later.
 - Processes are created suspended, assigned to the tab's job, then resumed. The job allows breakaway and does not kill on handle close. Closing ends its members except programs with a visible window and their children. Never search for processes by name.
 - Nothing starts by itself after a restart. A reload of the page attaches to running sessions and starts none.
-- `codex` typed in a tab gets `-c tui.notification_method=osc9` with `agent_text` on, and `-c mcp_servers.tavluk=…` with messages on, except for `exec` and `review`. In PowerShell the option is written into the typed line: a function loses `--`, splits `a,b` and passes no piped input.
+- `codex` typed in a tab gets `-c tui.notification_method=osc9` with `agent_text` on, and `-c mcp_servers.tavluk=…` with messages on, except for `exec`, `e` and `review`. Either puts `--no-daemon` first, so that Codex keeps the environment of its tab, except with `queue`, `remote-control`, `--remote*` or `--no-daemon`. In PowerShell the options are written into the typed line: a function loses `--`, splits `a,b` and passes no piped input.
 - Shell scripts keep the user's prompt, hooks and exit status. Never write to the user's shell or agent configuration.
 - Installed copies may already have `layout.json` and `tavluk.toml` files: new layout fields need a serde default, and an unreadable file is renamed, not overwritten.
 - Interface text is Japanese, short, and says what to do. Update README.md when behaviour changes.

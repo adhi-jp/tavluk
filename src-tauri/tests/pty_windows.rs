@@ -291,7 +291,7 @@ fn typed(page: &mut Page, line: &str, expected: &[&str]) {
     }
 }
 
-const TEXT: &str = "[-c][tui.notification_method=osc9]";
+const TEXT: &str = "[--no-daemon][-c][tui.notification_method=osc9]";
 
 fn codex_arguments(page: &mut Page, bash: bool, options: &str) {
     typed(
@@ -319,6 +319,14 @@ fn codex_arguments(page: &mut Page, bash: bool, options: &str) {
             "CODE=37!",
         ],
     );
+    let options = options.replace("[--no-daemon]", "");
+    for arg in ["queue", "remote-control", "--remote=host", "--no-daemon"] {
+        typed(
+            page,
+            &format!("codex x {arg}"),
+            &[&format!("ARGS{options}[x][{arg}]!")],
+        );
+    }
 }
 
 const WSL_MESSAGES: &str = r#"[-c][mcp_servers.tavluk={command='bash',args=["/with space/resources/shell/codex-mcp.bash"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120}]"#;
@@ -356,8 +364,9 @@ fn codex_messages(page: &mut Page, bash: bool) {
         typed(page, line, &[&format!("{text}{args}!")]);
     }
     typed(page, disable_text, &[]);
-    codex_arguments(page, bash, messages);
-    typed(page, "codex hello", &[&format!("ARGS{messages}[hello]!")]);
+    let options = format!("[--no-daemon]{messages}");
+    codex_arguments(page, bash, &options);
+    typed(page, "codex hello", &[&format!("ARGS{options}[hello]!")]);
     typed(page, "codex review", &["ARGS[review]!"]);
     typed(page, disable_messages, &[]);
     typed(page, "codex plain", &["ARGS[plain]!"]);
@@ -404,10 +413,12 @@ fn powershell_codex(shell: Shell) {
     typed(
         &mut page,
         "do { codex a } while ($(codex b | Out-Host; $false))",
-        &[
-            "ARGS[-c][tui.notification_method=osc9][a]!",
-            "ARGS[-c][tui.notification_method=osc9][b]!",
-        ],
+        &[&format!("ARGS{TEXT}[a]!"), &format!("ARGS{TEXT}[b]!")],
+    );
+    typed(
+        &mut page,
+        r#"$x = 'host'; codex "--remote=$x""#,
+        &["ARGS[-c][tui.notification_method=osc9][--remote=host]!"],
     );
     typed(&mut page, "Remove-Item Env:TAVLUK_AGENT_TEXT", &[]);
     typed(&mut page, "codex plain", &["ARGS[plain]!"]);
@@ -506,11 +517,11 @@ exit 37
 
 #[test]
 fn wsl_bash_codex_arguments_and_pipeline_survive() {
-    bash_codex("", None);
+    bash_codex("set -u", None);
     bash_codex("unset TAVLUK_AGENT_TEXT", Some("ARGS[hello]!"));
     bash_codex(
         "unset TAVLUK_AGENT_TEXT; export TAVLUK_MESSAGES=1",
-        Some(&format!("ARGS{WSL_MESSAGES}[hello]!")),
+        Some(&format!("ARGS[--no-daemon]{WSL_MESSAGES}[hello]!")),
     );
 }
 

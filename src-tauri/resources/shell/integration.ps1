@@ -38,15 +38,22 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                         $edited = $line
                         foreach ($command in $commands) {
                             $options = ''
+                            $messages = $env:TAVLUK_MESSAGES
+                            $noDaemon = $true
+                            foreach ($arg in $command.CommandElements) {
+                                if ($arg -isnot [System.Management.Automation.Language.StringConstantExpressionAst] -and
+                                    $arg -isnot [System.Management.Automation.Language.ExpandableStringExpressionAst]) { continue }
+                                if ($arg.Value -cin 'exec','e','review') { $messages = $null }
+                                if ($arg.Value -cin 'queue','remote-control','--no-daemon' -or $arg.Value -clike '--remote*') {
+                                    $noDaemon = $false
+                                }
+                            }
+                            # On the shared server Codex would run with the environment of another tab.
+                            if ($noDaemon -and ($env:TAVLUK_AGENT_TEXT -or $messages)) {
+                                $options += ' --no-daemon'
+                            }
                             if ($env:TAVLUK_AGENT_TEXT) {
                                 $options += ' -c tui.notification_method=osc9'
-                            }
-                            $messages = $env:TAVLUK_MESSAGES
-                            foreach ($arg in $command.CommandElements) {
-                                if ($arg -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $arg.Value -cin 'exec','e','review') {
-                                    $messages = $null
-                                    break
-                                }
                             }
                             if ($messages) {
                                 $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120}"'
