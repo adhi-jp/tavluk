@@ -4,7 +4,7 @@
 
 $ErrorActionPreference = 'Stop'
 if ($Installer -notmatch '^(?:[a-z]:[\\/]|\\\\)' -or -not (Test-Path -LiteralPath $Installer -PathType Leaf)) {
-    throw 'インストーラーの絶対パスを指定してください。'
+    throw 'Give the absolute path of an existing installer.'
 }
 $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
 if (-not (Test-Path -LiteralPath $sevenZip -PathType Leaf)) { $sevenZip = '7z.exe' }
@@ -19,15 +19,15 @@ $work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory $work | Out-Null
 try {
     & $sevenZip x -tNSIS -y "-o$work" $Installer | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw '7-Zip でインストーラーを展開できませんでした。' }
+    if ($LASTEXITCODE -ne 0) { throw '7-Zip could not unpack the installer.' }
     foreach ($path in $required) {
         $file = Get-Item -LiteralPath (Join-Path $work $path) -Force
-        if ($file.PSIsContainer -or $file.Length -eq 0) { throw "$path を正しく展開できませんでした。" }
+        if ($file.PSIsContainer -or $file.Length -eq 0) { throw "$path is missing or empty in the installer." }
     }
     foreach ($path in 'resources\conpty\conpty.dll', 'resources\conpty\OpenConsole.exe') {
         $source = Get-FileHash -LiteralPath (Join-Path $root $path) -Algorithm SHA256
         $unpacked = Get-FileHash -LiteralPath (Join-Path $work $path) -Algorithm SHA256
-        if ($source.Hash -ne $unpacked.Hash) { throw "$path の SHA-256 が元のファイルと一致しません。" }
+        if ($source.Hash -ne $unpacked.Hash) { throw "The SHA-256 of $path differs from the source file." }
     }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force

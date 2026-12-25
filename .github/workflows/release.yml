@@ -230,7 +230,7 @@ jobs:
           fi
 
           gh release create "$tag" --verify-tag --draft --generate-notes --title "Tavluk $tag" \
-            --notes "Windows x64 用のインストーラーは $SETUP です。latest.json は自動更新に使います。" \
+            --notes "Windows x64 users can run **$SETUP**. It installs Tavluk for the current user only. The app downloads **latest.json** for automatic updates." \
             "$SETUP" latest.json
           id=$(gh release view "$tag" --json databaseId --jq .databaseId)
           gh api "repos/$GH_REPO/releases/$id" | jq -e \
