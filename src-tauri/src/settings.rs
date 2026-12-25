@@ -336,24 +336,22 @@ impl Watcher {
         Self {
             path: dir.join("tavluk.toml"),
             stamp: None,
-            settings: Settings::default(),
+            settings: Settings {
+                // Wait for a complete settings file before checking for updates.
+                auto_update: false,
+                ..Settings::default()
+            },
         }
     }
 
     pub(crate) fn messages(&mut self) -> Setting {
-        let (setting, auto_send) = (self.settings.messages, self.settings.auto_send);
-        let stamp = self.stamp;
         // A file that another program holds for a moment is read at the next call.
         let _ = self.refresh();
-        // Many editors empty the file before they write it. Off would end every tab for good.
-        if let Some((time, 0)) = self.stamp
-            && time.elapsed().is_ok_and(|age| age < Duration::from_secs(1))
-        {
-            self.settings.messages = setting;
-            self.settings.auto_send = auto_send;
-            self.stamp = stamp;
-        }
         self.settings.messages
+    }
+
+    pub(crate) fn auto_update(&self) -> bool {
+        self.settings.auto_update
     }
 
     pub(crate) fn auto_send(&self) -> bool {
@@ -399,11 +397,22 @@ impl Watcher {
         let error =
             |e| format!("tavluk.toml を読めません。ファイルと権限を確認してください。({e})");
         let meta = fs::metadata(&self.path).map_err(error)?;
-        let stamp = Some((meta.modified().map_err(error)?, meta.len()));
+        let modified = meta.modified().map_err(error)?;
+        let stamp = Some((modified, meta.len()));
         if self.stamp == stamp {
             return Ok(None);
         }
         let text = fs::read_to_string(&self.path).map_err(error)?;
+        // Editors can truncate before writing. The defaults would end all
+        // message sessions and resume updates, even if disabled by the user.
+        if text.len() as u64 != meta.len()
+            || (text.is_empty()
+                && modified
+                    .elapsed()
+                    .is_ok_and(|age| age < Duration::from_secs(1)))
+        {
+            return Ok(None);
+        }
         self.settings = parse_with_previous(&text, self.stamp.map(|_| &self.settings));
         self.stamp = stamp;
         Ok(Some(self.settings()))

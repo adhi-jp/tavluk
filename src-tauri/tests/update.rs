@@ -88,11 +88,23 @@ fn the_staged_file_must_match_the_signature_and_the_announced_version() {
 }
 
 #[test]
+fn recording_a_rollback_preserves_the_later_installed_release() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let dir = tmp.path();
+    let current = Version::new(2, 0, 0);
+    assert!(Stage::pending(dir, &current, true).is_none());
+    let older = Version::new(1, 0, 0);
+    assert!(Stage::pending(dir, &older, true).unwrap().tried);
+    Stage::replace(dir, &release(), Some(b"test")).unwrap();
+    assert!(Stage::pending(dir, &older, true).unwrap().tried);
+}
+
+#[test]
 fn going_back_after_a_manual_installation_keeps_the_attempt_on_the_next_check() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let dir = tmp.path().join("update");
     let current = Version::new(2, 0, 0);
-    assert!(Stage::pending(&dir, &current, true, true).is_none());
+    assert!(Stage::pending(&dir, &current, true).is_none());
     assert!(!dir.join("setup.exe").exists());
     let state: Value = serde_json::from_slice(&fs::read(dir.join("state.json")).unwrap()).unwrap();
     assert_eq!(
@@ -101,9 +113,9 @@ fn going_back_after_a_manual_installation_keeps_the_attempt_on_the_next_check() 
     );
 
     let older = Version::new(1, 0, 0);
-    assert!(Stage::pending(&dir, &older, true, true).unwrap().tried);
+    assert!(Stage::pending(&dir, &older, true).unwrap().tried);
     Stage::replace(&dir, &release(), Some(b"test")).unwrap();
-    let pending = Stage::pending(&dir, &older, true, true).unwrap();
+    let pending = Stage::pending(&dir, &older, true).unwrap();
     assert!(pending.tried);
     assert_eq!(pending.release, release());
 }
@@ -116,10 +128,10 @@ fn a_complete_installation_replaces_only_older_state_and_leaves_the_installer_al
     let original = json!({"release": release(), "tried": false}).to_string();
     fs::write(&state, &original).unwrap();
     fs::write(dir.join("setup.exe"), b"test").unwrap();
-    let pending = Stage::pending(dir, &Version::new(1, 0, 0), true, true).unwrap();
+    let pending = Stage::pending(dir, &Version::new(1, 0, 0), true).unwrap();
     assert!(!pending.tried);
     assert_eq!(fs::read_to_string(&state).unwrap(), original);
-    assert!(Stage::pending(dir, &Version::new(3, 0, 0), true, true).is_none());
+    assert!(Stage::pending(dir, &Version::new(3, 0, 0), true).is_none());
     let saved = Stage::read(dir).unwrap();
     assert_eq!(saved.release, json!({"version":"3.0.0","platforms":{}}));
     assert!(saved.tried);

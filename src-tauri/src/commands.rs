@@ -261,7 +261,19 @@ pub async fn save_layout(
 #[tauri::command]
 pub async fn refresh_settings(data: Data<'_>) -> Result<Option<Settings>, String> {
     let data = data.inner().clone();
-    blocking(move || data.settings.lock().unwrap().refresh()).await
+    blocking(move || {
+        let mut watcher = data.settings.lock().unwrap();
+        let was_enabled = watcher.auto_update();
+        let updated = watcher.refresh()?;
+        if !was_enabled
+            && watcher.auto_update()
+            && let Some(service) = &data.update
+        {
+            service.resume_checks();
+        }
+        Ok(updated)
+    })
+    .await
 }
 
 #[tauri::command]

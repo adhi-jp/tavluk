@@ -13,7 +13,7 @@ use std::{
     os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{self, Command},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -57,10 +57,7 @@ impl Stage {
         Self::read_with_version(dir).map(|(stage, _)| stage)
     }
 
-    pub fn pending(dir: &Path, current: &Version, complete: bool, auto: bool) -> Option<Self> {
-        if !auto {
-            return None;
-        }
+    pub fn pending(dir: &Path, current: &Version, complete: bool) -> Option<Self> {
         let release = match Self::read_with_version(dir) {
             Some((stage, v)) if eligible(current, &v, complete) => return Some(stage),
             Some((stage, v)) if v == *current => {
@@ -264,13 +261,17 @@ enum Action<F> {
 }
 
 fn decide<F>(
+    auto: bool,
     tried: bool,
     installer: impl FnOnce() -> Option<u32>,
     verify: impl FnOnce() -> Option<F>,
     blockers: impl FnOnce() -> io::Result<Vec<String>>,
 ) -> Action<F> {
-    if tried && let Some(pid) = installer() {
+    if let Some(pid) = installer() {
         return Action::Exit(pid);
+    }
+    if !auto {
+        return Action::Open;
     }
     let Some(file) = verify() else {
         return Action::Open;
@@ -373,9 +374,39 @@ pub(crate) struct Service {
     dir: PathBuf,
     stage: Mutex<()>,
     card: Mutex<Option<Card>>,
+    schedule: Schedule,
+}
+
+#[derive(Default)]
+struct Schedule {
+    requested: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Schedule {
+    fn resume(&self) {
+        *self.requested.lock().unwrap() = true;
+        self.changed.notify_one();
+    }
+
+    fn wait(&self, delay: Duration) -> bool {
+        // A setting change can arrive while the previous check is finishing.
+        let (mut requested, timeout) = self
+            .changed
+            .wait_timeout_while(self.requested.lock().unwrap(), delay, |requested| {
+                !*requested
+            })
+            .unwrap();
+        *requested = false;
+        !timeout.timed_out()
+    }
 }
 
 impl Service {
+    pub(crate) fn resume_checks(&self) {
+        self.schedule.resume();
+    }
+
     pub(crate) fn start(app: &AppHandle, auto: bool) -> Option<Self> {
         let key = format!(
             r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}",
@@ -388,6 +419,7 @@ impl Service {
             dir: app.path().app_local_data_dir().ok()?.join("update"),
             stage: Mutex::default(),
             card: Mutex::default(),
+            schedule: Schedule::default(),
         };
         service.card = Mutex::new(service.apply(app, auto));
         Some(service)
@@ -408,9 +440,10 @@ impl Service {
     fn apply(&self, app: &AppHandle, auto: bool) -> Option<Card> {
         let current = &app.package_info().version;
         let complete = self.complete(app);
-        let mut stage = Stage::pending(&self.dir, current, complete, auto)?;
+        let mut stage = Stage::pending(&self.dir, current, complete)?;
         let mut update = None;
         let action = decide(
+            auto,
             stage.tried,
             || running_installer(&self.dir.join("setup.exe")),
             || {
@@ -450,7 +483,7 @@ fn exit(app: &AppHandle) -> ! {
 }
 
 fn enabled(data: &Desktop) -> bool {
-    data.settings.lock().is_ok_and(|s| s.settings().auto_update)
+    data.settings.lock().is_ok_and(|s| s.auto_update())
 }
 
 impl Service {
@@ -470,6 +503,9 @@ impl Service {
         let file = verified(&self.dir, &update);
         let bytes = if file.is_none() {
             drop(lock);
+            if !enabled(data) {
+                return None;
+            }
             let bytes = tauri::async_runtime::block_on(update.download(|_, _| {}, || {})).ok()?;
             lock = self.stage.lock().ok()?;
             Some(bytes)
@@ -555,7 +591,7 @@ pub(crate) fn check_loop(app: &AppHandle) {
         loop {
             let success = service.check(&app, &data).is_some();
             service.notify(&app, &data, &mut seen);
-            thread::sleep(Duration::from_secs(if success {
+            service.schedule.wait(Duration::from_secs(if success {
                 6 * 3600
             } else {
                 30 * 60
@@ -571,6 +607,15 @@ pub(crate) fn restart(app: &AppHandle, data: &Desktop) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resuming_during_a_check_wakes_the_worker_once() {
+        let schedule = Schedule::default();
+        schedule.resume();
+        schedule.resume();
+        assert!(schedule.wait(Duration::from_secs(1)));
+        assert!(!schedule.wait(Duration::ZERO));
+    }
 
     #[test]
     fn checking_needs_a_public_key_https_endpoints_and_signed_versions() {
@@ -601,25 +646,27 @@ mod tests {
     }
 
     #[test]
-    fn inactive_and_already_installed_releases_do_not_run() {
+    fn only_complete_installations_are_recorded() {
         let tmp = tempfile::tempdir_in("target").unwrap();
         let dir = tmp.path();
         let current = Version::new(2, 0, 0);
-        assert!(Stage::pending(dir, &current, false, true).is_none());
-        assert!(Stage::pending(dir, &current, true, false).is_none());
+        assert!(Stage::pending(dir, &current, false).is_none());
         assert!(Stage::read(dir).is_none());
         let release = json!({"version":"2.0.0", "notes":"installed", "platforms":{}});
         Stage::replace(dir, &release, Some(b"test")).unwrap();
-        assert!(Stage::pending(dir, &Version::new(1, 0, 0), true, false).is_none());
-        assert!(Stage::pending(dir, &current, true, false).is_none());
+        assert!(
+            !Stage::pending(dir, &Version::new(1, 0, 0), true)
+                .unwrap()
+                .tried
+        );
         assert!(!Stage::read(dir).unwrap().tried);
-        assert!(Stage::pending(dir, &Version::new(3, 0, 0), false, true).is_none());
+        assert!(Stage::pending(dir, &Version::new(3, 0, 0), false).is_none());
         assert!(!Stage::read(dir).unwrap().tried);
-        assert!(Stage::pending(dir, &current, true, true).is_none());
+        assert!(Stage::pending(dir, &current, true).is_none());
         let saved = Stage::read(dir).unwrap();
         assert!(saved.tried);
         assert_eq!(saved.release["notes"], "installed");
-        assert!(Stage::pending(dir, &current, true, true).is_none());
+        assert!(Stage::pending(dir, &current, true).is_none());
     }
 
     #[test]
@@ -635,9 +682,10 @@ mod tests {
         .unwrap();
         for (major, complete) in [(1, true), (1, false), (2, false)] {
             let current = Version::new(major, 0, 0);
-            let stage = Stage::pending(dir, &current, complete, true).unwrap();
+            let stage = Stage::pending(dir, &current, complete).unwrap();
             assert_eq!(
                 decide::<()>(
+                    true,
                     stage.tried,
                     || Some(42),
                     || panic!("verified"),
@@ -647,6 +695,7 @@ mod tests {
             );
             assert_eq!(
                 decide(
+                    true,
                     stage.tried,
                     || None,
                     || Some(()),
@@ -661,27 +710,55 @@ mod tests {
     }
 
     #[test]
+    fn a_manual_installer_has_priority_even_before_an_automatic_attempt() {
+        for auto in [true, false] {
+            assert_eq!(
+                decide::<()>(
+                    auto,
+                    false,
+                    || Some(42),
+                    || panic!("verified"),
+                    || panic!("checked files")
+                ),
+                Action::Exit(42)
+            );
+        }
+        for tried in [true, false] {
+            assert_eq!(
+                decide::<()>(
+                    false,
+                    tried,
+                    || None,
+                    || panic!("verified"),
+                    || panic!("checked files")
+                ),
+                Action::Open
+            );
+        }
+    }
+
+    #[test]
     fn only_a_verified_update_with_no_files_in_use_is_installed() {
-        let installer = || panic!("looked for an installer before the first attempt");
+        let installer = || None;
         assert_eq!(
-            decide::<()>(false, installer, || None, || panic!("checked files")),
+            decide::<()>(true, false, installer, || None, || panic!("checked files")),
             Action::Open
         );
         let verify = || Some(());
         let unavailable = || Err(io::Error::other("unavailable"));
         assert_eq!(
-            decide(false, installer, verify, unavailable),
+            decide(true, false, installer, verify, unavailable),
             Action::Problem(
                 "更新できるか確認できません。Windows を再起動してから、もう一度お試しください。"
                     .into()
             )
         );
         assert_eq!(
-            decide(false, installer, verify, || Ok(vec!["a.exe".into(), "b.exe".into()])),
+            decide(true, false, installer, verify, || Ok(vec!["a.exe".into(), "b.exe".into()])),
             Action::Problem("次の起動時にもう一度試します。a.exe、b.exe が Tavluk のファイルを使用中です。終了してください。".into())
         );
         assert_eq!(
-            decide(false, installer, verify, || Ok(vec![])),
+            decide(true, false, installer, verify, || Ok(vec![])),
             Action::Install(())
         );
     }

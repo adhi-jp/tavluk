@@ -331,6 +331,20 @@ fn invalid_utf8_is_preserved_and_reported() {
 }
 
 #[test]
+fn truncating_settings_during_a_save_does_not_resume_updates() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let path = tmp.path().join("tavluk.toml");
+    fs::write(&path, "[update]\nauto = false").unwrap();
+    let mut watcher = Watcher::new(tmp.path());
+    fs::write(&path, "").unwrap();
+    assert!(watcher.refresh().unwrap().is_none());
+    assert!(!watcher.settings().auto_update);
+    assert!(!Watcher::new(tmp.path()).settings().auto_update);
+    fs::write(&path, "[update]\nauto = true").unwrap();
+    assert!(watcher.refresh().unwrap().unwrap().auto_update);
+}
+
+#[test]
 fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let path = tmp.path().join("tavluk.toml");
