@@ -43,7 +43,9 @@ export function tidy(answer: string) {
     const start = /^\s*((?:>\s*)*)(`{3,}(?=[^`]*$)|~{3,})/.exec(line);
     if (start) {
       // More quote signs than before the fence belong to the code.
-      quote = new RegExp(`^(?:\\s*> ?){${start[1]!.split(">").length - 1}}`);
+      const depth = start[1]!.split(">").length - 1;
+      // Only one part may match a space: a choice at each sign doubles the time to fail.
+      quote = depth ? new RegExp(`^(?:\\s*>){${depth}} ?`) : /^/;
       fence = start[2]!;
       continue;
     }
