@@ -727,15 +727,28 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
     server.quiet();
     hold(json!(["other"]));
     delivered(&mut server, 3);
+    // An incomplete first line outside the previous set still blocks the call.
     hold(json!(["other", "sub", "main", true]));
     link.send(json!({"wake":4}));
     server.quiet();
     hold(json!(["other", "sub", "main"]));
     delivered(&mut server, 4);
 
+    // The previous set still has a main, but another one just opened.
+    hold(json!(["fresh", "new", "new"]));
+    link.send(json!({"wake":13}));
+    server.quiet();
     hold(json!(["main"]));
+    let mut pipe = go(&mut server, 13, "new");
+    pipe.send(json!({"go":false}));
+    done(&mut server, 13, false);
+
+    // One remembered file disappeared. The remaining one is a subagent.
+    hold(json!(["fresh"]));
+    fs::remove_file(dir.join("sessions/2026/01/02/rollout-fresh.jsonl")).unwrap();
     link.send(json!({"wake":5}));
     done(&mut server, 5, false);
+    // A main outside that set must be found and rechecked on each wake.
     hold(json!(["main", "main", "main"]));
     for (id, answer) in [(6, "{\"go\":false}\n"), (7, ""), (8, "broken\n")] {
         link.send(json!({"wake":id}));

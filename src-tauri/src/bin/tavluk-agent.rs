@@ -3,7 +3,7 @@ mod holders;
 
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     env,
     fs::{self, File},
     io::{self, BufRead, BufReader, Write},
@@ -189,7 +189,12 @@ fn add_main(meta: &Value, main: &mut Option<String>) -> io::Result<()> {
     Ok(())
 }
 
-fn held(pid: u32, files: &[PathBuf], main: &mut Option<String>) -> io::Result<()> {
+fn held(
+    pid: u32,
+    files: &[PathBuf],
+    open: &mut HashSet<PathBuf>,
+    main: &mut Option<String>,
+) -> io::Result<()> {
     if files.is_empty()
         || !holders::users(files)?
             .iter()
@@ -200,9 +205,10 @@ fn held(pid: u32, files: &[PathBuf], main: &mut Option<String>) -> io::Result<()
     // Restart Manager reports holders of the set, without identifying the individual files.
     if files.len() > 1 {
         let (left, right) = files.split_at(files.len() / 2);
-        held(pid, left, main)?;
-        return held(pid, right, main);
+        held(pid, left, open, main)?;
+        return held(pid, right, open, main);
     }
+    open.insert(files[0].clone());
     let file = File::options()
         .read(true)
         .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
@@ -218,7 +224,7 @@ fn main_of_lines() -> io::Result<String> {
     Ok(main.unwrap_or_default())
 }
 
-fn conversation(pid: u32) -> io::Result<Option<String>> {
+fn conversation(pid: u32, open: &mut HashSet<PathBuf>) -> io::Result<Option<String>> {
     let home = env::var_os("CODEX_HOME")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from)
@@ -226,8 +232,14 @@ fn conversation(pid: u32) -> io::Result<Option<String>> {
         .ok_or(io::ErrorKind::NotFound)?;
     let mut files = Vec::new();
     rollouts(&home.join("sessions"), &mut files)?;
+    // Group the last open files so Restart Manager can usually rule out
+    // the rest in one query. Check both groups again for a single main.
+    let previous: Vec<_> = files.extract_if(.., |path| open.contains(path)).collect();
+    open.clear();
     let mut main = None;
-    held(pid, &files, &mut main)?;
+    let first = held(pid, &previous, open, &mut main);
+    let rest = held(pid, &files, open, &mut main);
+    first.and(rest)?;
     Ok(main)
 }
 
@@ -261,6 +273,7 @@ fn queue(exe: &Path, thread: &str) -> bool {
 
 fn wakes(receive: mpsc::Receiver<u64>) {
     let codex = parent().and_then(|pid| Some((pid, holders::image(pid)?)));
+    let mut open = HashSet::new();
     while let Ok(mut id) = receive.recv() {
         let Some((pid, ref exe)) = codex else {
             woken(id, false);
@@ -268,7 +281,7 @@ fn wakes(receive: mpsc::Receiver<u64>) {
         };
         let mut until = Instant::now() + Duration::from_secs(60);
         loop {
-            let found = conversation(pid);
+            let found = conversation(pid, &mut open);
             let remaining = until.saturating_duration_since(Instant::now());
             let wait = if found.is_err() {
                 remaining.min(TIMEOUT)
