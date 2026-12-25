@@ -1,4 +1,6 @@
 import type { IBufferRange, ILinkHandler, ILinkProvider, Terminal } from "@xterm/xterm";
+import { ipc } from "./ipc";
+import { shortcut } from "./keys";
 
 const maxLength = 16384;
 const absolute = /^(?:[a-z]:[\\/]|[\\/]|~[\\/])/i;
@@ -200,30 +202,48 @@ export function findLinks(text: string): TextLink[] {
 export type Cell = { text: string; width: number };
 export type CellLink = TextLink & { range: IBufferRange };
 
-export function bindLinks(terminal: Terminal, show: (target: string) => void,
-                          open: (candidates: string[], row: number, osc: boolean) => void) {
-  type Hit = { candidates: string[]; row: number; osc: boolean };
+export function bindLinks(terminal: Terminal, show: (target: string, hint?: string) => void,
+                          open: (candidates: string[], row: number, osc: boolean) => void,
+                          report: (error: unknown) => void) {
+  type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange };
   let hovered: Hit | undefined;
   let viewportY: number;
   let pressed: Hit | undefined;
+  // Ctrl+Shift+C keeps copying selected text, except a part of an OSC 8 link:
+  // only there do the selected cells and the target certainly belong together.
+  const copiesTarget = ({ osc, range }: Hit) => {
+    if (!terminal.hasSelection()) return true;
+    const selected = terminal.getSelectionPosition();
+    if (!osc || !selected) return false;
+    // Selections count from 0 with an exclusive end, links from 1 inclusive.
+    const cell = (x: number, y: number) => y * terminal.cols + x;
+    return cell(selected.start.x, selected.start.y) >= cell(range.start.x - 1, range.start.y - 1) &&
+      cell(selected.end.x, selected.end.y) <= cell(range.end.x, range.end.y - 1);
+  };
+  const describe = (hit: Hit, copied = false) => {
+    const hint = copied ? "リンク先をコピーしました"
+      : `Ctrl + クリック 開く　Ctrl + Shift + C ${copiesTarget(hit) ? "リンク先" : "選択した文字"}をコピー`;
+    show(hit.candidates[0]!.slice(0, maxLength), hint);
+  };
   const hover = (hit: Hit) => {
     hovered = hit;
     viewportY = terminal.buffer.active.viewportY;
-    show(hit.candidates[0]!.slice(0, maxLength));
+    describe(hit);
   };
   const leave = () => { hovered = undefined; show(""); };
   const render = terminal.onRender(() => {
     if (hovered && viewportY !== terminal.buffer.active.viewportY) leave();
   });
+  const selection = terminal.onSelectionChange(() => { if (hovered) describe(hovered); });
   const handler: ILinkHandler = {
     allowNonHttpProtocols: true,
     activate() {},
-    hover(_, text, range) { hover({ candidates: [text], row: range.start.y, osc: true }); },
+    hover(_, text, range) { hover({ candidates: [text], row: range.start.y, osc: true, range }); },
     leave,
   };
   terminal.options.linkHandler = handler;
   terminal.registerLinkProvider(linkProvider(terminal, {
-    hover(link) { hover({ candidates: link.candidates, row: link.range.start.y, osc: false }); },
+    hover({ candidates, range }) { hover({ candidates, row: range.start.y, osc: false, range }); },
     leave,
   }));
 
@@ -249,10 +269,22 @@ export function bindLinks(terminal: Terminal, show: (target: string) => void,
     }
     pressed = undefined;
   };
+  const key = (event: KeyboardEvent) => {
+    const hit = hovered;
+    if (!hit || shortcut(event, false) !== "copy" || !copiesTarget(hit)) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    // A held key must not replace the selection that its first press copied.
+    if (event.repeat) return;
+    void ipc.copy(hit.candidates[0]!).then(() => { if (hovered === hit && copiesTarget(hit)) describe(hit, true); }, report);
+  };
+  element?.addEventListener("keydown", key, true);
   element?.addEventListener("mousedown", down, true);
   element?.addEventListener("mouseup", up, true);
   return () => {
     render.dispose();
+    selection.dispose();
+    element?.removeEventListener("keydown", key, true);
     element?.removeEventListener("mousedown", down, true);
     element?.removeEventListener("mouseup", up, true);
   };

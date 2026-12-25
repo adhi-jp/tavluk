@@ -1,7 +1,14 @@
 import { expect, test, vi } from "vitest";
-import type { ILink } from "@xterm/xterm";
+import type { IBufferRange, ILink } from "@xterm/xterm";
 import { bindLinks, cellLinks, classifyTarget, findLinks, linkProvider } from "../../src/lib/links";
 import { createTerminal } from "../../src/lib/terminal";
+import { ipc } from "../../src/lib/ipc";
+
+const hints = {
+  link: "Ctrl + クリック 開く　Ctrl + Shift + C リンク先をコピー",
+  selection: "Ctrl + クリック 開く　Ctrl + Shift + C 選択した文字をコピー",
+  copied: "リンク先をコピーしました",
+};
 
 function mouse(type: string, ctrlKey = true, button = 0) {
   const options = { bubbles: true, cancelable: true, ctrlKey, button };
@@ -11,25 +18,48 @@ function mouse(type: string, ctrlKey = true, button = 0) {
     : new MouseEvent(type, options);
 }
 
+function key(options: { shiftKey?: boolean; repeat?: boolean; isComposing?: boolean }) {
+  return Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), {
+    key: options.shiftKey === false ? "c" : "C", ctrlKey: true, shiftKey: true,
+    altKey: false, metaKey: false, isComposing: false, keyCode: 67, repeat: false,
+  }, options);
+}
+
 function bound() {
   const terminal = createTerminal();
   const element = globalThis.document?.createElement("div") ?? new EventTarget();
   let render!: () => void;
+  let selectionChanged = () => {};
+  let selection: IBufferRange | undefined;
   Object.defineProperties(terminal, {
     element: { value: element },
     onRender: { value: (listener: () => void) => { render = listener; return { dispose() {} }; } },
+    onSelectionChange: { value: (listener: () => void) => {
+      selectionChanged = listener;
+      return { dispose() { selectionChanged = () => {}; } };
+    } },
   });
+  vi.spyOn(terminal, "hasSelection").mockImplementation(() => !!selection);
+  vi.spyOn(terminal, "getSelectionPosition").mockImplementation(() => selection);
+  const copy = vi.spyOn(ipc, "copy").mockReset().mockResolvedValue(undefined);
   const focus = vi.spyOn(terminal, "focus").mockImplementation(() => {});
   const register = vi.spyOn(terminal, "registerLinkProvider");
-  const show = vi.fn(), open = vi.fn();
-  const dispose = bindLinks(terminal, show, open);
+  const show = vi.fn(), open = vi.fn(), report = vi.fn();
+  const dispose = bindLinks(terminal, show, open, report);
   const handler = terminal.options.linkHandler!;
   const provider = register.mock.calls[0]![0];
   const send = (type: string, ctrl = true, button = 0) => element.dispatchEvent(mouse(type, ctrl, button));
   const range = { start: { x: 4, y: 5 }, end: { x: 10, y: 5 } };
   const hover = (uri: string, y = 5) => handler.hover!(mouse("mousemove"), uri, { ...range, start: { x: 4, y } });
-  return { terminal, focus, show, open, handler, provider, send, hover, range, render,
-    close() { dispose(); terminal.dispose(); } };
+  // Buffer cells as xterm reports a selection: from 0, with an exclusive end.
+  const select = (start?: [number, number], end?: [number, number]) => {
+    selection = start && { start: { x: start[0], y: start[1] }, end: { x: end![0], y: end![1] } };
+    selectionChanged();
+  };
+  // False means that the key was consumed before xterm could see it.
+  const press = (options: Parameters<typeof key>[0] = {}) => element.dispatchEvent(key(options));
+  return { terminal, focus, show, open, report, copy, handler, provider, send, select, press, hover, range, render,
+    dispose, close() { dispose(); terminal.dispose(); } };
 }
 
 test("only captured Ctrl+left clicks focus and open an OSC 8 destination once", () => {
@@ -38,7 +68,7 @@ test("only captured Ctrl+left clicks focus and open an OSC 8 destination once", 
     expect(handler.allowNonHttpProtocols).toBe(true);
     const uri = "file://host/home/u/猫%201.png";
     hover(uri);
-    expect(show).toHaveBeenCalledWith(uri);
+    expect(show).toHaveBeenCalledWith(uri, hints.link);
     expect(send("mousedown", false)).toBe(true);
     send("mouseup", false);
     send("mousedown", true, 2);
@@ -53,6 +83,187 @@ test("only captured Ctrl+left clicks focus and open an OSC 8 destination once", 
     handler.leave!(mouse("mouseleave"), uri, range);
     expect(show).toHaveBeenLastCalledWith("");
   } finally { close(); }
+});
+
+test("Ctrl+Shift+C copies the unchanged link target when nothing is selected", async () => {
+  const { show, copy, press, hover, close } = bound();
+  try {
+    const uri = "https://example.invalid/\u202egnp.a";
+    hover(uri);
+    expect(show).toHaveBeenLastCalledWith(uri, hints.link);
+    expect(press()).toBe(false);
+    expect(copy).toHaveBeenCalledExactlyOnceWith(uri);
+    await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(uri, hints.copied));
+  } finally { close(); }
+});
+
+test("a selection inside an OSC 8 link copies the target and stays", () => {
+  const { terminal, show, copy, select, press, hover, close } = bound();
+  const clear = vi.spyOn(terminal, "clearSelection");
+  try {
+    hover("a.png");
+    for (const [start, end] of [[3, 10], [5, 8], [3, 4], [9, 10]] as const) {
+      select([start, 4], [end, 4]);
+      expect(show).toHaveBeenLastCalledWith("a.png", hints.link);
+      expect(press()).toBe(false);
+      expect(copy).toHaveBeenLastCalledWith("a.png");
+    }
+    expect(copy).toHaveBeenCalledTimes(4);
+    expect(clear).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+test("a selection reaching outside an OSC 8 link leaves Ctrl+Shift+C alone", () => {
+  const { show, copy, select, press, hover, close } = bound();
+  try {
+    hover("a.png");
+    for (const [start, end] of [
+      [[2, 4], [10, 4]], [[3, 4], [11, 4]], [[5, 3], [8, 4]], [[5, 4], [8, 5]],
+    ] as [number, number][][]) {
+      select(start, end);
+      expect(show).toHaveBeenLastCalledWith("a.png", hints.selection);
+      expect(press()).toBe(true);
+      expect(press({ repeat: true })).toBe(true);
+    }
+    expect(copy).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+test("a selection is compared with a link over two rows cell by cell", () => {
+  const { show, copy, select, press, handler, close } = bound();
+  try {
+    handler.hover!(mouse("mousemove"), "a.png", { start: { x: 79, y: 5 }, end: { x: 3, y: 6 } });
+    for (const [start, end, hint] of [
+      [[78, 4], [3, 5], hints.link], [[0, 5], [2, 5], hints.link], [[79, 4], [80, 4], hints.link],
+      [[77, 4], [3, 5], hints.selection], [[78, 4], [4, 5], hints.selection],
+    ] as [[number, number], [number, number], string][]) {
+      select(start, end);
+      expect(show).toHaveBeenLastCalledWith("a.png", hint);
+      expect(press()).toBe(hint === hints.selection);
+    }
+    expect(copy).toHaveBeenCalledTimes(3);
+  } finally { close(); }
+});
+
+test("a link found in the text is copied only without a selection", async () => {
+  const { terminal, provider, show, copy, select, press, close } = bound();
+  try {
+    await new Promise<void>(done => terminal.write("saved a.png", done));
+    const link = (await new Promise<ILink[] | undefined>(done => provider.provideLinks(1, done)))![0]!;
+    link.hover!(mouse("mousemove"), link.text);
+    select([6, 0], [11, 0]);
+    expect(show).toHaveBeenLastCalledWith("saved a.png", hints.selection);
+    expect(press()).toBe(true);
+    expect(copy).not.toHaveBeenCalled();
+    select();
+    expect(show).toHaveBeenLastCalledWith("saved a.png", hints.link);
+    expect(press()).toBe(false);
+    expect(copy).toHaveBeenCalledExactlyOnceWith("saved a.png");
+  } finally { close(); }
+});
+
+test("Ctrl+Shift+C passes without a link under the pointer and while composing", () => {
+  const { show, copy, select, press, hover, handler, range, close } = bound();
+  try {
+    expect(press()).toBe(true);
+    select([0, 0], [2, 0]);
+    select();
+    expect(show).not.toHaveBeenCalled();
+    hover("a.png");
+    expect(press({ isComposing: true })).toBe(true);
+    handler.leave!(mouse("mouseleave"), "a.png", range);
+    expect(press()).toBe(true);
+    expect(press({ repeat: true })).toBe(true);
+    expect(copy).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+test("a repeated Ctrl+Shift+C is consumed without copying the target", () => {
+  const { show, copy, select, press, hover, close } = bound();
+  try {
+    hover("a.png");
+    expect(press({ repeat: true })).toBe(false);
+    select([4, 4], [6, 4]);
+    expect(press({ repeat: true })).toBe(false);
+    expect(copy).not.toHaveBeenCalled();
+    expect(show).toHaveBeenLastCalledWith("a.png", hints.link);
+  } finally { close(); }
+});
+
+test("Ctrl+C over a link never copies the target", () => {
+  const { copy, select, press, hover, close } = bound();
+  try {
+    hover("a.png");
+    expect(press({ shiftKey: false })).toBe(true);
+    select([4, 4], [6, 4]);
+    expect(press({ shiftKey: false })).toBe(true);
+    expect(copy).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+test("the copy notice lasts until the selection changes or the pointer leaves", async () => {
+  const { show, select, press, hover, handler, range, close } = bound();
+  try {
+    hover("a.png");
+    for (const [start, end, hint] of [[4, 6, hints.link], [0, 6, hints.selection]] as const) {
+      press();
+      await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("a.png", hints.copied));
+      select([start, 4], [end, 4]);
+      expect(show).toHaveBeenLastCalledWith("a.png", hint);
+      select();
+    }
+    press();
+    await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith("a.png", hints.copied));
+    handler.leave!(mouse("mouseleave"), "a.png", range);
+    expect(show).toHaveBeenLastCalledWith("");
+    hover("a.png");
+    expect(show).toHaveBeenLastCalledWith("a.png", hints.link);
+  } finally { close(); }
+});
+
+test("a copy that finishes after the pointer or the selection moved on shows nothing", async () => {
+  const { show, copy, select, press, hover, handler, range, close } = bound();
+  try {
+    for (const next of [
+      () => select([0, 4], [6, 4]),
+      () => handler.leave!(mouse("mouseleave"), "a.png", range),
+      () => { handler.leave!(mouse("mouseleave"), "a.png", range); hover("b.png"); },
+    ]) {
+      let finish!: () => void;
+      copy.mockReturnValueOnce(new Promise<void>(done => { finish = done; }));
+      hover("a.png");
+      press();
+      next();
+      const calls = show.mock.calls.length;
+      finish();
+      await new Promise(done => setTimeout(done));
+      expect(show).toHaveBeenCalledTimes(calls);
+      select();
+    }
+  } finally { close(); }
+});
+
+test("a failed copy of a link target is reported", async () => {
+  const { show, copy, report, press, hover, close } = bound();
+  try {
+    const failure = new Error("clipboard busy");
+    copy.mockRejectedValueOnce(failure);
+    hover("a.png");
+    press();
+    await vi.waitFor(() => expect(report).toHaveBeenCalledExactlyOnceWith(failure));
+    expect(show).toHaveBeenLastCalledWith("a.png", hints.link);
+  } finally { close(); }
+});
+
+test("unbinding stops following the keys and the selection", () => {
+  const { terminal, show, copy, select, press, hover, dispose } = bound();
+  hover("a.png");
+  dispose();
+  select([0, 0], [2, 0]);
+  expect(press()).toBe(true);
+  expect(copy).not.toHaveBeenCalled();
+  expect(show).toHaveBeenCalledOnce();
+  terminal.dispose();
 });
 
 test("a redraw can replace a text link between press and release", async () => {
@@ -99,7 +310,7 @@ test("a render clears a scrolled target unless xterm already hovered again", asy
     await new Promise<void>(done => terminal.write("\r\n", done));
     hover("new.png");
     render();
-    expect(show).toHaveBeenLastCalledWith("new.png");
+    expect(show).toHaveBeenLastCalledWith("new.png", hints.link);
   } finally { close(); }
 });
 

@@ -108,7 +108,7 @@
       </div>
     {/if}
   </aside>
-  {#if current?.target}<LinkTarget target={current.target}/>{/if}
+  {#if current?.target}<LinkTarget target={current.target} hint={current.targetHint}/>{/if}
 </main>
 {#if ws.picture}
   {#key ws.picture.info.id}

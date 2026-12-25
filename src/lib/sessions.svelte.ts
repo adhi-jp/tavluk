@@ -40,6 +40,7 @@ export class Tab implements Receiver {
   get repeatDirectory() { return this.inherited ?? this.cwd; }
   history?: DirectoryHistory;
   target = $state("");
+  targetHint = $state("");
   private unbindLinks?: () => void;
   running = $state<boolean>();
   stale = $state(true);
@@ -111,9 +112,12 @@ export class Tab implements Receiver {
       this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
     };
     if (this.restored) trackDirectory();
-    this.unbindLinks = bindLinks(screen.terminal, text => this.target = text, (candidates, row, osc) => {
+    this.unbindLinks = bindLinks(screen.terminal, (text, hint = "") => {
+      this.target = text;
+      this.targetHint = hint;
+    }, (candidates, row, osc) => {
       if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc);
-    });
+    }, this.report);
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {
