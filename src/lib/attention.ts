@@ -39,7 +39,8 @@ export class Output {
 
   printed(bytes: Uint8Array) {
     let visible = false;
-    for (const b of bytes) {
+    for (let i = 0; i < bytes.length; i++) {
+      const b = bytes[i]!;
       if (b === 27) {
         this.mode = this.mode === "string" ? "end" : "escape";
       } else if (b === 24 || b === 26 || b === 7 || this.mode === "end") {
@@ -48,7 +49,15 @@ export class Output {
         this.mode = b === 91 ? "csi" : [93, 80, 88, 94, 95].includes(b) ? "string" : "text";
       } else if (this.mode === "csi") {
         if (b >= 64 && b <= 126) this.mode = "text";
-      } else if (this.mode === "text" && b > 32 && b !== 127) visible = true;
+      } else if (this.mode === "text" && b > 32 && b !== 127) {
+        visible = true;
+        // Only ESC can leave text mode. Skip long runs, but keep parsing
+        // control sequences so the next frame starts in the right mode.
+        if (i + 8 >= bytes.length || bytes[i + 1] === 27) continue;
+        i = bytes.indexOf(27, i + 1);
+        if (i < 0) break;
+        this.mode = "escape";
+      }
     }
     return visible;
   }

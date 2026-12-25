@@ -47,4 +47,9 @@ test("split control strings and cursor repositioning do not count as printed tex
   const prints = (text: string) => output.printed(new TextEncoder().encode(text));
   for (const chunk of ["\x1b]7", "501;state=done", "\x1b", "\\", "\x1b[123;42H\r\n"]) expect(prints(chunk)).toBe(false);
   expect(prints("猫")).toBe(true);
+  expect(prints("x".repeat(65530) + "\x1b]7501")).toBe(true);
+  expect(prints(";state=working\x07")).toBe(false);
+  expect(prints("x".repeat(100) + "\x1b[")).toBe(true);
+  expect(prints("123;42H")).toBe(false);
+  expect(prints("text after the cursor move")).toBe(true);
 });
