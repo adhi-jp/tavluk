@@ -1,4 +1,5 @@
 import type { Layout, Profile } from "./model";
+import type { Letter } from "./letters.svelte";
 import type { Notice } from "./notices.svelte";
 import type { Settings } from "./settings";
 import { invoke } from "@tauri-apps/api/core";
@@ -47,6 +48,7 @@ export const ipc = {
   distributions: () => invoke<string[]>("distributions"),
   pick: () => invoke<string | null>("pick_directory"),
   validate: (profile: Profile, inherited?: string) => invoke<string>("validate_profile", { profile, inherited }),
+  letters: () => invoke<{ on: boolean; list: Letter[] }>("letters"),
   keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
   hasAiKey: () => invoke<boolean>("has_ai_key"),
   saveAiKey: (url: string, key: string | null) => invoke<void>("save_ai_key", { url, key }),

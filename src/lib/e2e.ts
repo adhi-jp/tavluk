@@ -18,6 +18,7 @@ function api(ws: Workspace) {
     get notices() {
       return ws.notices.list.map(({ id, tab, label, text, unread }) => ({ id, tab, label, text, unread }));
     },
+    get letters() { return structuredClone(ws.letters.list); },
     get groups() {
       return ws.layout.groups.map(group => ({
         ...group, tabs: group.tabs.map(entry => {

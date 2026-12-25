@@ -38,6 +38,7 @@
       }),
       listen<[number, number]>("select-tab", e => ws.activate(...e.payload)),
       listen("notification-failed", ws.notificationError),
+      listen("letters", () => ws.letters.change()),
       listen<ImageChange>("image-change", e => ws.previews.change(e.payload)),
       listen<Update>("update", e => ws.pendingUpdate = e.payload),
     ];

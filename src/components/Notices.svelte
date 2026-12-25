@@ -1,19 +1,33 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { ipc } from "../lib/ipc";
   import type { Workspace } from "../lib/workspace.svelte";
   import AiKey from "./AiKey.svelte";
   import Icon from "./Icon.svelte";
+  import Letter from "./Letter.svelte";
   import NoticeEntry from "./NoticeEntry.svelte";
 
   let { ws }: { ws: Workspace } = $props();
   let editing = $state<{ url: string; stored: boolean }>();
   let unreadOnly = $state(false);
+  const switchable = $derived(ws.letters.on || ws.letters.list.length > 0);
+  const letters = $derived(switchable && ws.letters.selected);
+  const title = $derived(letters ? "letters-title" : "history-title");
+  const unread = $derived(ws.letters.unread());
   const waiting = $derived(ws.tabs.flatMap(entry => {
     const tab = ws.sessions.get(entry.id);
     return tab?.state === "blocked" && !tab.exited ? [{ entry, tab }] : [];
   }));
   const history = $derived(unreadOnly ? ws.notices.list.filter(notice => notice.unread) : ws.notices.list);
   const canRead = $derived(ws.notices.unread > 0 || ws.sessions.tabs.some(tab => typeof tab.stateNotice === "number"));
+
+  async function navigate(e: KeyboardEvent) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    ws.letters.selected = !letters;
+    await tick();
+    document.getElementById(title)?.focus();
+  }
 
   async function editKey() {
     const ai = ws.settings.ai;
@@ -52,20 +66,47 @@
     {/if}
   </section>
 
-  <section class="notice-group" aria-labelledby="history-title">
+  <section class="notice-group" aria-labelledby={title}>
     <div class="history-bar">
-      <h3 id="history-title">通知履歴</h3>
-      <div class="history-tools">
-        <label class="unread-filter"><input type="checkbox" bind:checked={unreadOnly}/>未読のみ</label>
-        <button class="read-all" aria-disabled={!canRead}
-          onclick={() => { if (canRead) ws.readAllNotices(); }}>すべて既読にする</button>
-      </div>
+      {#if switchable}
+        <div role="tablist" aria-label="履歴">
+          <button role="tab" id="history-title" aria-controls="history" aria-selected={!letters}
+            tabindex={letters ? -1 : 0} onkeydown={navigate} onclick={() => ws.letters.selected = false}>通知履歴</button>
+          <button role="tab" id="letters-title" aria-controls="letters" aria-selected={letters}
+            tabindex={letters ? 0 : -1} onkeydown={navigate} onclick={() => ws.letters.selected = true}>
+            伝言{#if unread}<span class="count" aria-label={"未取得 " + unread + " 件"}>{unread}</span>{/if}
+          </button>
+        </div>
+      {:else}
+        <h3 id="history-title">通知履歴</h3>
+      {/if}
+      {#if !letters}
+        <div class="history-tools">
+          <label class="unread-filter"><input type="checkbox" bind:checked={unreadOnly}/>未読のみ</label>
+          <button class="read-all" aria-disabled={!canRead}
+            onclick={() => { if (canRead) ws.readAllNotices(); }}>すべて既読にする</button>
+        </div>
+      {/if}
     </div>
-    {#each history as notice (notice.id)}
-      <NoticeEntry {ws} {notice}/>
-    {:else}
-      <p class="notice-empty">{unreadOnly ? "未読の通知はありません" : "通知はありません"}</p>
-    {/each}
+    <div hidden={letters}
+      {...switchable && { id: "history", role: "tabpanel", "aria-labelledby": "history-title", tabindex: 0 }}>
+      {#each history as notice (notice.id)}
+        <NoticeEntry {ws} {notice}/>
+      {:else}
+        <p class="notice-empty">{unreadOnly ? "未読の通知はありません" : "通知はありません"}</p>
+      {/each}
+    </div>
+    {#if switchable}
+      <div role="tabpanel" id="letters" aria-labelledby="letters-title" tabindex="0" hidden={!letters}>
+        {#if letters}
+          {#each ws.letters.list as letter (letter.id)}
+            <Letter {ws} {letter}/>
+          {:else}
+            <p class="notice-empty">伝言はありません</p>
+          {/each}
+        {/if}
+      </div>
+    {/if}
   </section>
 </section>
 {#if editing}

@@ -11,6 +11,7 @@ import { initial, moveTab } from "../../src/lib/model";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+  vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list: [] });
   vi.spyOn(ipc, "keepNotices").mockResolvedValue();
   vi.spyOn(ipc, "notice").mockResolvedValue();
 });

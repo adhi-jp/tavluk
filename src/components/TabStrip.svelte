@@ -201,6 +201,7 @@
       {#if !group.collapsed}
         {#each group.tabs as entry, ti (entry.id)}
           {@const tab = ws.sessions.get(entry.id)}
+          {@const mail = ws.letters.unread(entry.id)}
           {@const state = entry.kind ? "bell" : tab?.exited ? "exited" : tab?.state ?? "stopped"}
           <div role="treeitem" aria-level="2" aria-selected={ws.active === entry} tabindex="0"
             aria-posinset={ti + 1} aria-setsize={group.tabs.length}
@@ -221,6 +222,10 @@
               <span class="name" title={tab?.msg ?? entry.name}>{entry.name}</span>
             {/if}
             {#if tab?.unread || ws.notices.has(entry.id)}<span class="unread" role="img" aria-label="未読"></span>{/if}
+            {#if mail}
+              {@const description = "未取得の伝言 " + mail + " 件"}
+              <span class="mail" role="img" aria-label={description} title={description}><Icon name="mail" size={14}/>{mail}</span>
+            {/if}
             <span class="state" title={tab?.msg}>{entry.kind ? "未読 " + ws.notices.unread : tab?.label ?? "未起動"}</span>
             <button class="minor close" aria-label={entry.name + " を閉じる"} title="タブを閉じる" tabindex="-1"
               onclick={() => ws.close(entry)}><Icon name="close" size={14}/></button>

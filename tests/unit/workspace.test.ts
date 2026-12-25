@@ -10,6 +10,7 @@ import { defaults } from "../../src/lib/settings";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+  vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list: [] });
   vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

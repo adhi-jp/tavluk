@@ -1,0 +1,212 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { tick } from "svelte";
+import { render } from "svelte/server";
+import Notices from "../../src/components/Notices.svelte";
+import TabStrip from "../../src/components/TabStrip.svelte";
+import { ipc } from "../../src/lib/ipc";
+import type { Letter } from "../../src/lib/letters.svelte";
+import { Workspace } from "../../src/lib/workspace.svelte";
+import { expose } from "../../src/lib/e2e";
+
+beforeEach(() => {
+  vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+const from = { tab: 1, name: "api", agent: "claude" } as const;
+const to = { tab: 2, name: "web", agent: "codex" } as const;
+const letter: Letter = { id: 1, time: 1, from, to, text: "確認してください", state: "unread" };
+
+function page(ws: Workspace) {
+  return render(Notices, { props: { ws } }).body.replace(/<!--.*?-->/g, "");
+}
+
+test("history keeps its heading and tools when letters are off and empty", () => {
+  const ws = new Workspace();
+  ws.letters.selected = true;
+  const html = page(ws);
+  expect(html).not.toMatch(/tablist|tabpanel|伝言/);
+  expect(html).toContain('<h3 id="history-title">通知履歴</h3>');
+  expect(html).toContain("未読のみ");
+  expect(html).toContain("すべて既読にする");
+});
+
+test("only notification history offers read controls and only the selected tab takes focus", () => {
+  const ws = new Workspace();
+  ws.letters.on = true;
+  const history = page(ws);
+  expect(history).toContain('role="tablist"');
+  expect(history).toMatch(/role="tab"[^>]*aria-controls="history" aria-selected="true" tabindex="0"/);
+  expect(history).toMatch(/role="tab"[^>]*aria-controls="letters" aria-selected="false" tabindex="-1"/);
+  expect(history).toContain("未読のみ");
+  ws.letters.selected = true;
+  const letters = page(ws);
+  expect(letters).toMatch(/role="tab"[^>]*aria-controls="history" aria-selected="false" tabindex="-1"/);
+  expect(letters).toMatch(/role="tab"[^>]*aria-controls="letters" aria-selected="true" tabindex="0"/);
+  expect(letters).toContain('role="tabpanel" id="letters" aria-labelledby="letters-title"');
+  expect(letters).toContain("伝言はありません");
+  expect(letters).not.toMatch(/未読のみ|すべて既読にする/);
+});
+
+test("retained letters show delivery states without a zero badge", () => {
+  const ws = new Workspace();
+  ws.letters.list = [{ ...letter, id: 2, state: "undelivered" }, { ...letter, state: "read" }];
+  ws.letters.selected = true;
+  const html = page(ws);
+  expect(html).toContain("伝言");
+  expect(html).toMatch(/届かず[^]*取得済み/);
+  expect(html).not.toContain('class="count"');
+});
+
+test.each(["from", "to"] as const)("a closed %s keeps its name but loses its button", side => {
+  const ws = new Workspace();
+  ws.repeat();
+  ws.active!.name = "送信側";
+  ws.repeat();
+  ws.active!.name = "受信側";
+  ws.letters.list = [{ ...letter, [side]: { ...letter[side], tab: 47 } }];
+  ws.letters.selected = true;
+  const html = page(ws);
+  expect(html).toContain((side === "from" ? "api" : "送信側") + "</bdi>（Claude Code）");
+  expect(html).toContain((side === "to" ? "web" : "受信側") + "</bdi>（Codex）");
+  expect(html.includes("送信元を開く")).toBe(side !== "from");
+  expect(html.includes("宛先を開く")).toBe(side !== "to");
+});
+
+test("the bell leads to the notifications even after letters were read", () => {
+  const ws = new Workspace();
+  ws.letters.on = true;
+  ws.openNotices();
+  ws.letters.selected = true;
+  ws.openNotices();
+  expect(page(ws)).toMatch(/id="history-title"[^>]*aria-selected="true"/);
+});
+
+test("letters show local times and fold the entire plain text", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(2026, 0, 2, 8, 5));
+  const ws = new Workspace();
+  ws.letters.selected = true;
+  ws.letters.list = [
+    { ...letter, id: 2, time: Date.now(), text: "<img>\n" + "猫".repeat(3994) },
+    { ...letter, time: new Date(2026, 0, 1, 23, 59).getTime() },
+  ];
+  const html = page(ws);
+  expect(html).toContain("<time>08:05</time>");
+  expect(html).toContain("<time>1/1 23:59</time>");
+  expect(html).toContain("未取得");
+  expect(html).toMatch(/class="text folded" id="letter-2">&lt;img/);
+  expect(html).toContain("\n" + "猫".repeat(3994));
+});
+
+test.each([false, true])("incoming letters leave notifications and attention unchanged (waiting=%s)", async waiting => {
+  vi.spyOn(ipc, "notice").mockResolvedValue();
+  vi.spyOn(ipc, "keepNotices").mockResolvedValue();
+  const ws = new Workspace();
+  const sender = ws.sessions.get(ws.repeat()!)!;
+  ws.repeat();
+  ws.focused = true;
+  ws.openNotices();
+  if (waiting) sender.event({ state: "blocked", msg: "確認" });
+  await tick();
+  const sidebar = () => render(TabStrip, { props: { ws } }).body.replace(/<!--.*?-->/g, "");
+  const before = sidebar();
+  const notices = structuredClone(ws.notices.list);
+  const next = ws.nextAttention?.id;
+  if (waiting) {
+    expect(before).toContain('aria-label="通知の一覧（未読 1 件）"');
+    expect(before).toContain('aria-label="1 件の要確認"');
+    expect(before).toContain('aria-label="未読"');
+    expect(next).toBe(sender.key.id);
+  }
+  const list = [{ ...letter, id: 3, from: to, to: from }, { ...letter, id: 2 }, letter];
+  vi.spyOn(ipc, "letters").mockResolvedValue({ on: true, list });
+  ws.letters.change();
+  await tick();
+  ws.letters.selected = true;
+  const html = page(ws);
+  expect(html).toContain('伝言<span class="count" aria-label="未取得 3 件">3</span>');
+  expect(html).toContain("送信元を開く");
+  expect(html).toContain("宛先を開く");
+  const after = sidebar();
+  const row = (id: number) => after.slice(after.indexOf(`id="tab-${id}"`), after.indexOf(`id="tab-${id + 1}"`));
+  expect(row(1)).toContain('aria-label="未取得の伝言 1 件"');
+  expect(row(2)).toMatch(/aria-label="未取得の伝言 2 件" title="未取得の伝言 2 件"><svg.*<\/svg>2<\/span>/);
+  expect(after.replace(/<span class="mail".*?<\/span>/g, "")).toBe(before);
+  expect(ws.letters.unread()).toBe(3);
+  expect(ws.notices.list).toEqual(notices);
+  expect(ws.notices.unread).toBe(Number(waiting));
+  expect(ws.sessions.tabs.map(t => t.unread)).toEqual([waiting, false]);
+  expect(ws.nextAttention?.id).toBe(next);
+  expect(ipc.notice).toHaveBeenCalledTimes(Number(waiting));
+  expect(ipc.keepNotices).toHaveBeenCalledTimes(Number(waiting));
+});
+
+test.each(["reply", "error"])("a late %s cannot replace the last request's result", async result => {
+  const ws = new Workspace();
+  let finish!: () => void;
+  vi.spyOn(ipc, "letters").mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = () => result === "reply" ? resolve({ on: false, list: [] }) : reject("古いエラー");
+  })).mockResolvedValue({ on: true, list: [letter] });
+  const first = ws.letters.refresh();
+  await ws.letters.refresh();
+  finish();
+  await first;
+  expect(ws.letters.on).toBe(true);
+  expect(ws.letters.list).toEqual([letter]);
+  expect(ws.messages).toEqual([]);
+});
+
+test("events during a slow fetch share one follow-up even after failure", async () => {
+  const ws = new Workspace();
+  let fail!: () => void;
+  const read = vi.spyOn(ipc, "letters").mockReturnValueOnce(new Promise((_, reject) => {
+    fail = () => reject("伝言を取得できません。");
+  })).mockResolvedValueOnce({ on: true, list: [letter] }).mockResolvedValue({ on: false, list: [] });
+  const first = ws.letters.refresh();
+  for (let i = 0; i < 20; i++) ws.letters.change();
+  expect(read).toHaveBeenCalledOnce();
+  fail();
+  await first;
+  expect(ws.messages).toEqual(["伝言を取得できません。"]);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(ws.letters.unread()).toBe(1);
+  ws.letters.change();
+  await tick();
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(ws.letters.unread()).toBe(0);
+});
+
+test("unread totals follow the receiving tabs in the latest list", async () => {
+  vi.stubGlobal("window", {});
+  const ws = new Workspace();
+  expose(ws);
+  const list: Letter[] = [
+    { ...letter, id: 5, state: "read" }, { ...letter, id: 4, state: "undelivered" },
+    { ...letter, id: 3, from: to, to: from }, { ...letter, id: 2 }, letter,
+  ];
+  vi.spyOn(ipc, "letters").mockResolvedValueOnce({ on: true, list }).mockResolvedValue({ on: false, list: [letter] });
+  const counts = () => [ws.letters.unread(), ws.letters.unread(from.tab), ws.letters.unread(to.tab)];
+  await ws.letters.refresh();
+  expect(window.__tavluk?.letters).toEqual(list);
+  expect(counts()).toEqual([3, 1, 2]);
+  await ws.letters.refresh();
+  expect(window.__tavluk?.letters).toEqual([letter]);
+  expect(counts()).toEqual([1, 0, 1]);
+});
+
+test.each(["from", "to"])("reload reserves the closed tab id in %s even when letters are off", async side => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const list: Letter[] = [{ ...letter, id: 2 }, { ...letter, [side]: { ...from, tab: 47 }, state: "read" }];
+  vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({ layout: null, settings: ws.settings, update: null });
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "save").mockResolvedValue();
+  try {
+    await ws.attach();
+    expect(ws.letters.list).toEqual(list);
+    expect(ws.repeat()).toBe(48);
+  } finally { ws.stop(); }
+});

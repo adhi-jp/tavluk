@@ -1,6 +1,7 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { ipc, type Location, type Status, type Toast, type Update } from "./ipc";
+import { Letters } from "./letters.svelte";
 import { generatedLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
 import { classifyTarget } from "./links";
@@ -62,6 +63,7 @@ export class Workspace implements Actions {
     if (!this.messages.includes(message)) this.messages.push(message);
   };
 
+  letters = new Letters(this.report);
   previews = new Previews(this.report);
   picture = $derived(this.previews.shown(this.layout.active));
 
@@ -106,7 +108,7 @@ export class Workspace implements Actions {
     try {
       const attached = await ipc.attach();
       this.sessions.epoch = attached.epoch;
-      const data = await ipc.desktop();
+      const [data] = await Promise.all([ipc.desktop(), this.letters.refresh()]);
       if (this.stopped) return;
       this.apply(data.settings);
       // An event may have already superseded the desktop snapshot.
@@ -129,6 +131,7 @@ export class Workspace implements Actions {
         }
       }
       for (const n of this.notices.list) this.nextId = Math.max(this.nextId, n.tab + 1);
+      for (const { from, to } of this.letters.list) this.nextId = Math.max(this.nextId, from.tab + 1, to.tab + 1);
       this.saver = new Saver(attached.epoch, this.report);
       this.seen();
       await this.sessions.connect();
@@ -397,6 +400,7 @@ export class Workspace implements Actions {
   }
 
   openNotices() {
+    this.letters.selected = false;
     const existing = this.tabs.find(t => t.kind === "notices");
     if (existing) return this.select(existing.id);
     const id = this.nextId++;
