@@ -86,7 +86,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked -- `
+          # One run shows all failures.
+          cargo test --locked --no-fail-fast -- `
             --skip wsl_bash_ `
             --skip wsl_repository_recent_files_and_stalled_linux_process_group `
             --skip shutdown_stops_the_wsl_wrapper_and_its_running_queue_command `
