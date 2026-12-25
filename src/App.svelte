@@ -3,7 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { Workspace } from "./lib/workspace.svelte";
-  import { ipc, type ImageChange, type Update } from "./lib/ipc";
+  import type { ImageChange, Update } from "./lib/ipc";
   import { containing } from "./lib/model";
   import Preview from "./components/Preview.svelte";
   import OpenImage from "./components/OpenImage.svelte";
@@ -32,9 +32,7 @@
     const win = getCurrentWindow();
     const off: Promise<UnlistenFn>[] = [
       listen<number>("request-close", e => {
-        void ipc.acknowledgeClose(e.payload).then(current => {
-          if (current) ws.requestExit(() => win.destroy());
-        }).catch(ws.report);
+        void ws.windowClose(e.payload, connected, () => win.destroy()).catch(ws.report);
       }),
       listen<[number, number]>("select-tab", e => ws.activate(...e.payload)),
       listen("notification-failed", ws.notificationError),
@@ -45,7 +43,8 @@
     const registered = Promise.all(off.map(listener => listener.catch(ws.report)));
     window.addEventListener("keydown", ws.key, true);
     focus();
-    void registered.then(() => ws.attach()).then(async () => {
+    const connected = registered.then(() => ws.attach());
+    void connected.then(async () => {
       await tick();
       ws.focus();
       if (import.meta.env.MODE === "e2e") {
@@ -85,7 +84,7 @@
     </div>
   {/if}
   <aside class="messages" aria-live="polite">
-    {#each ws.messages as message}
+    {#each ws.messages as message (message)}
       <div role="alert">{message}
         <button aria-label="メッセージを閉じる" onclick={() => {
           ws.messages = ws.messages.filter(m => m !== message);

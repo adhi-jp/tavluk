@@ -428,6 +428,7 @@ export class Workspace implements Actions {
   }
 
   private async background(tabs: Tab[]) {
+    if (!tabs.length) return new Set<number>();
     const keys = tabs.map(tab => tab.key);
     try { return new Set(await ipc.background(this.sessions.epoch, keys)); }
     catch { return new Set(keys.map(key => key.id)); }
@@ -469,13 +470,25 @@ export class Workspace implements Actions {
     return this.requestExit(ipc.restartToUpdate, true);
   }
 
+  async windowClose(id: number, connected: Promise<void>, destroy: () => Promise<void>) {
+    // A reloaded page knows nothing about running programs until attach succeeds.
+    // Leave a failed or stalled attach to the native timeout dialog.
+    await connected;
+    if (this.ready && !this.stopped && await ipc.acknowledgeClose(id)) await this.requestExit(destroy);
+  }
+
   async requestExit(finish: () => Promise<void>, update = false) {
     if (this.quitting || this.confirm) return;
     // Exit covers these tabs even if the user cancels before their checks finish.
     this.checkingClose.clear();
     const exit = () => {
       this.quitting = true;
-      void finish().catch(e => { this.quitting = false; this.report(e); });
+      void finish().catch(async e => {
+        this.quitting = false;
+        this.report(e);
+        await tick();
+        this.focus();
+      });
     };
     const accept = async () => {
       this.quitting = true;

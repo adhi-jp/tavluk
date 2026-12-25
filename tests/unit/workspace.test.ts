@@ -310,6 +310,7 @@ test("restart skips the question for ended and unstarted tabs and never destroys
   const destroy = vi.spyOn(Window.prototype, "destroy").mockResolvedValue();
   const restart = vi.spyOn(ipc, "restartToUpdate").mockResolvedValue();
   await Promise.all([ws.restartToUpdate(), ws.restartToUpdate()]);
+  expect(ipc.background).not.toHaveBeenCalled();
   expect(ws.confirm).toBeUndefined();
   expect(restart).toHaveBeenCalledExactlyOnceWith();
   expect(destroy).not.toHaveBeenCalled();
@@ -372,12 +373,30 @@ test("restart asks again before discarding unsaved changes", async () => {
 
 test("a rejected restart reports the reason and leaves the page usable", async () => {
   const ws = new Workspace();
+  const focus = vi.spyOn(ws, "focus");
   vi.spyOn(ipc, "background").mockResolvedValue([]);
   vi.spyOn(ipc, "restartToUpdate").mockRejectedValue("更新ファイルを確認できません。");
   await ws.restartToUpdate();
   await vi.waitFor(() => expect(ws.quitting).toBe(false));
   expect(ws.messages).toEqual(["更新ファイルを確認できません。"]);
+  expect(focus).toHaveBeenCalled();
   expect(ws.repeat()).toBe(1);
+});
+
+test("a close during reattachment waits for restored tabs or leaves the native question in charge", async () => {
+  const ws = new Workspace();
+  const ack = vi.spyOn(ipc, "acknowledgeClose").mockResolvedValue(true);
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  await ws.windowClose(1, Promise.resolve(), destroy);
+  expect(ack).not.toHaveBeenCalled();
+  const restored = Promise.resolve().then(() => {
+    ws.repeat();
+    ws.ready = true;
+  });
+  await ws.windowClose(2, restored, destroy);
+  expect(ack).toHaveBeenCalledExactlyOnceWith(2);
+  expect(ws.confirm).toBeDefined();
+  expect(destroy).not.toHaveBeenCalled();
 });
 
 test("window close keeps its questions for running programs and a failed save", async () => {
