@@ -69,9 +69,19 @@ impl Input {
         // accepting native replies so they can never land inside the paste.
         let total = pending.bytes + bytes.len();
         if reply && total.saturating_add(pending.remaining) > INPUT_LIMIT {
-            return Ok(true);
-        }
-        if total > INPUT_LIMIT {
+            // Reserve one support reply beyond the normal limit. It must precede
+            // xterm's replies, but must never split a paste or block its tail.
+            if bytes != REPLY
+                || total > INPUT_LIMIT + REPLY.len()
+                || (pending.remaining > 0 && !pending.deferred.is_empty())
+            {
+                return Ok(true);
+            }
+        } else if total > INPUT_LIMIT
+            && !(pending.remaining > 0
+                && pending.deferred.front().is_some_and(|b| b == REPLY)
+                && total <= INPUT_LIMIT + REPLY.len())
+        {
             return Ok(false);
         }
         if !reply && bytes.contains(&b'\r') {
@@ -712,6 +722,29 @@ mod tests {
         assert!(send(b"\n".to_vec(), false));
         assert!(!send(vec![b'\r'; INPUT_LIMIT], false));
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn status_support_precedes_page_replies_even_during_a_large_paste() {
+        let input = Input::default();
+        let tail = 64 * 1024;
+        assert!(
+            input
+                .chunk(vec![1; INPUT_LIMIT - tail], false, tail, || {})
+                .unwrap()
+        );
+        assert!(input.push(REPLY.to_vec(), true).unwrap());
+        assert!(input.chunk(vec![2; tail], false, 0, || {}).unwrap());
+        // The writer has now drained the first chunk.
+        let mut pending = input.pending.lock().unwrap();
+        let sent = pending.queue.pop_front().unwrap();
+        pending.bytes -= sent.len();
+        drop(pending);
+        assert!(input.push(vec![3], true).unwrap());
+        assert_eq!(
+            input.pending.lock().unwrap().queue,
+            [vec![2; tail], REPLY.to_vec(), vec![3]]
+        );
     }
 
     #[test]

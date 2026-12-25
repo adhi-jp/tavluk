@@ -1025,9 +1025,9 @@ fn bash_profile(array: bool, legacy: bool) {
     let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let hooks = if array {
-        r#"PROMPT_COMMAND=('printf "HOOK=%s;" "$?"' 'printf "SECOND=%s;" "$?"')"#
+        r#"PROMPT_COMMAND=('printf "HOOK=%s;" "$?"' 'printf "SECOND=%s;" "$?"' prompt_work)"#
     } else {
-        r#"PROMPT_COMMAND='printf "HOOK=%s;" "$?"'"#
+        r#"PROMPT_COMMAND='printf "HOOK=%s;" "$?"; prompt_work'"#
     };
     let profile = r#"
         cd "$HOME"
@@ -1038,6 +1038,14 @@ fn bash_profile(array: bool, legacy: bool) {
         export LC_ALL=C
         set -u
         trap 'printf "TRAP=%s;" "$?"' ERR
+        prompt_work() {
+            if [[ ${start_prompt_work-} ]]; then
+                unset start_prompt_work
+                cd /tmp
+                sleep 30 &
+                prompt_work_pid=$!
+            fi
+        }
     "#;
     std::fs::write(
         home.path().join(".bash_profile"),
@@ -1108,7 +1116,27 @@ fn bash_profile(array: bool, legacy: bool) {
     }
     let output = String::from_utf8_lossy(&page.data);
     assert_eq!(output.matches("Done").count(), 1, "{output:?}");
-    page.send(b"exit\r", false);
+
+    page.data.clear();
+    page.send(b"cd /; start_prompt_work=1; false\r", false);
+    page.until("USER-PROMPT>");
+    let output = String::from_utf8_lossy(&page.data);
+    assert!(page.app.has_work(1, TAB).unwrap(), "{output:?}");
+    assert!(
+        output.contains("\x1b]133;D;1\x1b\\\x1b]133;A;jobs=1\x1b\\\x1b]7;file://")
+            && output.contains("/tmp\x1b\\"),
+        "{output:?}"
+    );
+    let before = output.split_once("HOOK=1;").unwrap().0;
+    assert!(
+        before.contains("\x1b]7;file://") && before.contains("/\x1b\\"),
+        "{output:?}"
+    );
+    assert_eq!(output.matches("TRAP=").count(), 1, "{output:?}");
+    page.send(
+        b"kill \"$prompt_work_pid\"; wait \"$prompt_work_pid\" || :; exit\r",
+        false,
+    );
     page.eof();
 }
 
