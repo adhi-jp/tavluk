@@ -168,7 +168,7 @@ use crate::{
     Desktop,
     language::{Language, Locale, Preference},
     layout::Layout,
-    messages::{Messages, RetainedIds},
+    messages::{Messages, Page, RetainedIds},
     settings::Settings,
 };
 use tauri::{AppHandle, WebviewWindow};
@@ -249,12 +249,11 @@ pub async fn restart_to_update(app: AppHandle, data: Data<'_>) -> Result<(), Str
 }
 
 #[tauri::command]
-pub fn letters(messages: MessageState<'_>) -> serde_json::Value {
+pub fn letters(messages: MessageState<'_>, known: Option<Vec<u64>>) -> Page {
     messages
         .as_ref()
-        .map_or(serde_json::json!({ "on": false, "list": [] }), |messages| {
-            messages.page()
-        })
+        .map(|messages| messages.snapshot(known.as_deref().unwrap_or_default()))
+        .unwrap_or_default()
 }
 
 #[tauri::command]

@@ -205,6 +205,40 @@ fn tools_and_page() {
 }
 
 #[test]
+fn page_omits_only_the_bodies_the_client_already_has() {
+    let mut p = Pair::new(Claude, Codex);
+    p.send(A, "a2", "古い本文").unwrap();
+    p.take(B);
+    p.send(A, "a2", "表示済みの本文").unwrap();
+    let cached = p.d.page();
+    assert_eq!(cached[0]["state"], "unread");
+
+    p.take(B);
+    p.send(B, "a1", "新着の本文").unwrap();
+    // The client can remember a message that has since left the history.
+    p.d.messages.remove(0);
+    let full = p.d.page();
+    assert_eq!(full.len(), 2);
+    assert_eq!(full[0]["id"], 3);
+    assert_eq!(full[1]["id"], 2);
+    assert_eq!(full[1]["state"], "read");
+
+    let known = [1, 2, 2, 99].into_iter().collect();
+    let mut compact = serde_json::to_value(p.d.snapshot(&known)).unwrap();
+    let mut expected = full.clone();
+    expected[1].as_object_mut().unwrap().remove("text");
+    assert_eq!(compact, Value::Array(expected));
+
+    for row in compact.as_array_mut().unwrap() {
+        if row.get("text").is_none() {
+            let cached = cached.iter().find(|item| item["id"] == row["id"]).unwrap();
+            row["text"] = cached["text"].clone();
+        }
+    }
+    assert_eq!(compact, Value::Array(full));
+}
+
+#[test]
 fn a_folder_from_the_terminal_is_one_short_line() {
     let mut p = Pair::new(Claude, Claude);
     p.d.folder(&key(B), format!("/a\n\u{1b}b{}", "猫".repeat(2000)));

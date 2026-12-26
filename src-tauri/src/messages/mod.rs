@@ -3,10 +3,11 @@ mod desk;
 pub use desk::{Place, RetainedIds, Setting};
 
 use crate::{pty::transport::Key, settings::Watcher, status::State};
-use desk::{Caller, Desk, Kind, Reply, Source, Stamp, Target, Tool, Wake};
+use desk::{Caller, Desk, Kind, PageLetter, Reply, Source, Stamp, Target, Tool, Wake};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     fs::File,
     io::{self, Read, Write},
     os::windows::io::{AsRawHandle, FromRawHandle},
@@ -108,6 +109,12 @@ pub struct Messages {
     listener: Mutex<Option<JoinHandle<()>>>,
 }
 
+#[derive(Default, Serialize)]
+pub struct Page {
+    on: bool,
+    list: Vec<PageLetter>,
+}
+
 impl Messages {
     pub fn start(
         dir: &Path,
@@ -166,8 +173,16 @@ impl Messages {
     }
 
     pub fn page(&self) -> Value {
+        serde_json::to_value(self.snapshot(&[])).expect("message history is serializable")
+    }
+
+    pub fn snapshot(&self, known: &[u64]) -> Page {
+        let known = known.iter().copied().collect::<HashSet<_>>();
         let room = self.service.room.lock().unwrap();
-        json!({"on":room.on, "list":room.desk.page()})
+        Page {
+            on: room.on,
+            list: room.desk.snapshot(&known),
+        }
     }
 
     pub fn retained_ids(&self) -> RetainedIds {

@@ -2,7 +2,7 @@ use crate::{pty::transport::Key, status::State};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     time::{Duration, Instant},
 };
 
@@ -120,13 +120,24 @@ struct Side {
     agent: Kind,
 }
 
+#[derive(Serialize)]
+struct PageSide {
+    tab: u32,
+    name: String,
+    agent: &'static str,
+}
+
 impl Side {
-    fn page(&self) -> Value {
+    fn page(&self) -> PageSide {
         let agent = match self.agent {
             Kind::Claude => "claude",
             Kind::Codex => "codex",
         };
-        json!({ "tab": self.key.id, "name": self.tab, "agent": agent })
+        PageSide {
+            tab: self.key.id,
+            name: self.tab.clone(),
+            agent,
+        }
     }
 }
 
@@ -145,6 +156,17 @@ struct Letter {
     time: Stamp,
     answers: Option<u64>,
     text: String,
+    state: Delivery,
+}
+
+#[derive(Serialize)]
+pub(super) struct PageLetter {
+    id: u64,
+    time: u64,
+    from: PageSide,
+    to: PageSide,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
     state: Delivery,
 }
 
@@ -708,15 +730,25 @@ impl Desk {
     }
 
     /// The newest first.
-    pub fn page(&self) -> Vec<Value> {
+    pub(super) fn snapshot(&self, known: &HashSet<u64>) -> Vec<PageLetter> {
         let letters = self.messages.iter().rev().map(|m| &m.letter);
         letters
-            .map(|l| {
-                json!({
-                    "id": l.id, "time": l.time.millis, "from": l.from.page(), "to": l.to.page(),
-                    "text": l.text, "state": l.state
-                })
+            .map(|l| PageLetter {
+                id: l.id,
+                time: l.time.millis,
+                from: l.from.page(),
+                to: l.to.page(),
+                text: (!known.contains(&l.id)).then(|| l.text.clone()),
+                state: l.state,
             })
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub fn page(&self) -> Vec<Value> {
+        self.snapshot(&HashSet::new())
+            .into_iter()
+            .map(|letter| serde_json::to_value(letter).unwrap())
             .collect()
     }
 
