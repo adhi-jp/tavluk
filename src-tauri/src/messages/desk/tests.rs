@@ -417,6 +417,261 @@ fn read_in_order_once_up_to_the_character_limit() {
     assert_eq!(p.take(B)["messages"], json!([]));
 }
 
+fn check_read_budget(v: &Value) {
+    let bytes = v.to_string().len();
+    assert!(bytes <= 44 * 1024, "{bytes} bytes");
+    let chars: usize = v["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["text"].as_str().unwrap().chars().count())
+        .sum();
+    assert!(chars <= 12_000);
+    let again = v["more"] != 0 || v["sent_more"].as_u64().unwrap_or(0) > 0;
+    let note = v["note"].as_str().unwrap();
+    assert_eq!(note.contains("again in this turn"), again);
+    if again {
+        assert!(note.contains("wait_seconds") && note.contains('0'));
+    }
+    if v["sent_omitted"].as_u64().unwrap_or(0) > 0 {
+        assert!(note.contains("sent_omitted") && note.contains("unread"));
+    }
+}
+
+#[test]
+fn read_budget_reserves_room_for_the_longest_note_and_counts() {
+    for n in [0, usize::MAX] {
+        assert!(read_frame(n, n, n).to_string().len() <= 1024);
+    }
+    let label = "🦀".repeat(128);
+    assert_eq!(tool_label(&label), label);
+    let long = format!("{}{}", "🦀".repeat(65), "猫".repeat(64));
+    assert_eq!(
+        tool_label(&long),
+        format!("{}…{}", "🦀".repeat(60), "猫".repeat(60))
+    );
+}
+
+#[test]
+fn read_budget_counts_json_escapes_and_commas_at_the_byte_limit() {
+    for extra in [0, 1] {
+        let mut p = Pair::new(Claude, Claude);
+        for _ in 0..2 {
+            p.send(A, "a2", &"🦀".repeat(4000)).unwrap();
+        }
+        let (id, v) = p.read(B);
+        p.d.undo(id, p.now);
+        let mut third = v["messages"][0].clone();
+        third["id"] = json!("m3");
+        third["text"] = json!("");
+        // The empty array brackets belong to the frame. Include the next comma.
+        let used = v["messages"].to_string().len() - 2 + 1 + third.to_string().len();
+        let left = 39_936 - used;
+        let text = "\"".repeat(left / 2) + &"x".repeat(left % 2 + extra);
+        p.send(A, "a2", &text).unwrap();
+        let v = p.take(B);
+        check_read_budget(&v);
+        assert_eq!(v["messages"].as_array().unwrap().len(), 3 - extra);
+        assert_eq!(v["more"], extra);
+    }
+}
+
+#[test]
+fn read_budget_keeps_whole_messages_in_order_across_undo() {
+    let mut p = Pair::new(Claude, Claude);
+    let text = "🦀".repeat(4000);
+    for _ in 0..3 {
+        p.send(A, "a2", &text).unwrap();
+    }
+    p.post(A, "a2");
+    let (id, v) = p.read(B);
+    check_read_budget(&v);
+    assert_eq!(v["more"], 2);
+    assert_eq!(v["messages"].as_array().unwrap().len(), 2);
+    for i in 0..2 {
+        assert_eq!(v["messages"][i]["id"], name(i as u64 + 1));
+        assert_eq!(v["messages"][i]["text"], text);
+    }
+    assert_eq!(p.delivery(2), Delivery::Unread);
+    assert_eq!(p.delivery(3), Delivery::Unread);
+    p.d.undo(id, p.now);
+    assert_eq!(p.take(B), v);
+    let next = p.take(B);
+    check_read_budget(&next);
+    assert_eq!(next["more"], 0);
+    assert_eq!(next["messages"][0]["id"], "m3");
+    assert_eq!(next["messages"][0]["text"], text);
+    assert_eq!(next["messages"][1]["id"], "m4");
+    assert_eq!(next["messages"][1]["text"], "hello");
+    assert_eq!(p.take(B)["messages"], json!([]));
+}
+
+#[test]
+fn read_budget_shortens_only_the_tool_labels() {
+    fn shortened(text: &str) {
+        assert!(text.contains('…') || text.contains("..."));
+        assert!(text.contains("🦀 \"\\ ") && !text.contains(char::is_control));
+        assert!(text.len() < 44 * 1024);
+    }
+    assert_eq!(tool_label("a\nb\u{1}c"), "a b c");
+    let mut p = Pair::new(Claude, Claude);
+    let label = "🦀\u{1}\"\\\n".repeat(10_000);
+    let mut layout = places("same");
+    for place in layout.values_mut() {
+        place.tab = label.clone();
+    }
+    p.d.sweep(Setting::All, layout, p.now);
+    let text = "🦀\"\\\n🦀".repeat(800);
+    let result = p.send(A, "a2", &text).unwrap();
+    shortened(result["tell_user"].as_str().unwrap());
+    let sent = p.take(A);
+    check_read_budget(&sent);
+    let status = &sent["sent"][0];
+    assert_eq!(status["id"], "m1");
+    assert_eq!(status["to"], "a2");
+    shortened(status["tab"].as_str().unwrap());
+    shortened(status["tell_user"].as_str().unwrap());
+    let read = p.take(B);
+    check_read_budget(&read);
+    let message = &read["messages"][0];
+    assert_eq!(message["id"], "m1");
+    assert_eq!(message["from"], "a1");
+    assert_eq!(message["text"], text);
+    shortened(message["tab"].as_str().unwrap());
+    let page = p.d.page();
+    assert_eq!(page[0]["from"]["name"], label);
+    assert_eq!(page[0]["to"]["name"], label);
+    assert_eq!(page[0]["text"], text);
+    let old = p.d.tabs[&key(B)].links[0].0;
+    p.d.link(B, Codex, p.now).unwrap();
+    p.d.unlink(old, p.now);
+    shortened(&p.send(A, "a2", "during handoff").unwrap_err());
+}
+
+#[test]
+fn read_budget_prioritizes_new_notices_and_only_confirms_those_returned() {
+    let mut p = Pair::new(Claude, Claude);
+    let mut layout = places("same");
+    layout.get_mut(&2).unwrap().tab = "🦀\u{1}".repeat(45);
+    layout.insert(3, places("different").remove(&2).unwrap());
+    p.d.sweep(Setting::All, layout.clone(), p.now);
+    p.d.open(
+        Key {
+            id: 3,
+            generation: 1,
+        },
+        "third".into(),
+        p.now,
+    );
+    p.d.link("third", Claude, p.now).unwrap();
+    // m1..m19 are recurring reminders. Only messages to the third tab fail.
+    for _ in 0..19 {
+        p.d.enter(&key(A));
+        p.post(A, "a2");
+    }
+    assert_eq!(p.take(A)["sent"].as_array().unwrap().len(), 19);
+    for _ in 0..400 {
+        p.d.enter(&key(A));
+        p.post(A, "a3");
+        p.d.sweep(Setting::Group, layout.clone(), p.now);
+        p.d.sweep(Setting::All, layout.clone(), p.now);
+    }
+    p.post(A, "a2"); // m420 needs the user and has never been reported.
+    let incoming = |p: &mut Pair| {
+        for _ in 0..3 {
+            p.send(B, "a1", &"猫".repeat(4000)).unwrap();
+        }
+    };
+    incoming(&mut p);
+    let (read, first) = p.read(A);
+    check_read_budget(&first);
+    assert_eq!(first["messages"].as_array().unwrap().len(), 3);
+    assert!(first["sent_more"].as_u64().unwrap() > 0);
+    assert!(first["sent_omitted"].as_u64().unwrap() > 0);
+    let number = |item: &Value| -> u64 {
+        item["id"]
+            .as_str()
+            .unwrap()
+            .strip_prefix('m')
+            .unwrap()
+            .parse()
+            .unwrap()
+    };
+    let listed: HashSet<_> = first["sent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(number)
+        .collect();
+    for f in &p.d.tabs[&key(A)].agent.as_ref().unwrap().failures {
+        assert_eq!(f.told == Told::InRead(read), listed.contains(&f.id));
+    }
+    for m in &p.d.messages {
+        let id = m.letter.id;
+        assert_eq!(
+            m.told == Told::InRead(read),
+            id >= 20 && listed.contains(&id)
+        );
+    }
+    p.d.undo(read, p.now);
+
+    let mut pending: HashSet<u64> = (20..=420).collect();
+    for round in 0..8 {
+        let v = p.take(A);
+        check_read_budget(&v);
+        if round == 0 {
+            assert_eq!(v, first);
+        }
+        let before = pending.len();
+        let mut omitted = 20 - usize::from(pending.contains(&420));
+        let mut previous = 0;
+        for item in v["sent"].as_array().unwrap() {
+            let id = number(item);
+            assert!(id > previous);
+            previous = id;
+            if !pending.remove(&id) {
+                assert!(id < 20 || id == 420, "duplicate notice m{id}");
+                omitted -= 1;
+            }
+            if id < 20 || id == 420 {
+                assert_eq!(item["arrives"], "needs_user");
+            } else {
+                assert_eq!(item["state"], "undelivered");
+            }
+        }
+        assert!(pending.len() < before);
+        assert_eq!(v["sent_more"].as_u64().unwrap_or(0), pending.len() as u64);
+        assert_eq!(v["sent_omitted"].as_u64().unwrap_or(0), omitted as u64);
+        if pending.is_empty() {
+            break;
+        }
+    }
+    assert!(pending.is_empty());
+    incoming(&mut p);
+    let last = p.take(A);
+    check_read_budget(&last);
+    assert!(last["sent_omitted"].as_u64().unwrap() > 0);
+    assert_eq!(last["sent_more"].as_u64().unwrap_or(0), 0);
+}
+
+#[test]
+fn read_budget_a_pending_needs_user_receipt_cannot_hide_a_later_failure() {
+    for got in [true, false] {
+        let mut p = Pair::new(Claude, Claude);
+        p.post(A, "a2");
+        let (id, v) = p.read(A);
+        assert_eq!(v["sent"][0]["arrives"], "needs_user");
+        p.d.close(&key(B), p.now);
+        if got {
+            p.d.settle(id);
+        } else {
+            p.d.undo(id, p.now);
+        }
+        assert_eq!(p.take(A)["sent"][0]["state"], "undelivered");
+        assert_eq!(p.take(A)["sent"], json!([]));
+    }
+}
+
 #[test]
 fn read_wait_beats_both_wakes_and_can_be_cancelled() {
     for kind in [Codex, Claude] {

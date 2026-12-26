@@ -2,6 +2,7 @@ use crate::{pty::transport::Key, status::State};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
@@ -14,6 +15,9 @@ const BUDGET: usize = 10;
 const INBOX: usize = 20;
 const TEXT: usize = 4000;
 const BATCH: usize = 12000;
+const READ_BYTES: usize = 44 * 1024;
+const READ_FRAME: usize = 1024;
+const SENT_RESERVE: usize = 4 * 1024;
 const ENDED: &str = "This conversation ended. Read again in the current conversation.";
 const OFF_SCREEN: &str = "This Codex conversation may be off screen. Nothing was read or sent. \
     Do not retry this turn. You can finish. Tell the user to ask again after this turn.";
@@ -435,6 +439,23 @@ enum Way {
     AfterTurn,
     Grace(Instant),
     NeedsUser,
+}
+
+// Even with six-byte JSON escapes, two copies of a label fit in a single
+// delivery report within SENT_RESERVE. Keep the original name on the page.
+fn tool_label(text: &str) -> Cow<'_, str> {
+    let label = if text.chars().nth(128).is_none() {
+        Cow::Borrowed(text)
+    } else {
+        let head = text.char_indices().nth(60).unwrap().0;
+        let tail = text.char_indices().rev().nth(59).unwrap().0;
+        Cow::Owned(format!("{}…{}", &text[..head], &text[tail..]))
+    };
+    if label.contains(char::is_control) {
+        Cow::Owned(label.replace(char::is_control, " "))
+    } else {
+        label
+    }
 }
 
 fn read_prompt(tab: &str) -> String {
@@ -1060,6 +1081,72 @@ fn clean(text: &str) -> Result<String, String> {
     Ok(text.into())
 }
 
+// The helper returns the compact JSON as one text. Charge each item once,
+// including its comma. read_frame covers the array brackets and all counters.
+struct ReadBudget {
+    left: usize,
+    scratch: Vec<u8>,
+}
+
+impl ReadBudget {
+    fn take(&mut self, item: &Value, comma: bool) -> bool {
+        self.scratch.clear();
+        serde_json::to_writer(&mut self.scratch, item).unwrap();
+        let bytes = self.scratch.len() + usize::from(comma);
+        if bytes > self.left {
+            return false;
+        }
+        self.left -= bytes;
+        true
+    }
+}
+
+fn read_frame(more: usize, sent_more: usize, sent_omitted: usize) -> Value {
+    let mut note = NOTE.to_owned();
+    if sent_omitted > 0 {
+        note.push_str(" sent_omitted counts unread outgoing messages left off this list. A missing entry does not mean the recipient read it.");
+    }
+    if more > 0 || sent_more > 0 {
+        note.push_str(" Call read_tab_messages again in this turn with wait_seconds=0.");
+    }
+    let mut result = json!({ "note": note, "messages": [], "more": more, "sent": [] });
+    if sent_more > 0 {
+        result["sent_more"] = sent_more.into();
+    }
+    if sent_omitted > 0 {
+        result["sent_omitted"] = sent_omitted.into();
+    }
+    result
+}
+
+struct SendReport<'a> {
+    id: u64,
+    to: &'a Side,
+    way: Option<Way>,
+    // Only a first notice needs confirmation from this read.
+    notify: Option<&'a mut Told>,
+}
+
+impl SendReport<'_> {
+    fn item(&self, places: &BTreeMap<u32, Place>, setting: Setting, group: Option<u32>) -> Value {
+        // Show a new name only while the sender may still see it.
+        let place = places
+            .get(&self.to.key.id)
+            .filter(|p| setting == Setting::All || Some(p.group_id) == group);
+        let tab = tool_label(place.map_or(&self.to.tab, |p| &p.tab));
+        let mut item = json!({ "id": name(self.id), "to": self.to.address, "tab": tab });
+        if let Some(way) = &self.way {
+            item["state"] = json!(Delivery::Unread);
+            way.describe(&mut item, &tab);
+        } else {
+            item["state"] = json!(Delivery::Undelivered);
+            item["tell_user"] =
+                format!("タブ「{tab}」に伝言が届きませんでした。送り先を確認してください。").into();
+        }
+        item
+    }
+}
+
 impl Desk {
     pub fn call(
         &mut self,
@@ -1263,7 +1350,7 @@ impl Desk {
             if answer.is_some() {
                 return Err("The asking agent disconnected. If it reconnects, use the same message id. Do not reply to another agent.".into());
             }
-            let prompt = read_prompt(&self.places[&other.id].tab);
+            let prompt = read_prompt(&tool_label(&self.places[&other.id].tab));
             return Err(format!(
                 "The recipient disconnected. Tell the user “{prompt}” Then call list_tab_agents again."
             ));
@@ -1293,7 +1380,9 @@ impl Desk {
         self.letters += 1;
         let id = self.letters;
         let mut result = json!({ "id": name(id) });
-        target.way(None, now).describe(&mut result, &to.tab);
+        target
+            .way(None, now)
+            .describe(&mut result, &tool_label(&to.tab));
         let tab = self.tabs.get_mut(key).unwrap();
         if let Some(answer) = &answer {
             if let Some(m) = self.messages.iter_mut().find(|m| m.letter.id == answer.id) {
@@ -1357,61 +1446,46 @@ impl Desk {
         }
         let mut messages = Vec::new();
         let mut more = 0;
-        let mut left = BATCH;
-        let group = self.places.get(&key.id).map(|p| p.group_id);
-        // Failures can leave the page in a different order from their message ids.
-        let mut sent = BTreeMap::new();
-        let mut report = |letter_id, to: &Side, way: Option<Way>| {
-            // Show a new name only while the sender may still see it.
-            let place = self
-                .places
-                .get(&to.key.id)
-                .filter(|p| self.setting == Setting::All || Some(p.group_id) == group);
-            let tab = place.map_or(&to.tab, |place| &place.tab);
-            let mut item = json!({ "id": name(letter_id), "to": to.address, "tab": tab });
-            if let Some(way) = way {
-                item["state"] = json!(Delivery::Unread);
-                way.describe(&mut item, tab);
-            } else {
-                item["state"] = json!(Delivery::Undelivered);
-                item["tell_user"] =
-                    format!("タブ「{tab}」に伝言が届きませんでした。送り先を確認してください。")
-                        .into();
-            }
-            sent.insert(letter_id, item);
+        let mut chars = BATCH;
+        let mut budget = ReadBudget {
+            left: READ_BYTES - READ_FRAME - SENT_RESERVE,
+            scratch: Vec::new(),
         };
+        let mut reports = Vec::new();
         for m in &mut self.messages {
             if m.mine(address, &tab.session) {
                 let letter = &m.letter;
-                match letter.state {
-                    Delivery::Unread => {
-                        let way = self.tabs[&letter.to.key].way(m.called, now);
-                        if matches!(way, Way::NeedsUser) && m.told == Told::No {
-                            m.told = Told::InRead(id);
-                        }
-                        report(letter.id, &letter.to, Some(way));
-                    }
-                    Delivery::Undelivered if m.told == Told::No => {
-                        m.told = Told::InRead(id);
-                        report(letter.id, &letter.to, None);
-                    }
+                let way = match letter.state {
+                    Delivery::Unread => Some(self.tabs[&letter.to.key].way(m.called, now)),
+                    Delivery::Undelivered if m.told == Told::No => None,
                     _ => continue,
-                }
+                };
+                let first = m.told == Told::No && matches!(way, None | Some(Way::NeedsUser));
+                reports.push(SendReport {
+                    id: letter.id,
+                    to: &letter.to,
+                    way,
+                    notify: first.then_some(&mut m.told),
+                });
             } else if m.letter.to.address == *address && m.letter.state == Delivery::Unread {
                 let letter = &mut m.letter;
                 let len = letter.text.chars().count();
-                if more > 0 || len > left {
+                if more > 0 || len > chars {
                     more += 1;
                     continue;
                 }
-                left -= len;
                 let mut item = json!({
-                    "id": name(letter.id), "from": letter.from.address, "tab": letter.from.tab,
+                    "id": name(letter.id), "from": letter.from.address, "tab": tool_label(&letter.from.tab),
                     "agent": letter.from.agent.name(), "time": letter.time.clock, "text": letter.text
                 });
                 if let Some(answers) = letter.answers {
                     item["answers"] = name(answers).into();
                 }
+                if !budget.take(&item, !messages.is_empty()) {
+                    more += 1;
+                    continue;
+                }
+                chars -= len;
                 messages.push(item);
                 letter.state = Delivery::Read;
                 m.read = Some(id);
@@ -1423,20 +1497,37 @@ impl Desk {
         tab.waits.remove(&id);
         for f in &mut tab.agent.as_mut().unwrap().failures {
             if f.ready(&tab.session) {
-                f.told = Told::InRead(id);
-                report(f.id, &f.to, None);
+                reports.push(SendReport {
+                    id: f.id,
+                    to: &f.to,
+                    way: None,
+                    notify: Some(&mut f.told),
+                });
             }
         }
-        let sent: Vec<_> = sent.into_values().collect();
-        self.refresh(now);
-        let mut note = NOTE.to_owned();
-        if more > 0 {
-            note.push_str(" Call read_tab_messages again in this turn.");
+        // Repeated reminders must leave room for new notices. Present the
+        // selected reports in message order, including failures off the page.
+        reports.sort_unstable_by_key(|r| (r.notify.is_none(), r.id));
+        budget.left += SENT_RESERVE;
+        let group = self.places.get(&key.id).map(|p| p.group_id);
+        let mut sent = BTreeMap::new();
+        for report in &mut reports {
+            let item = report.item(&self.places, self.setting, group);
+            if !budget.take(&item, !sent.is_empty()) {
+                break;
+            }
+            if let Some(told) = report.notify.take() {
+                *told = Told::InRead(id);
+            }
+            sent.insert(report.id, item);
         }
-        Reply::Read(
-            id,
-            json!({ "note": note, "messages": messages, "more": more, "sent": sent }),
-        )
+        let rest = &reports[sent.len()..];
+        let sent_more = rest.iter().filter(|r| r.notify.is_some()).count();
+        let mut result = read_frame(more, sent_more, rest.len() - sent_more);
+        result["messages"] = Value::Array(messages);
+        result["sent"] = Value::Array(sent.into_values().collect());
+        self.refresh(now);
+        Reply::Read(id, result)
     }
 
     pub fn settle(&mut self, id: u64) {

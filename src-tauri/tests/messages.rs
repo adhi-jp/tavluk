@@ -622,39 +622,60 @@ fn a_slow_or_cancelled_stdout_write_settles_only_after_delivery() {
 
 #[test]
 fn a_full_batch_fits_in_the_pipe_before_the_client_reads() {
-    let tabs = Tabs::new();
-    let a = tabs.open(1);
-    let b = tabs.open(2);
-    agents(&b);
-    let peer = other(&a, "needs_user");
-    let text = "🦀".repeat(600);
-    for _ in 0..2 {
-        tabs.service.enter(key(1));
-        for _ in 0..10 {
-            send(&a, &peer["to"], &text);
+    for (text, split) in [("猫".repeat(600), false), ("🦀".repeat(600), true)] {
+        let tabs = Tabs::new();
+        let a = tabs.open(1);
+        let b = tabs.open(2);
+        agents(&b);
+        let peer = other(&a, "needs_user");
+        for _ in 0..2 {
+            tabs.service.enter(key(1));
+            for _ in 0..10 {
+                send(&a, &peer["to"], &text);
+            }
+        }
+
+        // Reject the read without draining even one byte of the reply.
+        let mut pipe = tool(&b, READ, json!({}));
+        until(|| available(&pipe).unwrap() >= 36_000);
+        let buffered = available(&pipe).unwrap();
+        let pending = tabs.service.page();
+        pipe.write_all(b"{\"got\":false}\n").unwrap();
+        until(|| {
+            let page = tabs.service.page();
+            let list = page["list"].as_array().unwrap();
+            list.len() == 20 && list.iter().all(|m| m["state"] == "unread")
+        });
+        let reply = line(&mut pipe);
+        assert_eq!(buffered, reply.to_string().len() + 1); // Includes the newline.
+        let first = &reply["result"];
+        let messages = first["messages"].as_array().unwrap();
+        let n = messages.len();
+        if split {
+            assert!((1..20).contains(&n));
+        } else {
+            assert_eq!(n, 20);
+        }
+        assert_eq!(first["more"], 20 - n);
+        let list = pending["list"].as_array().unwrap();
+        assert_eq!(list.len(), 20);
+        for (i, m) in list.iter().rev().enumerate() {
+            assert_eq!(m["state"], if i < n { "read" } else { "unread" });
+        }
+
+        assert_eq!(call(&b, READ, json!({})), *first);
+        let second = call(&b, READ, json!({}));
+        let rest = second["messages"].as_array().unwrap();
+        assert_eq!(rest.len(), 20 - n);
+        assert_eq!(second["more"], 0);
+        for result in [first, &second] {
+            assert!(result.to_string().len() <= 44 * 1024);
+        }
+        for (i, m) in messages.iter().chain(rest).enumerate() {
+            assert_eq!(m["id"], format!("m{}", i + 1));
+            assert_eq!(m["text"], text);
         }
     }
-    let mut pipe = tool(&b, READ, json!({}));
-    until(|| available(&pipe).unwrap() >= 48_000);
-    assert!(
-        tabs.service.page()["list"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|m| m["state"] == "read")
-    );
-    pipe.write_all(b"{\"got\":false}\n").unwrap();
-    until(|| {
-        tabs.service.page()["list"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|m| m["state"] == "unread")
-    });
-    let reply = line(&mut pipe);
-    assert_eq!(reply["result"]["messages"].as_array().unwrap().len(), 20);
-    assert_eq!(reply["result"]["more"], 0);
-    assert_eq!(call(&b, READ, json!({})), reply["result"]);
 }
 
 #[test]
