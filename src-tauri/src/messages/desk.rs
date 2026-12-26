@@ -677,6 +677,8 @@ impl Wait {
         if let Some(reader) = self.parent {
             return reader == parent;
         }
+        // An ownerless link cannot match a later registration, but this wait
+        // still orders earlier reads once its client registers.
         if self.client.is_none() || self.later.is_some_and(|previous| previous != parent) {
             return false;
         }

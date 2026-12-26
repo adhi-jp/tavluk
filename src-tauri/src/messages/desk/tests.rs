@@ -3145,6 +3145,38 @@ fn codex_wait_distinguishes_links_without_an_owner() {
 }
 
 #[test]
+fn codex_wait_interleaved_reads_keep_their_order_across_ownerless_registrations() {
+    for order in [[1, 2], [2, 1]] {
+        for known in [false, true] {
+            let (mut p, _) = with_main_link();
+            p.state(B, Working);
+            let [first, second, third, last] =
+                [1, 2, 2, 1].map(|client| unlinked_wait(&mut p, client));
+            p.post(A, "a2");
+            for client in order {
+                let origin = (client == 2 && known).then_some(("other", Some(true)));
+                p.d.register_with_client(B, Codex, origin, Some(client), p.now)
+                    .unwrap();
+                if client == 1 && order[0] == 1 {
+                    for id in [second, third] {
+                        assert_eq!(p.poll(B, id), Reply::Wait(id));
+                    }
+                }
+            }
+            for id in [first, second, third] {
+                assert_eq!(p.d.poll(B, id, p.now).unwrap_err(), ENDED);
+            }
+            assert_eq!(p.delivery(0), Delivery::Unread);
+            let Reply::Read(id, result) = p.poll(B, last) else {
+                panic!()
+            };
+            assert_eq!(result["messages"][0]["id"], "m1");
+            p.d.settle(id);
+        }
+    }
+}
+
+#[test]
 fn codex_wait_checks_a_late_registration_before_reading() {
     for (register_first, poll_first) in [(true, true), (true, false), (false, false)] {
         let (mut p, second) = with_main_link();
