@@ -464,6 +464,8 @@ Both the conditions for sending on its own and `auto_send = false` are instructi
 
 ### When a tab message arrives
 
+Arrival times are estimates. Check the message's status in the list for a record of the handoff.
+
 | Receiver | Claude Code | Codex |
 |---|---|---|
 | Is waiting for a reply | It arrives immediately | It arrives immediately |
@@ -471,24 +473,27 @@ Both the conditions for sending on its own and `auto_send = false` are instructi
 | Has finished its work and is idle | It starts automatically and reads it | It starts automatically and reads it if Tavluk can confirm the main conversation. Otherwise, ask it to check tab messages |
 | Has only now started | It starts automatically and reads it | It waits until you enter something for the first time |
 | Is waiting for approval or an answer | After you answer, it arrives at the next break in the work | After you answer, it arrives when the work ends |
-| Stopped with an error, was interrupted with `Esc`, or switched the conversation | It waits until your next input | It waits until your next input |
+| Stopped with an error or was interrupted with `Esc` | It waits until your next input | It waits until your next input |
+| Switched conversations | It waits until your next input | You may need to ask it to check tab messages in the new conversation |
 | Has unfinished text in the input box | It starts automatically and reads it. The unfinished text stays | It waits until your next input |
 
-When input is needed, the agent that you asked tells you which tab to open. In that tab, enter `Check the Tavluk tab messages`. The agent may give this instruction in Japanese even when Tavluk is set to English. The envelope in the sidebar shows how many unclaimed messages are in a tab. When you collapse a group, its envelope shows the total for its tabs.
+When your input is needed, the sending agent receives an instruction to pass on to you when it sends the message, while it is waiting for messages, or the next time it checks. The sender may stay idle until its next check. In the recipient's tab, enter `Check the Tavluk tab messages`. The instruction may be in Japanese even when Tavluk is set to English. The sidebar envelope counts unclaimed messages in a tab, or in the whole group when it is collapsed.
 
-Ordinary tab messages follow the agent in the tab across `/new` and `/clear`. When Tavluk detects the shell prompt again, the address closes and its unclaimed messages become **Undelivered**. If a custom prompt or other settings prevent that detection, the next agent of the same kind in that tab may receive the earlier messages. Use a new tab for separate work or to run another Codex.
+Ordinary tab messages stay addressed to the agent in the tab when it switches conversations, including with Claude Code's `/clear`. In Codex on Windows or WSL, a conversation opened with `/new` or `/resume` may still lack a connection for tab messages even after it uses the shell or other tools and finishes its next turn. If the envelope stays visible, enter `Check the Tavluk tab messages` in that same tab. A manual check may also restore automatic delivery.
 
-Replies go to the conversation that sent the original message. A reply is withheld if Tavluk detects a switch away from that conversation. With missing conversation reports, for example when Claude Code hooks are disabled, a reply may reach the new conversation. If the original sender disconnects and the handover is unclear, wait for that agent to reconnect, then ask for a reply to the same message. If the original sender or conversation is gone or outside the allowed range, leave the reply unsent.
+When Tavluk detects the shell prompt again, the address closes and its unclaimed messages become **Undelivered**. If a custom prompt or other settings prevent that detection, the next agent of the same kind in that tab may receive the earlier messages. Use a new tab for separate work or to run another Codex.
 
-If Tavluk refuses a new message because the recipient disconnected and the handover is unclear, open the recipient's tab and enter `Check the Tavluk tab messages`. Then ask the sender to select the recipient again and resend the message.
+Replies go to the conversation that sent the original message. A reply is withheld if Tavluk detects a switch away from that conversation. With missing conversation reports, for example when Claude Code hooks are disabled, a reply may reach the new conversation. If the original sender disconnects and the handover is unclear, wait for that agent to reconnect, then ask for a reply to the same message. If the original sender or conversation is gone or outside the allowed range, leave the reply unsent. When you request a new message after restarting Tavluk, have the agent find the recipient again before sending. Replies to messages from the previous run are unavailable.
+
+If Tavluk refuses a new message because the recipient disconnected and the handover is unclear, enter `Check the Tavluk tab messages` in the recipient's tab. Then ask the sender to select the recipient again and resend the message.
 
 The recipient's inbox holds up to 20 messages total, including replies, counting unclaimed messages and those awaiting receipt confirmation. If the inbox is full, ask the recipient to check its messages. Once there is room, ask the sending agent to retry. For a refused reply, ask it to reply to the same original message.
 
-Claude Code waits for an automatic start for up to 24 hours and may stop waiting sooner. If the envelope remains after that wait ends or after a conversation switch, enter `Check the Tavluk tab messages` in the recipient tab.
+Claude Code waits for an automatic start for up to 24 hours and may stop waiting sooner. If the envelope remains after that wait ends, ask Claude Code to check tab messages in its tab.
 
 Tavluk may retry a start for the same message after a later turn finishes only if it knows the earlier request could not be handed over. An error after handoff can leave the message **Unclaimed**. In Codex, using `/new` while a start is pending can let work begin in the earlier conversation. That can use your allowance or cost money even while the message stays **Unclaimed**. Missing screen or conversation reports can make it unclear which conversation is active.
 
-If messages stay **Unclaimed** after a switch or while you have a draft, or if the agent could not check messages while working, wait for the work to finish and enter `Check the Tavluk tab messages` in the recipient tab. If Codex says a conversation may be off screen, bring that same conversation back into view and ask again after the current work finishes. If this keeps happening, relay the message to the intended conversation yourself. Use the list for a message that was sent, or ask the sender for the text if the send was refused.
+If messages stay **Unclaimed** while you have a draft, or if the agent could not check messages while working, wait for the work to finish and ask the recipient to check in its tab. If Codex says a conversation may be off screen, bring that same conversation back into view and ask again after the current work finishes. If this keeps happening, relay the message to the intended conversation yourself. Use the list for a message that was sent, or ask the sender for the text if the send was refused.
 
 ### List of tab messages
 

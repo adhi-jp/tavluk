@@ -52,10 +52,13 @@ You need:
 
 ### Tab-message tool checks
 
+- Copy recipient addresses and message IDs in full, including the sequence number and the 16-digit hexadecimal suffix for this Tavluk run. Check that a previous run's recipient addresses, reply IDs and continuation values are rejected. If some tab locations are still being saved, read to the last page, wait briefly, then start over once without `after`. Report any remaining gaps to the user.
 - `list_tab_agents` uses `after` and `next` to continue after a recipient. `read_tab_messages` uses `sent_from` and `sent_next` to start outgoing reminders at a message ID, inclusive. Omit `wait_seconds` or set it to `0` with `sent_from`. Incoming messages and first notices for undelivered messages or messages that need user action take priority over reminders.
-- When `more` or `sent_more` is positive, continue in the same turn with `wait_seconds=0`. Pass `sent_next` as `sent_from` when present. Keep the same starting point when it is absent. With only `sent_omitted`, continue only if you need the remaining statuses.
+- When `more` or `sent_more` is positive, continue in the same turn with `wait_seconds=0`. Pass `sent_next` as `sent_from` when present. Keep the same starting point when it is absent. `sent_omitted` counts only repeated notices, and `sent_more` counts first notices that did not fit. With only `sent_omitted`, continue only if you need the remaining statuses. When `failures_dropped` is reported, tell the user the lost reports cannot be recovered and avoid bulk resends.
+- Treat `now` and `after_turn` as arrival estimates. For `needs_user`, check that `tell_user` reaches the sender at send time or in a pending or later read.
 - Check entries with lower IDs that become visible between pages, results before and after delivery failures or cancelled reads, and delivery held while the main Codex conversation is unconfirmed. Exercise the `HISTORY`, `INBOX`, `TEXT`, `BATCH`, `LIST_BYTES`, `READ_BYTES` and `SENT_RESERVE` boundaries in `desk.rs`, including Japanese text and emoji.
 - Tavluk sets `output_token_limit = 10000` only for Codex's `read_tab_messages`. Output limits vary by client and settings, so check the visible results in both Codex and Claude Code.
+- After updating Codex, test normal delivery, `/new` and `/resume`, and recovery after a manual check on Windows and WSL. On Windows, a wake with `since` checks the timestamp of the last complete rollout record in `YYYY-MM-DDTHH:MM:SS.mmmZ` format. The tail starts at 8 KiB and can grow to 1 MiB. A missing record or a timestamp that is invalid or older than `since` leaves the wake on hold during lookup, for up to about 60 seconds. On WSL, verify which rollout files the parent still holds, including cases where a file is deleted or renamed while open.
 
 ## License notices
 
