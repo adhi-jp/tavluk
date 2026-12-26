@@ -14,7 +14,11 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{self, Child, Command, Stdio},
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -92,7 +96,14 @@ fn asked() -> bool {
     env::var("TAVLUK_MESSAGES").is_ok_and(|address| address.ends_with(",asked"))
 }
 
-fn connect(mut request: Value) -> Result<BufReader<File>, &'static str> {
+fn connect(request: Value) -> Result<BufReader<File>, &'static str> {
+    connect_unless_cancelled(request, || false)
+}
+
+fn connect_unless_cancelled(
+    mut request: Value,
+    cancelled: impl FnMut() -> bool,
+) -> Result<BufReader<File>, &'static str> {
     let address = env::var("TAVLUK_MESSAGES").map_err(|_| UNREACHABLE)?;
     let address = address.strip_suffix(",asked").unwrap_or(&address);
     let (token, name) = address.split_once(',').ok_or(UNREACHABLE)?;
@@ -110,11 +121,25 @@ fn connect(mut request: Value) -> Result<BufReader<File>, &'static str> {
             "Nothing was sent. This request is too large. Shorten it or put the text in a file and send the file name.",
         );
     }
+    send_request(name, bytes.as_bytes(), cancelled)
+}
+
+fn send_request(
+    name: &str,
+    bytes: &[u8],
+    mut cancelled: impl FnMut() -> bool,
+) -> Result<BufReader<File>, &'static str> {
     let until = Instant::now() + Duration::from_secs(1);
     loop {
+        if cancelled() {
+            return Err(UNREACHABLE);
+        }
         match File::options().read(true).write(true).open(name) {
             Ok(mut pipe) => {
-                pipe.write_all(bytes.as_bytes()).map_err(|_| UNCONFIRMED)?;
+                if cancelled() {
+                    return Err(UNREACHABLE);
+                }
+                pipe.write_all(bytes).map_err(|_| UNCONFIRMED)?;
                 return Ok(BufReader::new(pipe));
             }
             Err(e)
@@ -501,32 +526,52 @@ fn tools() -> Value {
     ])
 }
 
-fn output(reply: Value) {
+fn output(reply: Value, cancelled: Option<&AtomicBool>) {
     let mut out = io::stdout().lock();
+    // A tool may have been cancelled while waiting for stdout. Once
+    // writing starts, finish the line so the next reply stays readable.
+    if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+        return;
+    }
     if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
         end(0);
     }
 }
 
-fn answer(id: &Value, result: Value) {
-    output(json!({"jsonrpc":"2.0","id":id,"result":result}));
+fn answer(id: &Value, result: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":result})
 }
 
-fn tool_answer(id: &Value, result: Result<String, &str>) {
+fn tool_result(result: Result<String, &str>) -> Value {
     let error = result.is_err();
     let text = result.unwrap_or_else(str::to_owned);
-    answer(
-        id,
-        json!({"content":[{"type":"text","text":text}],"isError":error}),
-    );
+    json!({"content":[{"type":"text","text":text}],"isError":error})
 }
 
-enum Call {
+struct Call {
+    cancelled: Arc<AtomicBool>,
+    phase: Phase,
+}
+
+enum Phase {
     Reading(JoinHandle<()>),
-    Writing(thread::ThreadId, File),
+    Writing(Option<File>),
 }
 
 type Calls = Arc<Mutex<HashMap<Value, Call>>>;
+
+fn cancel_call(calls: &Calls, id: &Value) {
+    let mut pending = calls.lock().unwrap();
+    let Some(call) = pending.remove(id) else {
+        return;
+    };
+    call.cancelled.store(true, Ordering::Release);
+    drop(pending);
+    // Writing drops the receipt pipe here without waiting for stdout.
+    if let Phase::Reading(worker) = call.phase {
+        cancel(worker);
+    }
+}
 
 fn tool_use_id(request: &mut Value, id: &Value) {
     if let Some(id) = id.as_str().filter(|id| !id.is_empty()) {
@@ -534,7 +579,7 @@ fn tool_use_id(request: &mut Value, id: &Value) {
     }
 }
 
-fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
+fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
     let mut request = json!({
         "op":"call","agent":agent,"tool":params["name"],
         "args":params.get("arguments").cloned().unwrap_or_else(|| json!({}))
@@ -544,7 +589,7 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
         if meta["threadId"].as_str().is_none_or(str::is_empty)
             || meta["threadId"] != meta["sessionId"]
         {
-            return tool_answer(&id, Err(MAIN_ONLY));
+            return Err(MAIN_ONLY);
         }
         request["thread"] = meta["threadId"].clone();
         let turn = &meta["x-codex-turn-metadata"];
@@ -556,88 +601,91 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
             request["user_turn"] = true.into();
         }
     } else if agent == "none" {
-        return tool_answer(&id, Err(MAIN_ONLY));
+        return Err(MAIN_ONLY);
     } else {
         tool_use_id(&mut request, &params["_meta"]["claudecode/toolUseId"]);
     }
 
-    let read = params["name"] == "read_tab_messages";
+    Ok(request)
+}
+
+fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
+    let read = request
+        .as_ref()
+        .is_ok_and(|r| r["tool"] == "read_tab_messages");
+    cancel_call(calls, &id);
     let mut pending = calls.lock().unwrap();
     let calls = calls.clone();
-    pending.insert(
-        id.clone(),
-        Call::Reading(thread::spawn(move || {
-            let response = connect(request).and_then(|mut pipe| {
-                let reply = line(&mut pipe).map_err(|_| UNCONFIRMED)?;
-                Ok((pipe.into_inner(), reply))
+    let key = id.clone();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let owner = cancelled.clone();
+    let worker = thread::spawn(move || {
+        let mut pipe = None;
+        // Local refusals skip the pipe but can still be cancelled before output.
+        let reply = request
+            .and_then(|request| connect_unless_cancelled(request, || owner.load(Ordering::Acquire)))
+            .and_then(|mut reader| {
+                let reply = line(&mut reader).map_err(|_| UNCONFIRMED)?;
+                pipe = Some(reader.into_inner());
+                Ok(reply)
             });
-            let writer = thread::current().id();
-            let reply = {
-                let mut pending = calls.lock().unwrap();
-                let Some(call @ Call::Reading(_)) = pending.get_mut(&id) else {
-                    return;
-                };
-                let (pipe, reply) = match response {
-                    Ok(response) => response,
-                    Err(reason) => {
-                        pending.remove(&id);
-                        drop(pending);
-                        return tool_answer(&id, Err(reason));
-                    }
-                };
-                // Cancellation drops the receipt pipe immediately, even if
-                // stdout is blocked. The writer must finish its JSON line.
-                *call = Call::Writing(writer, pipe);
-                reply
+        {
+            let mut pending = calls.lock().unwrap();
+            let Some(call) = pending.get_mut(&id) else {
+                return;
             };
-            let mut result = match reply["error"].as_str() {
+            if !Arc::ptr_eq(&call.cancelled, &owner) {
+                return;
+            }
+            call.phase = Phase::Writing(pipe);
+        }
+        let mut result = match &reply {
+            Err(reason) => Err(*reason),
+            Ok(reply) => match reply["error"].as_str() {
                 Some("off") => Err(OFF),
                 Some(reason) => Err(reason),
                 None => Ok(reply["result"].to_string()),
-            };
-            // Match Desk's byte budget for the text before MCP escapes it.
-            let oversized = read && result.as_ref().is_ok_and(|text| text.len() > 44 * 1024);
-            if oversized {
-                result = Err("Tell the user Tavluk's reply was too large to read. Do not retry.");
+            },
+        };
+        // Match Desk's byte budget for the text before MCP escapes it.
+        let oversized = read && result.as_ref().is_ok_and(|text| text.len() > 44 * 1024);
+        if oversized {
+            result = Err("Tell the user Tavluk's reply was too large to read. Do not retry.");
+        }
+        output(answer(&id, tool_result(result)), Some(&owner));
+        // The client may have cancelled this call and reused its id.
+        let mut pending = calls.lock().unwrap();
+        if pending
+            .get(&id)
+            .is_some_and(|call| Arc::ptr_eq(&call.cancelled, &owner))
+        {
+            let call = pending.remove(&id).unwrap();
+            drop(pending);
+            if !oversized && let Phase::Writing(Some(mut pipe)) = call.phase {
+                let _ = pipe.write_all(b"{\"got\":true}\n");
             }
-            tool_answer(&id, result);
-            // The client may have cancelled this call and reused its id.
-            let mut pending = calls.lock().unwrap();
-            if matches!(pending.get(&id), Some(Call::Writing(owner, _)) if *owner == writer)
-                && let Some(Call::Writing(_, mut pipe)) = pending.remove(&id)
-            {
-                drop(pending);
-                if !oversized {
-                    let _ = pipe.write_all(b"{\"got\":true}\n");
-                }
-            }
-        })),
+        }
+    });
+    pending.insert(
+        key,
+        Call {
+            cancelled,
+            phase: Phase::Reading(worker),
+        },
     );
 }
 
-fn requests(agent: &str, input: mpsc::Receiver<String>) {
-    let calls = Calls::default();
-    for input in input {
-        let Ok(request) = serde_json::from_str::<Value>(&input) else {
-            continue;
-        };
-        let params = &request["params"];
-        let method = request["method"].as_str().unwrap_or_default();
-        let Some(id) = request.get("id") else {
-            if method == "notifications/cancelled" {
-                let worker = calls.lock().unwrap().remove(&params["requestId"]);
-                if let Some(Call::Reading(worker)) = worker {
-                    cancel(worker);
-                }
-            }
-            continue;
-        };
-        match method {
-            "initialize" => {
-                let version = match params["protocolVersion"].as_str() {
-                    Some("2025-06-18") => "2025-06-18",
-                    _ => "2025-11-25",
-                };
+enum Control {
+    Initialize(&'static str),
+    Ping,
+    Tools,
+    Unknown,
+}
+
+fn controls(agent: &str, input: mpsc::Receiver<(Value, Control)>) {
+    for (id, control) in input {
+        let result = match control {
+            Control::Initialize(version) => {
                 let mut result = json!({
                     "protocolVersion":version,"capabilities":{"tools":{}},
                     "serverInfo":{"name":"tavluk","version":env!("CARGO_PKG_VERSION")}
@@ -646,17 +694,57 @@ fn requests(agent: &str, input: mpsc::Receiver<String>) {
                     let when = if asked() { ASKED } else { AUTO };
                     result["instructions"] = format!("{when}\n{INSTRUCTIONS}").into();
                 }
-                answer(id, result);
+                result
             }
-            "ping" => answer(id, json!({})),
-            "tools/list" => {
+            Control::Ping => json!({}),
+            Control::Tools => {
                 let tools = if agent == "none" { json!([]) } else { tools() };
-                answer(id, json!({"tools":tools}));
+                json!({"tools":tools})
             }
-            "tools/call" => call(&calls, agent, id.clone(), params),
-            _ => output(
-                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
-            ),
+            Control::Unknown => {
+                output(
+                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
+                    None,
+                );
+                continue;
+            }
+        };
+        output(answer(&id, result), None);
+    }
+}
+
+fn requests(agent: &'static str, input: mpsc::Receiver<String>) {
+    let calls = Calls::default();
+    // Keep control replies in order without tying cancellation to stdout.
+    let (send, receive) = mpsc::channel();
+    thread::spawn(move || controls(agent, receive));
+    for input in input {
+        let Ok(request) = serde_json::from_str::<Value>(&input) else {
+            continue;
+        };
+        let params = &request["params"];
+        let method = request["method"].as_str().unwrap_or_default();
+        let Some(id) = request.get("id") else {
+            if method == "notifications/cancelled" {
+                cancel_call(&calls, &params["requestId"]);
+            }
+            continue;
+        };
+        let control = match method {
+            "initialize" => Control::Initialize(match params["protocolVersion"].as_str() {
+                Some("2025-06-18") => "2025-06-18",
+                _ => "2025-11-25",
+            }),
+            "ping" => Control::Ping,
+            "tools/list" => Control::Tools,
+            "tools/call" => {
+                call(&calls, id.clone(), tool_request(agent, params));
+                continue;
+            }
+            _ => Control::Unknown,
+        };
+        if send.send((id.clone(), control)).is_err() {
+            end(0);
         }
     }
 }
@@ -828,6 +916,48 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_cancel_after_open_sends_no_bytes() {
+        use std::io::Read;
+        use windows::{
+            Win32::{Storage::FileSystem::PIPE_ACCESS_DUPLEX, System::Pipes::*},
+            core::{GUID, HSTRING},
+        };
+
+        let name = format!(r"\\.\pipe\tavluk-agents-{:?}", GUID::new().unwrap());
+        let handle = unsafe {
+            CreateNamedPipeW(
+                &HSTRING::from(name.as_str()),
+                PIPE_ACCESS_DUPLEX,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_REJECT_REMOTE_CLIENTS | PIPE_NOWAIT,
+                1,
+                4096,
+                4096,
+                0,
+                None,
+            )
+        };
+        assert!(!handle.is_invalid());
+        let mut pipe = unsafe { File::from_raw_handle(handle.0) };
+        let mut checks = 0;
+        let result = send_request(&name, b"{}\n", || {
+            checks += 1;
+            if checks == 1 {
+                return false;
+            }
+            let mut client = 0;
+            unsafe { GetNamedPipeClientProcessId(handle, &mut client) }.unwrap();
+            assert_eq!(client, process::id());
+            true
+        });
+        assert!(result.is_err());
+        assert_eq!(checks, 2);
+        match pipe.read(&mut [0]) {
+            Err(e) if e.kind() == io::ErrorKind::BrokenPipe => {}
+            n => assert_eq!(n.unwrap(), 0),
+        }
+    }
 
     fn time(high: u32, low: u32) -> FILETIME {
         FILETIME {

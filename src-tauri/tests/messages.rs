@@ -866,6 +866,98 @@ fn a_slow_or_cancelled_stdout_write_settles_only_after_delivery() {
 }
 
 #[test]
+fn codex_cancel_a_partial_read_while_ping_waits_for_stdout() {
+    cancel_blocked_read(true);
+}
+
+#[test]
+fn codex_cancel_a_read_waiting_for_a_partial_ping_to_finish() {
+    cancel_blocked_read(false);
+}
+
+fn cancel_blocked_read(read_first: bool) {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let mut client = Client::new(&b, "mcp codex-wsl main 1");
+    tabs.service.report(key(2), State::Working);
+    let peer = other(&a, "after_turn");
+    let large = format!("{}\n", "x".repeat(256)).repeat(4096);
+    let id = if read_first {
+        large.as_str()
+    } else {
+        "pending"
+    };
+    let ping = |id: &str| json!({"jsonrpc":"2.0","id":id,"method":"ping","params":{}});
+    let partial = |client: &Client| {
+        let stdout = client.0.stdout.as_ref().unwrap();
+        until(|| available(stdout).unwrap() > 0);
+        assert!(available(stdout).unwrap() < large.len());
+    };
+
+    // Start the waiting reader first so the ping can fill stdout before
+    // delivery without blocking dispatch of the read itself.
+    client.call(id, READ, json!({"wait_seconds":100}));
+    other(&a, "now");
+    if !read_first {
+        client.send(ping(&large));
+        partial(&client);
+    }
+    let sent = send(&a, &peer["to"], "cancelled");
+    until(|| tabs.service.page()["list"][0]["state"] == "read");
+    if read_first {
+        partial(&client);
+        client.send(ping("next"));
+    } else {
+        // Let the worker receive the result and queue behind the ping.
+        thread::sleep(Duration::from_millis(30));
+    }
+    client.send(json!({
+        "jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}
+    }));
+    let start = Instant::now();
+    if !read_first {
+        client.send(ping("next"));
+    }
+    until(|| {
+        assert!(
+            start.elapsed() < Duration::from_millis(1150),
+            "receipt still held"
+        );
+        tabs.service.page()["list"][0]["state"] == "unread"
+    });
+
+    let read = lines(client.0.stdout.take().unwrap());
+    let reply = || serde_json::from_str::<Value>(&read()).unwrap();
+    let check_message = |response: &Value| {
+        assert_eq!(response["result"]["isError"], false);
+        let body: Value =
+            serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(body["messages"][0]["id"], sent["id"]);
+        assert_eq!(body["messages"][0]["text"], "cancelled");
+    };
+    let first = reply();
+    assert!(first["id"] == large);
+    assert_eq!(first["jsonrpc"], "2.0");
+    if read_first {
+        check_message(&first);
+    } else {
+        assert_eq!(first["result"], json!({}));
+    }
+    // A cancelled writer might otherwise emit its stale line after the ping.
+    assert_eq!(reply(), json!({"jsonrpc":"2.0","id":"next","result":{}}));
+    thread::sleep(Duration::from_millis(75));
+    client.send(ping("later"));
+    assert_eq!(reply(), json!({"jsonrpc":"2.0","id":"later","result":{}}));
+    assert_eq!(tabs.service.page()["list"][0]["state"], "unread");
+    client.call("again", READ, json!({}));
+    let next = reply();
+    assert_eq!(next["id"], "again");
+    check_message(&next);
+}
+
+#[test]
 fn a_full_batch_fits_in_the_pipe_before_the_client_reads() {
     for (text, split) in [("猫".repeat(600), false), ("🦀".repeat(600), true)] {
         let tabs = Tabs::new();

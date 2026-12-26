@@ -174,6 +174,18 @@ impl Client {
         self.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id.into()}}));
     }
 
+    fn wait_for_partial_stdout(&self) {
+        let handle = HANDLE(self.0.stdout.as_ref().unwrap().as_raw_handle());
+        let start = Instant::now();
+        let mut bytes = 0;
+        while bytes == 0 {
+            assert!(start.elapsed() < TIMEOUT);
+            thread::sleep(Duration::from_millis(20));
+            unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut bytes), None) }.unwrap();
+        }
+        assert!(bytes < 1024 * 1024);
+    }
+
     fn replies(&mut self) -> impl Fn() -> Value + use<> {
         let stdout = self.0.stdout.take().unwrap();
         let (send, receive) = mpsc::channel();
@@ -570,6 +582,107 @@ fn overlapping_calls_cancel_only_the_pending_connection() {
 }
 
 #[test]
+fn codex_cancel_a_local_refusal_before_reusing_its_id() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex-wsl");
+    let _link = server.expect(json!({"op":"link","agent":"codex"}));
+    let large = format!("{}\n", "x".repeat(256)).repeat(4096);
+    client.request(large.as_str(), "ping", json!({}));
+    client.wait_for_partial_stdout();
+
+    for id in 1..=3 {
+        client.request(
+            id,
+            "tools/call",
+            json!({
+                "name":"list_tab_agents","_meta":{"threadId":"child","sessionId":"main"}
+            }),
+        );
+    }
+    client.cancel(1);
+    client.cancel(2);
+    client.request(
+        1,
+        "tools/call",
+        json!({
+            "name":"list_tab_agents","_meta":{"threadId":"main","sessionId":"main"}
+        }),
+    );
+    // The new request proves both cancellations were processed before we
+    // drain stdout. Withhold its result until the one live refusal arrives.
+    let mut call = server.expect(json!({
+        "op":"call","agent":"codex","thread":"main","tool":"list_tab_agents","args":{}
+    }));
+    let reply = client.replies();
+    assert!(reply()["id"] == large);
+    let denied = reply();
+    assert_eq!(denied["id"], 3);
+    assert_eq!(denied["result"]["isError"], true);
+    assert!(
+        denied["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("main conversation")
+    );
+    call.send(json!({"result":{"agents":[]}}));
+    let reused = reply();
+    assert_eq!(reused["id"], 1);
+    assert_eq!(reused["result"]["isError"], false);
+    call.got();
+    server.quiet();
+    client.request(4, "ping", json!({}));
+    assert_eq!(reply(), json!({"jsonrpc":"2.0","id":4,"result":{}}));
+}
+
+#[test]
+fn codex_cancel_a_busy_send_before_reusing_its_id() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex-wsl");
+    let _link = server.expect(json!({"op":"link","agent":"codex"}));
+    let reply = client.replies();
+    let open = || File::options().read(true).write(true).open(&server.name);
+    let occupied = open().unwrap();
+    assert_eq!(
+        open().unwrap_err().raw_os_error(),
+        Some(ERROR_PIPE_BUSY.0 as i32)
+    );
+    let send = |text: &str| {
+        json!({
+            "name":"send_tab_message","arguments":{"to":"a1","text":text},
+            "_meta":{"threadId":"main","sessionId":"main"}
+        })
+    };
+    client.request(1, "tools/call", send("old"));
+    thread::sleep(Duration::from_millis(55));
+    let start = Instant::now();
+    client.cancel(1);
+    client.request(2, "ping", json!({}));
+    assert_eq!(reply(), json!({"jsonrpc":"2.0","id":2,"result":{}}));
+    assert!(start.elapsed() < Duration::from_millis(500));
+
+    // Free a slot before the original connection retry deadline.
+    server.listening = instance(&server.name);
+    drop(occupied);
+    client.request(1, "tools/call", send("new"));
+    let mut call = server.expect(json!({
+        "op":"call","agent":"codex","tool":"send_tab_message","thread":"main",
+        "args":{"to":"a1","text":"new"}
+    }));
+    call.send(json!({"result":{"id":"m2"}}));
+    let response = reply();
+    assert_eq!(response["id"], 1);
+    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(
+        response["result"]["content"][0]["text"],
+        json!({"id":"m2"}).to_string()
+    );
+    call.got();
+    server.quiet();
+    client.request(3, "ping", json!({}));
+    assert_eq!(reply(), json!({"jsonrpc":"2.0","id":3,"result":{}}));
+}
+
+#[test]
 fn rest_wakes_once_or_ends_silently() {
     let mut server = Server::new();
     for source in ["startup", "resume", "clear", "stop"] {
@@ -723,15 +836,7 @@ fn link_end_stops_idle_and_blocked_servers() {
                 let waiting = server.expect(request);
                 // A single ping response is larger than the unread stdout pipe.
                 client.request(format!("{}\n", "x".repeat(256)).repeat(4096), "ping", json!({}));
-                let handle = HANDLE(client.0.stdout.as_ref().unwrap().as_raw_handle());
-                let start = Instant::now();
-                let mut bytes = 0;
-                while bytes == 0 {
-                    assert!(start.elapsed() < TIMEOUT);
-                    thread::sleep(Duration::from_millis(20));
-                    unsafe { PeekNamedPipe(handle, None, 0, None, Some(&mut bytes), None) }.unwrap();
-                }
-                assert!(bytes < 1024 * 1024);
+                client.wait_for_partial_stdout();
                 waiting
             });
             drop(link);
@@ -741,6 +846,28 @@ fn link_end_stops_idle_and_blocked_servers() {
             }
         }
     }
+}
+
+#[test]
+fn codex_cancel_link_shutdown_while_ping_waits_for_a_tool_write() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex-wsl");
+    let link = server.expect(json!({"op":"link","agent":"codex"}));
+    client.request(
+        format!("{}\n", "x".repeat(256)).repeat(4096),
+        "tools/call",
+        json!({"name":"read_tab_messages","_meta":{"threadId":"main","sessionId":"main"}}),
+    );
+    let mut read = server.expect(json!({
+        "op":"call","agent":"codex","thread":"main","tool":"read_tab_messages","args":{}
+    }));
+    read.send(json!({"result":{"messages":[]}}));
+    client.wait_for_partial_stdout();
+    client.request(2, "ping", json!({}));
+    thread::sleep(Duration::from_millis(30));
+    drop(link);
+    client.exit(0, 1000);
+    read.closed();
 }
 
 #[test]
