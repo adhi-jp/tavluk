@@ -329,7 +329,7 @@ fn codex_arguments(page: &mut Page, bash: bool, options: &str) {
     }
 }
 
-const WSL_MESSAGES: &str = r#"[-c][mcp_servers.tavluk={command='bash',args=["/with space/resources/shell/codex-mcp.bash"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120}]"#;
+const WSL_MESSAGES: &str = r#"[-c][mcp_servers.tavluk={command='bash',args=["/with space/resources/shell/codex-mcp.bash"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}]"#;
 
 fn codex_messages(page: &mut Page, bash: bool) {
     let (enable, disable_text, disable_messages, messages) = if bash {
@@ -344,7 +344,7 @@ fn codex_messages(page: &mut Page, bash: bool) {
             "$env:TAVLUK_MESSAGES = '1'",
             "Remove-Item Env:TAVLUK_AGENT_TEXT",
             "Remove-Item Env:TAVLUK_MESSAGES",
-            "[-c][mcp_servers.tavluk={command='tavluk-agent.exe',args=['mcp','codex'],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME'],tool_timeout_sec=120}]",
+            "[-c][mcp_servers.tavluk={command='tavluk-agent.exe',args=['mcp','codex'],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME'],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}]",
         )
     };
     typed(page, enable, &[]);

@@ -29,7 +29,7 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-} ]] && ! alias codex &>/dev/nul
             options+=(-c tui.notification_method=osc9)
         fi
         if [[ -n $messages ]]; then
-            options+=(-c "mcp_servers.tavluk={command='bash',args=[\"$TAVLUK_BIN/resources/shell/codex-mcp.bash\"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120}")
+            options+=(-c "mcp_servers.tavluk={command='bash',args=[\"$TAVLUK_BIN/resources/shell/codex-mcp.bash\"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}")
         fi
         # An empty list counts as unset before bash 4.4.
         command codex ${options[@]+"${options[@]}"} "$@"

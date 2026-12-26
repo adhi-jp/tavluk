@@ -280,6 +280,17 @@ fn discovery_handshake_tools_and_acknowledgements() {
         ),
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        if name == "read_tab_messages" {
+            let description = tool["description"].as_str().unwrap();
+            for field in [
+                "send_tab_message",
+                "sent_more",
+                "wait_seconds=0",
+                "sent_omitted",
+            ] {
+                assert!(description.contains(field));
+            }
+        }
         assert_eq!(
             tool["annotations"],
             json!({"readOnlyHint":name=="list_tab_agents","destructiveHint":false,"openWorldHint":false})
@@ -301,6 +312,38 @@ fn discovery_handshake_tools_and_acknowledgements() {
     client.0.stdin.take();
     client.exit(0, 1000);
     link.closed();
+}
+
+#[test]
+fn read_acknowledges_only_results_that_fit_in_one_text() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp claude");
+    let _link = server.expect(json!({"op":"link","agent":"claude"}));
+    let reply = client.replies();
+    for bytes in [45_056, 45_057, 45_055] {
+        client.request(1, "tools/call", json!({"name":"read_tab_messages"}));
+        let mut call = server
+            .expect(json!({"op":"call","agent":"claude","tool":"read_tab_messages","args":{}}));
+        // Count UTF-8 bytes and escapes in the text, without the MCP envelope.
+        let mut result = json!({"messages":[{"text":"🦀\n"}],"note":""});
+        result["note"] = "x".repeat(bytes - result.to_string().len()).into();
+        let text = result.to_string();
+        assert_eq!(text.len(), bytes);
+        call.send(json!({"result":result}));
+        let response = reply();
+        assert_eq!(response["id"], 1);
+        let answer = &response["result"];
+        if bytes <= 45_056 {
+            assert_eq!(answer["isError"], false);
+            assert_eq!(answer["content"], json!([{"type":"text","text":text}]));
+            call.got();
+        } else {
+            assert_eq!(answer["isError"], true);
+            let reason = answer["content"][0]["text"].as_str().unwrap();
+            assert!(reason.contains("Tell the user") && reason.contains("Do not retry"));
+            call.closed();
+        }
+    }
 }
 
 #[test]

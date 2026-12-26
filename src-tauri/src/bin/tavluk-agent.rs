@@ -452,7 +452,7 @@ fn tools() -> Value {
         ),
         tool(
             "read_tab_messages",
-            "Read unread messages and check your unread or undelivered outgoing messages. Answer a message with send_tab_message and its id: the sender does not see what you write here. If more is positive, read again this turn.",
+            "Read unread messages and check your unread or undelivered outgoing messages. Answer with send_tab_message and the message id. The sender cannot see what you write here. If more or sent_more is positive, read again this turn with wait_seconds=0. sent_omitted counts unread outgoing messages left off the list. Do not read again for that count alone.",
             json!({"wait_seconds":{"type":"integer","minimum":0,"maximum":100,"description":"Seconds to wait for a message. Defaults to 0."}}),
             &[]
         )
@@ -470,14 +470,12 @@ fn answer(id: &Value, result: Value) {
     output(json!({"jsonrpc":"2.0","id":id,"result":result}));
 }
 
-fn tool_answer(id: &Value, result: Result<&Value, &str>) {
-    let text = match result {
-        Ok(value) => value.to_string(),
-        Err(reason) => reason.to_owned(),
-    };
+fn tool_answer(id: &Value, result: Result<String, &str>) {
+    let error = result.is_err();
+    let text = result.unwrap_or_else(str::to_owned);
     answer(
         id,
-        json!({"content":[{"type":"text","text":text}],"isError":result.is_err()}),
+        json!({"content":[{"type":"text","text":text}],"isError":error}),
     );
 }
 
@@ -513,6 +511,7 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
         tool_use_id(&mut request, &params["_meta"]["claudecode/toolUseId"]);
     }
 
+    let read = params["name"] == "read_tab_messages";
     let mut pending = calls.lock().unwrap();
     let calls = calls.clone();
     pending.insert(
@@ -541,11 +540,16 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
                 *call = Call::Writing(writer, pipe);
                 reply
             };
-            let result = match reply["error"].as_str() {
+            let mut result = match reply["error"].as_str() {
                 Some("off") => Err(OFF),
                 Some(reason) => Err(reason),
-                None => Ok(&reply["result"]),
+                None => Ok(reply["result"].to_string()),
             };
+            // Match Desk's byte budget for the text before MCP escapes it.
+            let oversized = read && result.as_ref().is_ok_and(|text| text.len() > 44 * 1024);
+            if oversized {
+                result = Err("Tell the user Tavluk's reply was too large to read. Do not retry.");
+            }
             tool_answer(&id, result);
             // The client may have cancelled this call and reused its id.
             let mut pending = calls.lock().unwrap();
@@ -553,7 +557,9 @@ fn call(calls: &Calls, agent: &str, id: Value, params: &Value) {
                 && let Some(Call::Writing(_, mut pipe)) = pending.remove(&id)
             {
                 drop(pending);
-                let _ = pipe.write_all(b"{\"got\":true}\n");
+                if !oversized {
+                    let _ = pipe.write_all(b"{\"got\":true}\n");
+                }
             }
         })),
     );
