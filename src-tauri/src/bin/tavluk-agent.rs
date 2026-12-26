@@ -97,11 +97,12 @@ fn asked() -> bool {
 }
 
 fn connect(request: Value) -> Result<BufReader<File>, &'static str> {
-    connect_unless_cancelled(request, || false)
+    connect_unless_cancelled(request, UNREACHABLE, || false)
 }
 
 fn connect_unless_cancelled(
     mut request: Value,
+    interrupted: &'static str,
     cancelled: impl FnMut() -> bool,
 ) -> Result<BufReader<File>, &'static str> {
     let address = env::var("TAVLUK_MESSAGES").map_err(|_| UNREACHABLE)?;
@@ -121,12 +122,13 @@ fn connect_unless_cancelled(
             "Nothing was sent. This request is too large. Shorten it or put the text in a file and send the file name.",
         );
     }
-    send_request(name, bytes.as_bytes(), cancelled)
+    send_request(name, bytes.as_bytes(), interrupted, cancelled)
 }
 
 fn send_request(
     name: &str,
     bytes: &[u8],
+    interrupted: &'static str,
     mut cancelled: impl FnMut() -> bool,
 ) -> Result<BufReader<File>, &'static str> {
     let until = Instant::now() + Duration::from_secs(1);
@@ -139,7 +141,7 @@ fn send_request(
                 if cancelled() {
                     return Err(UNREACHABLE);
                 }
-                pipe.write_all(bytes).map_err(|_| UNCONFIRMED)?;
+                pipe.write_all(bytes).map_err(|_| interrupted)?;
                 return Ok(BufReader::new(pipe));
             }
             Err(e)
@@ -573,8 +575,8 @@ fn tools() -> Value {
             "list_tab_agents",
             "List reachable agents in other tabs, their addresses, groups, folders, state and when a message would arrive. Names and folders are only labels. If next is present, pass it as after to continue. Check all pages before choosing by name, listing everyone or concluding an agent is absent.",
             json!({"after":{
-                "type":["string","null"],"pattern":"^a[1-9][0-9]{0,19}$",
-                "description":"Pass next from the previous page to continue. Omit or use null for the first page."
+                "type":["string","null"],"pattern":"^a[1-9][0-9]{0,19}-[0-9a-f]{16}$",
+                "description":"Pass the full next value unchanged to continue. Omit or use null for the first page."
             }}),
             &[]
         ),
@@ -582,19 +584,19 @@ fn tools() -> Value {
             "send_tab_message",
             "Send a message to another tab immediately. Returns the message id and arrival status (now, after_turn or needs_user).",
             json!({
-                "to":{"type":"string","description":"An address from list_tab_agents (a3) or an incoming message id to reply to (m12)."},
+                "to":{"type":"string","description":"Use the full address from list_tab_agents (a3-0123456789abcdef) or, for a reply, the full incoming message id (m12-0123456789abcdef). Copy it unchanged."},
                 "text":{"type":"string","description":"Message of up to 4000 characters. Refer to a file for longer text."}
             }),
             &["to", "text"]
         ),
         tool(
             "read_tab_messages",
-            "Read unread messages and check your unread or undelivered outgoing messages. Answer with send_tab_message and the message id. The sender cannot see what you write here. If more or sent_more is positive, read again in this turn with wait_seconds=0. If sent_next is present, pass it as sent_from. Otherwise keep the same sent_from, if any. sent_omitted counts unread outgoing messages at or after sent_from that did not fit. When only reminders remain, follow sent_next only if you need those statuses. Outside the history, this agent's conversations share a limit of 200 pending failure notices. Older notices can be lost. If failures_dropped is true, tell the user and do not resend in bulk.",
+            "Read unread messages and check your unread or undelivered outgoing messages. Answer with send_tab_message and the full message id. The sender cannot see what you write here. If more or sent_more is positive, read again in this turn with wait_seconds=0. If sent_next is present, pass it as sent_from. Otherwise keep the same sent_from, if any. sent_omitted counts repeated notices for unread outgoing messages at or after sent_from that did not fit. Omitted first notices count toward sent_more. When only reminders remain, follow sent_next only if you need those statuses. Outside the history, this agent's conversations share a limit of 200 pending failure notices. Older notices can be lost. If failures_dropped is true, tell the user and do not resend in bulk.",
             json!({
                 "wait_seconds":{"type":"integer","minimum":0,"maximum":100,"description":"Seconds to wait for a message. Defaults to 0."},
                 "sent_from":{
-                    "type":["string","null"],"pattern":"^m[1-9][0-9]{0,19}$",
-                    "description":"Pass sent_next to start unread outgoing reminders at that message id, inclusive. Omit or use null to start at the beginning. With an id, omit wait_seconds or set it to 0."
+                    "type":["string","null"],"pattern":"^m[1-9][0-9]{0,19}-[0-9a-f]{16}$",
+                    "description":"Pass the full sent_next value unchanged to start unread outgoing reminders at that message id, inclusive. Omit or use null to start at the beginning. With an id, omit wait_seconds or set it to 0."
                 }
             }),
             &[]
@@ -694,9 +696,16 @@ fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
 }
 
 fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
-    let read = request
-        .as_ref()
-        .is_ok_and(|r| r["tool"] == "read_tab_messages");
+    let tool = request.as_ref().ok().and_then(|r| r["tool"].as_str());
+    let read = tool == Some("read_tab_messages");
+    let interrupted = match tool {
+        Some("send_tab_message") => UNCONFIRMED,
+        Some("read_tab_messages") => {
+            "No read result received. Call read_tab_messages again with wait_seconds=0."
+        }
+        Some("list_tab_agents") => "No list received. Call list_tab_agents again.",
+        _ => UNREACHABLE,
+    };
     cancel_call(calls, &id);
     let mut pending = calls.lock().unwrap();
     let calls = calls.clone();
@@ -707,9 +716,11 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
         let mut pipe = None;
         // Local refusals skip the pipe but can still be cancelled before output.
         let reply = request
-            .and_then(|request| connect_unless_cancelled(request, || owner.load(Ordering::Acquire)))
+            .and_then(|request| {
+                connect_unless_cancelled(request, interrupted, || owner.load(Ordering::Acquire))
+            })
             .and_then(|mut reader| {
-                let reply = line(&mut reader).map_err(|_| UNCONFIRMED)?;
+                let reply = line(&mut reader).map_err(|_| interrupted)?;
                 pipe = Some(reader.into_inner());
                 Ok(reply)
             });
@@ -1092,7 +1103,7 @@ mod tests {
         assert!(!handle.is_invalid());
         let mut pipe = unsafe { File::from_raw_handle(handle.0) };
         let mut checks = 0;
-        let result = send_request(&name, b"{}\n", || {
+        let result = send_request(&name, b"{}\n", UNREACHABLE, || {
             checks += 1;
             if checks == 1 {
                 return false;

@@ -28,8 +28,11 @@ const OFF_SCREEN: &str = "This Codex conversation may be off screen. Nothing was
     on screen. If this keeps happening, ask the user to check whether another Codex is open \
     in this tab. Do not close it yourself. The user may need to ask again after it exits. \
     They can relay messages from Tavluk's message list or ask the sender for any unsent text.";
-const RECIPIENT: &str =
-    "Call list_tab_agents again. Send only if the intended recipient is listed.";
+const RECIPIENT: &str = "Call list_tab_agents again. Verify the intended recipient and use its full address only if listed.";
+pub(super) const AFTER: &str =
+    "Use the full address from next for after, or omit after to start over.";
+pub(super) const SENT_FROM: &str =
+    "Use the full message id from sent_next for sent_from, or omit sent_from to start over.";
 const NO_REPLY: &str =
     "Reply not sent. Do not forward it to a different conversation or agent. Tell the user.";
 const NO_PLACE: &str = "Tavluk is still saving this tab. Try again in a moment.";
@@ -97,7 +100,7 @@ pub enum Caller<'a> {
 pub enum Tool<'a> {
     Invalid(&'static str),
     List,
-    ListAfter(u64),
+    ListAfter(&'a str),
     Send {
         to: &'a str,
         text: &'a str,
@@ -106,7 +109,7 @@ pub enum Tool<'a> {
     Read {
         wait_seconds: u64,
     },
-    ReadFrom(u64),
+    ReadFrom(&'a str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -135,7 +138,7 @@ pub struct Wake {
 
 #[derive(Clone)]
 struct Side {
-    address: String,
+    address: u64,
     key: Key,
     group: u32,
     tab: String,
@@ -192,22 +195,26 @@ pub(super) struct PageLetter {
     state: Delivery,
 }
 
-fn name(id: u64) -> String {
-    format!("m{id}")
-}
+// Only the tools expose ids across service restarts. Keep the counters
+// numeric inside the desk and on the history page.
+#[cfg_attr(test, derive(Default))]
+struct Ids(String);
 
-pub(super) fn address_number(address: &str) -> Option<u64> {
-    positive_number(address.strip_prefix('a')?)
-}
+impl Ids {
+    fn address(&self, number: u64) -> String {
+        format!("a{number}{}", self.0)
+    }
 
-pub(super) fn message_number(message: &str) -> Option<u64> {
-    positive_number(message.strip_prefix('m')?)
-}
+    fn message(&self, number: u64) -> String {
+        format!("m{number}{}", self.0)
+    }
 
-fn positive_number(digits: &str) -> Option<u64> {
-    match digits.as_bytes() {
-        [b'1'..=b'9', ..] => digits.parse().ok(),
-        _ => None,
+    fn number(&self, id: &str, prefix: char) -> Option<u64> {
+        let digits = id.strip_prefix(prefix)?.strip_suffix(&self.0)?;
+        match digits.as_bytes() {
+            [b'1'..=b'9', ..] => digits.parse().ok(),
+            _ => None,
+        }
     }
 }
 
@@ -239,7 +246,7 @@ struct Message {
 #[derive(Clone)]
 struct Receipt {
     id: u64,
-    address: String,
+    address: u64,
     session: Option<String>,
     free: bool,
 }
@@ -263,7 +270,7 @@ impl Message {
     fn receipt(&self) -> Receipt {
         Receipt {
             id: self.letter.id,
-            address: self.letter.from.address.clone(),
+            address: self.letter.from.address,
             session: self.session.clone(),
             free: self.letter.answers.is_none() && !self.answered,
         }
@@ -281,11 +288,11 @@ impl Message {
         self.letter.state == Delivery::Unread && self.called.is_none()
     }
 
-    fn waiting(&self, address: &str) -> bool {
+    fn waiting(&self, address: u64) -> bool {
         self.awaits_call() && self.letter.to.address == address
     }
 
-    fn mine(&self, address: &str, session: &Option<String>) -> bool {
+    fn mine(&self, address: u64, session: &Option<String>) -> bool {
         self.letter.from.address == address && &self.session == session
     }
 
@@ -383,7 +390,7 @@ struct Check {
 }
 
 struct Agent {
-    address: String,
+    address: u64,
     kind: Kind,
     receipts: VecDeque<Receipt>,
     failures: Vec<FailedDelivery>,
@@ -509,7 +516,7 @@ impl Agent {
     fn mark_called(&self, messages: &mut [Message], attempt: u64, at: Instant) -> bool {
         let mut any = false;
         for m in messages {
-            if m.waiting(&self.address) {
+            if m.waiting(self.address) {
                 m.called = Some(Called { attempt, at });
                 any = true;
             }
@@ -1168,7 +1175,7 @@ impl Tab {
             }
             *count += 1;
             Agent {
-                address: format!("a{count}"),
+                address: *count,
                 kind,
                 receipts: VecDeque::new(),
                 failures: Vec::new(),
@@ -1387,8 +1394,9 @@ impl Tab {
     }
 }
 
-#[derive(Default)]
+#[cfg_attr(test, derive(Default))]
 pub struct Desk {
+    ids: Ids,
     setting: Setting,
     places: BTreeMap<u32, Place>,
     tabs: BTreeMap<Key, Tab>,
@@ -1411,6 +1419,21 @@ fn replaced(bound: &Option<String>, session: &Option<String>) -> bool {
 }
 
 impl Desk {
+    pub(super) fn new(run: u64) -> Self {
+        Self {
+            ids: Ids(format!("-{run:016x}")),
+            setting: Setting::Off,
+            places: BTreeMap::new(),
+            tabs: BTreeMap::new(),
+            messages: Vec::new(),
+            retained: RetainedIds::default(),
+            agents: 0,
+            letters: 0,
+            serial: 0,
+            changed: false,
+        }
+    }
+
     fn in_range(&self, from: &Key, to: &Key) -> bool {
         self.setting != Setting::Off
             && self
@@ -1836,7 +1859,7 @@ impl Desk {
         };
         tab.waits.is_empty()
             && matches!(tab.way(None, now), Way::Call(Target::Hook(h)) if h == id)
-            && self.messages.iter().any(|m| m.waiting(&agent.address))
+            && self.messages.iter().any(|m| m.waiting(agent.address))
     }
 
     pub fn gone(&mut self, id: u64, now: Instant) {
@@ -1898,7 +1921,7 @@ fn read_frame(
     sent_more: usize,
     sent_omitted: usize,
     sent_from: u64,
-    sent_next: Option<u64>,
+    sent_next: Option<String>,
     failures_dropped: bool,
 ) -> Value {
     let mut note = NOTE.to_owned();
@@ -1910,7 +1933,7 @@ fn read_frame(
     }
     if sent_omitted > 0 {
         note.push_str(
-            " sent_omitted counts unread outgoing messages at or after sent_from that did not fit.",
+            " sent_omitted counts repeated notices for unread outgoing messages at or after sent_from that did not fit. Omitted first notices count toward sent_more.",
         );
     }
     if sent_from > 0 || sent_omitted > 0 {
@@ -1937,7 +1960,7 @@ fn read_frame(
         result["sent_omitted"] = sent_omitted.into();
     }
     if let Some(next) = sent_next {
-        result["sent_next"] = name(next).into();
+        result["sent_next"] = next.into();
     }
     result
 }
@@ -1952,13 +1975,20 @@ struct SendReport<'a> {
 }
 
 impl SendReport<'_> {
-    fn item(&self, places: &BTreeMap<u32, Place>, setting: Setting, group: Option<u32>) -> Value {
+    fn item(
+        &self,
+        ids: &Ids,
+        places: &BTreeMap<u32, Place>,
+        setting: Setting,
+        group: Option<u32>,
+    ) -> Value {
         // Show a new name only while the sender may still see it.
         let place = places
             .get(&self.to.key.id)
             .filter(|p| setting == Setting::All || Some(p.group_id) == group);
         let tab = tool_label(place.map_or(&self.to.tab, |p| &p.tab));
-        let mut item = json!({ "id": name(self.id), "to": self.to.address, "tab": tab });
+        let mut item =
+            json!({ "id": ids.message(self.id), "to": ids.address(self.to.address), "tab": tab });
         if let Some(way) = &self.way {
             item["state"] = json!(Delivery::Unread);
             way.describe(&mut item, &tab);
@@ -2132,7 +2162,10 @@ impl Desk {
         match tool {
             Tool::Invalid(reason) => Err(reason.into()),
             Tool::List => Ok(Reply::Result(self.list(&key, 0, now))),
-            Tool::ListAfter(after) => Ok(Reply::Result(self.list(&key, after, now))),
+            Tool::ListAfter(after) => {
+                let after = self.ids.number(after, 'a').ok_or(AFTER)?;
+                Ok(Reply::Result(self.list(&key, after, now)))
+            }
             Tool::Send { to, text, time } => {
                 self.send(&key, to, text, time, now).map(Reply::Result)
             }
@@ -2146,6 +2179,7 @@ impl Desk {
                 Ok(self.read(&key, id, end, now, 0))
             }
             Tool::ReadFrom(from) => {
+                let from = self.ids.number(from, 'm').ok_or(SENT_FROM)?;
                 let id = self.next();
                 Ok(self.read(&key, id, now, now, from))
             }
@@ -2159,26 +2193,29 @@ impl Desk {
         let mut candidates = Vec::new();
         let mut total = 0;
         let mut outside = false;
+        let mut missing = false;
         for (other, tab) in &self.tabs {
             let Some(agent) = &tab.agent else { continue };
             if other == key {
                 continue;
             }
+            let Some(place) = self.places.get(&other.id) else {
+                missing = true;
+                continue;
+            };
             if !self.in_range(key, other) {
                 outside = true;
                 continue;
             }
-            let Some(place) = self.places.get(&other.id) else {
-                continue;
-            };
             total += 1;
-            let number = address_number(&agent.address).unwrap();
-            if number > after {
-                candidates.push((number, agent, tab, place));
+            if agent.address > after {
+                candidates.push((agent, tab, place));
             }
         }
         if candidates.is_empty() {
-            let note = if after > 0 {
+            let note = if missing {
+                "Some tabs have no saved location yet. Call list_tab_agents again without after in a moment."
+            } else if after > 0 {
                 "No agents follow that address. Call list_tab_agents without after to start from the first page."
             } else if outside {
                 "The other agents are outside this group. Ask the user to put both tabs in the same group."
@@ -2189,16 +2226,16 @@ impl Desk {
         }
         // Addresses increase even when a tab changes agents. Only build JSON
         // for this page, plus the first item that does not fit.
-        candidates.sort_unstable_by_key(|item| item.0);
+        candidates.sort_unstable_by_key(|(agent, _, _)| agent.address);
         let mut budget = JsonBudget {
             left: LIST_BYTES - LIST_FRAME,
             scratch: Vec::new(),
         };
         let mut agents = Vec::new();
         let count = candidates.len();
-        for (_, agent, tab, place) in candidates {
+        for (agent, tab, place) in candidates {
             let item = json!({
-                "to": agent.address, "tab": tool_label(&place.tab), "group": tool_label(&place.group),
+                "to": self.ids.address(agent.address), "tab": tool_label(&place.tab), "group": tool_label(&place.group),
                 "folder": tab.folder, "agent": agent.kind.name(), "state": tab.state,
                 "arrives": tab.way(None, now).arrives()
             });
@@ -2221,7 +2258,7 @@ impl Desk {
         let place = self.places.get(&key.id).ok_or(NO_PLACE)?;
         let agent = self.tabs[key].agent.as_ref().unwrap();
         Ok(Side {
-            address: agent.address.clone(),
+            address: agent.address,
             key: *key,
             group: place.group_id,
             tab: place.tab.clone(),
@@ -2230,7 +2267,7 @@ impl Desk {
     }
 
     fn receipt(&self, key: &Key, to: &str) -> Option<Receipt> {
-        let id = message_number(to)?;
+        let id = self.ids.number(to, 'm')?;
         let agent = self.tabs[key].agent.as_ref().unwrap();
         // The tool can answer before the helper confirms the read.
         if let Some(m) = self.messages.iter().find(|m| m.letter.id == id) {
@@ -2252,14 +2289,17 @@ impl Desk {
         let from = self.side(key)?;
         let answer = if to.starts_with('m') {
             Some(self.receipt(key, to).ok_or(
-                "Reply not sent. Use the message id of a message you received and read. \
-                 If you cannot reply, tell the user. Do not substitute an address. \
+                "Reply not sent. Use the full message id of the message you received and read. \
+                 If you cannot reply, tell the user. Do not substitute another id or an address. \
                  Addresses are for new messages only.",
             )?)
         } else {
             None
         };
-        let address = answer.as_ref().map_or(to, |r| r.address.as_str());
+        let address = match &answer {
+            Some(r) => r.address,
+            None => self.ids.number(to, 'a').ok_or(RECIPIENT)?,
+        };
         let Some((other, target)) = self.tabs.iter().find(|(_, tab)| {
             tab.agent
                 .as_ref()
@@ -2296,7 +2336,8 @@ impl Desk {
             .is_some_and(|r| replaced(&r.session, &target.session))
         {
             return Err(format!(
-                "{NO_REPLY} The conversation at {address} changed. If the original conversation returns, use the same message id."
+                "{NO_REPLY} The conversation at {} changed. If the original conversation returns, use the same message id.",
+                self.ids.address(address)
             ));
         }
         if self
@@ -2320,7 +2361,7 @@ impl Desk {
         let to = self.side(other)?;
         self.letters += 1;
         let id = self.letters;
-        let mut result = json!({ "id": name(id) });
+        let mut result = json!({ "id": self.ids.message(id) });
         target
             .way(None, now)
             .describe(&mut result, &tool_label(&to.tab));
@@ -2374,11 +2415,11 @@ impl Desk {
     fn read(&mut self, key: &Key, id: u64, end: Instant, now: Instant, sent_from: u64) -> Reply {
         let tab = &self.tabs[key];
         let agent = tab.agent.as_ref().unwrap();
-        let address = &agent.address;
+        let address = agent.address;
         if now < end
             && !agent.failures.iter().any(|f| f.ready(&tab.session))
             && !self.messages.iter().any(|m| {
-                (m.letter.to.address == *address && m.letter.state == Delivery::Unread)
+                (m.letter.to.address == address && m.letter.state == Delivery::Unread)
                     || (m.mine(address, &tab.session) && m.wakes_reader(now))
             })
         {
@@ -2413,7 +2454,7 @@ impl Desk {
                     dropped: false,
                     notify: first.then_some(&mut m.told),
                 });
-            } else if m.letter.to.address == *address && m.letter.state == Delivery::Unread {
+            } else if m.letter.to.address == address && m.letter.state == Delivery::Unread {
                 let letter = &mut m.letter;
                 let len = letter.text.chars().count();
                 if more > 0 || len > chars {
@@ -2421,11 +2462,11 @@ impl Desk {
                     continue;
                 }
                 let mut item = json!({
-                    "id": name(letter.id), "from": letter.from.address, "tab": tool_label(&letter.from.tab),
+                    "id": self.ids.message(letter.id), "from": self.ids.address(letter.from.address), "tab": tool_label(&letter.from.tab),
                     "agent": letter.from.agent.name(), "time": letter.time.clock, "text": letter.text
                 });
                 if let Some(answers) = letter.answers {
-                    item["answers"] = name(answers).into();
+                    item["answers"] = self.ids.message(answers).into();
                 }
                 if !budget.take(&item, !messages.is_empty()) {
                     more += 1;
@@ -2460,7 +2501,7 @@ impl Desk {
         let mut sent = BTreeMap::new();
         let mut failures_dropped = false;
         for report in &mut reports {
-            let item = report.item(&self.places, self.setting, group);
+            let item = report.item(&self.ids, &self.places, self.setting, group);
             if !budget.take(&item, !sent.is_empty()) {
                 break;
             }
@@ -2472,7 +2513,10 @@ impl Desk {
         }
         let rest = &reports[sent.len()..];
         let sent_more = rest.iter().filter(|r| r.notify.is_some()).count();
-        let sent_next = rest.first().filter(|_| sent_more == 0).map(|r| r.id);
+        let sent_next = rest
+            .first()
+            .filter(|_| sent_more == 0)
+            .map(|r| self.ids.message(r.id));
         let mut result = read_frame(
             more,
             sent_more,
@@ -2703,7 +2747,7 @@ impl Desk {
                 false
             } else if first {
                 first = false;
-                self.messages.iter().any(|m| m.waiting(&agent.address))
+                self.messages.iter().any(|m| m.waiting(agent.address))
             } else {
                 // Only index the inboxes when several recipients can wake.
                 // Claude hooks may mark messages during this pass.
@@ -2716,7 +2760,7 @@ impl Desk {
                 });
                 indices
                     .iter()
-                    .any(|&i| self.messages[i].waiting(&agent.address))
+                    .any(|&i| self.messages[i].waiting(agent.address))
             };
             let check = parent.filter(|&parent| {
                 agent.last_check != Some((parent, tab.ends))

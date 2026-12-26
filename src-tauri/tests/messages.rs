@@ -207,6 +207,16 @@ fn send(address: &str, to: &Value, text: &str) -> Value {
     call(address, SEND, json!({"to":to, "text":text}))
 }
 
+fn run_id(id: &Value) -> &str {
+    let (_, run) = id.as_str().unwrap().split_once('-').unwrap();
+    assert_eq!(run.len(), 16);
+    assert!(
+        run.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+    run
+}
+
 fn lines(stream: impl Read + Send + 'static) -> impl Fn() -> String {
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
@@ -304,6 +314,54 @@ impl Drop for Client {
 }
 
 #[test]
+fn service_ids_do_not_route_old_messages_or_cursors_to_the_next_run() {
+    fn start() -> (Tabs, String, String, Value, Value) {
+        let tabs = Tabs::new();
+        let a = tabs.open(1);
+        let b = tabs.open(2);
+        agents(&a);
+        agents(&b);
+        let to = agents(&a)[0]["to"].clone();
+        let question = send(&a, &to, "question")["id"].clone();
+        assert_eq!(to, format!("a2-{}", run_id(&question)));
+        assert_eq!(question, format!("m1-{}", run_id(&to)));
+        assert_eq!(call(&b, READ, json!({}))["messages"][0]["id"], question);
+        (tabs, a, b, to, question)
+    }
+
+    let (old, _, _, old_to, old_question) = start();
+    drop(old);
+    let (tabs, a, b, to, question) = start();
+    assert_ne!(run_id(&old_to), run_id(&to));
+    for (address, id) in [(old_to, old_question), (json!("a2"), json!("m1"))] {
+        for (tab, name, args, hint) in [
+            (
+                &a,
+                SEND,
+                json!({"to":address,"text":"wrong"}),
+                "list_tab_agents",
+            ),
+            (
+                &b,
+                SEND,
+                json!({"to":id,"text":"wrong"}),
+                "Do not substitute",
+            ),
+            (&a, LIST, json!({"after":address}), "start over"),
+            (&b, READ, json!({"sent_from":id}), "start over"),
+        ] {
+            let reply = line(&mut tool(tab, name, args));
+            assert!(reply["error"].as_str().unwrap().contains(hint), "{reply}");
+        }
+    }
+    assert_eq!(tabs.service.page()["list"].as_array().unwrap().len(), 1);
+    let answer = send(&b, &question, "reply");
+    assert_eq!(answer["id"], format!("m2-{}", run_id(&to)));
+    let read = call(&a, READ, json!({}));
+    assert_eq!(read["messages"][0]["answers"], question);
+}
+
+#[test]
 fn list_budget_accepts_only_canonical_addresses_after_the_first_page() {
     let tabs = Tabs::new();
     let a = tabs.open(1);
@@ -312,25 +370,30 @@ fn list_budget_accepts_only_canonical_addresses_after_the_first_page() {
     agents(&tabs.open(3));
     let first = call(&a, LIST, json!({}));
     assert_eq!(first["agents"].as_array().unwrap().len(), 2);
+    let run = run_id(&first["agents"][0]["to"]);
     assert_eq!(call(&a, LIST, json!({"after":null})), first);
     assert_eq!(
-        call(&a, LIST, json!({"after":"a2"}))["agents"],
+        call(&a, LIST, json!({"after":format!("a2-{run}")}))["agents"],
         json!([first["agents"][1]])
     );
     assert_eq!(
-        call(&a, LIST, json!({"after":"a18446744073709551615"}))["agents"],
+        call(
+            &a,
+            LIST,
+            json!({"after":format!("a18446744073709551615-{run}")})
+        )["agents"],
         json!([])
     );
     for after in [
         json!(""),
-        json!("a"),
-        json!("a0"),
-        json!("a01"),
-        json!("a+1"),
-        json!("a-1"),
-        json!("a1 "),
-        json!("m1"),
-        json!("a18446744073709551616"),
+        json!(format!("a-{run}")),
+        json!(format!("a0-{run}")),
+        json!(format!("a01-{run}")),
+        json!(format!("a+1-{run}")),
+        json!(format!("a-1-{run}")),
+        json!(format!("a1 -{run}")),
+        json!(format!("m1-{run}")),
+        json!(format!("a18446744073709551616-{run}")),
         json!(1),
         json!(false),
     ] {
@@ -350,7 +413,8 @@ fn sent_page_reaches_the_last_unread_message_past_a_gap() {
     for id in 2..=4 {
         tabs.places.lock().unwrap().get_mut(&id).unwrap().tab = "窓".repeat(100);
         agents(&tabs.open(id));
-        let to = json!(format!("a{id}"));
+        let to = agents(&a)[id as usize - 2]["to"].clone();
+        assert_eq!(to, format!("a{id}-{}", run_id(&to)));
         for _ in 0..2 {
             tabs.service.enter(key(1));
             for _ in 0..10 {
@@ -369,15 +433,21 @@ fn sent_page_reaches_the_last_unread_message_past_a_gap() {
     agents(&active);
     tabs.service.report(key(5), State::Working);
     tabs.service.enter(key(1));
-    send(&a, &json!("a5"), "already read");
-    assert_eq!(call(&active, READ, json!({}))["messages"][0]["id"], "m61");
-    assert_eq!(send(&a, &json!("a5"), "last")["arrives"], "after_turn");
+    let to = agents(&a)[3]["to"].clone();
+    let run = run_id(&to);
+    assert_eq!(to, format!("a5-{run}"));
+    send(&a, &to, "already read");
+    assert_eq!(
+        call(&active, READ, json!({}))["messages"][0]["id"],
+        format!("m61-{run}")
+    );
+    assert_eq!(send(&a, &to, "last")["arrives"], "after_turn");
 
     let page = call(&a, READ, json!({}));
     assert_eq!(call(&a, READ, json!({"sent_from":null})), page);
     let head = page["sent"].as_array().unwrap();
     assert!((1..60).contains(&head.len()));
-    assert_eq!(page["sent_next"], format!("m{}", head.len() + 1));
+    assert_eq!(page["sent_next"], format!("m{}-{run}", head.len() + 1));
     assert_eq!(page["sent_omitted"], 61 - head.len());
     let tail = call(
         &a,
@@ -389,10 +459,10 @@ fn sent_page_reaches_the_last_unread_message_past_a_gap() {
     let rest = tail["sent"].as_array().unwrap();
     assert_eq!(head.len() + rest.len(), 61);
     for (row, id) in head.iter().chain(rest).zip((1..=60).chain([62])) {
-        assert_eq!(row["id"], format!("m{id}"));
+        assert_eq!(row["id"], format!("m{id}-{run}"));
     }
     assert_eq!(
-        call(&a, READ, json!({"sent_from":"m61"}))["sent"],
+        call(&a, READ, json!({"sent_from":format!("m61-{run}")}))["sent"],
         json!([rest.last().unwrap()])
     );
 }
@@ -401,20 +471,27 @@ fn sent_page_reaches_the_last_unread_message_past_a_gap() {
 fn sent_page_accepts_only_canonical_message_ids_and_no_wait() {
     let tabs = Tabs::new();
     let a = tabs.open(1);
-    let empty = call(&a, READ, json!({"sent_from":"m18446744073709551615"}));
+    agents(&a);
+    let others = agents(&tabs.open(2));
+    let run = run_id(&others[0]["to"]);
+    let empty = call(
+        &a,
+        READ,
+        json!({"sent_from":format!("m18446744073709551615-{run}")}),
+    );
     assert_eq!(empty["sent"], json!([]));
     assert!(empty.get("sent_next").is_none());
     for from in [
         json!(""),
-        json!("m"),
-        json!("m0"),
-        json!("m01"),
-        json!("m+1"),
-        json!("m-1"),
-        json!(" m1"),
-        json!("m1 "),
-        json!("a1"),
-        json!("m18446744073709551616"),
+        json!(format!("m-{run}")),
+        json!(format!("m0-{run}")),
+        json!(format!("m01-{run}")),
+        json!(format!("m+1-{run}")),
+        json!(format!("m-1-{run}")),
+        json!(format!(" m1-{run}")),
+        json!(format!("m1 -{run}")),
+        json!(format!("a1-{run}")),
+        json!(format!("m18446744073709551616-{run}")),
         json!(1),
         json!(false),
     ] {
@@ -427,7 +504,7 @@ fn sent_page_accepts_only_canonical_message_ids_and_no_wait() {
     let reply = line(&mut tool(
         &a,
         READ,
-        json!({"sent_from":"m1","wait_seconds":1}),
+        json!({"sent_from":format!("m1-{run}"),"wait_seconds":1}),
     ));
     let error = reply["error"].as_str().unwrap();
     assert!(error.contains("wait_seconds"));
@@ -657,12 +734,16 @@ fn codex_invalid_list_arguments_still_identify_the_calling_program() {
             tabs.service.report(key(2), State::Working);
             for invalid in [invalid_first, !invalid_first] {
                 if invalid {
-                    alpha.call(2, LIST, json!({"after":"m1"}));
+                    alpha.call(
+                        2,
+                        LIST,
+                        json!({"after":format!("m1-{}", run_id(&peer["to"]))}),
+                    );
                     let error = rejected(2);
                     assert_eq!(error["isError"], true);
                     assert_eq!(
                         error["content"][0]["text"],
-                        "Use the address from next (such as a3) for after, or omit it to start over."
+                        "Use the full address from next for after, or omit after to start over."
                     );
                 } else {
                     beta.call(2, LIST, json!({}));
@@ -740,14 +821,19 @@ fn a_program_that_calls_again_is_woken_instead_of_a_newer_one() {
     // Nothing shows when the service has taken up a second program.
     thread::sleep(Duration::from_millis(500));
     tabs.service.report(key(2), State::Working);
-    send(&a, &other(&a, "after_turn")["to"], "one");
+    let peer = other(&a, "after_turn");
+    send(&a, &peer["to"], "one");
     tabs.service.report(key(2), State::Done);
     assert!(other_wake().starts_with("wake "));
 
     // The user suspended the newer one and continued the older one.
     tabs.service.prompt(key(2));
     tabs.service.report(key(2), State::Working);
-    older.call(1, SEND, json!({"to":"a0", "text":"to nobody"}));
+    older.call(
+        1,
+        SEND,
+        json!({"to":format!("a0-{}", run_id(&peer["to"])), "text":"to nobody"}),
+    );
     assert_eq!(reply(1)["isError"], true);
     send(&a, &other(&a, "after_turn")["to"], "two");
     tabs.service.report(key(2), State::Done);
@@ -1136,7 +1222,7 @@ fn a_full_batch_fits_in_the_pipe_before_the_client_reads() {
             assert!(result.to_string().len() <= 44 * 1024);
         }
         for (i, m) in messages.iter().chain(rest).enumerate() {
-            assert_eq!(m["id"], format!("m{}", i + 1));
+            assert_eq!(m["id"], format!("m{}-{}", i + 1, run_id(&peer["to"])));
             assert_eq!(m["text"], text);
         }
     }

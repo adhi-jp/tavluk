@@ -51,7 +51,7 @@ fn stamp() -> Stamp {
     }
 }
 
-#[derive(Default)]
+#[cfg_attr(test, derive(Default))]
 struct Room {
     desk: Desk,
     wakes: Vec<Wake>,
@@ -64,6 +64,18 @@ struct Room {
 }
 
 impl Room {
+    fn new(desk: Desk) -> Self {
+        Self {
+            desk,
+            wakes: Vec::new(),
+            links: BTreeMap::new(),
+            pipes: BTreeMap::new(),
+            on: false,
+            auto_send: false,
+            dirty: false,
+        }
+    }
+
     fn collect(&mut self, now: Instant) {
         self.wakes
             .extend(self.desk.calls(now, |t| matches!(t, Target::Link(_))));
@@ -140,7 +152,9 @@ impl Messages {
         );
         let wide = HSTRING::from(&name);
         let pipe = instance(&wide, true)?;
-        let service = Arc::new(Service::new(dir, places));
+        // The public id suffix is independent of both the pipe and tab credentials.
+        let run = GUID::new().map_err(io::Error::other)?.to_u128() as u64;
+        let service = Arc::new(Service::new(dir, places, Desk::new(run)));
         let server = service.clone();
         let listener = thread::Builder::new().spawn(move || {
             thread::scope(|scope| {
@@ -271,9 +285,13 @@ impl Drop for Messages {
 }
 
 impl Service {
-    fn new(dir: &Path, places: impl Fn() -> BTreeMap<u32, Place> + Send + Sync + 'static) -> Self {
+    fn new(
+        dir: &Path,
+        places: impl Fn() -> BTreeMap<u32, Place> + Send + Sync + 'static,
+        desk: Desk,
+    ) -> Self {
         let service = Self {
-            room: Mutex::default(),
+            room: Mutex::new(Room::new(desk)),
             ready: Condvar::new(),
             stopping: AtomicBool::new(false),
             reader: Mutex::new(Watcher::reader(dir)),
@@ -789,13 +807,7 @@ fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
     match field(request, "tool")? {
         "list_tab_agents" => match &args["after"] {
             Value::Null => Ok(Tool::List),
-            after => after
-                .as_str()
-                .and_then(desk::address_number)
-                .map(Tool::ListAfter)
-                .ok_or(
-                    "Use the address from next (such as a3) for after, or omit it to start over.",
-                ),
+            after => after.as_str().map(Tool::ListAfter).ok_or(desk::AFTER),
         },
         "send_tab_message" => Ok(Tool::Send {
             to: field(args, "to")?,
@@ -809,12 +821,10 @@ fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
             };
             match &args["sent_from"] {
                 Value::Null => Ok(Tool::Read { wait_seconds }),
-                _ if wait_seconds != 0 => Err("Omit wait_seconds or set it to 0 with sent_from. To wait, omit sent_from."),
-                from => from
-                    .as_str()
-                    .and_then(desk::message_number)
-                    .map(Tool::ReadFrom)
-                    .ok_or("Use the message id from sent_next (such as m12) for sent_from, or omit it to start over."),
+                _ if wait_seconds != 0 => {
+                    Err("Omit wait_seconds or set it to 0 with sent_from. To wait, omit sent_from.")
+                }
+                from => from.as_str().map(Tool::ReadFrom).ok_or(desk::SENT_FROM),
             }
         }
         _ => Err(INVALID),
@@ -896,9 +906,11 @@ mod layout_saves {
     // Without a watcher thread, only a save or an explicit sweep can observe the layout.
     fn without_watch(dir: &Path, layout: Arc<Mutex<BTreeMap<u32, Place>>>) -> Messages {
         std::fs::write(dir.join("tavluk.toml"), "[agents]\nmessages = 'group'").unwrap();
-        let service = Arc::new(Service::new(dir, move || {
-            layout.try_lock().unwrap().clone()
-        }));
+        let service = Arc::new(Service::new(
+            dir,
+            move || layout.try_lock().unwrap().clone(),
+            Desk::default(),
+        ));
         Messages {
             name: String::new(),
             service,

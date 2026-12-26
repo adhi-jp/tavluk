@@ -278,12 +278,12 @@ fn discovery_handshake_tools_and_acknowledgements() {
         (
             "list_tab_agents",
             json!({}),
-            json!({"agents":[{"to":"a2"}]}),
+            json!({"agents":[{"to":"a2-0123456789abcdef"}]}),
         ),
         (
             "send_tab_message",
-            json!({"to":"a2","text":"猫\n犬"}),
-            json!({"id":"m7","arrives":"now"}),
+            json!({"to":"a2-0123456789abcdef","text":"猫\n犬"}),
+            json!({"id":"m7-0123456789abcdef","arrives":"now"}),
         ),
         (
             "read_tab_messages",
@@ -297,6 +297,7 @@ fn discovery_handshake_tools_and_acknowledgements() {
             assert_eq!(schema["required"], json!([]));
             let after = &schema["properties"]["after"];
             assert_eq!(after["type"], json!(["string", "null"]));
+            assert_eq!(after["pattern"], "^a[1-9][0-9]{0,19}-[0-9a-f]{16}$");
             assert!(after["description"].as_str().unwrap().contains("next"));
             assert!(tool["description"].as_str().unwrap().contains("after"));
         }
@@ -307,6 +308,8 @@ fn discovery_handshake_tools_and_acknowledgements() {
                 "sent_more",
                 "wait_seconds=0",
                 "sent_omitted",
+                "repeated notices",
+                "first notices",
                 "failures_dropped",
             ] {
                 assert!(description.contains(field));
@@ -353,11 +356,12 @@ fn sent_page_describes_and_forwards_the_inclusive_message_id() {
     assert_eq!(schema["required"], json!([]));
     let from = &schema["properties"]["sent_from"];
     assert_eq!(from["type"], json!(["string", "null"]));
+    assert_eq!(from["pattern"], "^m[1-9][0-9]{0,19}-[0-9a-f]{16}$");
     assert!(from["description"].as_str().unwrap().contains("sent_next"));
     let description = read["description"].as_str().unwrap();
     assert!(description.contains("sent_next") && description.contains("sent_from"));
 
-    let args = json!({"sent_from":"m57","wait_seconds":0});
+    let args = json!({"sent_from":"m57-0123456789abcdef","wait_seconds":0});
     client.request(
         2,
         "tools/call",
@@ -366,7 +370,7 @@ fn sent_page_describes_and_forwards_the_inclusive_message_id() {
     let mut call = server.expect(json!({
         "op":"call","agent":"claude","tool":"read_tab_messages","args":args
     }));
-    let result = json!({"messages":[],"more":0,"sent":[{"id":"m57"}]});
+    let result = json!({"messages":[],"more":0,"sent":[{"id":"m57-0123456789abcdef"}]});
     call.send(json!({"result":result}));
     let response = reply();
     assert_eq!(response["result"]["isError"], false);
@@ -447,7 +451,7 @@ fn codex_boundary_send_limit_includes_the_token_and_newline() {
     for size in [65_536, 65_537, 65_536] {
         let mut request = json!({
             "op":"call","agent":"codex","tool":"send_tab_message","thread":"main",
-            "token":TOKEN,"args":{"to":"a1","text":"🦀\n"}
+            "token":TOKEN,"args":{"to":"a1-0123456789abcdef","text":"🦀\n"}
         });
         let padding = "x".repeat(size - format!("{request}\n").len());
         request["args"]["text"] = format!("🦀\n{padding}").into();
@@ -462,7 +466,7 @@ fn codex_boundary_send_limit_includes_the_token_and_newline() {
         );
         if size == 65_536 {
             let mut call = server.expect(request);
-            call.send(json!({"result":{"id":"m1"}}));
+            call.send(json!({"result":{"id":"m1-0123456789abcdef"}}));
             assert_eq!(reply()["result"]["isError"], false);
             call.got();
         } else {
@@ -486,7 +490,7 @@ fn codex_boundary_a_lost_send_reply_warns_against_sending_twice() {
     let mut client = server.start("mcp codex-wsl");
     let _link = server.expect(json!({"op":"link","agent":"codex"}));
     let reply = client.replies();
-    let args = json!({"to":"a1","text":"hello"});
+    let args = json!({"to":"a1-0123456789abcdef","text":"hello"});
     client.request(
         1,
         "tools/call",
@@ -505,6 +509,27 @@ fn codex_boundary_a_lost_send_reply_warns_against_sending_twice() {
         text.contains("did not confirm") && text.contains("do not resend"),
         "{text}"
     );
+
+    for name in ["list_tab_agents", "read_tab_messages"] {
+        client.request(
+            name,
+            "tools/call",
+            json!({"name":name,"arguments":{},"_meta":{"threadId":"main","sessionId":"main"}}),
+        );
+        drop(server.expect(json!({
+            "op":"call","agent":"codex","tool":name,"thread":"main","args":{}
+        })));
+        let response = reply();
+        assert_eq!(response["result"]["isError"], true);
+        let text = response["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(name) && text.contains("again") && !text.contains("resend"),
+            "{text}"
+        );
+        if name == "read_tab_messages" {
+            assert!(text.contains("wait_seconds=0"));
+        }
+    }
 }
 
 #[test]
@@ -688,7 +713,7 @@ fn codex_cancel_a_busy_send_before_reusing_its_id() {
     );
     let send = |text: &str| {
         json!({
-            "name":"send_tab_message","arguments":{"to":"a1","text":text},
+            "name":"send_tab_message","arguments":{"to":"a1-0123456789abcdef","text":text},
             "_meta":{"threadId":"main","sessionId":"main"}
         })
     };
@@ -706,15 +731,15 @@ fn codex_cancel_a_busy_send_before_reusing_its_id() {
     client.request(1, "tools/call", send("new"));
     let mut call = server.expect(json!({
         "op":"call","agent":"codex","tool":"send_tab_message","thread":"main",
-        "args":{"to":"a1","text":"new"}
+        "args":{"to":"a1-0123456789abcdef","text":"new"}
     }));
-    call.send(json!({"result":{"id":"m2"}}));
+    call.send(json!({"result":{"id":"m2-0123456789abcdef"}}));
     let response = reply();
     assert_eq!(response["id"], 1);
     assert_eq!(response["result"]["isError"], false);
     assert_eq!(
         response["result"]["content"][0]["text"],
-        json!({"id":"m2"}).to_string()
+        json!({"id":"m2-0123456789abcdef"}).to_string()
     );
     call.got();
     server.quiet();

@@ -5,6 +5,10 @@ use State::*;
 const A: &str = "one";
 const B: &str = "two";
 
+fn name(id: u64) -> String {
+    format!("m{id}")
+}
+
 fn claude(link: Option<u64>, tool_use_id: Option<&str>) -> Caller<'_> {
     Caller::Claude { link, tool_use_id }
 }
@@ -46,8 +50,12 @@ struct Pair {
 
 impl Pair {
     fn new(a: Kind, b: Kind) -> Self {
+        Self::with_desk(a, b, Desk::default())
+    }
+
+    fn with_desk(a: Kind, b: Kind, d: Desk) -> Self {
         let mut p = Self {
-            d: Desk::default(),
+            d,
             now: Instant::now(),
         };
         p.sweep(Setting::All, "same");
@@ -96,7 +104,8 @@ impl Pair {
     }
 
     fn list_after(&mut self, t: &str, after: u64) -> Value {
-        let Reply::Result(v) = self.call(t, Tool::ListAfter(after)).unwrap() else {
+        let after = self.d.ids.address(after);
+        let Reply::Result(v) = self.call(t, Tool::ListAfter(&after)).unwrap() else {
             panic!()
         };
         v
@@ -213,6 +222,64 @@ fn tools_and_page() {
 }
 
 #[test]
+fn service_ids_require_the_current_suffix_before_reading_or_sending() {
+    let mut p = Pair::with_desk(Claude, Claude, Desk::new(0xab));
+    let address = "a2-00000000000000ab";
+    let question = "m1-00000000000000ab";
+    assert_eq!(p.list(A)["agents"][0]["to"], address);
+    assert_eq!(p.post(A, address)["id"], question);
+    assert_eq!(p.d.page()[0]["id"], 1);
+    let sent = p.take(A);
+    assert_eq!(sent["sent"][0]["id"], question);
+    assert_eq!(sent["sent"][0]["to"], address);
+
+    for suffix in [
+        "",
+        "-00000000000000ac",
+        "-00000000000000AB",
+        "-0000000000000ab",
+        "-000000000000000ab",
+    ] {
+        let to = format!("a2{suffix}");
+        let id = format!("m1{suffix}");
+        assert_eq!(p.send(A, &to, "wrong").unwrap_err(), RECIPIENT);
+        assert_eq!(p.call(A, Tool::ListAfter(&to)).unwrap_err(), AFTER);
+        assert_eq!(p.call(B, Tool::ReadFrom(&id)).unwrap_err(), SENT_FROM);
+    }
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    let read = p.take(B);
+    assert_eq!(read["messages"][0]["id"], question);
+    assert_eq!(read["messages"][0]["from"], "a1-00000000000000ab");
+    for id in [
+        "m1",
+        "m1-00000000000000ac",
+        "m1-00000000000000AB",
+        "m01-00000000000000ab",
+    ] {
+        assert!(
+            p.send(B, id, "wrong")
+                .unwrap_err()
+                .contains("Do not substitute")
+        );
+    }
+    assert_eq!(p.post(B, question)["id"], "m2-00000000000000ab");
+    assert_eq!(p.take(A)["messages"][0]["answers"], question);
+
+    // Switching off closes the tabs but does not restart the counters.
+    p.sweep(Setting::Off, "same");
+    p.sweep(Setting::All, "same");
+    for t in [A, B] {
+        p.d.open(key(t), t.into(), p.now);
+        p.d.link(t, Claude, p.now).unwrap();
+    }
+    assert_eq!(p.list(A)["agents"][0]["to"], "a4-00000000000000ab");
+    assert_eq!(
+        p.post(A, "a4-00000000000000ab")["id"],
+        "m3-00000000000000ab"
+    );
+}
+
+#[test]
 fn page_omits_only_the_bodies_the_client_already_has() {
     let mut p = Pair::new(Claude, Codex);
     p.send(A, "a2", "古い本文").unwrap();
@@ -278,6 +345,37 @@ fn tabs_for_list(count: u32) -> Pair {
 }
 
 #[test]
+fn list_waits_for_missing_places_before_suggesting_a_group_move() {
+    for setting in [Setting::Group, Setting::All] {
+        let mut p = Pair::new(Claude, Claude);
+        let mut layout = places("same");
+        layout.remove(&2);
+        p.d.sweep(setting, layout, p.now);
+        for result in [p.list(A), p.list_after(A, 1)] {
+            assert_eq!(result["agents"], json!([]));
+            let note = result["note"].as_str().unwrap();
+            assert!(note.contains("list_tab_agents") && !note.contains("group"));
+        }
+    }
+    let mut p = tabs_for_list(3);
+    p.d.sweep(Setting::Group, places("different"), p.now);
+    assert!(
+        p.list(A)["note"]
+            .as_str()
+            .unwrap()
+            .contains("list_tab_agents")
+    );
+    p.d.close(
+        &Key {
+            id: 3,
+            generation: 1,
+        },
+        p.now,
+    );
+    assert!(p.list(A)["note"].as_str().unwrap().contains("same group"));
+}
+
+#[test]
 fn list_budget_keeps_the_partial_result_and_its_directions_within_11_kib() {
     let mut p = tabs_for_list(100);
     let result = p.list(A);
@@ -340,9 +438,10 @@ fn list_budget_shortens_only_the_displayed_tab_and_group() {
 
 #[test]
 fn list_budget_follows_every_page_without_splitting_or_skipping_agents() {
-    let frame = list_frame(usize::MAX, usize::MAX, &json!(format!("a{}", u64::MAX)));
-    assert!(frame.to_string().len() <= LIST_FRAME);
     let mut p = tabs_for_list(12);
+    p.d.ids = Desk::new(u64::MAX).ids;
+    let frame = list_frame(usize::MAX, usize::MAX, &json!(p.d.ids.address(u64::MAX)));
+    assert!(frame.to_string().len() <= LIST_FRAME);
     let mut layout = p.d.places.clone();
     let folder = "🦀".repeat(999) + "\"";
     for (&id, place) in &mut layout {
@@ -359,7 +458,7 @@ fn list_budget_follows_every_page_without_splitting_or_skipping_agents() {
         assert!(!agents.is_empty());
         for agent in agents {
             last += 1;
-            assert_eq!(agent["to"], format!("a{last}"));
+            assert_eq!(agent["to"], format!("a{last}-ffffffffffffffff"));
             assert_eq!(agent["folder"], folder);
             assert_eq!(agent["tab"], "\"\\".repeat(64));
             assert_eq!(agent["group"], "猫 ".repeat(64));
@@ -369,7 +468,7 @@ fn list_budget_follows_every_page_without_splitting_or_skipping_agents() {
             assert!(result.get("note").is_none());
             break;
         }
-        assert_eq!(result["next"], format!("a{last}"));
+        assert_eq!(result["next"], format!("a{last}-ffffffffffffffff"));
         let note = result["note"].as_str().unwrap();
         assert!(note.contains("11") && note.contains(&(12 - last).to_string()));
         result = p.list_after(A, last);
@@ -617,6 +716,11 @@ fn check_read_budget(v: &Value) {
     assert_eq!(v.get("sent_next").is_some(), omitted && !new);
     if omitted {
         assert!(note.contains("sent_omitted") && note.contains("unread"));
+        assert!(
+            note.contains("repeated")
+                && note.contains("first notices")
+                && note.contains("sent_more")
+        );
         assert!(note.contains("sent_from"));
         assert_eq!(note.contains("sent_next"), !new);
     }
@@ -624,13 +728,14 @@ fn check_read_budget(v: &Value) {
 
 #[test]
 fn read_budget_reserves_room_for_the_longest_note_and_counts() {
+    let ids = Desk::new(u64::MAX).ids;
     for more in [0, usize::MAX] {
         for new in [0, usize::MAX] {
             for omitted in [0, usize::MAX] {
-                let next = (new == 0 && omitted > 0).then_some(u64::MAX);
+                let next = (new == 0 && omitted > 0).then(|| ids.message(u64::MAX));
                 for from in [0, u64::MAX] {
                     for dropped in [false, true] {
-                        let frame = read_frame(more, new, omitted, from, next, dropped);
+                        let frame = read_frame(more, new, omitted, from, next.clone(), dropped);
                         assert!(frame.to_string().len() <= 1024);
                         assert_eq!(
                             frame["note"]
@@ -657,20 +762,21 @@ fn read_budget_reserves_room_for_the_longest_note_and_counts() {
 #[test]
 fn read_budget_counts_json_escapes_and_commas_at_the_byte_limit() {
     for extra in [0, 1] {
-        let mut p = Pair::new(Claude, Claude);
+        let mut p = Pair::with_desk(Claude, Claude, Desk::new(u64::MAX));
+        let to = "a2-ffffffffffffffff";
         for _ in 0..2 {
-            p.send(A, "a2", &"🦀".repeat(4000)).unwrap();
+            p.send(A, to, &"🦀".repeat(4000)).unwrap();
         }
         let (id, v) = p.read(B);
         p.d.undo(id, p.now);
         let mut third = v["messages"][0].clone();
-        third["id"] = json!("m3");
+        third["id"] = json!("m3-ffffffffffffffff");
         third["text"] = json!("");
         // The empty array brackets belong to the frame. Include the next comma.
         let used = v["messages"].to_string().len() - 2 + 1 + third.to_string().len();
         let left = 39_936 - used;
         let text = "\"".repeat(left / 2) + &"x".repeat(left % 2 + extra);
-        p.send(A, "a2", &text).unwrap();
+        p.send(A, to, &text).unwrap();
         let v = p.take(B);
         check_read_budget(&v);
         assert_eq!(v["messages"].as_array().unwrap().len(), 3 - extra);
@@ -893,7 +999,8 @@ fn sent_page_points_to_the_first_omitted_reminder_only_after_new_notices_fit() {
 }
 
 fn read_from(p: &mut Pair, from: u64) -> (u64, Value) {
-    let Reply::Read(id, result) = p.call(A, Tool::ReadFrom(from)).unwrap() else {
+    let from = p.d.ids.message(from);
+    let Reply::Read(id, result) = p.call(A, Tool::ReadFrom(&from)).unwrap() else {
         panic!("a page must never wait");
     };
     check_read_budget(&result);
@@ -7397,8 +7504,7 @@ fn sequence(seed: u64) {
                     p.d.tabs
                         .get(&key(other))
                         .and_then(|t| t.agent.as_ref())
-                        .map_or("a0", |a| &a.address)
-                        .to_owned();
+                        .map_or_else(|| "a0".to_owned(), |a| p.d.ids.address(a.address));
                 if rng.pick(2) == 0
                     && let Some(q) =
                         p.d.messages
