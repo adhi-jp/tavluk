@@ -2092,6 +2092,9 @@ impl Desk {
         self.expire(now);
         let mut messages = std::mem::take(&mut self.messages);
         for m in &mut messages {
+            if !m.pending() {
+                continue;
+            }
             let letter = &mut m.letter;
             // Either place can disappear before a change of range or a read rollback.
             for side in [&mut letter.from, &mut letter.to] {

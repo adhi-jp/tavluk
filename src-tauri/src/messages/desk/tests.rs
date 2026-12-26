@@ -1633,6 +1633,38 @@ fn last_group_includes_a_move_during_a_read_that_is_undone() {
 }
 
 #[test]
+fn sweep_keeps_settled_history_and_reports_later_failures_once() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    p.take(B);
+    let settled = p.d.page().remove(0);
+    p.post(A, "a2");
+    let (read, _) = p.read(B);
+    p.post(A, "a2");
+
+    p.sweep(Setting::Group, "different");
+    assert_eq!(p.delivery(1), Delivery::Read);
+    assert_eq!(p.delivery(2), Delivery::Undelivered);
+    // The recipient's last group still matters if its place disappears before rollback.
+    let mut visible = places("different");
+    visible.remove(&key(B).id);
+    p.d.sweep(Setting::Group, visible, p.now);
+    p.d.undo(read, p.now);
+    assert_eq!(p.delivery(1), Delivery::Undelivered);
+    p.d.close(&key(B), p.now);
+
+    let result = p.take(A);
+    let sent = result["sent"].as_array().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["id"], "m2");
+    assert_eq!(sent[1]["id"], "m3");
+    assert!(sent.iter().all(|item| item["state"] == "undelivered"));
+    p.sweep(Setting::All, "same");
+    assert_eq!(p.take(A)["sent"], json!([]));
+    assert_eq!(p.d.page()[2], settled);
+}
+
+#[test]
 fn sweep_to_the_group_ends_messages_of_a_sender_that_was_closed_before() {
     let mut p = Pair::new(Claude, Claude);
     p.sweep(Setting::All, "different");
@@ -5462,9 +5494,11 @@ impl Trace {
         assert_eq!(d.messages.len(), d.letters as usize);
         for m in &d.messages {
             let letter = &m.letter;
-            for side in [&letter.from, &letter.to] {
-                if let Some(place) = d.places.get(&side.key.id) {
-                    assert_eq!(side.group, place.group_id);
+            if letter.state == Delivery::Unread || m.read.is_some() {
+                for side in [&letter.from, &letter.to] {
+                    if let Some(place) = d.places.get(&side.key.id) {
+                        assert_eq!(side.group, place.group_id);
+                    }
                 }
             }
             let handed = self.handed.contains_key(&letter.id);
