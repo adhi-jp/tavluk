@@ -2,7 +2,7 @@ mod desk;
 
 pub use desk::{Place, RetainedIds, Setting};
 
-use crate::{pty::transport::Key, settings::Watcher, status::State};
+use crate::{language::Locale, pty::transport::Key, settings::Watcher, status::State};
 use desk::{Caller, Desk, Kind, PageLetter, Reply, Source, Stamp, Target, Tool, Wake};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -667,7 +667,7 @@ impl Service {
                 let go = self.change(|room, now| {
                     room.desk.go(token, id()?, field(request, "thread")?, now)
                 })?;
-                json!({"go":go})
+                json!({"go":go,"locale":Locale::current()})
             }
             "woken" => {
                 let ok = request["ok"].as_bool().ok_or(INVALID)?;
@@ -688,8 +688,9 @@ impl Service {
                 drop(room);
                 let hook = matches!(wake.target, Target::Hook(_));
                 let mut event = json!({"wake":if hook { 0 } else { wake.id }});
-                if !hook && let Some([year, month, day, hour, minute, second, millis]) = wake.since
-                {
+                if hook {
+                    event["locale"] = Locale::current().code().into();
+                } else if let Some([year, month, day, hour, minute, second, millis]) = wake.since {
                     event["since"] = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z").into();
                 }
                 if !write(&mut pipe, event) {

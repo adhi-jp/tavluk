@@ -78,6 +78,7 @@ impl Server {
         let mut command = Command::new(AGENT);
         command
             .args(args.split_whitespace())
+            .env("TAVLUK_LANGUAGE", "ja")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .env("TAVLUK_MESSAGES", format!("{TOKEN},{}", self.name));
         command
@@ -762,6 +763,27 @@ fn codex_cancel_a_busy_send_before_reusing_its_id() {
 }
 
 #[test]
+fn notice_uses_the_live_locale_even_in_a_japanese_tab() {
+    let mut server = Server::new();
+    let mut client = server.start("rest");
+    client.send(json!({"hook_event_name":"Stop","session_id":"s"}));
+    server
+        .expect(json!({"op":"rest","source":"stop","session":"s"}))
+        .send(json!({"wake":0,"locale":"en"}));
+    client.exit(2, 5000);
+    let expected = "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.\n";
+    assert_eq!(
+        std::io::read_to_string(client.0.stderr.take().unwrap()).unwrap(),
+        expected
+    );
+    let mut client = server.start("go 31 main");
+    server
+        .expect(json!({"op":"go","id":31,"thread":"main"}))
+        .send(json!({"go":true,"locale":"en"}));
+    assert_eq!(client.hook(0, 5500), expected);
+}
+
+#[test]
 fn rest_wakes_once_or_ends_silently() {
     let mut server = Server::new();
     for source in ["startup", "resume", "clear", "stop"] {
@@ -799,7 +821,7 @@ fn rest_wakes_once_or_ends_silently() {
 fn permission_requires_a_main_conversation_and_a_reply() {
     let mut server = Server::new();
     for decision in ["deny", "allow"] {
-        let mut client = server.start("use");
+        let mut client = Client::start(server.command("use").env("TAVLUK_LANGUAGE", "en"));
         if decision == "deny" {
             client.send(json!({"session_id":"s","agent_id":"sub"}));
         } else {
@@ -812,12 +834,8 @@ fn permission_requires_a_main_conversation_and_a_reply() {
         let hook = &response["hookSpecificOutput"];
         assert_eq!(hook["hookEventName"], "PreToolUse");
         assert_eq!(hook["permissionDecision"], decision);
-        assert!(
-            !hook["permissionDecisionReason"]
-                .as_str()
-                .unwrap()
-                .is_empty()
-        );
+        let reason = hook["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.contains("conversation") && reason.is_ascii());
     }
     let mut client = server.start("use");
     client.send(json!({"session_id":"s"}));
@@ -993,7 +1011,12 @@ fn wsl_queue_commands_require_complete_replies() {
         let mut client = server.start("go 31 main");
         let mut pipe = server.expect(json!({"op":"go","id":31,"thread":"main"}));
         pipe.0.get_mut().write_all(answer.as_bytes()).unwrap();
-        assert_eq!(client.hook(code, 5500), "");
+        let expected = if code == 0 {
+            format!("{NOTICE}\n")
+        } else {
+            String::new()
+        };
+        assert_eq!(client.hook(code, 5500), expected);
     }
     for ok in [true, false] {
         let mut client = server.start(if ok { "woken 32 1" } else { "woken 32 0" });
@@ -1093,6 +1116,7 @@ fn codex(dir: &Path, server: &Server, name: &str) -> Client {
             .current_dir(dir)
             .env("AGENT", AGENT)
             .env("CODEX_HOME", dir)
+            .env("TAVLUK_LANGUAGE", "ja")
             .env_remove("CLAUDE_CODE_ENTRYPOINT")
             .env("TAVLUK_MESSAGES", format!("{TOKEN},{}", server.name)),
     )

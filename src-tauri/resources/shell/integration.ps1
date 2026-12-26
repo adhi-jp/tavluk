@@ -147,7 +147,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 if (!$daemonExcepted -and ($env:TAVLUK_AGENT_TEXT -or $messages)) { $options += ' --no-daemon' }
                 if ($env:TAVLUK_AGENT_TEXT) { $options += ' -c tui.notification_method=osc9' }
                 if ($messages) {
-                    $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}"'
+                    $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''TAVLUK_LANGUAGE'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}"'
                 }
                 $line = $line.Insert($command.CommandElements[0].Extent.EndOffset, $options)
             }

@@ -201,7 +201,7 @@ read -r reply < replies
 EOF
 cat > go <<'EOF'
 echo "go $*" > events
-echo ignored
+echo "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions."
 case $1 in
     6) exit 1 ;;
     7) exec sleep 30 ;;
@@ -210,7 +210,7 @@ case $1 in
 esac
 EOF
 cat > queue <<'EOF'
-[[ $# == 4 && $1 == --thread && $3 == --message && $4 == '【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。' ]] || exit 1
+[[ $# == 4 && $1 == --thread && $3 == --message && $4 == '[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.' ]] || exit 1
 echo ignored
 echo "queue $2 $$" > events
 case $2 in

@@ -41,7 +41,30 @@ catalog! {
 }
 
 catalog! {
+    pub enum AgentText {
+        Notice => (
+            "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。",
+            "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions."
+        ),
+        Exchange => ("Exchange messages (伝言)", "Exchange messages"),
+        MainOnly => (
+            "伝言はメインの会話から送受信してください。",
+            "Use the main conversation to send and receive tab messages."
+        ),
+        Confirmed => ("このタブの会話を確認しました。", "Tavluk confirmed the conversation in this tab."),
+        Disabled => (
+            "このタブでは伝言が無効です。再試行は不要です。ユーザーが伝言を再び有効にした場合は、タブを開き直す必要があります。",
+            "Messages are disabled in this tab. Do not retry. If the user enables messages again, ask them to reopen the tab."
+        ),
+    }
+}
+
+catalog! {
     pub(crate) enum Text {
+        SendLimit => (
+            "Send limit reached. Tell the user 「このタブで入力して Enter を押すと、また伝言を送れます。」",
+            "Send limit reached. Tell the user “Type something in this tab and press Enter to send messages again.”"
+        ),
         WebviewRecovery => (
             "WebView2 の復旧処理を登録できません",
             "Could not register the WebView2 recovery handler."
@@ -288,6 +311,14 @@ macro_rules! formatted {
 }
 
 formatted! {
+    read_messages(tab: &str) => (
+        "タブ「{}」を開き、「Tavluk の伝言を確認して」と入力してください。",
+        "Open the tab ‘{}’ and type ‘Check the Tavluk tab messages’."
+    ),
+    undelivered(tab: &str) => (
+        "タブ「{}」に伝言が届きませんでした。送り先を確認してください。",
+        "Your message did not reach the tab ‘{}’. Check the recipient."
+    ),
     language_save(error: impl Display) => (
         "表示言語を保存できません。空き容量と書き込み権限を確認してください。({})",
         "Could not save the display language. Check free space and write permissions. ({})"

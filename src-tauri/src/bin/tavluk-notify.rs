@@ -1,5 +1,5 @@
 use std::{env, process::ExitCode, sync::mpsc, thread, time::Duration};
-use tavluk_lib::language::{self, Locale, NotifyText};
+use tavluk_lib::language::{Locale, NotifyText};
 use windows::{Win32::System::Pipes::CallNamedPipeW, core::HSTRING};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -116,11 +116,7 @@ fn send(title: &str, text: &str, answer: bool, locale: Locale) -> Result<(), Str
 }
 
 fn main() -> ExitCode {
-    let locale = env::var(language::ENV)
-        .ok()
-        .as_deref()
-        .and_then(Locale::from_code)
-        .unwrap_or_else(Locale::system);
+    let locale = Locale::from_tab();
     if env::args_os().skip(1).eq(["--claude-stop"]) {
         claude_stop(locale);
         return ExitCode::SUCCESS;

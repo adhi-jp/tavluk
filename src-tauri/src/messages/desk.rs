@@ -1,3 +1,4 @@
+use crate::language::{Locale, Text, text};
 use crate::{pty::transport::Key, status::State};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -767,7 +768,7 @@ fn tool_label(text: &str) -> Cow<'_, str> {
 }
 
 fn read_prompt(tab: &str) -> String {
-    format!("タブ「{tab}」を開き、「Tavluk の伝言を確認して」と入力してください。")
+    text::read_messages(Locale::current(), tab)
 }
 
 impl Way {
@@ -2164,8 +2165,7 @@ impl SendReport<'_> {
             way.describe(&mut item, &tab);
         } else {
             item["state"] = json!(Delivery::Undelivered);
-            item["tell_user"] =
-                format!("タブ「{tab}」に伝言が届きませんでした。送り先を確認してください。").into();
+            item["tell_user"] = text::undelivered(Locale::current(), &tab).into();
         }
         item
     }
@@ -2603,7 +2603,7 @@ impl Desk {
         }
         let free = answer.as_ref().is_some_and(|r| r.free);
         if !free && self.tabs[key].sent >= BUDGET {
-            return Err("Send limit reached. Tell the user 「このタブで入力して Enter を押すと、また伝言を送れます。」".into());
+            return Err(Text::SendLimit.get().into());
         }
         let to = self.side(other)?;
         self.letters += 1;

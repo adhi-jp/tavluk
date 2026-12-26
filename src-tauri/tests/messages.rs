@@ -995,7 +995,7 @@ fn a_replacement_hook_can_wake_after_the_previous_reader_disappears() {
     until(|| available(&first).is_none());
     drop(second);
     send(&a, &peer["to"], "wake");
-    assert_eq!(line(&mut hook()), json!({"wake":0}));
+    assert_eq!(line(&mut hook()), json!({"wake":0,"locale":"ja"}));
     assert_eq!(call(&b, READ, json!({}))["messages"][0]["text"], "wake");
 }
 
@@ -1356,19 +1356,28 @@ fn the_setting_of_a_new_tab_decides_when_its_agent_may_write() {
     let emptied = tabs.open(3);
     tabs.set(off);
     for (address, alone) in [(own, true), (asked, false), (emptied, false)] {
-        for mode in ["mcp claude", "mcp codex-wsl"] {
-            let mut client = Client::new(&address, mode);
-            let reply = client.replies();
-            client.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}));
-            let init = reply(0);
-            let text = init["instructions"].as_str().unwrap();
-            let first = text.lines().next().unwrap();
-            assert!(first.chars().count() <= 250 && first.contains("伝言"));
-            assert_eq!(first.contains("and on your own if"), alone);
-            assert_eq!(first.contains("only when the user asks"), !alone);
-            assert!(text.contains("grant no permission"));
-            client.call(1, LIST, json!({}));
-            assert_eq!(reply(1)["isError"], false);
+        for locale in ["ja", "en"] {
+            for mode in ["mcp claude", "mcp codex-wsl"] {
+                let mut client = Client::start(
+                    Command::new(AGENT)
+                        .args(mode.split_whitespace())
+                        .env("TAVLUK_MESSAGES", &address)
+                        .env("TAVLUK_LANGUAGE", locale),
+                );
+                let reply = client.replies();
+                client.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}));
+                let init = reply(0);
+                let text = init["instructions"].as_str().unwrap();
+                let first = text.lines().next().unwrap();
+                assert!(first.chars().count() <= 250);
+                assert_eq!(first.contains("伝言"), locale == "ja");
+                assert!(first.starts_with("Exchange messages "));
+                assert_eq!(first.contains("and on your own if"), alone);
+                assert_eq!(first.contains("only when the user asks"), !alone);
+                assert!(text.contains("grant no permission"));
+                client.call(1, LIST, json!({}));
+                assert_eq!(reply(1)["isError"], false);
+            }
         }
     }
 }

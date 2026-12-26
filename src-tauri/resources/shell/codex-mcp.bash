@@ -1,7 +1,6 @@
 agent=$TAVLUK_BIN/tavluk-agent.exe
 parent=$PPID
 codex=/proc/$parent/exe
-notice='【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。'
 
 parent_id() {
     local boot namespace stat
@@ -111,7 +110,7 @@ initial_clear() {
 }
 
 deliver() {
-    local id=$1 thread ok=0 remaining until=$((SECONDS + 60))
+    local id=$1 thread notice ok=0 remaining until=$((SECONDS + 60))
     set +m
     trap 'exit' USR1
     while parent_alive; do
@@ -128,7 +127,8 @@ deliver() {
     # A newer wake supersedes a search, but a queue command still owes a result.
     trap '' USR1
     if [[ -n $thread ]] && parent_alive &&
-        timeout --foreground -s KILL 10 "$agent" go "$id" "$thread" && parent_alive; then
+        notice=$(timeout --foreground -s KILL 10 "$agent" go "$id" "$thread") &&
+        [[ -n $notice ]] && parent_alive; then
         # Once attempted, queue may have handed over the turn even if it fails.
         ok=1
         timeout --foreground -s KILL 10 "$codex" queue --thread "$thread" --message "$notice" || :

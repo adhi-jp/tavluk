@@ -8,8 +8,8 @@ use std::{
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
 pub(crate) mod text;
-pub use text::NotifyText;
 pub(crate) use text::Text;
+pub use text::{AgentText, NotifyText};
 
 pub const ENV: &str = "TAVLUK_LANGUAGE";
 
@@ -36,6 +36,14 @@ impl Locale {
     pub fn system() -> Self {
         // This API reads the user's Windows UI language and takes no arguments.
         Self::from_language_id(unsafe { GetUserDefaultUILanguage() })
+    }
+
+    pub fn from_tab() -> Self {
+        std::env::var(ENV)
+            .ok()
+            .as_deref()
+            .and_then(Self::from_code)
+            .unwrap_or_else(Self::system)
     }
 
     pub fn from_code(code: &str) -> Option<Self> {
@@ -147,6 +155,29 @@ mod tests {
     use serde_json::json;
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+    #[test]
+    fn english_message_guidance_preserves_the_tab_name() {
+        let tab = "窓 two";
+        assert_eq!(
+            text::read_messages(Locale::En, tab),
+            "Open the tab ‘窓 two’ and type ‘Check the Tavluk tab messages’."
+        );
+        assert_eq!(
+            text::undelivered(Locale::En, tab),
+            "Your message did not reach the tab ‘窓 two’. Check the recipient."
+        );
+        assert!(
+            Text::SendLimit
+                .in_locale(Locale::En)
+                .contains("press Enter")
+        );
+        assert!(
+            Text::SendLimit
+                .in_locale(Locale::Ja)
+                .contains("Enter を押す")
+        );
+    }
 
     #[test]
     fn windows_primary_ui_language_selects_japanese_or_english() {
