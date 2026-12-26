@@ -2901,6 +2901,21 @@ fn origin_link(p: &mut Pair, owner: u64, clear: Option<bool>) -> u64 {
         .0
 }
 
+fn link_over_owner_limit(p: &mut Pair) -> u64 {
+    // Only this registration needs to exceed the limit. Other owners in
+    // the same test still need to be distinguishable.
+    let owners = &mut p.d.tabs.get_mut(&key(B)).unwrap().codex_owners;
+    let len = owners.len();
+    owners.resize(CODEX_OWNERS, String::new());
+    let link = origin_link(p, u64::MAX, Some(true));
+    p.d.tabs
+        .get_mut(&key(B))
+        .unwrap()
+        .codex_owners
+        .truncate(len);
+    link
+}
+
 fn confirmed(p: &mut Pair, id: u64, ok: bool) {
     p.d.checked(B, id, ok, p.now);
 }
@@ -3805,8 +3820,9 @@ fn codex_origin_a_prompt_keeps_the_parent_history_until_the_tab_closes() {
 fn codex_origin_missing_or_excess_parents_cannot_inherit_a_ready_link() {
     for missing in [false, true] {
         let mut p = Pair::new(Claude, Codex);
-        if missing {
-            p.d.register(B, Codex, None, p.now).unwrap();
+        let initial = p.d.tabs[&key(B)].link(Codex).unwrap();
+        let link = if missing {
+            p.d.register(B, Codex, None, p.now).unwrap().0
         } else {
             for owner in 1..256 {
                 let id = origin_link(&mut p, owner, Some(true));
@@ -3815,12 +3831,52 @@ fn codex_origin_missing_or_excess_parents_cannot_inherit_a_ready_link() {
                 }
             }
             assert!(p.d.tabs[&key(B)].link(Codex).is_some());
-            origin_link(&mut p, 256, Some(true));
-        }
+            origin_link(&mut p, 256, Some(true))
+        };
         p.post(A, "a2");
         p.state(B, Working);
         p.state(B, Done);
         assert!(p.calls().is_empty());
+
+        p.state(B, Working);
+        main_list(&mut p, link);
+        assert_eq!(p.d.tabs[&key(B)].link(Codex), Some(link));
+        assert_eq!(
+            p.post(A, "a2")["arrives"],
+            if missing { "needs_user" } else { "after_turn" }
+        );
+        p.state(B, Done);
+        assert_eq!(main_call(&mut p, link, Tool::List), Ok(Reply::Retry));
+        assert_eq!(
+            p.list(A)["agents"][0]["arrives"],
+            if missing { "needs_user" } else { "now" }
+        );
+        assert!(p.calls().is_empty());
+        p.advance(2_001);
+        if missing {
+            assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            let read = main_read(&mut p, link).unwrap();
+            assert_eq!(read["messages"].as_array().unwrap().len(), 3);
+            let wait = wait_main(&mut p, Some(link));
+            assert_eq!(p.post(A, "a2")["arrives"], "now");
+            let Reply::Read(id, _) = p.poll(B, wait) else {
+                panic!()
+            };
+            p.d.settle(id);
+            // A manual-only caller still rules out a paid turn for another parent.
+            main_list(&mut p, initial);
+            assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+            p.state(B, Done);
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            main_list(&mut p, initial);
+            p.state(B, Done);
+            start_main(&mut p, initial);
+        } else {
+            start_main(&mut p, link);
+        }
     }
 }
 
@@ -3941,7 +3997,7 @@ fn codex_transition_a_retry_after_the_prompt_cannot_overtake_a_new_parent() {
         p.advance(100);
         let two = match owner {
             Some(id) => origin_link(&mut p, id, Some(true)),
-            None => p.d.register(B, Codex, None, p.now).unwrap().0,
+            None => link_over_owner_limit(&mut p),
         };
         p.advance(100);
         p.state(B, Working);
@@ -4565,7 +4621,7 @@ fn codex_evidence_a_manual_turn_still_needs_a_later_start_after_confirmation() {
     for known in [false, true] {
         let (mut p, mut link) = with_main_link();
         if !known {
-            link = p.d.register(B, Codex, None, p.now).unwrap().0;
+            link = link_over_owner_limit(&mut p);
             p.state(B, Working);
             main_list(&mut p, link);
         }
@@ -4729,7 +4785,7 @@ fn codex_retry_a_late_check_cannot_consume_a_manual_start() {
 
 fn queued_without_owner() -> (Pair, u64) {
     let (mut p, _) = with_main_link();
-    let link = p.d.register(B, Codex, None, p.now).unwrap().0;
+    let link = link_over_owner_limit(&mut p);
     p.state(B, Working);
     main_list(&mut p, link);
     p.post(A, "a2");
@@ -4857,7 +4913,7 @@ fn codex_wait_an_ambiguous_reader_cannot_displace_an_earlier_main() {
 #[test]
 fn codex_ambiguous_parent_keeps_each_unconfirmed_attempt_after_disconnect() {
     let (mut p, _) = with_main_link();
-    let old = p.d.register(B, Codex, None, p.now).unwrap().0;
+    let old = link_over_owner_limit(&mut p);
     p.state(B, Working);
     main_list(&mut p, old);
     p.post(A, "a2");
@@ -5056,7 +5112,7 @@ fn codex_user_turn_requests_a_new_check_only_on_the_next_done() {
 #[test]
 fn codex_user_turn_still_requires_a_known_parent_for_a_guarded_thread() {
     let (mut p, _) = with_main_link();
-    let unknown = p.d.register(B, Codex, None, p.now).unwrap().0;
+    let unknown = link_over_owner_limit(&mut p);
     p.state(B, Working);
     main_list(&mut p, unknown);
     p.post(A, "a2");
@@ -5628,7 +5684,7 @@ fn codex_guarded_thread_needs_the_other_program_to_leave_before_rechecking() {
         let (mut p, mut link) = with_main_link();
         if !known {
             p.d.unlink(link, p.now);
-            link = p.d.register(B, Codex, None, p.now).unwrap().0;
+            link = link_over_owner_limit(&mut p);
             p.state(B, Working);
             main_list(&mut p, link);
         }

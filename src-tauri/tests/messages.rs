@@ -648,7 +648,10 @@ fn codex_user_turn_can_list_a_resumed_conversation_without_releasing_queued_call
 
 #[test]
 fn codex_origin_a_manual_tool_can_restore_an_unconfirmed_program() {
-    for mode in ["mcp codex-wsl", "mcp codex-wsl uncertain 0"] {
+    for (mode, has_origin) in [
+        ("mcp codex-wsl", false),
+        ("mcp codex-wsl uncertain 0", true),
+    ] {
         let tabs = Tabs::new();
         let a = tabs.open(1);
         let b = tabs.open(2);
@@ -662,8 +665,17 @@ fn codex_origin_a_manual_tool_can_restore_an_unconfirmed_program() {
         main.call(1, LIST, json!({}));
         reply(1);
         tabs.service.report(key(2), State::Done);
-        let id = wake().strip_prefix("wake ").unwrap().to_owned();
-        Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
+        if has_origin {
+            let id = wake().strip_prefix("wake ").unwrap().to_owned();
+            Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
+        } else {
+            assert_eq!(send(&a, &peer["to"], "two")["arrives"], "needs_user");
+            tabs.service.report(key(2), State::Working);
+            main.call(2, READ, json!({}));
+            let read = reply(2);
+            assert_eq!(read["messages"][0]["text"], "one");
+            assert_eq!(read["messages"][1]["text"], "two");
+        }
     }
 }
 

@@ -578,6 +578,9 @@ enum LinkState {
 struct Link {
     state: LinkState,
     owner: Option<usize>,
+    // A foreground Codex helper needs its parent to look up a conversation.
+    // The helper can still do that when our owner table is full.
+    can_wake: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -819,11 +822,19 @@ impl Tab {
         }
     }
 
+    fn ready_link(&self, kind: Kind) -> Option<(u64, Link)> {
+        self.links.iter().rev().find_map(|&(id, k, link)| {
+            (k == kind && link.state == LinkState::Ready).then_some((id, link))
+        })
+    }
+
     fn link(&self, kind: Kind) -> Option<u64> {
-        self.links
-            .iter()
-            .rev()
-            .find_map(|&(id, k, link)| (k == kind && link.state == LinkState::Ready).then_some(id))
+        self.ready_link(kind).map(|(id, _)| id)
+    }
+
+    fn codex_wake_link(&self) -> Option<u64> {
+        let (id, link) = self.ready_link(Kind::Codex)?;
+        link.can_wake.then_some(id)
     }
 
     fn connected(&self, kind: Kind) -> bool {
@@ -857,7 +868,10 @@ impl Tab {
                 continue;
             }
             let parent = link.parent(id);
-            if kind != Kind::Codex || last.is_some_and(|(_, previous)| previous != parent) {
+            if kind != Kind::Codex
+                || !link.can_wake
+                || last.is_some_and(|(_, previous)| previous != parent)
+            {
                 return None;
             }
             last = Some((id, parent));
@@ -1108,6 +1122,7 @@ impl Tab {
         let mut link = Link {
             state: LinkState::Pending,
             owner: None,
+            can_wake: origin.is_some(),
         };
         if let Some((owner, clear)) = origin {
             if let Some(index) = self.codex_owners.iter().position(|o| o == owner) {
@@ -1364,7 +1379,7 @@ impl Tab {
                 link.state = LinkState::Pending;
             }
         }
-        let ready = self.link(Kind::Codex);
+        let ready = self.codex_wake_link();
         let target = ready.map(Target::Link);
         let check_target = self.recheck_link(ready).map(Target::Link);
         let hold = ready.is_some()
@@ -1434,7 +1449,7 @@ impl Tab {
             if called.is_none()
                 && can_start
                 && let Some((_, end)) = refused.latest
-                && self.link(Kind::Codex).is_some()
+                && self.codex_wake_link().is_some()
             {
                 return Way::Soon(end);
             }
@@ -1482,7 +1497,7 @@ impl Tab {
                 }
             }
             Kind::Codex => {
-                let Some(link) = self.link(Kind::Codex) else {
+                let Some(link) = self.codex_wake_link() else {
                     if let Some(end) = self.links.iter().find_map(|(_, _, link)| match link.state {
                         LinkState::Checking(end) if now < end => Some(end),
                         _ => None,
@@ -1774,6 +1789,7 @@ impl Desk {
                 Link {
                     state: LinkState::Ready,
                     owner: None,
+                    can_wake: true,
                 },
                 false,
             ),
@@ -2226,7 +2242,7 @@ impl Desk {
                 }
                 let done_parent = tab
                     .done_at
-                    .and_then(|_| tab.recheck_link(tab.link(Kind::Codex)))
+                    .and_then(|_| tab.recheck_link(tab.codex_wake_link()))
                     .and_then(|id| tab.codex_parent(Target::Link(id)));
                 // A user can resume a conversation while a queued turn for it
                 // is still pending. Trust this call alone, never the queued turn.
