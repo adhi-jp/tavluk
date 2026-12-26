@@ -178,8 +178,8 @@ sessions=$CODEX_HOME/sessions/2026/01/02
 mkdir -p "$TAVLUK_BIN" "$sessions"
 ln -s "$BASH" "$TAVLUK_BIN/tavluk-agent.exe"
 printf '%s' "$1" > codex-mcp.bash
-mkfifo events
-exec 8<>events
+mkfifo events replies
+exec 7<>replies 8<>events
 cat > mcp <<'EOF'
 [[ $1 == codex-wsl ]] || exit 1
 while read -r id; do
@@ -187,6 +187,12 @@ while read -r id; do
     echo "wake $id" >&2
     echo "sent $id"
 done
+EOF
+cat > looking <<'EOF'
+echo "looking $*" > events
+if [[ $1 == 14 ]]; then echo "$$" > events; fi
+read -r reply < replies
+[[ $reply == "$1" ]]
 EOF
 cat > go <<'EOF'
 echo "go $*" > events
@@ -267,13 +273,17 @@ exec 10>"$other"
 meta old old >&10; echo >&10
 send 3
 quiet
+expect looking 3
 exec 10>&-
+echo 3 >&7
 delivered 3
 exec 10>"$other"
 meta sub main >&10
 send 4
 quiet
+expect looking 4
 echo >&10
+echo 4 >&7
 delivered 4
 exec 9>&-
 send 5
@@ -299,6 +309,10 @@ stopped "$child"
 
 exec 10>"$other"
 meta old old >&10; echo >&10
+send 15
+expect looking 15
+echo off >&7
+expect woken 15 0
 send 11
 quiet
 exec 10>&-
@@ -320,6 +334,8 @@ wait "$pid"
 coproc MCP { exec setsid bash codex-mcp.bash; }
 pid=$MCP_PID
 send 14
+expect looking 14
+read -r -t 2 waiting <&8
 for ((i=0; i<500; i++)); do
     children=($(< "/proc/$pid/task/$pid/children"))
     [[ ${#children[@]} == 2 ]] && break
@@ -327,7 +343,7 @@ for ((i=0; i<500; i++)); do
 done
 [[ ${#children[@]} == 2 ]]
 kill -TERM -- "-$pid"
-for child in "$pid" "${children[@]}"; do
+for child in "$pid" "${children[@]}" "$waiting"; do
     stopped "$child"
 done
 quiet

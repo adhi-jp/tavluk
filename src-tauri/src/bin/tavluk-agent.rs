@@ -122,19 +122,38 @@ fn connect(mut request: Value) -> Option<BufReader<File>> {
 }
 
 fn exchange(request: Value) -> Option<Value> {
+    exchange_until(request, Instant::now() + TIMEOUT, || false)
+}
+
+fn exchange_until(
+    request: Value,
+    until: Instant,
+    mut interrupted: impl FnMut() -> bool,
+) -> Option<Value> {
     let (send, receive) = mpsc::channel();
     let worker = thread::spawn(move || {
         if let Some(mut pipe) = connect(request) {
             let _ = send.send(line(&mut pipe).ok());
         }
     });
-    match receive.recv_timeout(TIMEOUT) {
-        Ok(reply) => reply,
-        Err(_) => {
+    loop {
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() || interrupted() {
             cancel(worker);
-            None
+            return None;
+        }
+        match receive.recv_timeout(remaining.min(Duration::from_millis(25))) {
+            Ok(reply) => return reply,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+}
+
+fn looking(id: u64, until: Instant, interrupted: impl FnMut() -> bool) -> bool {
+    let request = json!({"op":"looking","id":id});
+    exchange_until(request, until.min(Instant::now() + TIMEOUT), interrupted)
+        == Some(json!({"looking":true}))
 }
 
 fn go(id: u64, thread: &str) -> bool {
@@ -373,7 +392,20 @@ fn wakes(receive: mpsc::Receiver<u64>) {
             } else {
                 Duration::ZERO
             };
-            match receive.recv_timeout(wait) {
+            let mut next = receive.recv_timeout(wait);
+            let retry = found.is_err()
+                && next == Err(mpsc::RecvTimeoutError::Timeout)
+                && Instant::now() < until
+                && alive(&codex.handle)
+                && looking(id, until, || {
+                    next = receive.recv_timeout(Duration::ZERO);
+                    next != Err(mpsc::RecvTimeoutError::Timeout)
+                });
+            // A newer wake can arrive together with the reply.
+            if next == Err(mpsc::RecvTimeoutError::Timeout) {
+                next = receive.recv_timeout(Duration::ZERO);
+            }
+            match next {
                 Ok(next) => {
                     id = next;
                     until = Instant::now() + Duration::from_secs(60);
@@ -382,7 +414,7 @@ fn wakes(receive: mpsc::Receiver<u64>) {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
-            if found.is_err() && Instant::now() < until {
+            if retry && Instant::now() < until {
                 continue;
             }
             let ok = found.ok().flatten().is_some_and(|thread| {
@@ -696,6 +728,10 @@ fn main() {
             Ok(id) => println!("{id}"),
             Err(_) => end(1),
         },
+        ["looking", id]
+            if id
+                .parse()
+                .is_ok_and(|id| looking(id, Instant::now() + TIMEOUT, || false)) => {}
         ["go", id, thread] if id.parse().is_ok_and(|id| go(id, thread)) => {}
         ["woken", id, ok @ ("0" | "1")] if id.parse().is_ok_and(|id| woken(id, *ok == "1")) => {}
         _ => end(1),

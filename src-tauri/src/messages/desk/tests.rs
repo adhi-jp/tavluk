@@ -1392,6 +1392,83 @@ fn checking() -> (Pair, Wake, u64, Wake) {
 }
 
 #[test]
+fn codex_looking_requires_the_same_id_done_and_link() {
+    let (mut p, first) = looking();
+    assert!(p.d.looking(B, first.id, p.now));
+    p.state(B, Working);
+    assert!(!p.d.looking(B, first.id, p.now));
+    p.state(B, Done);
+    let next = p.wake();
+    assert!(!p.d.looking(B, first.id, p.now));
+    assert!(!p.d.looking(A, next.id, p.now));
+    assert!(p.d.looking(B, next.id, p.now));
+    p.d.link(B, Codex, p.now).unwrap();
+    assert!(!p.d.looking(B, next.id, p.now));
+}
+
+#[test]
+fn codex_looking_never_reuses_an_old_token_after_off() {
+    let (mut p, first) = looking();
+    p.sweep(Setting::Off, "same");
+    assert!(!p.d.looking(B, first.id, p.now));
+    p.sweep(Setting::All, "same");
+    p.d.open(key(A), A.into(), p.now);
+    p.d.link(A, Claude, p.now).unwrap();
+    p.d.open(key(B), "next".into(), p.now);
+    p.d.link("next", Codex, p.now).unwrap();
+    let list = p.list(A);
+    p.post(A, list["agents"][0]["to"].as_str().unwrap());
+    p.state(B, Done);
+    let next = p.wake();
+    assert!(!p.d.looking(B, next.id, p.now));
+    assert!(p.d.looking("next", next.id, p.now));
+    assert!(p.d.go("next", next.id, "new", p.now).unwrap());
+}
+
+#[test]
+fn codex_looking_keeps_an_empty_lookup_open_for_late_messages() {
+    let (mut p, wake) = looking();
+    p.sweep(Setting::Group, "different");
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert!(p.d.looking(B, wake.id, p.now));
+    p.sweep(Setting::Group, "same");
+    p.post(A, "a2");
+    assert!(p.d.looking(B, wake.id, p.now));
+    assert!(p.d.tabs[&key(B)].session.is_none());
+    assert!(p.d.messages[1].called.is_none());
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+    assert!(!p.d.looking(B, wake.id, p.now));
+    assert_eq!(p.d.messages[1].called.unwrap().attempt, wake.id);
+}
+
+#[test]
+fn codex_looking_does_not_confirm_a_thread_or_allow_a_call_during_work() {
+    let (mut p, first, _, check) = checking();
+    p.post(A, "a2");
+    p.state(B, Working);
+    assert!(!p.d.looking(B, first.id, p.now));
+    assert!(p.d.looking(B, check.id, p.now));
+    assert_eq!(p.call(B, Tool::List), Ok(Reply::Retry));
+    assert!(!p.d.go(B, check.id, "old", p.now).unwrap());
+    assert!(!p.d.looking(B, check.id, p.now));
+    assert!(p.d.messages[1].called.is_none());
+    p.list(B);
+}
+
+#[test]
+fn codex_looking_does_not_extend_either_deadline() {
+    let (mut p, _, _, check) = checking();
+    p.state(B, Blocked);
+    for (mut p, wake) in [looking(), (p, check)] {
+        p.advance(69999);
+        assert!(p.d.looking(B, wake.id, p.now));
+        p.advance(1);
+        assert!(!p.d.looking(B, wake.id, p.now));
+        assert!(!p.d.go(B, wake.id, "old", p.now).unwrap());
+    }
+}
+
+#[test]
 fn codex_recheck_retries_only_on_a_fresh_done_after_losing_the_result() {
     for loss in 0..4 {
         let (mut p, first, _, check) = checking();

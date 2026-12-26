@@ -18,12 +18,18 @@ conversation() {
 }
 
 deliver() {
-    local id=$1 thread ok=0 until=$((SECONDS + 60))
+    local id=$1 thread ok=0 remaining until=$((SECONDS + 60))
     set +m
     trap 'exit' USR1
     until thread=$(conversation); do
+        thread=
+        remaining=$((until - SECONDS))
+        (( remaining > 0 )) || break
+        sleep "$((remaining < 5 ? remaining : 5))"
+        remaining=$((until - SECONDS))
+        (( remaining > 0 )) || break
+        timeout --foreground -s KILL "$((remaining < 10 ? remaining : 10))" "$agent" looking "$id" || break
         (( SECONDS < until )) || break
-        sleep 5
     done
     # A newer wake supersedes a search, but a queue command still owes a result.
     trap '' USR1

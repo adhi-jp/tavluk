@@ -490,6 +490,11 @@ impl Service {
                 })?;
                 json!({})
             }
+            "looking" => {
+                let id = id()?;
+                let looking = self.change(|room, now| room.desk.looking(token, id, now));
+                json!({"looking":looking})
+            }
             "go" => {
                 let go = self.change(|room, now| {
                     room.desk.go(token, id()?, field(request, "thread")?, now)

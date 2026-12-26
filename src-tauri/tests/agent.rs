@@ -559,6 +559,16 @@ fn link_end_stops_idle_and_blocked_servers() {
 fn wsl_queue_commands_require_complete_replies() {
     let mut server = Server::new();
     for (answer, code) in [
+        (json!({"looking":true}), 0),
+        (json!({"looking":false}), 1),
+        (json!({"go":true}), 1),
+    ] {
+        let mut client = server.start("looking 30");
+        let mut pipe = server.expect(json!({"op":"looking","id":30}));
+        pipe.send(answer);
+        assert_eq!(client.hook(code, 5500), "");
+    }
+    for (answer, code) in [
         ("{\"go\":true}\n", 0),
         ("{\"go\":false}\n", 1),
         ("broken\n", 1),
@@ -704,6 +714,7 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
     let go = |server: &mut Server, id: u64, thread: &str| {
         server.expect(json!({"op":"go","id":id,"thread":thread}))
     };
+    let looking = |server: &mut Server, id: u64| server.expect(json!({"op":"looking","id":id}));
     let done = |server: &mut Server, id: u64, ok: bool| {
         let mut pipe = server.expect(json!({"op":"woken","id":id,"ok":ok}));
         pipe.send(json!({}));
@@ -725,20 +736,26 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
     hold(json!(["other", "old", "old"]));
     link.send(json!({"wake":3}));
     server.quiet();
+    let mut retry = looking(&mut server, 3);
     hold(json!(["other"]));
+    retry.send(json!({"looking":true}));
     delivered(&mut server, 3);
     // An incomplete first line outside the previous set still blocks the call.
     hold(json!(["other", "sub", "main", true]));
     link.send(json!({"wake":4}));
     server.quiet();
+    let mut retry = looking(&mut server, 4);
     hold(json!(["other", "sub", "main"]));
+    retry.send(json!({"looking":true}));
     delivered(&mut server, 4);
 
     // The previous set still has a main, but another one just opened.
     hold(json!(["fresh", "new", "new"]));
     link.send(json!({"wake":13}));
     server.quiet();
+    let mut retry = looking(&mut server, 13);
     hold(json!(["main"]));
+    retry.send(json!({"looking":true}));
     let mut pipe = go(&mut server, 13, "new");
     pipe.send(json!({"go":false}));
     done(&mut server, 13, false);
@@ -773,8 +790,21 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
     done(&mut server, 10, true);
     command.stopped();
 
+    // The files become unambiguous, but the original Done is gone.
     hold(json!(["other", "old", "old"]));
+    link.send(json!({"wake":14}));
+    let mut retry = looking(&mut server, 14);
+    hold(json!(["other"]));
+    retry.send(json!({"looking":false}));
+    done(&mut server, 14, false);
+
+    hold(json!(["other", "old", "old"]));
+    link.send(json!({"wake":15}));
+    let unanswered = looking(&mut server, 15);
+    let start = Instant::now();
     link.send(json!({"wake":11}));
+    unanswered.closed();
+    assert!(start.elapsed() < Duration::from_secs(1));
     server.quiet();
     hold(json!(["other"]));
     link.send(json!({"wake":12}));

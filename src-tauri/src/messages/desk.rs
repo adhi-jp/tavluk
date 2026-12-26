@@ -574,18 +574,25 @@ impl Tab {
         self.agent.as_mut()?.attempt.as_mut()
     }
 
-    fn expire_check(&mut self, now: Instant) {
-        let Some(check) = self.agent.as_ref().and_then(|a| a.check.as_ref()) else {
+    fn expire_lookups(&mut self, now: Instant) {
+        let target = self.link(Kind::Codex).map(Target::Link);
+        let Some(agent) = &mut self.agent else {
             return;
+        };
+        let stale = |wake: Wake, ends: u64, started: Instant| {
+            self.paused
+                || self.ends != ends
+                || target != Some(wake.target)
+                || now >= started + LOOKUP_TIMEOUT
         };
         // Working or Blocked may follow Done immediately. The lookup can
         // still identify the conversation, but cannot authorize a new turn.
-        if self.paused
-            || self.ends != check.ends
-            || self.link(Kind::Codex).map(Target::Link) != Some(check.wake.target)
-            || now >= check.started + LOOKUP_TIMEOUT
+        agent.check.take_if(|c| stale(c.wake, c.ends, c.started));
+        if let Some(a) = &mut agent.attempt
+            && a.stage == Stage::Lookup
+            && (self.done_at.is_none() || stale(a.wake, a.ends, a.started))
         {
-            self.agent.as_mut().unwrap().check = None;
+            a.stage = Stage::Failed;
         }
     }
 
@@ -1420,17 +1427,7 @@ impl Desk {
 
     fn expire(&mut self, now: Instant) {
         for tab in self.tabs.values_mut() {
-            tab.expire_check(now);
-            // Once the original Done is gone, go() can never accept this
-            // lookup. Give the sender the new delivery status immediately.
-            let done = tab.done_at.is_some();
-            let ends = tab.ends;
-            if let Some(a) = tab.attempt()
-                && a.stage == Stage::Lookup
-                && (!done || a.ends != ends || now >= a.started + LOOKUP_TIMEOUT)
-            {
-                fail(a, &mut self.messages);
-            }
+            tab.expire_lookups(now);
         }
     }
 
@@ -1554,10 +1551,26 @@ impl Desk {
         calls
     }
 
+    pub fn looking(&mut self, token: &str, id: u64, now: Instant) -> bool {
+        let Ok(key) = self.key(token) else {
+            return false;
+        };
+        let tab = self.tabs.get_mut(&key).unwrap();
+        tab.expire_lookups(now);
+        // Even an empty inbox can receive a new letter before go().
+        tab.agent.as_ref().is_some_and(|agent| {
+            agent.check.as_ref().is_some_and(|c| c.wake.id == id)
+                || agent
+                    .attempt
+                    .as_ref()
+                    .is_some_and(|a| a.wake.id == id && a.stage == Stage::Lookup)
+        })
+    }
+
     pub fn go(&mut self, token: &str, id: u64, thread: &str, now: Instant) -> Result<bool, String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
-        tab.expire_check(now);
+        tab.expire_lookups(now);
         let check = tab
             .agent
             .as_mut()
@@ -1576,8 +1589,6 @@ impl Desk {
                 });
             }
         }
-        let active = tab.link(Kind::Codex);
-        let (done, ends) = (tab.done_at.is_some(), tab.ends);
         let Some(a) = tab
             .attempt()
             .filter(|a| a.wake.id == id && a.stage == Stage::Lookup)
@@ -1587,21 +1598,17 @@ impl Desk {
         let Target::Link(link) = a.wake.target else {
             return Ok(false);
         };
-        let current =
-            done && active == Some(link) && a.ends == ends && now < a.started + LOOKUP_TIMEOUT;
-        if current {
-            tab.change_session(thread);
-            // Answers to an earlier conversation do not arrive any more.
-            self.refresh(now);
-        }
+        tab.change_session(thread);
+        // Answers to an earlier conversation do not arrive any more.
+        self.refresh(now);
         // One call covers all messages still waiting, including arrivals during lookup.
         let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut().unwrap();
-        if current && check.is_none() {
+        if check.is_none() {
             // A fresh lookup on Done also proves the active conversation if
             // its earlier check failed. Keep guards for every other target.
             agent.confirm(Target::Link(link), thread);
         }
-        let given = current && agent.mark_called(&mut self.messages, id, now);
+        let given = agent.mark_called(&mut self.messages, id, now);
         agent.attempt.as_mut().unwrap().stage = if given {
             agent.queued.push(QueuedTurn {
                 attempt: id,
