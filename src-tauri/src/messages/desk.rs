@@ -8,11 +8,15 @@ use std::{
 
 const HISTORY: usize = 200;
 const TOOL_USES: usize = 64;
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(70);
+const CODEX_GRACE: Duration = Duration::from_secs(30);
 const BUDGET: usize = 10;
 const INBOX: usize = 20;
 const TEXT: usize = 4000;
 const BATCH: usize = 12000;
 const ENDED: &str = "This conversation ended. Read again in the current conversation.";
+const OFF_SCREEN: &str = "This Codex conversation may be off screen. Nothing was read or sent. \
+    Do not retry this turn. You can finish. Tell the user to ask again after this turn.";
 const RECIPIENT: &str = "List the tab agents again and choose another agent in range.";
 const NO_PLACE: &str = "Tavluk is still saving this tab. Try again in a moment.";
 const FOLDER: usize = 1000;
@@ -231,13 +235,84 @@ struct Attempt {
     stage: Stage,
 }
 
+#[derive(PartialEq, Eq)]
+enum QueueState {
+    Starting,
+    NeedsCheck,
+    OtherThread,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Progress {
+    Running(Instant),
+    Landed,
+    Worked,
+}
+
+struct QueuedTurn {
+    attempt: u64,
+    link: u64,
+    thread: String,
+    state: QueueState,
+    progress: Progress,
+}
+
+// A check can share the helper's lookup with a call, but cannot start a turn.
+struct Check {
+    wake: Wake,
+    ends: u64,
+    started: Instant,
+}
+
 struct Agent {
     address: String,
     kind: Kind,
     attempt: Option<Attempt>,
+    queued: Vec<QueuedTurn>,
+    check: Option<Check>,
+    last_check: Option<(Target, u64)>,
 }
 
 impl Agent {
+    fn report(&mut self, before: State, state: State, now: Instant) {
+        if matches!(state, State::Working | State::Blocked)
+            && !matches!(before, State::Working | State::Blocked)
+        {
+            // A turn already under way when queue finished may be the user's.
+            // If the reply was lost, require fresh work after the grace period.
+            self.queued.retain_mut(|q| {
+                if matches!(q.progress, Progress::Running(at) if now < at + CODEX_GRACE) {
+                    return true;
+                }
+                q.progress = Progress::Worked;
+                q.state != QueueState::Starting
+            });
+        } else if matches!(state, State::Idle | State::Error | State::Unknown) {
+            // A different conversation may now be on screen while the old
+            // turn is still queued.
+            for q in &mut self.queued {
+                if q.state == QueueState::Starting {
+                    q.state = QueueState::NeedsCheck;
+                }
+            }
+        }
+    }
+
+    fn confirm(&mut self, target: Target, thread: &str) {
+        self.queued.retain_mut(|q| {
+            if Target::Link(q.link) != target {
+                return true;
+            }
+            if q.thread != thread {
+                q.state = QueueState::OtherThread;
+                return true;
+            }
+            // A lookup can finish before queue, even for the same conversation.
+            q.state = QueueState::Starting;
+            q.progress != Progress::Worked
+        });
+    }
+
     fn mark_called(&self, messages: &mut [Message], attempt: u64, at: Instant) -> bool {
         let mut any = false;
         for m in messages {
@@ -272,6 +347,8 @@ struct Tab {
     /// Only while the last Done still belongs to the current program.
     done_at: Option<Instant>,
     screen_since: Option<Instant>,
+    /// A tool waiting for the screen or a lookup cannot cross a turn boundary.
+    screen_reset: Instant,
     worked: bool,
     after_switch: AfterSwitch,
     sent: usize,
@@ -329,6 +406,7 @@ impl Tab {
             ends: 0,
             done_at: None,
             screen_since: Some(now),
+            screen_reset: now,
             worked: false,
             after_switch: AfterSwitch::Ready,
             sent: 0,
@@ -376,7 +454,7 @@ impl Tab {
         }
     }
 
-    fn foreground(&mut self, kind: Kind, link: Option<u64>) {
+    fn foreground(&mut self, kind: Kind, link: Option<u64>, now: Instant) {
         let id = match (link, self.links.as_slice()) {
             (Some(id), _) => id,
             // After fg there may be just one suspended program and no client id.
@@ -388,6 +466,9 @@ impl Tab {
             .iter()
             .position(|&(l, k, _)| l == id && k == kind)
         {
+            if self.link(Kind::Codex).is_some_and(|old| old != id) {
+                self.screen_reset = now;
+            }
             self.links[i].2 = LinkState::Ready;
             self.links[i..].rotate_left(1);
             if self.blockers(kind).next().is_some() {
@@ -424,6 +505,9 @@ impl Tab {
                 address: format!("a{count}"),
                 kind,
                 attempt: None,
+                queued: Vec::new(),
+                check: None,
+                last_check: None,
             }
         });
         Ok(())
@@ -466,6 +550,21 @@ impl Tab {
 
     fn attempt(&mut self) -> Option<&mut Attempt> {
         self.agent.as_mut()?.attempt.as_mut()
+    }
+
+    fn expire_check(&mut self, now: Instant) {
+        let Some(check) = self.agent.as_ref().and_then(|a| a.check.as_ref()) else {
+            return;
+        };
+        // Working or Blocked may follow Done immediately. The lookup can
+        // still identify the conversation, but cannot authorize a new turn.
+        if self.paused
+            || self.ends != check.ends
+            || self.link(Kind::Codex).map(Target::Link) != Some(check.wake.target)
+            || now >= check.started + LOOKUP_TIMEOUT
+        {
+            self.agent.as_mut().unwrap().check = None;
+        }
     }
 
     fn way(&self, called: Option<Called>, now: Instant) -> Way {
@@ -535,8 +634,11 @@ impl Tab {
     }
 
     fn grace(kind: Kind, called: Instant, now: Instant) -> Option<Way> {
-        let seconds = if kind == Kind::Codex { 30 } else { 10 };
-        let end = called + Duration::from_secs(seconds);
+        let grace = match kind {
+            Kind::Codex => CODEX_GRACE,
+            Kind::Claude => Duration::from_secs(10),
+        };
+        let end = called + grace;
         (now < end).then_some(Way::Grace(end))
     }
 }
@@ -650,6 +752,7 @@ impl Desk {
         if let Some(tab) = self.tabs.get_mut(key) {
             tab.state = State::Unknown;
             tab.screen_since = Some(now);
+            tab.screen_reset = now;
             tab.worked = false;
             tab.end();
             tab.paused = false;
@@ -673,6 +776,9 @@ impl Desk {
         }
         let busy = matches!(state, State::Working | State::Blocked);
         if state != tab.state {
+            if let Some(agent) = &mut tab.agent {
+                agent.report(tab.state, state, now);
+            }
             if matches!(state, State::Idle | State::Error | State::Unknown) {
                 tab.waits.clear();
             }
@@ -684,6 +790,7 @@ impl Desk {
             tab.done_at = (state == State::Done && !tab.paused).then_some(now);
             if !busy {
                 tab.ends += 1;
+                tab.screen_reset = now;
             }
         }
         if busy {
@@ -718,9 +825,11 @@ impl Desk {
             tab.ensure(kind, &mut self.agents)?;
             if replacement {
                 tab.done_at = None;
+                tab.screen_reset = now;
             }
         } else {
             tab.pause();
+            tab.screen_reset = now;
         }
         let state = if tab.paused {
             LinkState::Pending
@@ -740,8 +849,12 @@ impl Desk {
                 .is_some_and(|a| tab.link(a.kind) == Some(id))
             {
                 tab.done_at = None;
+                tab.screen_reset = now;
             }
             tab.links.retain(|&(link, _, _)| link != id);
+            if let Some(agent) = &mut tab.agent {
+                agent.queued.retain(|q| q.link != id);
+            }
             if let Some(a) = tab.attempt()
                 && a.wake.target == Target::Link(id)
                 && a.stage == Stage::Lookup
@@ -797,7 +910,7 @@ impl Desk {
             let mut live = tab.links.iter().filter(|l| l.2 != LinkState::Suspended);
             match (live.next(), live.next()) {
                 (Some(&(id, Kind::Claude, _)), None) => {
-                    tab.foreground(Kind::Claude, Some(id));
+                    tab.foreground(Kind::Claude, Some(id), now);
                     tab.ensure(Kind::Claude, &mut self.agents)?;
                 }
                 (None, None) => tab.paused = false,
@@ -883,8 +996,40 @@ impl Desk {
                 started,
                 link,
             } => {
+                if started < tab.screen_reset || now >= started + Duration::from_secs(5) {
+                    return Err(OFF_SCREEN.into());
+                }
                 let end = started + Duration::from_secs(2);
-                if tab.screen_since.is_none_or(|since| since > end) {
+                let on_screen = tab.screen_since.is_some_and(|since| since <= end);
+                let done_link = tab.done_at.and_then(|_| tab.link(Kind::Codex));
+                let known = link.filter(|&id| {
+                    tab.links
+                        .iter()
+                        .any(|&(l, k, _)| l == id && k == Kind::Codex)
+                });
+                if let Some(agent) = &mut tab.agent
+                    && let Some(turn) = agent.queued.iter_mut().find(|q| {
+                        q.thread == thread
+                            && known.is_none_or(|id| id == q.link)
+                            && q.state != QueueState::Starting
+                    })
+                {
+                    if let Some(check) = &agent.check
+                        && check.wake.target == Target::Link(turn.link)
+                        && now < check.started + LOOKUP_TIMEOUT
+                        && (on_screen || now < end)
+                    {
+                        return Ok(Reply::Retry);
+                    }
+                    // A refused call can be the first sign of a resumed thread.
+                    // Only a later Done can confirm it.
+                    if turn.state == QueueState::OtherThread && done_link == Some(turn.link) {
+                        agent.last_check = Some((Target::Link(turn.link), tab.ends));
+                    }
+                    turn.state = QueueState::NeedsCheck;
+                    return Err(OFF_SCREEN.into());
+                }
+                if !on_screen {
                     if now < end {
                         return Ok(Reply::Retry);
                     }
@@ -896,13 +1041,22 @@ impl Desk {
                 (Kind::Codex, link, Some(thread))
             }
         };
-        tab.foreground(kind, link);
+        tab.foreground(kind, link, now);
         if let Err(error) = tab.ensure(kind, &mut self.agents) {
             // A suspended program can create an overlap even on a refused call.
             self.refresh(now);
             return Err(error);
         }
         if let Some(thread) = session {
+            // A tool from another thread may arrive before an older lookup.
+            // It has already identified the foreground conversation.
+            let agent = tab.agent.as_mut().unwrap();
+            agent.check = None;
+            for turn in &mut agent.queued {
+                if link.is_none_or(|id| turn.link == id) && turn.state == QueueState::NeedsCheck {
+                    turn.state = QueueState::OtherThread;
+                }
+            }
             tab.change_session(thread);
         }
         self.refresh(now);
@@ -1222,13 +1376,14 @@ impl Desk {
 
     fn expire(&mut self, now: Instant) {
         for tab in self.tabs.values_mut() {
+            tab.expire_check(now);
             // Once the original Done is gone, go() can never accept this
             // lookup. Give the sender the new delivery status immediately.
             let done = tab.done_at.is_some();
             let ends = tab.ends;
             if let Some(a) = tab.attempt()
                 && a.stage == Stage::Lookup
-                && (!done || a.ends != ends || now >= a.started + Duration::from_secs(70))
+                && (!done || a.ends != ends || now >= a.started + LOOKUP_TIMEOUT)
             {
                 fail(a, &mut self.messages);
             }
@@ -1304,7 +1459,16 @@ impl Desk {
                 continue;
             }
             let agent = tab.agent.as_mut().unwrap();
-            if !self.messages.iter().any(|m| m.waiting(&agent.address)) {
+            if agent.check.is_some() {
+                continue;
+            }
+            let waiting = self.messages.iter().any(|m| m.waiting(&agent.address));
+            let check = agent.last_check != Some((target, tab.ends))
+                && agent
+                    .queued
+                    .iter()
+                    .any(|q| q.state == QueueState::NeedsCheck && target == Target::Link(q.link));
+            if !waiting && !check {
                 continue;
             }
             self.serial += 1;
@@ -1312,6 +1476,19 @@ impl Desk {
                 id: self.serial,
                 target,
             };
+            calls.push(wake);
+            if check {
+                agent.last_check = Some((target, tab.ends));
+                agent.check = Some(Check {
+                    wake,
+                    ends: tab.ends,
+                    started: now,
+                });
+            }
+            // A check alone must not use up this Done or change delivery status.
+            if !waiting {
+                continue;
+            }
             let stage = match agent.kind {
                 Kind::Codex => Stage::Lookup,
                 Kind::Claude => {
@@ -1326,7 +1503,6 @@ impl Desk {
                 started: now,
                 stage,
             });
-            calls.push(wake);
         }
         self.refresh(now);
         calls
@@ -1335,6 +1511,26 @@ impl Desk {
     pub fn go(&mut self, token: &str, id: u64, thread: &str, now: Instant) -> Result<bool, String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
+        tab.expire_check(now);
+        let check = tab
+            .agent
+            .as_mut()
+            .and_then(|a| a.check.take_if(|c| c.wake.id == id));
+        if let Some(check) = &check {
+            let can_call = matches!(tab.way(None, now), Way::Call(t) if t == check.wake.target);
+            let agent = tab.agent.as_mut().unwrap();
+            agent.confirm(check.wake.target, thread);
+            // A letter may have arrived during a check that started without one.
+            if can_call && self.messages.iter().any(|m| m.waiting(&agent.address)) {
+                agent.attempt = Some(Attempt {
+                    wake: check.wake,
+                    ends: check.ends,
+                    started: check.started,
+                    stage: Stage::Lookup,
+                });
+            }
+        }
+        let active = tab.link(Kind::Codex);
         let (done, ends) = (tab.done_at.is_some(), tab.ends);
         let Some(a) = tab
             .attempt()
@@ -1342,7 +1538,11 @@ impl Desk {
         else {
             return Ok(false);
         };
-        let current = done && a.ends == ends && now < a.started + Duration::from_secs(70);
+        let Target::Link(link) = a.wake.target else {
+            return Ok(false);
+        };
+        let current =
+            done && active == Some(link) && a.ends == ends && now < a.started + LOOKUP_TIMEOUT;
         if current {
             tab.change_session(thread);
             // Answers to an earlier conversation do not arrive any more.
@@ -1350,8 +1550,20 @@ impl Desk {
         }
         // One call covers all messages still waiting, including arrivals during lookup.
         let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut().unwrap();
+        if current && check.is_none() {
+            // A fresh lookup on Done also proves the active conversation if
+            // its earlier check failed. Keep guards for every other target.
+            agent.confirm(Target::Link(link), thread);
+        }
         let given = current && agent.mark_called(&mut self.messages, id, now);
         agent.attempt.as_mut().unwrap().stage = if given {
+            agent.queued.push(QueuedTurn {
+                attempt: id,
+                link,
+                thread: thread.into(),
+                state: QueueState::Starting,
+                progress: Progress::Running(now),
+            });
             Stage::Given(now)
         } else {
             Stage::Failed
@@ -1362,12 +1574,22 @@ impl Desk {
 
     pub fn woken(&mut self, token: &str, id: u64, ok: bool, now: Instant) -> Result<(), String> {
         let key = self.key(token)?;
-        if let Some(a) = self.tabs.get_mut(&key).unwrap().attempt()
-            && a.wake.id == id
-            && matches!(a.wake.target, Target::Link(_))
-            && !ok
-        {
-            fail(a, &mut self.messages);
+        let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut();
+        if ok {
+            if let Some(q) = agent.and_then(|a| a.queued.iter_mut().find(|q| q.attempt == id))
+                && matches!(q.progress, Progress::Running(_))
+            {
+                q.progress = Progress::Landed;
+            }
+        } else if let Some(agent) = agent {
+            agent.queued.retain(|q| q.attempt != id);
+            agent.check.take_if(|c| c.wake.id == id);
+            if let Some(a) = &mut agent.attempt
+                && a.wake.id == id
+                && matches!(a.wake.target, Target::Link(_))
+            {
+                fail(a, &mut self.messages);
+            }
         }
         self.refresh(now);
         Ok(())
@@ -1375,6 +1597,9 @@ impl Desk {
 
     pub fn unwritten(&mut self, id: u64, now: Instant) {
         for tab in self.tabs.values_mut() {
+            if let Some(agent) = &mut tab.agent {
+                agent.check.take_if(|c| c.wake.id == id);
+            }
             if let Some(a) = tab.attempt()
                 && a.wake.id == id
             {
