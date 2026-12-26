@@ -981,6 +981,11 @@ fn cancel_blocked_read(read_first: bool) {
         "pending"
     };
     let ping = |id: &str| json!({"jsonrpc":"2.0","id":id,"method":"ping","params":{}});
+    let cancel = |id: &str| {
+        json!({
+            "jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}
+        })
+    };
     let partial = |client: &Client| {
         let stdout = client.0.stdout.as_ref().unwrap();
         until(|| available(stdout).unwrap() > 0);
@@ -999,14 +1004,20 @@ fn cancel_blocked_read(read_first: bool) {
     until(|| tabs.service.page()["list"][0]["state"] == "read");
     if read_first {
         partial(&client);
+        for method in ["tools/list", "ping", "unknown"] {
+            client.send(json!({"jsonrpc":"2.0","id":method,"method":method}));
+            client.send(cancel(method));
+        }
         client.send(ping("next"));
+        client.send(json!({"jsonrpc":"2.0","id":"list","method":"tools/list"}));
+        client.send(json!({"jsonrpc":"2.0","id":"other","method":"unknown"}));
     } else {
         // Let the worker receive the result and queue behind the ping.
         thread::sleep(Duration::from_millis(30));
     }
-    client.send(json!({
-        "jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}
-    }));
+    // The rollback proves that all earlier cancellations were processed
+    // before we resume reading stdout.
+    client.send(cancel(id));
     let start = Instant::now();
     if !read_first {
         client.send(ping("next"));
@@ -1018,6 +1029,9 @@ fn cancel_blocked_read(read_first: bool) {
         );
         tabs.service.page()["list"][0]["state"] == "unread"
     });
+    if read_first {
+        client.send(ping("last"));
+    }
 
     let read = lines(client.0.stdout.take().unwrap());
     let reply = || serde_json::from_str::<Value>(&read()).unwrap();
@@ -1039,6 +1053,23 @@ fn cancel_blocked_read(read_first: bool) {
     }
     // A cancelled writer might otherwise emit its stale line after the ping.
     assert_eq!(reply(), json!({"jsonrpc":"2.0","id":"next","result":{}}));
+    if read_first {
+        let list = reply();
+        assert_eq!(list["id"], "list");
+        assert_eq!(list["jsonrpc"], "2.0");
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 3);
+        for name in [LIST, SEND, READ] {
+            assert!(tools.iter().any(|tool| tool["name"] == name));
+        }
+        assert_eq!(
+            reply(),
+            json!({"jsonrpc":"2.0","id":"other","error":{
+                "code":-32601,"message":"Method not found"
+            }})
+        );
+        assert_eq!(reply(), json!({"jsonrpc":"2.0","id":"last","result":{}}));
+    }
     thread::sleep(Duration::from_millis(75));
     client.send(ping("later"));
     assert_eq!(reply(), json!({"jsonrpc":"2.0","id":"later","result":{}}));

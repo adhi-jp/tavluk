@@ -534,8 +534,8 @@ fn tools() -> Value {
 
 fn output(reply: Value, cancelled: Option<&AtomicBool>) {
     let mut out = io::stdout().lock();
-    // A tool may have been cancelled while waiting for stdout. Once
-    // writing starts, finish the line so the next reply stays readable.
+    // A cancellation can arrive while waiting for stdout. MCP 2025 requires
+    // unique request IDs per session. Even on reuse, finish any line we start.
     if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
         return;
     }
@@ -577,6 +577,14 @@ fn cancel_call(calls: &Calls, id: &Value) {
     if let Phase::Reading(worker) = call.phase {
         cancel(worker);
     }
+}
+
+fn finish_call(calls: &Calls, id: &Value, owner: &Arc<AtomicBool>) -> Option<Phase> {
+    let mut pending = calls.lock().unwrap();
+    if !Arc::ptr_eq(&pending.get(id)?.cancelled, owner) {
+        return None;
+    }
+    Some(pending.remove(id)?.phase)
 }
 
 fn tool_use_id(request: &mut Value, id: &Value) {
@@ -659,17 +667,10 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
             result = Err("Tell the user Tavluk's reply was too large to read. Do not retry.");
         }
         output(answer(&id, tool_result(result)), Some(&owner));
-        // The client may have cancelled this call and reused its id.
-        let mut pending = calls.lock().unwrap();
-        if pending
-            .get(&id)
-            .is_some_and(|call| Arc::ptr_eq(&call.cancelled, &owner))
+        if let Some(Phase::Writing(Some(mut pipe))) = finish_call(&calls, &id, &owner)
+            && !oversized
         {
-            let call = pending.remove(&id).unwrap();
-            drop(pending);
-            if !oversized && let Phase::Writing(Some(mut pipe)) = call.phase {
-                let _ = pipe.write_all(b"{\"got\":true}\n");
-            }
+            let _ = pipe.write_all(b"{\"got\":true}\n");
         }
     });
     pending.insert(
@@ -688,9 +689,17 @@ enum Control {
     Unknown,
 }
 
-fn controls(agent: &str, input: mpsc::Receiver<(Value, Control)>) {
-    for (id, control) in input {
-        let result = match control {
+type QueuedControl = (Value, Control, Option<Arc<AtomicBool>>);
+
+fn controls(agent: &str, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
+    for (id, control, owner) in input {
+        if owner
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            continue;
+        }
+        let reply = match control {
             Control::Initialize(version) => {
                 let mut result = json!({
                     "protocolVersion":version,"capabilities":{"tools":{}},
@@ -700,22 +709,21 @@ fn controls(agent: &str, input: mpsc::Receiver<(Value, Control)>) {
                     let when = if asked() { ASKED } else { AUTO };
                     result["instructions"] = format!("{when}\n{INSTRUCTIONS}").into();
                 }
-                result
+                answer(&id, result)
             }
-            Control::Ping => json!({}),
+            Control::Ping => answer(&id, json!({})),
             Control::Tools => {
                 let tools = if agent == "none" { json!([]) } else { tools() };
-                json!({"tools":tools})
+                answer(&id, json!({"tools":tools}))
             }
             Control::Unknown => {
-                output(
-                    json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
-                    None,
-                );
-                continue;
+                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}})
             }
         };
-        output(answer(&id, result), None);
+        output(reply, owner.as_deref());
+        if let Some(owner) = owner {
+            let _ = finish_call(&calls, &id, &owner);
+        }
     }
 }
 
@@ -723,7 +731,8 @@ fn requests(agent: &'static str, input: mpsc::Receiver<String>) {
     let calls = Calls::default();
     // Keep control replies in order without tying cancellation to stdout.
     let (send, receive) = mpsc::channel();
-    thread::spawn(move || controls(agent, receive));
+    let pending = calls.clone();
+    thread::spawn(move || controls(agent, pending, receive));
     for input in input {
         let Ok(request) = serde_json::from_str::<Value>(&input) else {
             continue;
@@ -749,7 +758,21 @@ fn requests(agent: &'static str, input: mpsc::Receiver<String>) {
             }
             _ => Control::Unknown,
         };
-        if send.send((id.clone(), control)).is_err() {
+        let owner = if matches!(control, Control::Initialize(_)) {
+            None
+        } else {
+            cancel_call(&calls, id);
+            let cancelled = Arc::new(AtomicBool::new(false));
+            calls.lock().unwrap().insert(
+                id.clone(),
+                Call {
+                    cancelled: cancelled.clone(),
+                    phase: Phase::Writing(None),
+                },
+            );
+            Some(cancelled)
+        };
+        if send.send((id.clone(), control, owner)).is_err() {
             end(0);
         }
     }
