@@ -273,6 +273,7 @@ pub fn keep_notices(
 pub async fn save_layout(
     app: App<'_>,
     data: Data<'_>,
+    messages: MessageState<'_>,
     window: WebviewWindow,
     epoch: u32,
     layout: Option<Layout>,
@@ -280,11 +281,19 @@ pub async fn save_layout(
 ) -> Result<(), String> {
     let data = data.inner().clone();
     let transport = app.transport.clone();
+    let messages = messages.inner().clone();
     blocking(move || {
         if let Some(layout) = layout {
-            let mut store = data.layout.lock().unwrap();
-            transport.check(epoch)?;
-            store.update(layout)?;
+            let update = || {
+                let mut store = data.layout.lock().unwrap();
+                transport.check(epoch)?;
+                store.update(layout)
+            };
+            if let Some(messages) = messages {
+                messages.update_layout(update)?;
+            } else {
+                update()?;
+            }
         }
         if flush {
             data.flush(&window)?;

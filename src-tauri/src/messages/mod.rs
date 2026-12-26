@@ -128,14 +128,7 @@ impl Messages {
         );
         let wide = HSTRING::from(&name);
         let pipe = instance(&wide, true)?;
-        let service = Arc::new(Service {
-            room: Mutex::default(),
-            ready: Condvar::new(),
-            stopping: AtomicBool::new(false),
-            reader: Mutex::new(Watcher::reader(dir)),
-            places: Box::new(places),
-        });
-        service.sweep();
+        let service = Arc::new(Service::new(dir, places));
         let server = service.clone();
         let listener = thread::Builder::new().spawn(move || {
             thread::scope(|scope| {
@@ -191,6 +184,27 @@ impl Messages {
         self.service.room.lock().unwrap().desk.retained_ids()
     }
 
+    // A second save can remove the tab or move it back before the next sweep.
+    // Serialize the in-memory update and its snapshot with all other sweeps.
+    pub(crate) fn update_layout(
+        &self,
+        update: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let service = &self.service;
+        if service.stopped() || service.room.is_poisoned() {
+            return update();
+        }
+        // A failed message service must not prevent saving the layout.
+        let reader = service.reader.lock().ok();
+        update()?;
+        if let Some(mut reader) = reader
+            && !service.stopped()
+        {
+            let _ = service.sweep_with(&mut reader);
+        }
+        Ok(())
+    }
+
     pub fn open(&self, key: Key) -> Option<String> {
         let token = format!("{:032x}", GUID::new().ok()?.to_u128());
         // The user may have switched messages on just before this tab.
@@ -235,32 +249,52 @@ impl Drop for Messages {
 }
 
 impl Service {
+    fn new(dir: &Path, places: impl Fn() -> BTreeMap<u32, Place> + Send + Sync + 'static) -> Self {
+        let service = Self {
+            room: Mutex::default(),
+            ready: Condvar::new(),
+            stopping: AtomicBool::new(false),
+            reader: Mutex::new(Watcher::reader(dir)),
+            places: Box::new(places),
+        };
+        service.sweep();
+        service
+    }
+
     fn stopped(&self) -> bool {
         self.stopping.load(Ordering::Acquire)
     }
 
     fn change<T>(&self, f: impl FnOnce(&mut Room, Instant) -> T) -> T {
-        let mut room = self.room.lock().unwrap();
+        self.try_change(f).expect("message room poisoned")
+    }
+
+    fn try_change<T>(&self, f: impl FnOnce(&mut Room, Instant) -> T) -> Result<T, ()> {
+        let mut room = self.room.lock().map_err(|_| ())?;
         let now = Instant::now();
         let result = f(&mut room, now);
         room.collect(now);
         self.ready.notify_all();
-        result
+        Ok(result)
     }
 
     fn sweep(&self) {
         // Keep concurrent sweeps in order without holding the desk across the layout lock.
         let mut reader = self.reader.lock().unwrap();
+        self.sweep_with(&mut reader).expect("message room poisoned");
+    }
+
+    fn sweep_with(&self, reader: &mut Watcher) -> Result<(), ()> {
         let setting = reader.messages();
         let auto_send = reader.auto_send();
         let places = (self.places)();
-        self.change(|room, now| {
+        self.try_change(|room, now| {
             let on = setting != Setting::Off;
             room.dirty |= room.on != on;
             room.on = on;
             room.auto_send = auto_send;
             room.desk.sweep(setting, places, now);
-        });
+        })
     }
 
     fn watch(&self, changed: impl Fn()) {
@@ -707,5 +741,185 @@ fn a_hook_checks_for_work_when_its_pipe_is_ready() {
         room.collect(now);
         assert_eq!(room.wake(target, now).is_some(), step == 6);
         assert!(room.wake(target, now).is_none());
+    }
+}
+
+#[cfg(test)]
+mod layout_saves {
+    use super::*;
+
+    // Without a watcher thread, only a save or an explicit sweep can observe the layout.
+    fn without_watch(dir: &Path, layout: Arc<Mutex<BTreeMap<u32, Place>>>) -> Messages {
+        std::fs::write(dir.join("tavluk.toml"), "[agents]\nmessages = 'group'").unwrap();
+        let service = Arc::new(Service::new(dir, move || {
+            layout.try_lock().unwrap().clone()
+        }));
+        Messages {
+            name: String::new(),
+            service,
+            listener: Mutex::default(),
+        }
+    }
+
+    fn tabs() -> Arc<Mutex<BTreeMap<u32, Place>>> {
+        Arc::new(Mutex::new(BTreeMap::from([1, 2].map(|id| {
+            (
+                id,
+                Place {
+                    tab: id.to_string(),
+                    group_id: 1,
+                    group: String::new(),
+                },
+            )
+        }))))
+    }
+
+    fn after_move(close: bool, receipt: Option<bool>) -> Value {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = tabs();
+        let messages = without_watch(dir.path(), layout.clone());
+        let key = |id| Key { id, generation: 1 };
+        let read = messages.service.change(|room, now| {
+            for id in [1, 2] {
+                room.desk.open(key(id), id.to_string(), now);
+                room.desk.link(&id.to_string(), Kind::Claude, now).unwrap();
+            }
+            let caller = || Caller::Claude {
+                link: None,
+                tool_use_id: None,
+            };
+            let send = Tool::Send {
+                to: "a2",
+                text: "hello",
+                time: stamp(),
+            };
+            room.desk.call("1", caller(), send, now).unwrap();
+            receipt.map(|got| {
+                let read = Tool::Read { wait_seconds: 0 };
+                let Reply::Read(id, reply) = room.desk.call("2", caller(), read, now).unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(reply["messages"][0]["text"], "hello");
+                (id, got)
+            })
+        });
+        let save = |group: Option<u32>| {
+            messages
+                .update_layout(|| {
+                    let mut layout = layout.lock().unwrap();
+                    if let Some(group) = group {
+                        layout.get_mut(&1).unwrap().group_id = group;
+                    } else {
+                        layout.remove(&1);
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        };
+        save(Some(2));
+        if close {
+            messages.close(key(1));
+            save(None);
+        } else {
+            save(Some(1));
+        }
+        messages.service.sweep();
+        if let Some((id, got)) = read {
+            messages.service.change(|room, now| {
+                if got {
+                    room.desk.settle(id);
+                } else {
+                    room.desk.undo(id, now);
+                }
+            });
+        }
+        messages.page()["list"][0]["state"].clone()
+    }
+
+    #[test]
+    fn unread_mail_stays_out_of_range_after_a_move_back_or_close() {
+        assert_eq!(after_move(false, None), "undelivered");
+        assert_eq!(after_move(true, None), "undelivered");
+    }
+
+    #[test]
+    fn only_a_cancelled_receipt_rechecks_the_last_group() {
+        assert_eq!(after_move(true, Some(true)), "read");
+        assert_eq!(after_move(false, Some(false)), "unread");
+        assert_eq!(after_move(true, Some(false)), "undelivered");
+    }
+
+    #[test]
+    fn the_next_save_starts_after_the_previous_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = tabs();
+        let messages = without_watch(dir.path(), layout.clone());
+        let service = &messages.service;
+        let remove = || {
+            messages
+                .update_layout(|| {
+                    assert_eq!(service.room.lock().unwrap().desk.retained_ids().group, 9);
+                    layout.lock().unwrap().remove(&1);
+                    Ok(())
+                })
+                .unwrap();
+        };
+        thread::scope(|scope| {
+            messages
+                .update_layout(|| {
+                    assert!(service.room.try_lock().is_ok());
+                    assert!(matches!(
+                        service.reader.try_lock(),
+                        Err(std::sync::TryLockError::WouldBlock)
+                    ));
+                    layout.lock().unwrap().get_mut(&1).unwrap().group_id = 9;
+                    scope.spawn(remove);
+                    Ok(())
+                })
+                .unwrap();
+        });
+        assert_eq!(messages.retained_ids().group, 9);
+    }
+
+    #[test]
+    fn a_rejected_save_skips_the_sweep() {
+        let dir = tempfile::tempdir().unwrap();
+        let layout = tabs();
+        let messages = without_watch(dir.path(), layout.clone());
+        layout.lock().unwrap().get_mut(&1).unwrap().group_id = 9;
+        let result = messages.update_layout(|| Err("stale epoch".into()));
+        assert_eq!(result, Err("stale epoch".into()));
+        assert_eq!(messages.retained_ids().group, 1);
+    }
+
+    #[test]
+    fn a_stopped_or_poisoned_service_cannot_prevent_saving() {
+        fn poison<T>(lock: &Mutex<T>) {
+            let _ = std::panic::catch_unwind(|| {
+                let _guard = lock.lock().unwrap();
+                panic!("poison the lock");
+            });
+            assert!(lock.is_poisoned());
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let check = |disable: fn(&Messages)| {
+            let layout = tabs();
+            let messages = without_watch(dir.path(), layout.clone());
+            disable(&messages);
+            // The snapshot's try_lock would fail if a sweep were attempted.
+            let mut saved = layout.lock().unwrap();
+            messages
+                .update_layout(|| {
+                    saved.clear();
+                    Ok(())
+                })
+                .unwrap();
+            assert!(saved.is_empty());
+        };
+        check(Messages::stop);
+        check(|m| poison(&m.service.reader));
+        check(|m| poison(&m.service.room));
     }
 }
