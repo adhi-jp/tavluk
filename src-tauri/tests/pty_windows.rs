@@ -319,17 +319,73 @@ fn codex_arguments(page: &mut Page, bash: bool, options: &str) {
             "CODE=37!",
         ],
     );
+    for (line, args) in [
+        ("codex x queue", "[x][queue]"),
+        ("codex x remote-control", "[x][remote-control]"),
+        ("codex resume queue", "[resume][queue]"),
+        ("codex -C queue", "[-C][queue]"),
+        ("codex -i a.png queue", "[-i][a.png][queue]"),
+        ("codex -- --no-daemon", "[--][--no-daemon]"),
+    ] {
+        typed(page, line, &[&format!("ARGS{args}!")]);
+    }
     let options = options.replace("[--no-daemon]", "");
-    for arg in ["queue", "remote-control", "--remote=host", "--no-daemon"] {
-        typed(
-            page,
-            &format!("codex x {arg}"),
-            &[&format!("ARGS{options}[x][{arg}]!")],
-        );
+    for (line, args) in [
+        ("codex queue x", "[queue][x]"),
+        ("codex remote-control x", "[remote-control][x]"),
+        ("codex x --remote=host", "[x][--remote=host]"),
+        ("codex x --no-daemon", "[x][--no-daemon]"),
+        ("codex x queue --no-daemon", "[x][queue][--no-daemon]"),
+        ("codex --no-daemon x queue", "[--no-daemon][x][queue]"),
+        ("codex queue -- --no-daemon", "[queue][--][--no-daemon]"),
+    ] {
+        typed(page, line, &[&format!("ARGS{options}{args}!")]);
     }
 }
 
 const WSL_MESSAGES: &str = r#"[-c][mcp_servers.tavluk={command='bash',args=["/with space/resources/shell/codex-mcp.bash"],env_vars=['TAVLUK_MESSAGES','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}]"#;
+
+fn compare_powershell_codex_args(page: &mut Page, line: &str, options: &str) {
+    let args = |page: &mut Page, line: &str| {
+        typed(page, line, &[]);
+        let output = String::from_utf8_lossy(&page.data);
+        output
+            .lines()
+            .find_map(|line| {
+                let (_, args) = line.split_once("ARGS")?;
+                let (args, _) = args.rsplit_once('!')?;
+                Some(args.to_owned())
+            })
+            .unwrap_or_else(|| panic!("missing complete ARGS output for {line:?} in {output:?}"))
+    };
+    let user_args = line.strip_prefix("codex").unwrap();
+    let direct = args(page, &format!(r".\codex.cmd{user_args}"));
+    let hooked = args(page, line);
+    assert_eq!(hooked, format!("{options}{direct}"), "{line}");
+}
+
+fn check_powershell_codex_line(page: &mut Page, line: &str, expected: &str) {
+    typed(
+        page,
+        &format!("Test-CodexMessageOption '{}'", line.replace('\'', "''")),
+        &[expected],
+    );
+}
+
+fn powershell_codex_angle_brackets(page: &mut Page, direct: bool) {
+    for (line, direct_messages) in [
+        (r#"codex 'Fix <Button type="submit">'"#, true),
+        (r#"codex 'Please review "<path>"'"#, true),
+        (r#"codex 'Please review "<two words>"'"#, false),
+    ] {
+        let expected = if direct && direct_messages {
+            "MCP=True!"
+        } else {
+            "MCP=False!"
+        };
+        check_powershell_codex_line(page, line, expected);
+    }
+}
 
 fn codex_messages(page: &mut Page, bash: bool) {
     let (enable, disable_text, disable_messages, messages) = if bash {
@@ -349,7 +405,8 @@ fn codex_messages(page: &mut Page, bash: bool) {
     };
     typed(page, enable, &[]);
     let text = format!("ARGS{TEXT}");
-    codex_arguments(page, bash, &format!("{TEXT}{messages}"));
+    let with_messages = format!("{TEXT}{messages}");
+    codex_arguments(page, bash, &with_messages);
     typed(
         page,
         r#"codex "explain exec please""#,
@@ -371,16 +428,64 @@ fn codex_messages(page: &mut Page, bash: bool) {
                 "{text}{messages}[-m][x][-i][a.png,b.png][a b][--][7][x=y]!"
             )],
         );
-        for (line, args) in [
-            (r#"codex 'a"b'"#, "[a"),
-            (r#"codex 'README の "setup" を確認'"#, "[README "),
-            (
-                r#"codex -m x 'README の "setup" を確認'"#,
-                "[-m][x][README ",
-            ),
+        for line in [
+            r#"codex 'a"b'"#,
+            r#"codex 'README の "setup" を確認'"#,
+            r#"codex -m x 'README の "setup" を確認'"#,
+            r#"codex 'Please review "README.md" for errors'"#,
+            r#"codex 'Please review "src\main.rs" for errors'"#,
+            r#"codex -c 'model="test"' 'Please review one thing'"#,
+            r#"codex -c 'projects."C:\repo".example="x"' 'Please review one thing'"#,
+            "codex '50%' to '80%'",
         ] {
-            typed(page, line, &[&format!("{text}{messages}{args}")]);
+            compare_powershell_codex_args(page, line, &with_messages);
         }
+        for line in [
+            r#"codex 'see C:\dir\"a" review b'"#,
+            r#"codex 'Please review "C:\dir\" now'"#,
+            r#"codex 'Please review "two words" now'"#,
+            r#"codex '"e"'"#,
+            r#"codex 'see "x" now exec y',z"#,
+            "codex 'see x now exec y',z",
+        ] {
+            compare_powershell_codex_args(page, line, TEXT);
+        }
+        for (line, expected) in [
+            ("codex -m a, b", "MCP=True!"),
+            ("codex -m a, <# exec #>b", "MCP=False!"),
+            ("codex -m a, <# comment #>b", "MCP=False!"),
+            ("codex -m a, 'b & c'", "MCP=False!"),
+            ("codex -m a, queue", "MCP=False! SAME=True!"),
+            ("codex -m a, '--no-daemon'", "MCP=False! SAME=True!"),
+            ("codex -m $x, queue", "MCP=False! SAME=True!"),
+            ("codex -m a, <# queue #>b", "MCP=False! SAME=True!"),
+            ("codex 'a, queue'", "MCP=True! SAME=False!"),
+            (r#"codex 'Fix "job queue" bug'"#, "MCP=True! SAME=False!"),
+            ("codex 'explain --no-daemon flag'", "MCP=True! SAME=False!"),
+        ] {
+            check_powershell_codex_line(page, line, expected);
+        }
+        for line in [
+            "codex --% --no-daemon",
+            "codex --`% --no-daemon x",
+            "codex --% queue",
+            "codex --% --remote=host more",
+            "codex -m: --no-daemon",
+            "codex -m:queue",
+            r#"codex 'Explain "codex --no-daemon"'"#,
+            r#"codex '"foo' --no-daemon 'bar baz'"#,
+            r#"codex 'x" -- "y' --no-daemon"#,
+            r#"codex 'foo " -- " now' --no-daemon"#,
+            "codex -m a, ' -- ' --no-daemon",
+            "codex -C queue",
+            "codex -- --no-daemon",
+            r#"codex '"--"' --no-daemon"#,
+            r#"codex -m a, "--" --no-daemon"#,
+            r#"codex -m a, "-C" queue"#,
+        ] {
+            check_powershell_codex_line(page, line, "MCP=False! SAME=True!");
+        }
+        powershell_codex_angle_brackets(page, false);
         for (line, args) in [
             ("$verb = 'exec'; codex $verb", "[exec]"),
             (r#"$verb = 'e'; codex "$verb""#, "[e]"),
@@ -471,6 +576,29 @@ fn powershell_codex(shell: Shell) {
         $env:TAVLUK_MESSAGES = $null
         function global:prompt { 'TEST> ' }
         function global:PSConsoleHostReadLine { [Console]::ReadLine() }
+        function Test-TavlukReadLineStatus {
+            $savedReadLine = $global:TavlukReadLine
+            try {
+                $global:TavlukReadLine = { $global:seenStatus = $?; 'fixture-line' }
+                Write-Error 'fixture' -ErrorAction SilentlyContinue
+                $value = PSConsoleHostReadLine
+                [Console]::WriteLine("READLINE=$global:seenStatus,$value!")
+                $value = PSConsoleHostReadLine
+                [Console]::WriteLine("READLINE=$global:seenStatus,$value!")
+            } finally {
+                $global:TavlukReadLine = $savedReadLine
+            }
+        }
+        function Test-CodexMessageOption($inputLine) {
+            $savedReadLine = $global:TavlukReadLine
+            try {
+                $global:TavlukReadLine = { $inputLine }.GetNewClosure()
+                $edited = PSConsoleHostReadLine
+                [Console]::WriteLine("MCP=$($edited.Contains('mcp_servers.tavluk='))! SAME=$($edited -ceq $inputLine)!")
+            } finally {
+                $global:TavlukReadLine = $savedReadLine
+            }
+        }
         "#,
         include_str!("../resources/shell/integration.ps1"),
     ]
@@ -479,8 +607,16 @@ fn powershell_codex(shell: Shell) {
         "{exe} -NoProfile -NoLogo -NoExit -EncodedCommand {}",
         encoded(&script)
     );
-    let mut page = Page::start_sized(shell, launch, (320, 30));
+    let mut page = Page::start_sized(shell, launch, (400, 30));
     page.until("TEST>");
+    typed(
+        &mut page,
+        "Test-TavlukReadLineStatus",
+        &[
+            "READLINE=False,fixture-line!",
+            "READLINE=True,fixture-line!",
+        ],
+    );
     codex_arguments(&mut page, false, TEXT);
     typed(
         &mut page,
@@ -495,6 +631,9 @@ fn powershell_codex(shell: Shell) {
     typed(&mut page, "Remove-Item Env:TAVLUK_AGENT_TEXT", &[]);
     typed(&mut page, "codex plain", &["ARGS[plain]!"]);
     typed(&mut page, "$env:TAVLUK_AGENT_TEXT = '1'", &[]);
+    for line in ["codex --% --no-daemon", "codex -m:queue"] {
+        check_powershell_codex_line(&mut page, line, "MCP=False! SAME=True!");
+    }
     codex_messages(&mut page, false);
     typed(
         &mut page,
@@ -522,6 +661,21 @@ fn powershell_codex(shell: Shell) {
             r#"codex "`u{25}TAVLUK_TEST_VERB`u{25}""#,
             &[&format!("ARGS{TEXT}[exec]!")],
         );
+        for (line, args) in [
+            (r#"codex "`u{25}TV" TEST SPACE% hello"#, "[exec][hello]"),
+            (r#"codex %TV TEST "SPACE`u{25}" hello"#, "[exec][hello]"),
+            (
+                r#"codex "`u{25}TV" TEST "SPACE`u{25}" hello"#,
+                "[exec][hello]",
+            ),
+            (
+                r#"codex -c:"`u{25}TV" TEST "SPACE`u{25}" hello"#,
+                "[-c:exec][hello]",
+            ),
+            (r#"codex -m%TV TEST "SPACE`u{25}" hello"#, "[-mexec][hello]"),
+        ] {
+            typed(&mut page, line, &[&format!("ARGS{TEXT}{args}!")]);
+        }
     }
     let with_messages = format!("ARGS{TEXT}[-c][mcp_servers.tavluk=");
     for (line, args) in [
@@ -533,6 +687,11 @@ fn powershell_codex(shell: Shell) {
     }
     let trailing_slash = r#"codex -m 'a b\' 'c exec --help'"#;
     if matches!(shell, Shell::PowerShell) {
+        check_powershell_codex_line(
+            &mut page,
+            r"codex -C 'C:\my repo\' --no-daemon 'fix bug'",
+            "MCP=False! SAME=True!",
+        );
         typed(
             &mut page,
             trailing_slash,
@@ -554,6 +713,29 @@ fn powershell_codex(shell: Shell) {
             typed(&mut page, trailing_slash, &[&format!("ARGS{TEXT}[-m]")]);
         }
     }
+    for (folder, file) in [("native", "codex.exe"), ("script", "codex.ps1")] {
+        // The input hook resolves these files without launching them.
+        let path = dir.path().join(folder);
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join(file), b"").unwrap();
+        typed(
+            &mut page,
+            &format!(
+                r#"$env:Path = Join-Path $PWD.Path '{folder}'; Write-Output ('RESOLVED=' + ((Get-Command codex).Path -eq (Join-Path $env:Path '{file}')) + '!')"#
+            ),
+            &["RESOLVED=True!"],
+        );
+        if file == "codex.exe" {
+            for (line, expected) in [
+                ("codex -m a, <# exec #> b", "MCP=False!"),
+                ("codex -m a, <# comment #> b", "MCP=True!"),
+            ] {
+                check_powershell_codex_line(&mut page, line, expected);
+            }
+        }
+        powershell_codex_angle_brackets(&mut page, true);
+    }
+    typed(&mut page, "$env:Path = $PWD.Path", &[]);
     typed(
         &mut page,
         r#"function Mine { "ALIAS[$($args -join ',')]!" }; Set-Alias codex Mine"#,
