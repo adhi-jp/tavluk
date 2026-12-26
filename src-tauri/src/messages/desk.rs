@@ -15,6 +15,8 @@ const BUDGET: usize = 10;
 const INBOX: usize = 20;
 const TEXT: usize = 4000;
 const BATCH: usize = 12000;
+const LIST_BYTES: usize = 11 * 1024;
+const LIST_FRAME: usize = 512;
 const READ_BYTES: usize = 44 * 1024;
 const READ_FRAME: usize = 1024;
 const SENT_RESERVE: usize = 4 * 1024;
@@ -85,6 +87,7 @@ pub enum Caller<'a> {
 
 pub enum Tool<'a> {
     List,
+    ListAfter(u64),
     Send {
         to: &'a str,
         text: &'a str,
@@ -176,6 +179,14 @@ pub(super) struct PageLetter {
 
 fn name(id: u64) -> String {
     format!("m{id}")
+}
+
+pub(super) fn address_number(address: &str) -> Option<u64> {
+    let digits = address.strip_prefix('a')?;
+    match digits.as_bytes() {
+        [b'1'..=b'9', ..] => digits.parse().ok(),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1082,13 +1093,13 @@ fn clean(text: &str) -> Result<String, String> {
 }
 
 // The helper returns the compact JSON as one text. Charge each item once,
-// including its comma. read_frame covers the array brackets and all counters.
-struct ReadBudget {
+// including its comma. The frame covers array brackets, counters and notes.
+struct JsonBudget {
     left: usize,
     scratch: Vec<u8>,
 }
 
-impl ReadBudget {
+impl JsonBudget {
     fn take(&mut self, item: &Value, comma: bool) -> bool {
         self.scratch.clear();
         serde_json::to_writer(&mut self.scratch, item).unwrap();
@@ -1099,6 +1110,15 @@ impl ReadBudget {
         self.left -= bytes;
         true
     }
+}
+
+fn list_frame(total: usize, remaining: usize, next: &Value) -> Value {
+    let note = format!(
+        "Partial list of {total} reachable agents with {remaining} still to show. \
+         To continue, call list_tab_agents with next as after. \
+         Check all pages before choosing by name, listing everyone or concluding an agent is absent."
+    );
+    json!({"agents": [], "next": next, "note": note})
 }
 
 fn read_frame(more: usize, sent_more: usize, sent_omitted: usize) -> Value {
@@ -1240,7 +1260,8 @@ impl Desk {
         }
         self.refresh(now);
         match tool {
-            Tool::List => Ok(Reply::Result(self.list(&key, now))),
+            Tool::List => Ok(Reply::Result(self.list(&key, 0, now))),
+            Tool::ListAfter(after) => Ok(Reply::Result(self.list(&key, after, now))),
             Tool::Send { to, text, time } => {
                 self.send(&key, to, text, time, now).map(Reply::Result)
             }
@@ -1256,11 +1277,12 @@ impl Desk {
         }
     }
 
-    fn list(&self, key: &Key, now: Instant) -> Value {
+    fn list(&self, key: &Key, after: u64, now: Instant) -> Value {
         if !self.places.contains_key(&key.id) {
             return json!({ "agents": [], "note": NO_PLACE });
         }
-        let mut agents = Vec::new();
+        let mut candidates = Vec::new();
+        let mut total = 0;
         let mut outside = false;
         for (other, tab) in &self.tabs {
             let Some(agent) = &tab.agent else { continue };
@@ -1274,18 +1296,50 @@ impl Desk {
             let Some(place) = self.places.get(&other.id) else {
                 continue;
             };
-            agents.push(json!({
-                "to": agent.address, "tab": place.tab, "group": place.group, "folder": tab.folder,
-                "agent": agent.kind.name(), "state": tab.state, "arrives": tab.way(None, now).arrives()
-            }));
+            total += 1;
+            let number = address_number(&agent.address).unwrap();
+            if number > after {
+                candidates.push((number, agent, tab, place));
+            }
         }
-        if !agents.is_empty() {
-            json!({ "agents": agents })
-        } else if outside {
-            json!({ "agents": [], "note": "The other agents are outside this group. Ask the user to put both tabs in the same group." })
+        if candidates.is_empty() {
+            let note = if after > 0 {
+                "No agents follow that address. Call list_tab_agents without after to start from the first page."
+            } else if outside {
+                "The other agents are outside this group. Ask the user to put both tabs in the same group."
+            } else {
+                "There is no other agent. Ask the user to start one in another tab."
+            };
+            return json!({ "agents": [], "note": note });
+        }
+        // Addresses increase even when a tab changes agents. Only build JSON
+        // for this page, plus the first item that does not fit.
+        candidates.sort_unstable_by_key(|item| item.0);
+        let mut budget = JsonBudget {
+            left: LIST_BYTES - LIST_FRAME,
+            scratch: Vec::new(),
+        };
+        let mut agents = Vec::new();
+        let count = candidates.len();
+        for (_, agent, tab, place) in candidates {
+            let item = json!({
+                "to": agent.address, "tab": tool_label(&place.tab), "group": tool_label(&place.group),
+                "folder": tab.folder, "agent": agent.kind.name(), "state": tab.state,
+                "arrives": tab.way(None, now).arrives()
+            });
+            if !budget.take(&item, !agents.is_empty()) {
+                break;
+            }
+            agents.push(item);
+        }
+        let mut result = if agents.len() < count {
+            // Even at six bytes per character, one folder and both labels fit.
+            list_frame(total, count - agents.len(), &agents.last().unwrap()["to"])
         } else {
-            json!({ "agents": [], "note": "There is no other agent. Ask the user to start one in another tab." })
-        }
+            json!({})
+        };
+        result["agents"] = Value::Array(agents);
+        result
     }
 
     fn side(&self, key: &Key) -> Result<Side, String> {
@@ -1447,7 +1501,7 @@ impl Desk {
         let mut messages = Vec::new();
         let mut more = 0;
         let mut chars = BATCH;
-        let mut budget = ReadBudget {
+        let mut budget = JsonBudget {
             left: READ_BYTES - READ_FRAME - SENT_RESERVE,
             scratch: Vec::new(),
         };

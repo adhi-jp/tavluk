@@ -280,6 +280,14 @@ fn discovery_handshake_tools_and_acknowledgements() {
         ),
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        if name == "list_tab_agents" {
+            let schema = &tool["inputSchema"];
+            assert_eq!(schema["required"], json!([]));
+            let after = &schema["properties"]["after"];
+            assert_eq!(after["type"], json!(["string", "null"]));
+            assert!(after["description"].as_str().unwrap().contains("next"));
+            assert!(tool["description"].as_str().unwrap().contains("after"));
+        }
         if name == "read_tab_messages" {
             let description = tool["description"].as_str().unwrap();
             for field in [

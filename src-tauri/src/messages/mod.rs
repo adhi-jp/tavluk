@@ -660,7 +660,16 @@ fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
         return Err(INVALID);
     }
     match field(request, "tool")? {
-        "list_tab_agents" => Ok(Tool::List),
+        "list_tab_agents" => match &args["after"] {
+            Value::Null => Ok(Tool::List),
+            after => after
+                .as_str()
+                .and_then(desk::address_number)
+                .map(Tool::ListAfter)
+                .ok_or(
+                    "Use the address from next (such as a3) for after, or omit it to start over.",
+                ),
+        },
         "send_tab_message" => Ok(Tool::Send {
             to: field(args, "to")?,
             text: args["text"].as_str().ok_or(INVALID)?,

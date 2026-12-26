@@ -304,6 +304,45 @@ impl Drop for Client {
 }
 
 #[test]
+fn list_budget_accepts_only_canonical_addresses_after_the_first_page() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    agents(&a);
+    agents(&tabs.open(2));
+    agents(&tabs.open(3));
+    let first = call(&a, LIST, json!({}));
+    assert_eq!(first["agents"].as_array().unwrap().len(), 2);
+    assert_eq!(call(&a, LIST, json!({"after":null})), first);
+    assert_eq!(
+        call(&a, LIST, json!({"after":"a2"}))["agents"],
+        json!([first["agents"][1]])
+    );
+    assert_eq!(
+        call(&a, LIST, json!({"after":"a18446744073709551615"}))["agents"],
+        json!([])
+    );
+    for after in [
+        json!(""),
+        json!("a"),
+        json!("a0"),
+        json!("a01"),
+        json!("a+1"),
+        json!("a-1"),
+        json!("a1 "),
+        json!("m1"),
+        json!("a18446744073709551616"),
+        json!(1),
+        json!(false),
+    ] {
+        let reply = line(&mut tool(&a, LIST, json!({"after":after})));
+        assert!(
+            reply["error"].as_str().unwrap().contains("after"),
+            "{after}"
+        );
+    }
+}
+
+#[test]
 fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
     let tabs = Tabs::new();
     let a = tabs.open(1);

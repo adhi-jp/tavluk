@@ -94,6 +94,13 @@ impl Pair {
         v
     }
 
+    fn list_after(&mut self, t: &str, after: u64) -> Value {
+        let Reply::Result(v) = self.call(t, Tool::ListAfter(after)).unwrap() else {
+            panic!()
+        };
+        v
+    }
+
     fn send(&mut self, t: &str, to: &str, text: &str) -> Result<Value, String> {
         let Reply::Result(v) = self.call(
             t,
@@ -246,6 +253,154 @@ fn a_folder_from_the_terminal_is_one_short_line() {
     let folder = v["agents"][0]["folder"].as_str().unwrap();
     assert!(folder.starts_with("/a  b猫"));
     assert_eq!(folder.chars().count(), 1000);
+}
+
+fn tabs_for_list(count: u32) -> Pair {
+    let mut p = Pair::new(Claude, Claude);
+    let mut layout = places("same");
+    for id in 3..=count {
+        let key = Key { id, generation: 1 };
+        let token = format!("tab{id}");
+        p.d.open(key, token.clone(), p.now);
+        p.d.link(&token, Claude, p.now).unwrap();
+        p.d.folder(&key, "/開発/資料".repeat(12));
+        layout.insert(
+            id,
+            Place {
+                tab: token,
+                ..layout[&2].clone()
+            },
+        );
+    }
+    p.d.sweep(Setting::Group, layout, p.now);
+    p
+}
+
+#[test]
+fn list_budget_keeps_the_partial_result_and_its_directions_within_11_kib() {
+    let mut p = tabs_for_list(100);
+    let result = p.list(A);
+    assert!(result.to_string().len() <= 11 * 1024);
+    let agents = result["agents"].as_array().unwrap();
+    assert!((1..99).contains(&agents.len()));
+    assert_eq!(result["next"], agents.last().unwrap()["to"]);
+    let note = result["note"].as_str().unwrap().to_lowercase();
+    assert!(note.contains("after") && (note.contains("partial") || note.contains("more")));
+}
+
+#[test]
+fn list_budget_orders_visible_addresses_numerically_from_the_first_page() {
+    let mut p = tabs_for_list(10);
+    let mut layout = p.d.places.clone();
+    layout.remove(&3);
+    layout.get_mut(&4).unwrap().group_id = 2;
+    p.d.sweep(Setting::Group, layout, p.now);
+    // The newest address now belongs to the lowest numbered peer.
+    p.d.prompt(&key(B), p.now);
+    p.d.link(B, Codex, p.now).unwrap();
+    let result = p.list(A);
+    let addresses: Vec<_> = result["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|agent| agent["to"].as_str().unwrap())
+        .collect();
+    assert_eq!(addresses, ["a5", "a6", "a7", "a8", "a9", "a10", "a11"]);
+    assert!(result.get("next").is_none());
+}
+
+#[test]
+fn list_budget_shortens_only_the_displayed_tab_and_group() {
+    let mut p = Pair::new(Claude, Claude);
+    let mut layout = places("same");
+    let tab = format!("前\n{}尾", "猫".repeat(200));
+    let group = format!("左{}\u{1}右", "🦀".repeat(200));
+    let place = layout.get_mut(&2).unwrap();
+    place.tab = tab.clone();
+    place.group = group.clone();
+    p.d.sweep(Setting::All, layout, p.now);
+    let folder = "猫".repeat(1000);
+    p.d.folder(&key(B), folder.clone());
+    let result = p.list(A);
+    let peer = &result["agents"][0];
+    assert_eq!(
+        peer["tab"],
+        format!("前 {}…{}尾", "猫".repeat(58), "猫".repeat(59))
+    );
+    assert_eq!(
+        peer["group"],
+        format!("左{}…{} 右", "🦀".repeat(59), "🦀".repeat(58))
+    );
+    assert_eq!(peer["folder"], folder);
+    assert_eq!(p.d.places[&2].group, group);
+    p.post(A, "a2");
+    assert_eq!(p.d.page()[0]["to"]["name"], tab);
+}
+
+#[test]
+fn list_budget_follows_every_page_without_splitting_or_skipping_agents() {
+    let frame = list_frame(usize::MAX, usize::MAX, &json!(format!("a{}", u64::MAX)));
+    assert!(frame.to_string().len() <= LIST_FRAME);
+    let mut p = tabs_for_list(12);
+    let mut layout = p.d.places.clone();
+    let folder = "🦀".repeat(999) + "\"";
+    for (&id, place) in &mut layout {
+        place.tab = "\"\\".repeat(64);
+        place.group = "猫\u{1}".repeat(64);
+        p.d.folder(&Key { id, generation: 1 }, folder.clone());
+    }
+    p.d.sweep(Setting::Group, layout, p.now);
+    let mut result = p.list(A);
+    let mut last = 1;
+    loop {
+        assert!(result.to_string().len() <= 11 * 1024);
+        let agents = result["agents"].as_array().unwrap();
+        assert!(!agents.is_empty());
+        for agent in agents {
+            last += 1;
+            assert_eq!(agent["to"], format!("a{last}"));
+            assert_eq!(agent["folder"], folder);
+            assert_eq!(agent["tab"], "\"\\".repeat(64));
+            assert_eq!(agent["group"], "猫 ".repeat(64));
+        }
+        if last == 12 {
+            assert!(result.get("next").is_none());
+            assert!(result.get("note").is_none());
+            break;
+        }
+        assert_eq!(result["next"], format!("a{last}"));
+        let note = result["note"].as_str().unwrap();
+        assert!(note.contains("11") && note.contains(&(12 - last).to_string()));
+        result = p.list_after(A, last);
+    }
+}
+
+#[test]
+fn list_budget_after_uses_the_current_group_and_accepts_an_ended_address() {
+    let mut p = tabs_for_list(5);
+    p.d.prompt(&key(B), p.now);
+    p.d.link(B, Codex, p.now).unwrap(); // a2 ended, a6 now occupies its tab.
+    let mut layout = p.d.places.clone();
+    layout.get_mut(&4).unwrap().group_id = 2;
+    p.d.sweep(Setting::Group, layout.clone(), p.now);
+    let result = p.list_after(A, 2);
+    let agents = result["agents"].as_array().unwrap();
+    assert_eq!(agents.len(), 3);
+    assert_eq!(agents[0]["to"], "a3");
+    assert_eq!(agents[1]["to"], "a5");
+    assert_eq!(agents[2]["to"], "a6");
+    assert_eq!(p.list_after(A, 4)["agents"], json!([agents[1], agents[2]]));
+    assert!(p.send(A, "a2", "ended").is_err());
+    assert!(p.send(A, "a4", "outside").is_err());
+
+    let end = p.list_after(A, 6);
+    assert_eq!(end["agents"], json!([]));
+    assert!(end.get("next").is_none());
+    let note = end["note"].as_str().unwrap();
+    assert!(note.contains("without after"));
+    layout.remove(&1);
+    p.d.sweep(Setting::Group, layout, p.now);
+    assert_eq!(p.list_after(A, u64::MAX)["note"], NO_PLACE);
 }
 
 #[test]
