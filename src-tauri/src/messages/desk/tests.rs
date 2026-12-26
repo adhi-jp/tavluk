@@ -2994,6 +2994,98 @@ fn codex_wait_only_matches_a_codex_registration_in_the_same_tab() {
 }
 
 #[test]
+fn codex_wait_holds_messages_and_failures_until_the_parent_matches() {
+    let (mut p, main) = with_main_link();
+    p.state(B, Working);
+    main_list(&mut p, main);
+    p.post(B, "a1");
+    let wait = unlinked_wait(&mut p, 1);
+    main_list(&mut p, main);
+    p.sweep(Setting::Group, "different");
+    p.sweep(Setting::Group, "same");
+    assert_eq!(p.poll(B, wait), Reply::Wait(wait));
+    p.state(B, Done);
+    p.state(B, Working);
+    main_list(&mut p, main);
+    assert_eq!(p.post(A, "a2")["arrives"], "after_turn");
+    assert_eq!(p.poll(B, wait), Reply::Wait(wait));
+    assert_eq!(p.delivery(1), Delivery::Unread);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    register_reader(&mut p, 1, 10);
+    let Reply::Read(id, result) = p.poll(B, wait) else {
+        panic!()
+    };
+    assert_eq!(result["sent"][0]["id"], "m1");
+    assert_eq!(result["messages"][0]["id"], "m2");
+    p.d.settle(id);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_wait_ends_when_matching_is_impossible_or_time_runs_out() {
+    let (mut p, first) = with_main_link();
+    let second = origin_link(&mut p, 11, Some(true));
+    p.state(B, Working);
+    let anonymous = wait_main(&mut p, None);
+    let conflicting = unlinked_wait(&mut p, 1);
+    main_list(&mut p, first);
+    assert_eq!(p.d.poll(B, anonymous, p.now).unwrap_err(), ENDED);
+    let held = unlinked_wait(&mut p, 2);
+    let too_late = unlinked_wait(&mut p, 3);
+    main_list(&mut p, second);
+    assert_eq!(p.d.poll(B, conflicting, p.now).unwrap_err(), ENDED);
+    let normal = wait_main(&mut p, Some(second));
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    p.d.cancel(normal, p.now);
+    p.advance(99_999);
+    assert_eq!(p.poll(B, held), Reply::Wait(held));
+    p.advance(1);
+    assert_eq!(p.d.poll(B, held, p.now).unwrap_err(), ENDED);
+    register_reader(&mut p, 3, 11);
+    assert_eq!(p.d.poll(B, too_late, p.now).unwrap_err(), ENDED);
+    assert!(p.d.tabs[&key(B)].waits.is_empty());
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    assert_eq!(
+        main_read(&mut p, second).unwrap()["messages"][0]["id"],
+        "m1"
+    );
+}
+
+#[test]
+fn codex_wait_an_older_unregistered_retry_cannot_take_a_message_immediately() {
+    let (mut p, _) = with_main_link();
+    origin_link(&mut p, 11, Some(true));
+    p.state(B, Idle);
+    let early = p.now;
+    let read = |p: &mut Pair, tool| {
+        p.d.call_with_client(B, codex("main", None, early), tool, Some(1), p.now)
+    };
+    assert_eq!(
+        read(&mut p, Tool::Read { wait_seconds: 100 }),
+        Ok(Reply::Retry)
+    );
+    p.advance(1);
+    p.state(B, Working);
+    let new = unlinked_wait(&mut p, 2);
+    register_reader(&mut p, 2, 11);
+    p.post(A, "a2");
+    let Ok(Reply::Wait(old)) = read(&mut p, Tool::Read { wait_seconds: 100 }) else {
+        panic!()
+    };
+    assert_eq!(
+        read(&mut p, Tool::Read { wait_seconds: 0 }).unwrap_err(),
+        ENDED
+    );
+    assert_eq!(read(&mut p, Tool::ReadFrom("m1")).unwrap_err(), ENDED);
+    assert_eq!(p.poll(B, old), Reply::Wait(old));
+    register_reader(&mut p, 1, 10);
+    assert_eq!(p.d.poll(B, old, p.now).unwrap_err(), ENDED);
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    assert!(matches!(p.poll(B, new), Reply::Read(..)));
+}
+
+#[test]
 fn codex_wait_follows_the_parent_even_when_two_programs_share_a_thread() {
     let (mut p, first) = with_main_link();
     p.state(B, Working);
@@ -4698,6 +4790,68 @@ fn codex_ambiguous_parent_cannot_take_a_turn_that_is_still_starting() {
             assert_eq!(main_read(&mut p, main).unwrap()["messages"][0]["id"], "m1");
         }
     }
+}
+
+#[test]
+fn codex_wait_checks_queue_ambiguity_when_the_link_arrives() {
+    for (known_queue, known_reader, manual) in [
+        (true, false, false),
+        (true, false, true),
+        (true, true, false),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let (mut p, _) = if known_queue {
+            landed_main()
+        } else {
+            queued_without_owner()
+        };
+        p.sweep(Setting::Group, "different");
+        p.sweep(Setting::Group, "same");
+        p.state(B, Working);
+        let caller = if manual {
+            user_main(None, p.now)
+        } else {
+            codex("main", None, p.now)
+        };
+        let read = Tool::Read { wait_seconds: 100 };
+        let Ok(Reply::Wait(id)) = p.d.call_with_client(B, caller, read, Some(1), p.now) else {
+            panic!()
+        };
+        if known_reader {
+            register_reader(&mut p, 1, 10);
+        } else {
+            p.d.register_with_client(B, Codex, None, Some(1), p.now)
+                .unwrap();
+        }
+        p.post(A, "a2");
+        let result = p.d.poll(B, id, p.now);
+        if known_reader && (known_queue || manual) {
+            assert!(matches!(result, Ok(Reply::Read(..))));
+        } else {
+            assert_eq!(result.unwrap_err(), ENDED);
+            assert_eq!(p.delivery(1), Delivery::Unread);
+        }
+    }
+}
+
+#[test]
+fn codex_wait_an_ambiguous_reader_cannot_displace_an_earlier_main() {
+    let (mut p, main) = with_main_link();
+    p.post(A, "a2");
+    p.state(B, Done);
+    let wake = start_main(&mut p, main);
+    p.sweep(Setting::Group, "different");
+    p.sweep(Setting::Group, "same");
+    p.state(B, Working);
+    p.d.woken(B, wake, true, p.now).unwrap();
+    let valid = wait_main(&mut p, Some(main));
+    let other = unlinked_wait(&mut p, 1);
+    p.d.register_with_client(B, Codex, None, Some(1), p.now)
+        .unwrap();
+    p.post(A, "a2");
+    assert_eq!(p.d.poll(B, other, p.now).unwrap_err(), ENDED);
+    assert!(matches!(p.poll(B, valid), Reply::Read(..)));
 }
 
 #[test]

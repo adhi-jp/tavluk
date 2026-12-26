@@ -660,20 +660,24 @@ struct Wait {
     parent: Option<CodexParent>,
     // Only for matching a late registration in this tab.
     client: Option<u32>,
-    // A read can arrive before its link. Remember which parent it must
-    // match once registered, or Unknown if no parent could match them all.
+    user_turn: bool,
+    // A newer call can make delivery conditional on matching its parent.
     later: Option<CodexParent>,
 }
 
 impl Wait {
+    fn awaiting_parent(&self) -> bool {
+        self.parent.is_none() && self.later.is_some()
+    }
+
     fn keep_for(&mut self, parent: CodexParent) -> bool {
         if let Some(reader) = self.parent {
             return reader == parent;
         }
-        self.later = Some(match self.later {
-            Some(previous) if previous != parent => CodexParent::Unknown,
-            _ => parent,
-        });
+        if self.client.is_none() || self.later.is_some_and(|previous| previous != parent) {
+            return false;
+        }
+        self.later = Some(parent);
         true
     }
 }
@@ -1196,7 +1200,16 @@ impl Tab {
         }
     }
 
-    fn identify_readers(&mut self, client: u32, parent: CodexParent) {
+    fn identify_readers(&mut self, client: u32, parent: CodexParent, now: Instant) {
+        // A call that would have failed the queue check cannot displace another reader.
+        if let (Some(agent), Some(thread)) = (&self.agent, &self.session)
+            && agent.ambiguous_queue(parent, thread)
+        {
+            self.waits.retain(|_, wait| {
+                wait.client != Some(client)
+                    || (wait.user_turn && matches!(parent, CodexParent::Owner(_)))
+            });
+        }
         // Even a superseded read identifies who could have held an earlier wait.
         let Some(latest) = self
             .waits
@@ -1211,7 +1224,9 @@ impl Tab {
             if wait.client != Some(client) {
                 return (wait.started, id) > latest || wait.keep_for(parent);
             }
-            if wait.later.is_some_and(|expected| expected != parent)
+            if wait
+                .later
+                .is_some_and(|expected| expected != parent || now >= wait.end)
                 || self.late_readers.overtook(parent, wait.started)
             {
                 return false;
@@ -1398,7 +1413,10 @@ impl Tab {
 
     fn way(&self, called: Option<Called>, now: Instant) -> Way {
         let agent = self.agent.as_ref().unwrap();
-        if self.waits.values().any(|wait| wait.end > now)
+        if self
+            .waits
+            .values()
+            .any(|wait| wait.end > now && !wait.awaiting_parent())
             && (!self.paused || self.connected(agent.kind))
         {
             return Way::Now;
@@ -1795,9 +1813,10 @@ impl Desk {
         }
         tab.links.push((id, kind, link));
         if kind == Kind::Codex
+            && !tab.waits.is_empty()
             && let Some(client) = client
         {
-            tab.identify_readers(client, parent);
+            tab.identify_readers(client, parent, now);
         }
         self.refresh(now);
         Ok((id, matches!(link.state, LinkState::Checking(_))))
@@ -2325,40 +2344,50 @@ impl Desk {
             });
         }
         self.refresh(now);
-        match tool {
-            Tool::Invalid(reason) => Err(reason.into()),
-            Tool::List => Ok(Reply::Result(self.list(&key, 0, now))),
+        let (wait_seconds, sent_from) = match tool {
+            Tool::Invalid(reason) => return Err(reason.into()),
+            Tool::List => return Ok(Reply::Result(self.list(&key, 0, now))),
             Tool::ListAfter(after) => {
                 let after = self.ids.number(after, 'a').ok_or(AFTER)?;
-                Ok(Reply::Result(self.list(&key, after, now)))
+                return Ok(Reply::Result(self.list(&key, after, now)));
             }
             Tool::Send { to, text, time } => {
-                self.send(&key, to, text, time, now).map(Reply::Result)
+                return self.send(&key, to, text, time, now).map(Reply::Result);
             }
             Tool::Read { wait_seconds } => {
                 if wait_seconds > 100 {
                     return Err("Set wait_seconds between 0 and 100.".into());
                 }
-                let (parent, started) =
-                    session.map_or((None, now), |(_, parent, started, ..)| (parent, started));
-                let id = self.next();
-                let end = now + Duration::from_secs(wait_seconds);
-                let wait = Wait {
-                    end,
-                    started,
-                    parent,
-                    client: client.filter(|_| kind == Kind::Codex && parent.is_none()),
-                    later: None,
-                };
-                self.tabs.get_mut(&key).unwrap().waits.insert(id, wait);
-                Ok(self.read(&key, id, end, now, 0))
+                (wait_seconds, 0)
             }
-            Tool::ReadFrom(from) => {
-                let from = self.ids.number(from, 'm').ok_or(SENT_FROM)?;
-                let id = self.next();
-                Ok(self.read(&key, id, now, now, from))
+            Tool::ReadFrom(from) => (0, self.ids.number(from, 'm').ok_or(SENT_FROM)?),
+        };
+        let (parent, started, user_turn) = session.map_or(
+            (None, now, false),
+            |(_, parent, started, _, _, user_turn)| (parent, started, user_turn),
+        );
+        let mut wait = Wait {
+            end: now + Duration::from_secs(wait_seconds),
+            started,
+            parent,
+            client: client.filter(|_| kind == Kind::Codex && parent.is_none()),
+            user_turn,
+            later: None,
+        };
+        if kind == Kind::Codex && parent.is_none() {
+            // Another read may have registered while this one was waiting for Working.
+            for (reader, at) in self.tabs[&key].late_readers.entries() {
+                if started < at && (wait_seconds == 0 || !wait.keep_for(reader)) {
+                    return Err(ENDED.into());
+                }
             }
         }
+        let id = self.next();
+        if wait_seconds == 0 {
+            return Ok(self.read(&key, id, now, now, sent_from));
+        }
+        self.tabs.get_mut(&key).unwrap().waits.insert(id, wait);
+        self.poll_wait(&key, id, now)
     }
 
     fn list(&self, key: &Key, after: u64, now: Instant) -> Value {
@@ -2595,8 +2624,21 @@ impl Desk {
 
     pub fn poll(&mut self, token: &str, id: u64, now: Instant) -> Result<Reply, String> {
         let key = self.key(token)?;
-        let end = self.tabs[&key].waits.get(&id).ok_or(ENDED)?.end;
-        Ok(self.read(&key, id, end, now, 0))
+        self.poll_wait(&key, id, now)
+    }
+
+    fn poll_wait(&mut self, key: &Key, id: u64, now: Instant) -> Result<Reply, String> {
+        let wait = self.tabs[key].waits.get(&id).ok_or(ENDED)?;
+        let end = wait.end;
+        if wait.awaiting_parent() {
+            if now < end {
+                return Ok(Reply::Wait(id));
+            }
+            self.tabs.get_mut(key).unwrap().waits.remove(&id);
+            self.refresh(now);
+            return Err(ENDED.into());
+        }
+        Ok(self.read(key, id, end, now, 0))
     }
 
     pub fn cancel(&mut self, id: u64, now: Instant) {
