@@ -372,6 +372,16 @@ fn codex_messages(page: &mut Page, bash: bool) {
             )],
         );
         for (line, args) in [
+            (r#"codex 'a"b'"#, "[a"),
+            (r#"codex 'README の "setup" を確認'"#, "[README "),
+            (
+                r#"codex -m x 'README の "setup" を確認'"#,
+                "[-m][x][README ",
+            ),
+        ] {
+            typed(page, line, &[&format!("{text}{messages}{args}")]);
+        }
+        for (line, args) in [
             ("$verb = 'exec'; codex $verb", "[exec]"),
             (r#"$verb = 'e'; codex "$verb""#, "[e]"),
             ("$verbs = @('review'); codex @verbs", "[review]"),
@@ -389,12 +399,23 @@ fn codex_messages(page: &mut Page, bash: bool) {
             "codex -m:exec",
             "codex -i a.png,review",
             "codex --% hello",
-            r#"codex 'a"b'"#,
+            r#"codex 'e"x"ec'"#,
+            r#"codex 'a"' 'b exec c'"#,
+            r#"codex 'b review c' 'a"'"#,
+            r#"codex -m:'a " exec " b'"#,
+            r#"codex 'a ^ b' 'README の "setup" を確認'"#,
+            r#"codex "a`nb""#,
             "codex ''",
         ] {
             typed(page, line, &[&text]);
             let output = String::from_utf8_lossy(&page.data);
             assert!(!output.contains("mcp_servers.tavluk="), "{output:?}");
+        }
+        for line in [
+            r#"codex "ex`rec"; echo "CODE=$LASTEXITCODE!""#,
+            r#"codex "exec`0suffix"; echo "CODE=$LASTEXITCODE!""#,
+        ] {
+            typed(page, line, &[&format!("{text}[exec]!"), "CODE=37!"]);
         }
         typed(
             page,

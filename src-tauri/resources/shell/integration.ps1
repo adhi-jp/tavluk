@@ -31,7 +31,8 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 if ($type -in 'Application','ExternalScript') {
                     $batchFile = $type -eq 'Application' -and [IO.Path]::GetExtension($resolved.Path) -in '.cmd','.bat'
                     $batchVariable = '%[^\s%][^%]*%'
-                    $batchMetacharacter = '[&|<>^]'
+                    $metacharacter = '[&|<>^\r\n]'
+                    $noninteractive = '\A(?:exec|e|review)\z'
                     $oldQuoting = $PSVersionTable.PSVersion.Major -le 5 -or
                         !(Test-Path Variable:PSNativeCommandArgumentPassing)
                     $errors = $null
@@ -50,6 +51,8 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                                 $messages = $null
                             }
                             $noDaemon = $true
+                            $hasQuote = $false
+                            $unsafeWithQuotes = $false
                             foreach ($arg in $command.CommandElements) {
                                 if (($arg -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
                                     $arg -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and
@@ -64,7 +67,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                                 }
                                 $value = $arg
                                 if ($arg -is [System.Management.Automation.Language.CommandParameterAst]) {
-                                    if ($batchFile -and $arg.ParameterName -match $batchMetacharacter) {
+                                    if ($batchFile -and $arg.ParameterName -match $metacharacter) {
                                         $messages = $null
                                         continue
                                     }
@@ -80,11 +83,17 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                                     if ($element -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
                                         # Batch expansion and older native quoting can change what Codex sees.
                                         $literal = $element.Value
+                                        $special = $literal -match $metacharacter
                                         $batchExpansion = $batchFile -and ($literal -match $batchVariable -or
-                                            ($literal -notmatch '\s' -and $literal -match $batchMetacharacter))
+                                            $literal -match '[\r\n]' -or ($special -and $literal -notmatch '\s'))
                                         $trailingSlash = $oldQuoting -and $literal.EndsWith('\') -and $literal -match '\s'
-                                        if ($literal -cnotin '','--%','exec','e','review' -and !$literal.Contains('"') -and
-                                            !$batchExpansion -and !$trailingSlash) { continue }
+                                        if ($literal -cnotin '','--%' -and $literal -cnotmatch $noninteractive -and
+                                            !$literal.Contains("`0") -and !$batchExpansion -and !$trailingSlash) {
+                                            $hasQuote = $hasQuote -or $literal.Contains('"')
+                                            $unsafeWithQuotes = $unsafeWithQuotes -or $special -or
+                                                ((($literal -split '\s+') -replace '["\\]','') -cmatch $noninteractive)
+                                            continue
+                                        }
                                     } elseif ($element -is [System.Management.Automation.Language.ConstantExpressionAst]) {
                                         continue
                                     }
@@ -92,6 +101,8 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                                     break
                                 }
                             }
+                            # A literal quote can change the boundaries of other arguments too.
+                            if ($hasQuote -and $unsafeWithQuotes) { $messages = $null }
                             # On the shared server Codex would run with the environment of another tab.
                             if ($noDaemon -and ($env:TAVLUK_AGENT_TEXT -or $messages)) {
                                 $options += ' --no-daemon'
