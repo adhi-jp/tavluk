@@ -495,7 +495,9 @@ Claude Code waits for an automatic start for up to 24 hours and may stop waiting
 
 Tavluk may retry a start for the same message after a later turn finishes only if it knows the earlier request could not be handed over. An error after handoff can leave the message **Unclaimed**. In Codex, using `/new` while a start is pending can let work begin in the earlier conversation. That can use your allowance or cost money even while the message stays **Unclaimed**. Missing screen or conversation reports can make it unclear which conversation is active.
 
-If messages stay **Unclaimed** while you have a draft, or if the agent could not check messages while working, wait for the work to finish and ask the recipient to check in its tab. If Codex says a conversation may be off screen, bring that same conversation back into view and ask again after the current work finishes. If this keeps happening, relay the message to the intended conversation yourself. Use the list for a message that was sent, or ask the sender for the text if the send was refused.
+If messages stay **Unclaimed** while you have a draft, or if the agent could not check messages while working, wait for the work to finish and ask the recipient to check in its tab. If Codex says a conversation may be off screen, bring that same conversation back into view and ask again after the current work finishes.
+
+If the off-screen warning keeps coming back, or if you're told Tavluk cannot tell which Codex is active, skip the retry and relay the message yourself to the intended conversation. Use the message list for text that was sent, or ask the sender for the unsent text. Run each Codex in its own tab for future exchanges.
 
 ### List of tab messages
 
