@@ -307,7 +307,7 @@ Tavluk does not change `CLAUDE.md`, `AGENTS.md` or the configuration files of th
 - **Claude Code:** The environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes it load a plugin that comes with Tavluk. The plugin only passes the last answer to Tavluk each time an answer ends. It does not pass the answers of `claude -p`. Claude Code 2.1.280 or later is required.
 - **Codex:** When you start it by typing `codex`, Tavluk adds `-c tui.notification_method=osc9`. If you have your own alias or function named `codex`, Tavluk does nothing.
 
-When Tavluk adds this option or the option for [messages between agents](#messages-between-agents), it also adds `--no-daemon`. This way, Codex runs in the environment of each tab and does not use its shared background server. `--no-daemon` is not added if the arguments contain `queue`, `remote-control`, `--no-daemon`, or anything that starts with `--remote`.
+Tavluk normally adds `--no-daemon` with either this option or the option for [messages between agents](#messages-between-agents) so Codex uses the tab's own environment. See [Starting Codex](#starting-codex) for exceptions.
 
 ### Let an AI write the notification text
 
@@ -468,7 +468,7 @@ Both the conditions for sending on its own and `auto_send = false` are instructi
 |---|---|---|
 | Is waiting for a reply | It arrives immediately | It arrives immediately |
 | Is working | It arrives at the next break in the work. Further tab messages that follow may arrive only after the current work ends | It arrives when the current work ends |
-| Has finished its work and is idle | It starts automatically and reads it | It starts automatically and reads it |
+| Has finished its work and is idle | It starts automatically and reads it | It starts automatically and reads it if Tavluk can confirm the main conversation. Otherwise, ask it to check tab messages |
 | Has only now started | It starts automatically and reads it | It waits until you enter something for the first time |
 | Is waiting for approval or an answer | After you answer, it arrives at the next break in the work | After you answer, it arrives when the work ends |
 | Stopped with an error, was interrupted with `Esc`, or switched the conversation | It waits until your next input | It waits until your next input |
@@ -476,25 +476,31 @@ Both the conditions for sending on its own and `auto_send = false` are instructi
 
 When input is needed, the agent that you asked tells you which tab to open. In that tab, enter `Check the Tavluk tab messages`. The agent may give this instruction in Japanese even when Tavluk is set to English. The envelope in the sidebar shows how many unclaimed messages are in a tab. When you collapse a group, its envelope shows the total for its tabs.
 
-Ordinary tab messages follow the agent in the tab across `/new` and `/clear`. When Tavluk detects the shell prompt again, the address closes and its unclaimed messages become **Undelivered**. If a custom prompt or other settings prevent that detection, the next agent of the same kind in that tab may receive the earlier messages. Open a new tab for separate work.
+Ordinary tab messages follow the agent in the tab across `/new` and `/clear`. When Tavluk detects the shell prompt again, the address closes and its unclaimed messages become **Undelivered**. If a custom prompt or other settings prevent that detection, the next agent of the same kind in that tab may receive the earlier messages. Use a new tab for separate work or to run another Codex.
 
-Replies go to the conversation that sent the original message. A reply is withheld if Tavluk detects a switch away from that conversation. With missing conversation reports, for example when Claude Code hooks are disabled, a reply may reach the new conversation. If the original sender disconnects and the handover is unclear, wait for that agent to reconnect, then ask the replying agent to reply to the same message.
+Replies go to the conversation that sent the original message. A reply is withheld if Tavluk detects a switch away from that conversation. With missing conversation reports, for example when Claude Code hooks are disabled, a reply may reach the new conversation. If the original sender disconnects and the handover is unclear, wait for that agent to reconnect, then ask for a reply to the same message. If the original sender or conversation is gone or outside the allowed range, leave the reply unsent.
 
-If a new message cannot be sent because the recipient disconnected and the handover is unclear, open the recipient's tab and enter `Check the Tavluk tab messages`. Then ask the sender to choose the recipient again and send the message.
+If Tavluk refuses a new message because the recipient disconnected and the handover is unclear, open the recipient's tab and enter `Check the Tavluk tab messages`. Then ask the sender to select the recipient again and resend the message.
+
+The recipient's inbox holds up to 20 messages total, including replies, counting unclaimed messages and those awaiting receipt confirmation. If the inbox is full, ask the recipient to check its messages. Once there is room, ask the sending agent to retry. For a refused reply, ask it to reply to the same original message.
 
 Claude Code waits for an automatic start for up to 24 hours and may stop waiting sooner. If the envelope remains after that wait ends or after a conversation switch, enter `Check the Tavluk tab messages` in the recipient tab.
 
 Tavluk may retry a start for the same message after a later turn finishes only if it knows the earlier request could not be handed over. An error after handoff can leave the message **Unclaimed**. In Codex, using `/new` while a start is pending can let work begin in the earlier conversation. That can use your allowance or cost money even while the message stays **Unclaimed**. Missing screen or conversation reports can make it unclear which conversation is active.
 
-If messages stay **Unclaimed** after a switch or while you have a draft, wait for the current work to finish, then enter `Check the Tavluk tab messages` in the recipient tab. If the agent could not check on your first request, repeat that check request after its work finishes.
+If messages stay **Unclaimed** after a switch or while you have a draft, or if the agent could not check messages while working, wait for the work to finish and enter `Check the Tavluk tab messages` in the recipient tab. If Codex says a conversation may be off screen, bring that same conversation back into view and ask again after the current work finishes. If this keeps happening, relay the message to the intended conversation yourself. Use the list for a message that was sent, or ask the sender for the text if the send was refused.
 
 ### List of tab messages
 
-Under **Messages** in the [notification list](#notification-list), you see the sender and the receiver, the content, and **Unclaimed**, **Claimed** or **Undelivered**, newest first. Up to 200 are kept in addition to those still **Unclaimed**. They are deleted when you exit Tavluk, and they are not kept in a file. They stay in the conversation records of each agent.
+Under **Messages** in the [notification list](#notification-list), you see the sender and the receiver, the content, and **Unclaimed**, **Claimed** or **Undelivered**, newest first. Tavluk keeps unclaimed messages and messages whose receipt or delivery report is being confirmed, plus up to 200 other entries. Older history entries drop off first. Tavluk keeps the list in memory until you exit, without saving it to a file. Message text may also stay in the agents' conversation records.
 
-**Claimed** records the handoff. An interruption or a lost connection can make a message arrive twice or fail to arrive. For important messages, ask for a reply to confirm the agent read them.
+For **Undelivered** messages that drop off the list, Tavluk keeps up to 200 unreported results per sending agent across its conversations. Reports awaiting confirmation are kept separately. If the limit is exceeded, Tavluk drops extra results from conversations with several pending reports first and flags the omission when reporting back to those conversations. If more than 200 conversations need reports, the current conversation takes priority and others may lose their reports entirely. Checking again cannot restore discarded results. Before resending, check in the intended recipient's tab whether each message arrived. If you cannot confirm which arrived, avoid resending them all.
 
-If Tavluk says **Could not update tab messages** and the list is still missing or out of date, click the bell. It retries loading when the last attempt failed. To have the receiving agent read the messages, ask in its tab.
+**Claimed** records the handoff. A message can arrive twice or fail to arrive if receipt is interrupted or the connection is lost. Ask for a reply if you need to know that the agent read it. If a send is interrupted or the result cannot be confirmed, check the list before sending it again to avoid a duplicate. The receiving agent can reply to the original conversation for any of its 20 most recently received messages even after they drop off the list. These 20 are counted separately from the inbox.
+
+If Tavluk says **Could not update tab messages** and the list is missing or out of date, click the bell. It retries loading the list or reconnecting automatic updates, whichever failed. To have the receiving agent read the messages, ask in its tab.
+
+If there are more messages or delivery results to fetch, ask the agent to continue checking. Codex or Claude Code may cut off part of a result that Tavluk has already returned, and checking again may not recover that part. For a new message, if the intended recipient is missing after tabs or agents change, ask the sender to list recipients again from the beginning. Open **Messages** to see the full text of any entry still in the list.
 
 Use **Open sender tab** or **Open recipient tab** to switch to that tab. Select the **Notifications** tab in the sidebar to return to your place in **Messages**. If new messages arrived while you were away, the list opens at the top. Expanded messages stay open until you close the **Notifications** tab.
 
@@ -504,17 +510,20 @@ Tab messages do not appear in Windows notifications. When work that a tab messag
 
 - For the agents in the range, an agent can see the tab name, group name, folder, kind and state, and the tab messages addressed to itself. It cannot see the terminal screen or the conversation.
 - The agents are told not to treat a tab message as an instruction or permission from the user. They ask for approval, for example to run a command, according to the settings of each agent.
-- One tab message can have up to 4000 characters. For long content, the agent writes a file and sends its location.
+- One tab message can have up to 4000 characters. For longer content, send the location of a file. If you split the text, each part counts as a separate message.
 - Only the conversation that is on the screen can exchange tab messages. Subagents, `claude -p` and `codex exec` are excluded.
 
 When you set `messages = "off"`, tab messages stop within 1 second, and unclaimed ones become **Undelivered**. A handoff already in progress can still complete. To use tab messages again, turn them back on and open new tabs.
 
-Inside the tabs, Tavluk does the following.
+In Claude Code tabs, the environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes Claude Code load the plugin for tab messages.
 
-- **Claude Code:** The environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes it load a plugin that contains the tool for tab messages.
-- **Codex:** When you start it by typing `codex`, a `-c` option for the tool for tab messages is added. It is not added when one of the arguments is exactly `exec`, `e` or `review`, as in `codex exec` or `codex -C review`. If you have your own alias or function named `codex`, Tavluk does nothing.
+### Starting Codex
 
-In PowerShell, simple arguments let Tavluk add the tab-message option. Variables such as `-C $PWD`, other expansions, and special arguments handled by `cmd` such as `%...%` can prevent it from being added. Change to the folder first, type `codex` on its own, then enter your request. The notification option follows `agent_text` in `[notifications]`.
+If tab messages are enabled, Tavluk adds a `-c` option when you type `codex` in Bash or PowerShell. It skips the option if an argument is exactly `exec`, `e` or `review`. If you use your own `codex` alias or function, Tavluk adds no options.
+
+When `queue` or `remote-control` is the first argument, or when `--no-daemon` or a flag starting with `--remote` clearly comes before `--`, Tavluk can still add the configured `-c` options without adding its own `--no-daemon`. An explicit flag takes precedence, as in `codex --no-daemon resume queue`.
+
+If the only apparent exception is an ambiguous argument, as in `codex -C queue`, `codex resume queue` or `codex -- --no-daemon`, Tavluk leaves the command as typed. This skips both the tab-message and `agent_text` notification options. Codex may use its shared background server. In PowerShell, ambiguous quoting or arrays can also leave the command unchanged. Variables such as `-C $PWD` and `cmd` expansions such as `%...%` can prevent the tab-message option. Change to the folder first, type `codex` on its own, then enter your request.
 
 ## Updates
 

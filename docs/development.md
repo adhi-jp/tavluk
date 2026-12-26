@@ -50,6 +50,13 @@ You need:
 
    When changing Tauri or its NSIS hooks, check that manual setup offers both languages and shows progress. Test updates on a separately named build. With `/P /UPDATE /R`, the installer should skip both screens and restart the app on success. If a file cannot be replaced, check that the installer shows repair instructions, leaves the registered version unchanged and does not restart the app.
 
+### Tab-message tool checks
+
+- `list_tab_agents` uses `after` and `next` to continue after a recipient. `read_tab_messages` uses `sent_from` and `sent_next` to start outgoing reminders at a message ID, inclusive. Omit `wait_seconds` or set it to `0` with `sent_from`. Incoming messages and first notices for undelivered messages or messages that need user action take priority over reminders.
+- When `more` or `sent_more` is positive, continue in the same turn with `wait_seconds=0`. Pass `sent_next` as `sent_from` when present. Keep the same starting point when it is absent. With only `sent_omitted`, continue only if you need the remaining statuses.
+- Check entries with lower IDs that become visible between pages, results before and after delivery failures or cancelled reads, and delivery held while the main Codex conversation is unconfirmed. Exercise the `HISTORY`, `INBOX`, `TEXT`, `BATCH`, `LIST_BYTES`, `READ_BYTES` and `SENT_RESERVE` boundaries in `desk.rs`, including Japanese text and emoji.
+- Tavluk sets `output_token_limit = 10000` only for Codex's `read_tab_messages`. Output limits vary by client and settings, so check the visible results in both Codex and Claude Code.
+
 ## License notices
 
 The installer contains the licenses of the third-party components, from `src-tauri/resources/licenses/`. [licenses.mjs](../tools/licenses.mjs) writes `THIRD-PARTY.txt` there from the crates in `Cargo.lock` and the npm packages that the page imports. Run it after every change of a lockfile or of an import from a package. CI stops if the file is out of date.
