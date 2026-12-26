@@ -307,6 +307,7 @@ fn discovery_handshake_tools_and_acknowledgements() {
                 "sent_more",
                 "wait_seconds=0",
                 "sent_omitted",
+                "failures_dropped",
             ] {
                 assert!(description.contains(field));
             }
@@ -1189,6 +1190,13 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
         done(server, id, true);
         queued(dir, "main");
     };
+    let append = |name: &str, time: &str| {
+        let path = dir.join(format!("sessions/2026/01/02/rollout-{name}.jsonl"));
+        let mut file = fs::OpenOptions::new().append(true).open(path).unwrap();
+        writeln!(file, r#"{{"timestamp":"{time}","type":"event"}}"#).unwrap();
+    };
+    let old = "2026-12-26T10:52:03.809Z";
+    let since = "2026-12-26T10:52:03.810Z";
 
     hold(json!(["main", "main", "main"]));
     link.send(json!({"wake":1}));
@@ -1238,6 +1246,15 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
         assert!(!dir.join("args.json").exists());
     }
 
+    // A unique main can still be the previous conversation. Wait for a
+    // completed line from the current work before asking for permission.
+    append("main", old);
+    link.send(json!({"wake":16,"since":since}));
+    let mut retry = looking(&mut server, 16);
+    append("main", since);
+    retry.send(json!({"looking":true}));
+    delivered(&mut server, 16);
+
     hold(json!(["main", "fail", "fail"]));
     link.send(json!({"wake":9}));
     let mut pipe = go(&mut server, 9, "fail");
@@ -1262,15 +1279,18 @@ fn codex_identifies_the_open_main_conversation_before_queueing() {
     done(&mut server, 14, false);
 
     hold(json!(["other", "old", "old"]));
-    link.send(json!({"wake":15}));
+    append("main", since);
+    append("other", old);
+    // Only one recent main among two open mains is still ambiguous.
+    link.send(json!({"wake":15,"since":since}));
     let unanswered = looking(&mut server, 15);
     let start = Instant::now();
-    link.send(json!({"wake":11}));
+    link.send(json!({"wake":11,"since":"2026-12-26T10:52:03.811Z"}));
     unanswered.closed();
     assert!(start.elapsed() < Duration::from_secs(1));
     server.quiet();
     hold(json!(["other"]));
-    link.send(json!({"wake":12}));
+    link.send(json!({"wake":12,"since":since}));
     let mut pipe = go(&mut server, 12, "hang");
     pipe.send(json!({"go":true}));
     let command = Running::open(&queued(dir, "hang"));

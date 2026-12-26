@@ -614,7 +614,11 @@ fn codex_origin_a_native_probe_is_bound_to_the_tab_and_link() {
     tabs.service.report(key(2), State::Working);
     tabs.service.report(key(2), State::Done);
     checked(&b, next, true);
-    let id = line(&mut second)["wake"].as_u64().unwrap();
+    let event = line(&mut second);
+    let since = event["since"].as_str().unwrap();
+    assert_eq!(since.len(), 24);
+    assert!(since.ends_with('Z'));
+    let id = event["wake"].as_u64().unwrap();
     assert_eq!(
         line(&mut request(&b, json!({"op":"go","id":id,"thread":"main"})))["go"],
         true

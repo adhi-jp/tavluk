@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     env,
     fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::windows::{
         fs::OpenOptionsExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
@@ -303,7 +303,11 @@ fn rollouts(dir: &Path, paths: &mut Vec<PathBuf>) -> io::Result<()> {
 }
 
 /// A conversation is the main one if it names itself as its session. Subagents name another.
-fn add_main(meta: &Value, main: &mut Option<String>) -> io::Result<()> {
+fn add_main<T>(
+    meta: &Value,
+    main: &mut Option<T>,
+    candidate: impl FnOnce(&str) -> T,
+) -> io::Result<()> {
     let field = |key: &str| {
         meta["payload"][key]
             .as_str()
@@ -311,7 +315,7 @@ fn add_main(meta: &Value, main: &mut Option<String>) -> io::Result<()> {
             .ok_or(io::ErrorKind::InvalidData)
     };
     let id = field("id")?;
-    if id == field("session_id")? && main.replace(id.to_owned()).is_some() {
+    if id == field("session_id")? && main.replace(candidate(id)).is_some() {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(())
@@ -321,7 +325,7 @@ fn held(
     parent: RM_UNIQUE_PROCESS,
     files: &[PathBuf],
     open: &mut HashSet<PathBuf>,
-    main: &mut Option<String>,
+    main: &mut Option<(String, File)>,
 ) -> io::Result<()> {
     if files.is_empty() || !is_holder(parent, &holders::users(files)?)? {
         return Ok(());
@@ -343,21 +347,79 @@ fn held(
         .read(true)
         .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
         .open(&files[0])?;
-    add_main(&line(&mut BufReader::new(file))?, main)
+    let meta = line(&mut BufReader::new(&file))?;
+    add_main(&meta, main, |id| (id.to_owned(), file))
 }
 
 fn main_of_lines() -> io::Result<String> {
     let mut main = None;
     for line in io::stdin().lines() {
-        add_main(&serde_json::from_str(&line?)?, &mut main)?;
+        add_main(&serde_json::from_str(&line?)?, &mut main, str::to_owned)?;
     }
     Ok(main.unwrap_or_default())
+}
+
+// A fixed UTC format lets us compare the bytes directly.
+fn utc(bytes: &[u8]) -> Option<&[u8; 24]> {
+    let t: &[u8; 24] = bytes.try_into().ok()?;
+    for (&b, &pattern) in t.iter().zip(b"0000-00-00T00:00:00.000Z") {
+        if !(b == pattern || (pattern == b'0' && b.is_ascii_digit())) {
+            return None;
+        }
+    }
+    let pair = |i: usize| u16::from(t[i] - b'0') * 10 + u16::from(t[i + 1] - b'0');
+    let year = pair(0) * 100 + pair(2);
+    let days = match pair(5) {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap =
+                year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+            28 + u16::from(leap)
+        }
+        _ => return None,
+    };
+    (year > 0 && (1..=days).contains(&pair(8)) && pair(11) < 24 && pair(14) < 60 && pair(17) < 60)
+        .then_some(t)
+}
+
+fn recent(file: &mut (impl Read + Seek), since: &Value) -> io::Result<()> {
+    let retry = io::ErrorKind::WouldBlock;
+    let since = since
+        .as_str()
+        .and_then(|s| utc(s.as_bytes()))
+        .ok_or(retry)?;
+    let len = file.seek(SeekFrom::End(0))?;
+    for limit in [8192, 1024 * 1024] {
+        let start = len.saturating_sub(limit);
+        file.seek(SeekFrom::Start(start))?;
+        let mut tail = vec![0; (len - start) as usize];
+        file.read_exact(&mut tail)?;
+        // Ignore an unfinished write. Require the beginning of the last
+        // complete line and inspect only its timestamp, never its contents.
+        let mut lines = tail.rsplit(|&b| b == b'\n');
+        if let Some(last) = lines.nth(1)
+            && (start == 0 || lines.next().is_some())
+        {
+            let field = last.strip_prefix(br#"{"timestamp":""#).ok_or(retry)?;
+            let time = field.get(..24).and_then(utc).ok_or(retry)?;
+            if time >= since && field[24..].starts_with(b"\",") {
+                return Ok(());
+            }
+            break;
+        }
+        if start == 0 {
+            break;
+        }
+    }
+    Err(retry.into())
 }
 
 fn conversation(
     parent: RM_UNIQUE_PROCESS,
     open: &mut HashSet<PathBuf>,
     initial: bool,
+    since: Option<&Value>,
 ) -> io::Result<Option<String>> {
     let home = env::var_os("CODEX_HOME")
         .filter(|s| !s.is_empty())
@@ -387,7 +449,15 @@ fn conversation(
     let first = held(parent, &previous, open, &mut main);
     let rest = held(parent, &files, open, &mut main);
     first.and(rest)?;
-    Ok(main)
+    let Some((id, mut file)) = main else {
+        return Ok(None);
+    };
+    // A moved or deleted rollout can leave only an older main visible.
+    // Time can veto that candidate, never choose among several.
+    if let Some(since) = since {
+        recent(&mut file, since)?;
+    }
+    Ok(Some(id))
 }
 
 fn probe(codex: &Codex, id: u64) {
@@ -398,7 +468,7 @@ fn probe(codex: &Codex, id: u64) {
         .and_then(|name| name.to_str())
         .is_some_and(|name| name.eq_ignore_ascii_case("codex.exe"))
         && alive(&codex.handle)
-        && conversation(codex.process, &mut open, true)
+        && conversation(codex.process, &mut open, true, None)
             .is_ok_and(|main| matches!((open.len(), main), (0, None) | (1, Some(_))))
         && alive(&codex.handle);
     let _ = exchange(json!({"op":"checked","id":id,"clear":clear}));
@@ -436,9 +506,9 @@ fn queue(codex: &Codex, thread: &str) -> bool {
     true
 }
 
-fn wakes(receive: mpsc::Receiver<u64>, codex: Option<Arc<Codex>>) {
+fn wakes(receive: mpsc::Receiver<(u64, Option<Value>)>, codex: Option<Arc<Codex>>) {
     let mut open = HashSet::new();
-    while let Ok(mut id) = receive.recv() {
+    while let Ok((mut id, mut since)) = receive.recv() {
         let Some(codex) = &codex else {
             woken(id, false);
             continue;
@@ -449,7 +519,7 @@ fn wakes(receive: mpsc::Receiver<u64>, codex: Option<Arc<Codex>>) {
                 woken(id, false);
                 break;
             }
-            let found = conversation(codex.process, &mut open, false);
+            let found = conversation(codex.process, &mut open, false, since.as_ref());
             let remaining = until.saturating_duration_since(Instant::now());
             let wait = if found.is_err() && alive(&codex.handle) {
                 remaining.min(TIMEOUT)
@@ -471,7 +541,7 @@ fn wakes(receive: mpsc::Receiver<u64>, codex: Option<Arc<Codex>>) {
             }
             match next {
                 Ok(next) => {
-                    id = next;
+                    (id, since) = next;
                     until = Instant::now() + Duration::from_secs(60);
                     continue;
                 }
@@ -519,7 +589,7 @@ fn tools() -> Value {
         ),
         tool(
             "read_tab_messages",
-            "Read unread messages and check your unread or undelivered outgoing messages. Answer with send_tab_message and the message id. The sender cannot see what you write here. If more or sent_more is positive, read again in this turn with wait_seconds=0. If sent_next is present, pass it as sent_from. Otherwise keep the same sent_from, if any. sent_omitted counts unread outgoing messages at or after sent_from that did not fit. When only reminders remain, follow sent_next only if you need those statuses.",
+            "Read unread messages and check your unread or undelivered outgoing messages. Answer with send_tab_message and the message id. The sender cannot see what you write here. If more or sent_more is positive, read again in this turn with wait_seconds=0. If sent_next is present, pass it as sent_from. Otherwise keep the same sent_from, if any. sent_omitted counts unread outgoing messages at or after sent_from that did not fit. When only reminders remain, follow sent_next only if you need those statuses. Outside the history, this agent's conversations share a limit of 200 pending failure notices. Older notices can be lost. If failures_dropped is true, tell the user and do not resend in bulk.",
             json!({
                 "wait_seconds":{"type":"integer","minimum":0,"maximum":100,"description":"Seconds to wait for a message. Defaults to 0."},
                 "sent_from":{
@@ -822,7 +892,7 @@ fn mcp(mode: &str, sdk: bool, linux: Option<(&str, bool)>) -> ! {
     if agent == "codex" {
         if mode == "codex-wsl" {
             thread::spawn(move || {
-                for id in receive {
+                for (id, _) in receive {
                     let _ = writeln!(io::stderr(), "wake {id}");
                 }
             });
@@ -840,7 +910,7 @@ fn mcp(mode: &str, sdk: bool, linux: Option<(&str, bool)>) -> ! {
         if agent == "codex"
             && let Some(id) = event["wake"].as_u64()
         {
-            let _ = send.send(id);
+            let _ = send.send((id, event.get("since").cloned()));
         }
     }
     end(0)
@@ -947,8 +1017,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn codex_rollout_accepts_only_fixed_width_utc_timestamps() {
+        for valid in ["2000-02-29T00:00:00.000Z", "2026-12-31T23:59:59.999Z"] {
+            assert!(utc(valid.as_bytes()).is_some());
+        }
+        for invalid in [
+            "1900-02-29T00:00:00.000Z",
+            "2026-04-31T00:00:00.000Z",
+            "2026-13-01T00:00:00.000Z",
+            "2026-12-00T00:00:00.000Z",
+            "2026-12-26T24:00:00.000Z",
+            "2026-12-26T00:60:00.000Z",
+            "2026-12-26T00:00:60.000Z",
+            "2026-12-26 00:00:00.000Z",
+            "2026-12-26T00:00:00.00xZ",
+            "2026-12-26T00:00:00.00Z",
+            "2026-12-26T00:00:00.000+00:00",
+        ] {
+            assert!(utc(invalid.as_bytes()).is_none(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn codex_rollout_requires_the_last_complete_line_within_the_tail_limit() {
+        let since = json!("2026-12-26T10:52:03.810Z");
+        let line =
+            |ms| format!("{{\"timestamp\":\"2026-12-26T10:52:03.{ms}Z\",\"type\":\"event\"}}");
+        let at = line(810);
+        let old = line(809);
+        let new = line(811);
+        let check = |s: &str, since: &Value| recent(&mut io::Cursor::new(s.as_bytes()), since);
+        check(&format!("{at}\n{old}"), &since).unwrap();
+        check(&format!("{old}\n{new}\r\n"), &since).unwrap();
+        check(&format!("meta\n{at}{}\n", " ".repeat(196_330)), &since).unwrap();
+        for missing in [
+            String::new(),
+            at.clone(),
+            format!("{old}\n{new}"),
+            format!("{at}\n{old}\n"),
+            format!("{at}\n{{}}\n"),
+            format!(" {at}\n"),
+            format!("{at}{}\n", " ".repeat(1024 * 1024)),
+        ] {
+            assert_eq!(
+                check(&missing, &since).unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+        }
+        for invalid in [Value::Null, json!(17), json!("2026-01-01")] {
+            assert!(check(&format!("{at}\n"), &invalid).is_err());
+        }
+    }
+
+    #[test]
     fn codex_cancel_after_open_sends_no_bytes() {
-        use std::io::Read;
         use windows::{
             Win32::{Storage::FileSystem::PIPE_ACCESS_DUPLEX, System::Pipes::*},
             core::{GUID, HSTRING},

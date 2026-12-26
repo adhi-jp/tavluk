@@ -23,7 +23,11 @@ use windows::{
     Win32::{
         Foundation::{ERROR_BROKEN_PIPE, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, HANDLE},
         Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
-        System::{IO::CancelSynchronousIo, Pipes::*, SystemInformation::GetLocalTime},
+        System::{
+            IO::CancelSynchronousIo,
+            Pipes::*,
+            SystemInformation::{GetLocalTime, GetSystemTime},
+        },
     },
     core::{GUID, HSTRING},
 };
@@ -66,23 +70,31 @@ impl Room {
         self.dirty |= self.desk.take_changed();
     }
 
-    fn wake(&mut self, target: Target, now: Instant) -> Option<u64> {
+    fn wake(&mut self, target: Target, now: Instant) -> Option<Wake> {
         match target {
+            // Skip the full scan for idle hooks. Only calls can authorize a wake.
+            Target::Hook(id) if !self.desk.may_wake_hook(id, now) => None,
             // Unlike Codex, a hook has no later "go" check. Decide only
             // when its pipe is ready, after any interruption or manual read.
-            Target::Hook(_) => self.desk.calls(now, |t| t == target).pop().map(|w| w.id),
+            Target::Hook(_) => self.desk.calls(now, |t| t == target).pop(),
             Target::Link(_) => self.take(target),
         }
     }
 
-    fn take(&mut self, target: Target) -> Option<u64> {
+    fn take(&mut self, target: Target) -> Option<Wake> {
         let i = self.wakes.iter().position(|wake| wake.target == target)?;
-        Some(self.wakes.remove(i).id)
+        Some(self.wakes.remove(i))
+    }
+
+    fn link_pipes(&self, ids: &[u64]) -> Vec<(u64, Arc<File>)> {
+        ids.iter()
+            .filter_map(|&id| Some((id, self.pipes.get(&id)?.upgrade()?)))
+            .collect()
     }
 
     fn disconnect(&mut self, target: Target, now: Instant) {
-        while let Some(id) = self.take(target) {
-            self.desk.unwritten(id, now);
+        while let Some(wake) = self.take(target) {
+            self.desk.unwritten(wake.id, now);
         }
         match target {
             Target::Link(id) => {
@@ -225,8 +237,18 @@ impl Messages {
     }
 
     pub fn report(&self, key: Key, state: State) {
+        let t = unsafe { GetSystemTime() };
+        let utc = [
+            t.wYear,
+            t.wMonth,
+            t.wDay,
+            t.wHour,
+            t.wMinute,
+            t.wSecond,
+            t.wMilliseconds,
+        ];
         self.service
-            .change(|room, now| room.desk.report(&key, state, now));
+            .change(|room, now| room.desk.report_at(&key, state, now, utc));
     }
 
     pub fn prompt(&self, key: Key) {
@@ -366,6 +388,18 @@ fn peek(pipe: &File) -> windows::core::Result<usize> {
     Ok(bytes as usize)
 }
 
+fn closed_links(links: Vec<(u64, Arc<File>)>) -> Vec<u64> {
+    links
+        .into_iter()
+        .filter_map(|(id, pipe)| {
+            let error = peek(&pipe).err()?;
+            (error.code() == ERROR_BROKEN_PIPE.to_hresult()
+                || error.code() == ERROR_PIPE_NOT_CONNECTED.to_hresult())
+            .then_some(id)
+        })
+        .collect()
+}
+
 fn client(pipe: &File) -> Option<u32> {
     let mut id = 0;
     unsafe { GetNamedPipeClientProcessId(HANDLE(pipe.as_raw_handle()), &mut id) }.ok()?;
@@ -424,6 +458,7 @@ impl Service {
     fn line(&self, pipe: &mut File, receipt_deadline: Option<Instant>) -> Option<(Value, Instant)> {
         let mut bytes = Vec::new();
         let mut buffer = [0; 4096];
+        let mut started = None;
         while !self.stopped() && bytes.len() < LIMIT {
             // The helper sends a complete receipt only after it flushes stdout.
             // Backpressure can last longer than the limit for a partial line.
@@ -436,8 +471,16 @@ impl Service {
                 drop(self.ready.wait_timeout(room, TICK).unwrap());
                 continue;
             }
-            // Another link can take the foreground between the final read and dispatch.
-            let started = Instant::now();
+            // The send time is unknown. Keep the first observation even if
+            // the request arrives in parts or another link takes the foreground.
+            let started = *started.get_or_insert_with(|| {
+                let seen = Instant::now();
+                if receipt_deadline.is_some() {
+                    seen
+                } else {
+                    self.before_read(pipe, seen).unwrap_or(seen)
+                }
+            });
             let n = pipe.read(&mut buffer[..count]).ok()?;
             if n == 0 {
                 break;
@@ -505,22 +548,41 @@ impl Service {
     // A client can close its link while follow() is asleep. Check only
     // conflicting links, outside the room lock, before deciding who owns the tab.
     fn check_links(&self, token: &str, kind: Kind) {
-        let links: Vec<_> = {
+        let links = {
             let room = self.room.lock().unwrap();
-            room.desk
-                .blockers(token, kind)
-                .into_iter()
-                .filter_map(|id| Some((id, room.pipes.get(&id)?.upgrade()?)))
-                .collect()
+            room.link_pipes(&room.desk.blockers(token, kind))
         };
-        for (id, pipe) in links {
-            if let Err(error) = peek(&pipe)
-                && (error.code() == ERROR_BROKEN_PIPE.to_hresult()
-                    || error.code() == ERROR_PIPE_NOT_CONNECTED.to_hresult())
-            {
-                self.change(|room, now| room.disconnect(Target::Link(id), now));
-            }
+        for id in closed_links(links) {
+            self.change(|room, now| room.disconnect(Target::Link(id), now));
         }
+    }
+
+    // A Codex tool can resume after Claude has already disconnected. Only
+    // advance its start past a disconnect we observe before reading the tool.
+    fn before_read(&self, pipe: &File, seen: Instant) -> Option<Instant> {
+        let pid = client(pipe)?;
+        let (id, blockers, links) = {
+            let room = self.room.lock().unwrap();
+            let id = *room.links.get(&pid)?;
+            let (_, blockers) = room.desk.codex_blockers(id)?;
+            let links = room.link_pipes(&blockers);
+            (id, blockers, links)
+        };
+        let closed = closed_links(links);
+        if closed.is_empty() {
+            return None;
+        }
+        self.change(|room, now| {
+            let current = room.links.get(&pid) == Some(&id)
+                && room
+                    .desk
+                    .codex_blockers(id)
+                    .is_some_and(|(reset, ids)| reset <= seen && ids == blockers);
+            for id in closed {
+                room.disconnect(Target::Link(id), now);
+            }
+            (current && room.desk.codex_blockers(id)?.1.is_empty()).then_some(now)
+        })
     }
 
     fn request(
@@ -601,11 +663,16 @@ impl Service {
     fn follow(&self, mut pipe: &File, target: Option<Target>) {
         while !self.stopped() && available(pipe).is_some() {
             let mut room = self.room.lock().unwrap();
-            if let Some(id) = target.and_then(|t| room.wake(t, Instant::now())) {
+            if let Some(wake) = target.and_then(|t| room.wake(t, Instant::now())) {
                 drop(room);
-                let hook = matches!(target, Some(Target::Hook(_)));
-                if !write(&mut pipe, json!({"wake":if hook { 0 } else { id }})) {
-                    self.change(|room, now| room.desk.unwritten(id, now));
+                let hook = matches!(wake.target, Target::Hook(_));
+                let mut event = json!({"wake":if hook { 0 } else { wake.id }});
+                if !hook && let Some([year, month, day, hour, minute, second, millis]) = wake.since
+                {
+                    event["since"] = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z").into();
+                }
+                if !write(&mut pipe, event) {
+                    self.change(|room, now| room.desk.unwritten(wake.id, now));
                     break;
                 }
                 if hook {
