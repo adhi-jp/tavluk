@@ -487,7 +487,7 @@ Replies go to the conversation that sent the original message. A reply is withhe
 
 If Tavluk refuses a new message because the recipient disconnected and the handover is unclear, enter `Check the Tavluk tab messages` in the recipient's tab. Then ask the sender to select the recipient again and resend the message.
 
-The recipient's inbox holds up to 20 messages total, including replies, counting unclaimed messages and those awaiting receipt confirmation. If the inbox is full, ask the recipient to check its messages. Once there is room, ask the sending agent to retry. For a refused reply, ask it to reply to the same original message.
+The recipient's inbox holds up to 20 messages total, including replies, counting unclaimed messages and those awaiting receipt confirmation. A full inbox prevents the message from being sent. Give the inbox time to clear a slot if a message is awaiting receipt confirmation or you expect automatic delivery. If the sender prompts you to act, or if messages stay unclaimed without an automatic check, ask the recipient to check its messages in its tab. Once there is room, ask the sender to retry. For a refused reply, ask it to reply to the same original message.
 
 Claude Code waits for an automatic start for up to 24 hours and may stop waiting sooner. If the envelope remains after that wait ends, ask Claude Code to check tab messages in its tab.
 

@@ -2394,19 +2394,28 @@ impl Desk {
                 self.ids.address(address)
             ));
         }
-        if self
+        let mut pending = self
             .messages
             .iter()
-            .filter(|m| m.letter.to.address == address && m.pending())
-            .count()
-            >= INBOX
-        {
-            if answer.is_some() {
-                return Err("Reply not sent. The inbox is full. When there is room, \
-                            reply using the same message id."
-                    .into());
+            .filter(|m| m.letter.to.address == address && m.pending());
+        if pending.clone().count() >= INBOX {
+            let kind = if answer.is_some() { "Reply" } else { "Message" };
+            let mut error = format!(
+                "{kind} not sent. The inbox is full. Do not wait or retry on your own. \
+                 Tell the user it was not sent."
+            );
+            if pending.all(|m| {
+                m.letter.state == Delivery::Unread
+                    && matches!(target.way(m.called, now), Way::NeedsUser)
+            }) {
+                let prompt = read_prompt(&tool_label(&self.places[&other.id].tab));
+                error.push_str(&format!(" Also tell the user “{prompt}”"));
             }
-            return Err("The inbox is full. Wait for the other agent to read its messages.".into());
+            error.push_str(" Ask the user to request another try once there is room.");
+            if answer.is_some() {
+                error.push_str(" Then use the same message id.");
+            }
+            return Err(error);
         }
         let free = answer.as_ref().is_some_and(|r| r.free);
         if !free && self.tabs[key].sent >= BUDGET {

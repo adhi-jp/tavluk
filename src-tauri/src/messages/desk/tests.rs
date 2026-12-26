@@ -656,22 +656,65 @@ fn reply_to_a_full_inbox_keeps_the_same_id_and_free_answer() {
     let mut p = Pair::new(Claude, Claude);
     p.post(A, "a2");
     p.take(B);
-    for _ in 0..INBOX {
+    p.post(B, "a1");
+    let (read, _) = p.read(A);
+    for _ in 1..INBOX {
         p.d.enter(&key(B));
         p.post(B, "a1");
     }
     let error = p.send(B, "m1", "answer").unwrap_err();
+    assert!(error.contains("full") && !error.contains("Tavluk"));
+    p.d.undo(read, p.now);
+    p.state(A, Working);
+    let error = p.send(B, "m1", "answer").unwrap_err();
+    assert!(error.contains("full") && !error.contains("Tavluk"));
+
+    p.state(A, Idle);
+    let mut layout = places("same");
+    layout.get_mut(&1).unwrap().tab = "新しい\n名前".into();
+    p.d.sweep(Setting::All, layout, p.now);
+    let error = p.send(B, "m1", "answer").unwrap_err();
     assert!(error.contains("full") && error.contains("same message id"));
+    assert!(error.contains("Reply not sent") && error.contains(&read_prompt("新しい 名前")));
     assert!(!p.d.messages[0].answered);
     assert_eq!(p.d.tabs[&key(B)].sent, 1);
     assert_eq!(
         p.send(B, "a1", "new").unwrap_err(),
-        "The inbox is full. Wait for the other agent to read its messages."
+        "Message not sent. The inbox is full. Do not wait or retry on your own. \
+         Tell the user it was not sent. Also tell the user “タブ「新しい 名前」を開き、「Tavluk の伝言を確認して」と入力してください。” \
+         Ask the user to request another try once there is room."
     );
+    assert_eq!(p.d.tabs[&key(B)].sent, 1);
     p.take(A);
     p.post(B, "m1");
     assert_eq!(p.d.tabs[&key(B)].sent, 1);
     assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
+}
+
+#[test]
+fn full_inbox_uses_each_messages_call_history() {
+    let mut p = Pair::new(Claude, Codex);
+    for _ in 1..INBOX {
+        p.d.enter(&key(A));
+        p.post(A, "a2");
+    }
+    p.state(B, Done);
+    for all_called in [false, true] {
+        let w = p.wake();
+        assert!(p.d.go(B, w.id, B, p.now).unwrap());
+        p.d.woken(B, w.id, true, p.now).unwrap();
+        p.state(B, Working);
+        p.state(B, Done);
+        p.advance(30_000);
+        if !all_called {
+            p.post(A, "a2");
+        }
+        assert_eq!(p.list(A)["agents"][0]["arrives"], "now");
+        let error = p.send(A, "a2", "extra").unwrap_err();
+        assert!(error.contains("full"));
+        assert_eq!(error.contains(&read_prompt("窓two")), all_called);
+    }
+    assert!(p.calls().is_empty());
 }
 
 #[test]
