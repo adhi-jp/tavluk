@@ -686,6 +686,15 @@ impl Tab {
         if !matches!(self.state, State::Working | State::Blocked) {
             return !self.paused;
         }
+        // Claude's session hook can precede its first link.
+        if self
+            .agent
+            .as_ref()
+            .map_or(self.session.is_some(), |a| a.kind == Kind::Claude)
+        {
+            self.clear_parents();
+            return !self.paused;
+        }
         // A conflict survives the end of work. Without a successful tool,
         // the sole remaining program may still recheck its own queued turn.
         self.mixed_parents |= self.different_parent(now);
@@ -837,8 +846,13 @@ impl Tab {
             if self.blockers(kind).next().is_some() {
                 return Err("Use the main agent in this tab.".into());
             }
-            // One line can start both programs without a prompt between them.
-            self.end();
+            // A change of program can happen within one turn. Keep its
+            // callers and any refusal still waiting for Working.
+            if !matches!(self.state, State::Working | State::Blocked) {
+                self.first_parent = None;
+            }
+            self.mixed_parents &= self.first_parent.is_some();
+            self.end_address();
         }
         Ok(())
     }
@@ -866,12 +880,16 @@ impl Tab {
         Ok(())
     }
 
-    fn end(&mut self) {
-        self.done_at = None;
+    fn clear_parents(&mut self) {
         self.first_parent = None;
         self.refused = None;
         self.paused_guard = None;
         self.mixed_parents = false;
+    }
+
+    fn end_address(&mut self) {
+        self.done_at = None;
+        self.paused_guard = None;
         self.after_switch = AfterSwitch::Ready;
         self.agent = None;
         self.session = None;
@@ -920,7 +938,7 @@ impl Tab {
         let target = ready.map(Target::Link);
         let check_target = self.recheck_link(ready).map(Target::Link);
         let hold = self.done_at.is_some() && !self.mixed_parents && self.different_parent(now);
-        let Some(agent) = &mut self.agent else {
+        let Some(agent) = self.agent.as_mut().filter(|a| a.kind == Kind::Codex) else {
             return;
         };
         let stale =
@@ -958,12 +976,12 @@ impl Tab {
         {
             return Way::Now;
         }
-        if self.paused || self.mixed_parents {
+        if self.paused || (agent.kind == Kind::Codex && self.mixed_parents) {
             return Way::NeedsUser;
         }
         let last = agent.attempt.as_ref().filter(|a| a.ends == self.ends);
         let can_start = self.done_at.is_some() && last.is_none();
-        if self.different_parent(now) {
+        if agent.kind == Kind::Codex && self.different_parent(now) {
             if called.is_none()
                 && can_start
                 && let Some((_, end)) = self.refused
@@ -1169,7 +1187,8 @@ impl Desk {
             tab.turn_boundary = now;
             tab.screen_reset = now;
             tab.worked = false;
-            tab.end();
+            tab.end_address();
+            tab.clear_parents();
             tab.paused = false;
             for (_, _, link) in &mut tab.links {
                 link.state = LinkState::Suspended;
@@ -1636,17 +1655,20 @@ impl Desk {
                 (
                     Kind::Codex,
                     link.filter(|_| parent.is_some()),
-                    Some((thread, parent)),
+                    Some((thread, parent, timely.then_some(end))),
                 )
             }
         };
         tab.foreground(kind, link, now);
         if let Err(error) = tab.ensure(kind, &mut self.agents) {
             // A suspended program can create an overlap even on a refused call.
+            if let Some((_, parent, Some(end))) = session {
+                tab.refuse(parent, end, now, false);
+            }
             self.refresh(now);
             return Err(error);
         }
-        if let Some((thread, parent)) = session {
+        if let Some((thread, parent, _)) = session {
             tab.codex_tool(parent);
             // The tool identifies the foreground conversation. Queued calls
             // in a resumed thread still need a fresh check on Done.
@@ -2202,7 +2224,8 @@ impl Desk {
                     started: now,
                 });
             }
-            // A check alone must not use up this Done or change delivery status.
+            // Starting a check alone does not spend this Done. Its result
+            // can still rule out answers to a previous conversation.
             if !waiting {
                 continue;
             }
@@ -2249,42 +2272,33 @@ impl Desk {
             .agent
             .as_mut()
             .and_then(|a| a.check.take_if(|c| c.wake.id == id));
-        if let Some(check) = &check {
-            let can_call = matches!(tab.way(None, now), Way::Call(t) if t == check.wake.target);
-            let agent = tab.agent.as_mut().unwrap();
-            agent.confirm(check.parent, thread);
-            // A letter may have arrived during a check that started without one.
-            if can_call && self.messages.iter().any(|m| m.waiting(&agent.address)) {
-                agent.attempt = Some(Attempt {
-                    wake: check.wake,
-                    ends: check.ends,
-                    started: check.started,
-                    stage: Stage::Lookup,
-                });
-            }
-        }
-        let Some(a) = tab
+        let lookup = tab
             .attempt()
             .filter(|a| a.wake.id == id && a.stage == Stage::Lookup)
-        else {
+            .map(|a| a.wake.target);
+        let parent = match lookup {
+            Some(target) => tab.codex_parent(target),
+            None => check.as_ref().map(|c| c.parent),
+        };
+        let Some(parent) = parent else {
             return Ok(false);
         };
-        let target = a.wake.target;
-        let Some(parent) = tab.codex_parent(target) else {
+        tab.agent.as_mut().unwrap().confirm(parent, thread);
+        // A guard can be checked even after work resumes. Only a current
+        // foreground Done can identify the session for delivery.
+        let check_only = check.filter(|_| lookup.is_none());
+        if let Some(c) = &check_only
+            && !matches!(tab.way(None, now), Way::Call(t) if t == c.wake.target)
+        {
             return Ok(false);
-        };
+        }
         tab.change_session(thread);
         // Answers to an earlier conversation do not arrive any more.
         self.refresh(now);
         // One call covers all messages still waiting, including arrivals during lookup.
         let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut().unwrap();
-        if check.is_none() {
-            // A fresh lookup on Done also proves the active conversation if
-            // its earlier check failed. Keep guards for every other parent.
-            agent.confirm(parent, thread);
-        }
         let given = agent.mark_called(&mut self.messages, id, now);
-        agent.attempt.as_mut().unwrap().stage = if given {
+        let stage = if given {
             agent.queued.push(QueuedTurn {
                 attempt: id,
                 parent,
@@ -2296,6 +2310,19 @@ impl Desk {
         } else {
             Stage::Failed
         };
+        if let Some(check) = check_only {
+            if !given {
+                return Ok(false);
+            }
+            agent.attempt = Some(Attempt {
+                wake: check.wake,
+                ends: check.ends,
+                started: check.started,
+                stage,
+            });
+        } else {
+            agent.attempt.as_mut().unwrap().stage = stage;
+        }
         self.refresh(now);
         Ok(given)
     }

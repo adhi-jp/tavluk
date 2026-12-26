@@ -5266,6 +5266,107 @@ fn a_claude_hook_can_come_before_the_link_after_a_codex_in_the_same_line() {
 }
 
 #[test]
+fn codex_handoff_a_refused_tool_cannot_authorize_another_parent() {
+    for case in ["other", "unknown", "late link", "sibling"] {
+        let mut p = Pair::new(Claude, Claude);
+        let claude = p.d.tabs[&key(B)].link(Claude).unwrap();
+        let first = origin_link(&mut p, 10, Some(true));
+        let owner = if case == "sibling" { 10 } else { 11 };
+        let next = (case != "late link").then(|| origin_link(&mut p, owner, Some(true)));
+        p.state(B, Working);
+        let caller = codex("main", (case != "unknown").then_some(first), p.now);
+        let error = p.d.call(B, caller, Tool::List, p.now).unwrap_err();
+        assert!(error.contains("main agent"));
+        p.d.unlink(claude, p.now);
+        let next = next.unwrap_or_else(|| origin_link(&mut p, owner, Some(true)));
+        main_list(&mut p, next);
+        let sent = p.post(A, "a3");
+        p.state(B, Done);
+        if case != "sibling" {
+            assert!(p.calls().is_empty(), "{case}");
+            assert_eq!(sent["arrives"], "needs_user");
+            p.state(B, Working);
+            main_list(&mut p, next);
+            p.state(B, Done);
+        }
+        start_main(&mut p, next);
+    }
+}
+
+#[test]
+fn codex_handoff_a_refusal_before_working_has_the_same_screen_deadline() {
+    for delay in [2_000, 2_001] {
+        let mut p = Pair::new(Claude, Claude);
+        p.state(B, Shell);
+        let claude = p.d.link(B, Claude, p.now).unwrap();
+        let first = origin_link(&mut p, 10, Some(true));
+        let next = origin_link(&mut p, 11, Some(true));
+        assert!(main_call(&mut p, first, Tool::List).is_err());
+        p.advance(delay);
+        p.state(B, Working);
+        p.d.unlink(claude, p.now);
+        main_list(&mut p, next);
+        p.post(A, "a4");
+        p.state(B, Done);
+        if delay == 2_000 {
+            assert!(p.calls().is_empty());
+        } else {
+            start_main(&mut p, next);
+        }
+    }
+}
+
+#[test]
+fn codex_handoff_through_claude_keeps_the_first_caller_of_this_turn() {
+    let (mut p, first) = with_main_link();
+    p.state(B, Working);
+    main_list(&mut p, first);
+    p.d.unlink(first, p.now);
+    let claude = p.d.link(B, Claude, p.now).unwrap();
+    p.list(B);
+    p.d.unlink(claude, p.now);
+    let next = origin_link(&mut p, 11, Some(true));
+    main_list(&mut p, next);
+    p.post(A, "a4");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    main_list(&mut p, next);
+    p.state(B, Done);
+    start_main(&mut p, next);
+}
+
+#[test]
+fn codex_handoff_mixed_work_does_not_block_a_claude_hook_or_a_new_program() {
+    for previous_turn in [false, true] {
+        let (mut p, first) = with_main_link();
+        let second = origin_link(&mut p, 11, Some(true));
+        p.state(B, Working);
+        for link in [first, second] {
+            main_list(&mut p, link);
+            p.d.unlink(link, p.now);
+        }
+        let claude = previous_turn.then(|| {
+            p.state(B, Done);
+            p.state(B, Working);
+            p.d.link(B, Claude, p.now).unwrap()
+        });
+        let hook = p.rest(B, Source::Startup);
+        p.state(B, Done);
+        let claude = claude.unwrap_or_else(|| p.d.link(B, Claude, p.now).unwrap());
+        p.post(A, "a3");
+        assert_eq!(p.wake().target, Target::Hook(hook));
+        assert!(p.calls().is_empty());
+        p.d.unlink(claude, p.now);
+        let next = origin_link(&mut p, 12, Some(true));
+        p.state(B, Working);
+        p.post(A, "a4");
+        p.state(B, Done);
+        start_main(&mut p, next);
+    }
+}
+
+#[test]
 fn codex_go_requires_the_same_done() {
     for state in [Working, Idle, Blocked, Error, Done] {
         let (mut p, w) = looking();
@@ -5310,6 +5411,80 @@ fn codex_answers_to_a_replaced_conversation_end_as_soon_as_the_search_names_the_
     let v = p.take(B);
     assert_eq!(v["messages"].as_array().unwrap().len(), 1);
     assert_eq!(v["messages"][0]["id"], "m3");
+}
+
+fn rechecking_an_answer(paused: bool) -> (Pair, Wake) {
+    let mut p = Pair::new(Claude, Codex);
+    p.post(B, "a1");
+    p.take(A);
+    p.state(B, Done);
+    p.post(A, "m1");
+    let wake = p.wake();
+    assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+    p.d.woken(B, wake.id, true, p.now).unwrap();
+    p.state(B, Idle);
+    if paused {
+        let claude = p.d.link(B, Claude, p.now).unwrap();
+        p.d.unlink(claude, p.now);
+    }
+    p.state(B, Working);
+    if paused {
+        let Target::Link(link) = wake.target else {
+            panic!()
+        };
+        let old = codex(B, Some(link), p.now);
+        assert!(p.d.call(B, old, Tool::List, p.now).is_err());
+    }
+    p.state(B, Done);
+    let check = p.wake();
+    assert_eq!(check.target, wake.target);
+    (p, check)
+}
+
+#[test]
+fn codex_handoff_a_free_check_ends_old_answers_without_spending_done() {
+    for late_answer in [false, true] {
+        let (mut p, check) = rechecking_an_answer(false);
+        if late_answer {
+            p.post(A, "m1");
+        }
+        assert!(!p.d.go(B, check.id, "new", p.now).unwrap());
+        assert_eq!(p.delivery(1), Delivery::Undelivered);
+        if late_answer {
+            assert_eq!(p.delivery(2), Delivery::Undelivered);
+        }
+        let sent = p.d.tabs[&key(A)].sent;
+        assert!(p.send(A, "m1", "too late").is_err());
+        assert_eq!(p.d.tabs[&key(A)].sent, sent);
+        assert!(p.calls().is_empty());
+
+        assert_eq!(p.post(A, "a2")["arrives"], "now");
+        let next = p.wake();
+        assert!(p.d.go(B, next.id, "new", p.now).unwrap());
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn codex_handoff_only_an_active_done_can_redirect_answers_on_a_free_check() {
+    for case in ["same", "working", "paused"] {
+        let (mut p, check) = rechecking_an_answer(case == "paused");
+        if case == "working" {
+            p.state(B, Working);
+        }
+        let thread = if case == "same" { B } else { "new" };
+        assert!(p.d.looking(B, check.id, p.now));
+        assert!(!p.d.go(B, check.id, thread, p.now).unwrap());
+        assert_eq!(p.delivery(1), Delivery::Unread);
+        assert!(p.calls().is_empty());
+        p.post(A, "m1");
+        if case == "same" {
+            let next = p.wake();
+            assert!(p.d.go(B, next.id, B, p.now).unwrap());
+        } else {
+            assert!(p.calls().is_empty());
+        }
+    }
 }
 
 #[test]

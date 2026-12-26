@@ -421,7 +421,7 @@ impl Service {
         }
     }
 
-    fn line(&self, pipe: &mut File, receipt_deadline: Option<Instant>) -> Option<Value> {
+    fn line(&self, pipe: &mut File, receipt_deadline: Option<Instant>) -> Option<(Value, Instant)> {
         let mut bytes = Vec::new();
         let mut buffer = [0; 4096];
         while !self.stopped() && bytes.len() < LIMIT {
@@ -436,13 +436,15 @@ impl Service {
                 drop(self.ready.wait_timeout(room, TICK).unwrap());
                 continue;
             }
+            // Another link can take the foreground between the final read and dispatch.
+            let started = Instant::now();
             let n = pipe.read(&mut buffer[..count]).ok()?;
             if n == 0 {
                 break;
             }
             if let Some(end) = buffer[..n].iter().position(|&b| b == b'\n') {
                 bytes.extend_from_slice(&buffer[..end]);
-                return serde_json::from_slice(&bytes).ok();
+                return Some((serde_json::from_slice(&bytes).ok()?, started));
             }
             bytes.extend_from_slice(&buffer[..n]);
         }
@@ -457,7 +459,7 @@ impl Service {
         {
             return;
         }
-        let Some(request) = self.line(&mut pipe, None) else {
+        let Some((request, started)) = self.line(&mut pipe, None) else {
             return;
         };
         self.sweep();
@@ -495,7 +497,7 @@ impl Service {
                 self.change(|room, now| room.desk.checked(token, id, false, now));
             }
             self.follow(&pipe, registration.map(|(id, _)| Target::Link(id)));
-        } else if let Err(error) = self.request(&mut pipe, token, &request) {
+        } else if let Err(error) = self.request(&mut pipe, token, &request, started) {
             write(&mut pipe, json!({"error":error}));
         }
     }
@@ -521,7 +523,13 @@ impl Service {
         }
     }
 
-    fn request(&self, pipe: &mut File, token: &str, request: &Value) -> Result<(), String> {
+    fn request(
+        &self,
+        pipe: &mut File,
+        token: &str,
+        request: &Value,
+        started: Instant,
+    ) -> Result<(), String> {
         let op = field(request, "op")?;
         let id = || request["id"].as_u64().ok_or(INVALID);
         let session = || field(request, "session");
@@ -583,7 +591,7 @@ impl Service {
                 self.change(|room, now| room.desk.woken(token, id()?, ok, now))?;
                 json!({})
             }
-            "call" => return self.call(pipe, token, request),
+            "call" => return self.call(pipe, token, request, started),
             _ => return Err(INVALID.into()),
         };
         write(pipe, answer);
@@ -616,8 +624,13 @@ impl Service {
         }
     }
 
-    fn call(&self, pipe: &mut File, token: &str, request: &Value) -> Result<(), String> {
-        let started = Instant::now();
+    fn call(
+        &self,
+        pipe: &mut File,
+        token: &str,
+        request: &Value,
+        started: Instant,
+    ) -> Result<(), String> {
         let client = client(pipe);
         let mut waiting = None;
         loop {
@@ -663,8 +676,9 @@ impl Service {
                     // Even if messages are switched off during the write, only
                     // this pipe can acknowledge the result already sent to it.
                     let got = write(pipe, json!({"result":result}))
-                        && self.line(pipe, Some(Instant::now() + Duration::from_secs(10)))
-                            == Some(json!({"got":true}));
+                        && self
+                            .line(pipe, Some(Instant::now() + Duration::from_secs(10)))
+                            .is_some_and(|(receipt, _)| receipt == json!({"got":true}));
                     self.change(|room, now| {
                         if got {
                             room.desk.settle(id);
