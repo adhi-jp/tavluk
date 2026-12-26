@@ -3101,6 +3101,52 @@ fn codex_wait_an_older_unregistered_retry_cannot_take_a_message_immediately() {
 }
 
 #[test]
+fn codex_wait_a_late_registration_blocks_older_unregistered_tools() {
+    let (mut p, _) = with_main_link();
+    origin_link(&mut p, 11, Some(true));
+    p.state(B, Idle);
+    let early = p.now;
+    let tools = || {
+        [
+            Tool::Send {
+                to: "a1",
+                text: "late",
+                time: stamp(),
+            },
+            Tool::List,
+            Tool::ListAfter("a1"),
+            Tool::Invalid("bad"),
+        ]
+    };
+    let call = |p: &mut Pair, tool| {
+        p.d.call_with_client(B, codex("main", None, early), tool, Some(1), p.now)
+    };
+    for tool in tools() {
+        assert_eq!(call(&mut p, tool), Ok(Reply::Retry));
+    }
+    p.advance(1);
+    p.state(B, Working);
+    let new = unlinked_wait(&mut p, 2);
+    register_reader(&mut p, 2, 11);
+    for tool in tools() {
+        assert_eq!(call(&mut p, tool).unwrap_err(), OFF_SCREEN);
+    }
+    assert_eq!(p.d.tabs[&key(B)].sent, 0);
+    assert!(p.d.messages.is_empty());
+    let current = codex("main", None, p.now);
+    assert!(matches!(
+        p.d.call(B, current, Tool::List, p.now),
+        Ok(Reply::Result(_))
+    ));
+    p.post(A, "a2");
+    let Reply::Read(id, result) = p.poll(B, new) else {
+        panic!()
+    };
+    assert_eq!(result["messages"][0]["id"], "m1");
+    p.d.settle(id);
+}
+
+#[test]
 fn codex_wait_follows_the_parent_even_when_two_programs_share_a_thread() {
     let (mut p, first) = with_main_link();
     p.state(B, Working);

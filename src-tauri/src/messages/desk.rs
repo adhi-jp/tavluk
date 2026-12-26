@@ -2219,6 +2219,9 @@ impl Desk {
                 let on_screen = tab.screen_since.is_some_and(|since| since <= end);
                 let timely = now <= end || (on_screen && tab.busy());
                 let parent = link.and_then(|id| tab.codex_parent(Target::Link(id)));
+                // An unregistered read can still wait for its own link below.
+                let unregistered_read =
+                    parent.is_none() && matches!(tool, Tool::Read { .. } | Tool::ReadFrom(_));
                 let record_refusal = |tab: &mut Tab, guarded| {
                     if user_turn {
                         tab.manual_call(parent, thread, on_screen, end);
@@ -2229,7 +2232,10 @@ impl Desk {
                     || tab
                         .screen_parent
                         .is_some_and(|(owner, at)| parent != Some(owner) && started < at)
-                    || parent.is_some_and(|p| tab.late_readers.overtook(p, started))
+                    || (!unregistered_read
+                        && tab
+                            .late_readers
+                            .overtook(parent.unwrap_or(CodexParent::Unknown), started))
                     || tab
                         .screen_thread
                         .as_ref()
