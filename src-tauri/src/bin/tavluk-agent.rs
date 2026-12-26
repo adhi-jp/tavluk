@@ -519,8 +519,14 @@ fn tools() -> Value {
         ),
         tool(
             "read_tab_messages",
-            "Read unread messages and check your unread or undelivered outgoing messages. Answer with send_tab_message and the message id. The sender cannot see what you write here. If more or sent_more is positive, read again this turn with wait_seconds=0. sent_omitted counts unread outgoing messages left off the list. Do not read again for that count alone.",
-            json!({"wait_seconds":{"type":"integer","minimum":0,"maximum":100,"description":"Seconds to wait for a message. Defaults to 0."}}),
+            "Read unread messages and check your unread or undelivered outgoing messages. Answer with send_tab_message and the message id. The sender cannot see what you write here. If more or sent_more is positive, read again in this turn with wait_seconds=0. If sent_next is present, pass it as sent_from. Otherwise keep the same sent_from, if any. sent_omitted counts unread outgoing messages at or after sent_from that did not fit. When only reminders remain, follow sent_next only if you need those statuses.",
+            json!({
+                "wait_seconds":{"type":"integer","minimum":0,"maximum":100,"description":"Seconds to wait for a message. Defaults to 0."},
+                "sent_from":{
+                    "type":["string","null"],"pattern":"^m[1-9][0-9]{0,19}$",
+                    "description":"Pass sent_next to start unread outgoing reminders at that message id, inclusive. Omit or use null to start at the beginning. With an id, omit wait_seconds or set it to 0."
+                }
+            }),
             &[]
         )
     ])

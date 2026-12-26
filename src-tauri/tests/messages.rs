@@ -343,6 +343,98 @@ fn list_budget_accepts_only_canonical_addresses_after_the_first_page() {
 }
 
 #[test]
+fn sent_page_reaches_the_last_unread_message_past_a_gap() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    agents(&a);
+    for id in 2..=4 {
+        tabs.places.lock().unwrap().get_mut(&id).unwrap().tab = "窓".repeat(100);
+        agents(&tabs.open(id));
+        let to = json!(format!("a{id}"));
+        for _ in 0..2 {
+            tabs.service.enter(key(1));
+            for _ in 0..10 {
+                send(&a, &to, "waiting");
+            }
+        }
+    }
+    // Acknowledge the first notices so all 60 become reminders.
+    let first = call(&a, READ, json!({}));
+    assert!(first["sent_more"].as_u64().unwrap() > 0);
+    assert!(first.get("sent_next").is_none());
+    let second = call(&a, READ, json!({}));
+    assert_eq!(second["sent_more"].as_u64().unwrap_or(0), 0);
+
+    let active = tabs.open(5);
+    agents(&active);
+    tabs.service.report(key(5), State::Working);
+    tabs.service.enter(key(1));
+    send(&a, &json!("a5"), "already read");
+    assert_eq!(call(&active, READ, json!({}))["messages"][0]["id"], "m61");
+    assert_eq!(send(&a, &json!("a5"), "last")["arrives"], "after_turn");
+
+    let page = call(&a, READ, json!({}));
+    assert_eq!(call(&a, READ, json!({"sent_from":null})), page);
+    let head = page["sent"].as_array().unwrap();
+    assert!((1..60).contains(&head.len()));
+    assert_eq!(page["sent_next"], format!("m{}", head.len() + 1));
+    assert_eq!(page["sent_omitted"], 61 - head.len());
+    let tail = call(
+        &a,
+        READ,
+        json!({"sent_from":page["sent_next"],"wait_seconds":0}),
+    );
+    assert!(tail.get("sent_next").is_none());
+    assert_eq!(tail["sent_omitted"].as_u64().unwrap_or(0), 0);
+    let rest = tail["sent"].as_array().unwrap();
+    assert_eq!(head.len() + rest.len(), 61);
+    for (row, id) in head.iter().chain(rest).zip((1..=60).chain([62])) {
+        assert_eq!(row["id"], format!("m{id}"));
+    }
+    assert_eq!(
+        call(&a, READ, json!({"sent_from":"m61"}))["sent"],
+        json!([rest.last().unwrap()])
+    );
+}
+
+#[test]
+fn sent_page_accepts_only_canonical_message_ids_and_no_wait() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let empty = call(&a, READ, json!({"sent_from":"m18446744073709551615"}));
+    assert_eq!(empty["sent"], json!([]));
+    assert!(empty.get("sent_next").is_none());
+    for from in [
+        json!(""),
+        json!("m"),
+        json!("m0"),
+        json!("m01"),
+        json!("m+1"),
+        json!("m-1"),
+        json!(" m1"),
+        json!("m1 "),
+        json!("a1"),
+        json!("m18446744073709551616"),
+        json!(1),
+        json!(false),
+    ] {
+        let reply = line(&mut tool(&a, READ, json!({"sent_from":from})));
+        assert!(
+            reply["error"].as_str().unwrap().contains("sent_from"),
+            "{from}"
+        );
+    }
+    let reply = line(&mut tool(
+        &a,
+        READ,
+        json!({"sent_from":"m1","wait_seconds":1}),
+    ));
+    let error = reply["error"].as_str().unwrap();
+    assert!(error.contains("wait_seconds"));
+    assert!(error.contains("To wait, omit sent_from."));
+}
+
+#[test]
 fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
     let tabs = Tabs::new();
     let a = tabs.open(1);

@@ -335,6 +335,45 @@ fn discovery_handshake_tools_and_acknowledgements() {
 }
 
 #[test]
+fn sent_page_describes_and_forwards_the_inclusive_message_id() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp claude");
+    let _link = server.expect(json!({"op":"link","agent":"claude"}));
+    let reply = client.replies();
+    client.request(1, "tools/list", json!({}));
+    let list = reply();
+    let read = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "read_tab_messages")
+        .unwrap();
+    let schema = &read["inputSchema"];
+    assert_eq!(schema["required"], json!([]));
+    let from = &schema["properties"]["sent_from"];
+    assert_eq!(from["type"], json!(["string", "null"]));
+    assert!(from["description"].as_str().unwrap().contains("sent_next"));
+    let description = read["description"].as_str().unwrap();
+    assert!(description.contains("sent_next") && description.contains("sent_from"));
+
+    let args = json!({"sent_from":"m57","wait_seconds":0});
+    client.request(
+        2,
+        "tools/call",
+        json!({"name":"read_tab_messages","arguments":args}),
+    );
+    let mut call = server.expect(json!({
+        "op":"call","agent":"claude","tool":"read_tab_messages","args":args
+    }));
+    let result = json!({"messages":[],"more":0,"sent":[{"id":"m57"}]});
+    call.send(json!({"result":result}));
+    let response = reply();
+    assert_eq!(response["result"]["isError"], false);
+    assert_eq!(response["result"]["content"][0]["text"], result.to_string());
+    call.got();
+}
+
+#[test]
 fn read_acknowledges_only_results_that_fit_in_one_text() {
     let mut server = Server::new();
     let mut client = server.start("mcp claude");

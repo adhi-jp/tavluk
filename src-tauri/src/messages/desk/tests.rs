@@ -583,21 +583,41 @@ fn check_read_budget(v: &Value) {
         .map(|m| m["text"].as_str().unwrap().chars().count())
         .sum();
     assert!(chars <= 12_000);
-    let again = v["more"] != 0 || v["sent_more"].as_u64().unwrap_or(0) > 0;
+    let new = v["sent_more"].as_u64().unwrap_or(0) > 0;
+    let again = v["more"] != 0 || new;
     let note = v["note"].as_str().unwrap();
     assert_eq!(note.contains("again in this turn"), again);
     if again {
         assert!(note.contains("wait_seconds") && note.contains('0'));
     }
-    if v["sent_omitted"].as_u64().unwrap_or(0) > 0 {
+    let omitted = v["sent_omitted"].as_u64().unwrap_or(0) > 0;
+    assert_eq!(v.get("sent_next").is_some(), omitted && !new);
+    if omitted {
         assert!(note.contains("sent_omitted") && note.contains("unread"));
+        assert!(note.contains("sent_from"));
+        assert_eq!(note.contains("sent_next"), !new);
     }
 }
 
 #[test]
 fn read_budget_reserves_room_for_the_longest_note_and_counts() {
-    for n in [0, usize::MAX] {
-        assert!(read_frame(n, n, n).to_string().len() <= 1024);
+    for more in [0, usize::MAX] {
+        for new in [0, usize::MAX] {
+            for omitted in [0, usize::MAX] {
+                let next = (new == 0 && omitted > 0).then_some(u64::MAX);
+                for from in [0, u64::MAX] {
+                    let frame = read_frame(more, new, omitted, from, next);
+                    assert!(frame.to_string().len() <= 1024);
+                    assert_eq!(
+                        frame["note"]
+                            .as_str()
+                            .unwrap()
+                            .contains("Earlier reminders"),
+                        from > 0
+                    );
+                }
+            }
+        }
     }
     let label = "🦀".repeat(128);
     assert_eq!(tool_label(&label), label);
@@ -808,6 +828,136 @@ fn read_budget_prioritizes_new_notices_and_only_confirms_those_returned() {
     check_read_budget(&last);
     assert!(last["sent_omitted"].as_u64().unwrap() > 0);
     assert_eq!(last["sent_more"].as_u64().unwrap_or(0), 0);
+}
+
+#[test]
+fn sent_page_points_to_the_first_omitted_reminder_only_after_new_notices_fit() {
+    let mut p = tabs_for_list(5);
+    let mut layout = p.d.places.clone();
+    for place in layout.values_mut() {
+        place.tab = "猫".repeat(100);
+    }
+    p.d.sweep(Setting::All, layout, p.now);
+    for to in ["a2", "a3", "a4", "a5"] {
+        for _ in 0..20 {
+            p.d.enter(&key(A));
+            p.post(A, to);
+        }
+        if to == "a2" {
+            assert_eq!(p.take(A)["sent"].as_array().unwrap().len(), 20);
+        }
+    }
+
+    // m1..m20 are reminders. The 60 new notices cannot all fit.
+    let first = p.take(A);
+    check_read_budget(&first);
+    let left = first["sent_more"].as_u64().unwrap();
+    assert!(left > 0);
+    assert_eq!(first["sent_omitted"], 20);
+    assert!(first.get("sent_next").is_none());
+
+    let second = p.take(A);
+    check_read_budget(&second);
+    assert_eq!(second["sent_more"].as_u64().unwrap_or(0), 0);
+    let sent = second["sent"].as_array().unwrap();
+    let reminders = sent.len() as u64 - left;
+    assert_eq!(sent.last().unwrap()["id"], "m80");
+    assert_eq!(second["sent_next"], name(reminders + 1));
+    assert_eq!(second["sent_omitted"], 80 - sent.len());
+}
+
+fn read_from(p: &mut Pair, from: u64) -> (u64, Value) {
+    let Reply::Read(id, result) = p.call(A, Tool::ReadFrom(from)).unwrap() else {
+        panic!("a page must never wait");
+    };
+    check_read_budget(&result);
+    (id, result)
+}
+
+#[test]
+fn sent_page_incoming_mail_and_new_notices_can_fill_the_entire_page() {
+    let mut p = Pair::new(Claude, Claude);
+    let mut layout = places("same");
+    layout.get_mut(&2).unwrap().tab = "窓".repeat(100);
+    p.d.sweep(Setting::All, layout, p.now);
+    for _ in 0..10 {
+        p.post(A, "a2");
+    }
+    p.take(A);
+    p.d.enter(&key(A));
+    for _ in 0..8 {
+        p.post(A, "a2");
+    }
+    for _ in 0..4 {
+        p.send(B, "a1", &"猫".repeat(4000)).unwrap();
+    }
+    // Only m10 is a reminder at this cursor. The eight new notices fit first.
+    let (id, page) = read_from(&mut p, 10);
+    assert_eq!(page["more"], 1);
+    assert_eq!(page["sent"].as_array().unwrap().len(), 8);
+    assert_eq!(page["sent"][0]["id"], "m11");
+    assert_eq!(page["sent_omitted"], 1);
+    assert_eq!(page["sent_next"], "m10");
+    p.d.undo(id, p.now);
+    let (id, retry) = read_from(&mut p, 10);
+    assert_eq!(retry, page);
+    p.d.settle(id);
+    let (id, next) = read_from(&mut p, 10);
+    assert_eq!(next["messages"][0]["id"], "m22");
+    assert_eq!(next["sent"][0]["id"], "m10");
+    assert_eq!(next["sent"].as_array().unwrap().len(), 9);
+    assert!(next.get("sent_next").is_none());
+    p.d.settle(id);
+}
+
+#[test]
+fn sent_page_delivers_earlier_first_notices_without_consuming_a_wait() {
+    let mut p = tabs_for_list(3);
+    p.post(A, "a2");
+    p.post(A, "a3");
+    let wait = p.wait(A);
+    p.d.close(
+        &Key {
+            id: 3,
+            generation: 1,
+        },
+        p.now,
+    );
+    let (id, page) = read_from(&mut p, 3);
+    assert_eq!(page["sent"][0]["arrives"], "needs_user");
+    assert_eq!(page["sent"][1]["state"], "undelivered");
+    assert_eq!(p.poll(A, wait), Reply::Wait(wait));
+    p.d.settle(id);
+    let (id, next) = read_from(&mut p, 3);
+    assert_eq!(next["sent"], json!([]));
+    let note = next["note"].as_str().unwrap();
+    assert!(note.contains("Earlier reminders are omitted") && note.contains("does not mean"));
+    p.d.settle(id);
+    p.post(B, "a1");
+    let Reply::Read(id, result) = p.poll(A, wait) else {
+        panic!()
+    };
+    assert_eq!(result["messages"][0]["id"], "m3");
+    p.d.settle(id);
+}
+
+#[test]
+fn sent_page_skips_a_newly_read_id_and_other_sending_sessions() {
+    let mut p = tabs_for_list(3);
+    for to in ["a3", "a2", "a3"] {
+        p.post(A, to);
+    }
+    p.take(A);
+    assert_eq!(p.take(B)["messages"][0]["id"], "m2");
+    p.d.use_session(A, "different", None, p.now).unwrap();
+    p.post(A, "a3");
+    for (session, expected) in [("different", "m4"), (A, "m3")] {
+        p.d.use_session(A, session, None, p.now).unwrap();
+        let (id, page) = read_from(&mut p, 2);
+        assert_eq!(page["sent"].as_array().unwrap().len(), 1);
+        assert_eq!(page["sent"][0]["id"], expected);
+        p.d.settle(id);
+    }
 }
 
 #[test]

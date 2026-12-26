@@ -101,6 +101,7 @@ pub enum Tool<'a> {
     Read {
         wait_seconds: u64,
     },
+    ReadFrom(u64),
 }
 
 #[derive(Debug, PartialEq)]
@@ -187,7 +188,14 @@ fn name(id: u64) -> String {
 }
 
 pub(super) fn address_number(address: &str) -> Option<u64> {
-    let digits = address.strip_prefix('a')?;
+    positive_number(address.strip_prefix('a')?)
+}
+
+pub(super) fn message_number(message: &str) -> Option<u64> {
+    positive_number(message.strip_prefix('m')?)
+}
+
+fn positive_number(digits: &str) -> Option<u64> {
     match digits.as_bytes() {
         [b'1'..=b'9', ..] => digits.parse().ok(),
         _ => None,
@@ -1504,13 +1512,34 @@ fn list_frame(total: usize, remaining: usize, next: &Value) -> Value {
     json!({"agents": [], "next": next, "note": note})
 }
 
-fn read_frame(more: usize, sent_more: usize, sent_omitted: usize) -> Value {
+fn read_frame(
+    more: usize,
+    sent_more: usize,
+    sent_omitted: usize,
+    sent_from: u64,
+    sent_next: Option<u64>,
+) -> Value {
     let mut note = NOTE.to_owned();
+    if sent_from > 0 {
+        note.push_str(" Earlier reminders are omitted.");
+    }
     if sent_omitted > 0 {
-        note.push_str(" sent_omitted counts unread outgoing messages left off this list. A missing entry does not mean the recipient read it.");
+        note.push_str(
+            " sent_omitted counts unread outgoing messages at or after sent_from that did not fit.",
+        );
+    }
+    if sent_from > 0 || sent_omitted > 0 {
+        note.push_str(" A missing entry does not mean the recipient read it.");
     }
     if more > 0 || sent_more > 0 {
         note.push_str(" Call read_tab_messages again in this turn with wait_seconds=0.");
+        if sent_next.is_some() {
+            note.push_str(" Pass sent_next as sent_from.");
+        } else {
+            note.push_str(" Keep the same sent_from, if any.");
+        }
+    } else if sent_next.is_some() {
+        note.push_str(" Only if you need the remaining statuses, call read_tab_messages with sent_next as sent_from and wait_seconds=0.");
     }
     let mut result = json!({ "note": note, "messages": [], "more": more, "sent": [] });
     if sent_more > 0 {
@@ -1518,6 +1547,9 @@ fn read_frame(more: usize, sent_more: usize, sent_omitted: usize) -> Value {
     }
     if sent_omitted > 0 {
         result["sent_omitted"] = sent_omitted.into();
+    }
+    if let Some(next) = sent_next {
+        result["sent_next"] = name(next).into();
     }
     result
 }
@@ -1700,7 +1732,11 @@ impl Desk {
                 let id = self.next();
                 let end = now + Duration::from_secs(wait_seconds);
                 self.tabs.get_mut(&key).unwrap().waits.insert(id, end);
-                Ok(self.read(&key, id, end, now))
+                Ok(self.read(&key, id, end, now, 0))
+            }
+            Tool::ReadFrom(from) => {
+                let id = self.next();
+                Ok(self.read(&key, id, now, now, from))
             }
         }
     }
@@ -1783,10 +1819,7 @@ impl Desk {
     }
 
     fn receipt(&self, key: &Key, to: &str) -> Option<Receipt> {
-        let id = to.strip_prefix('m')?.parse::<u64>().ok()?;
-        if name(id) != to {
-            return None;
-        }
+        let id = message_number(to)?;
         let agent = self.tabs[key].agent.as_ref().unwrap();
         // The tool can answer before the helper confirms the read.
         if let Some(m) = self.messages.iter().find(|m| m.letter.id == id) {
@@ -1902,7 +1935,7 @@ impl Desk {
     pub fn poll(&mut self, token: &str, id: u64, now: Instant) -> Result<Reply, String> {
         let key = self.key(token)?;
         let end = *self.tabs[&key].waits.get(&id).ok_or(ENDED)?;
-        Ok(self.read(&key, id, end, now))
+        Ok(self.read(&key, id, end, now, 0))
     }
 
     pub fn cancel(&mut self, id: u64, now: Instant) {
@@ -1912,7 +1945,7 @@ impl Desk {
         self.refresh(now);
     }
 
-    fn read(&mut self, key: &Key, id: u64, end: Instant, now: Instant) -> Reply {
+    fn read(&mut self, key: &Key, id: u64, end: Instant, now: Instant, sent_from: u64) -> Reply {
         let tab = &self.tabs[key];
         let agent = tab.agent.as_ref().unwrap();
         let address = &agent.address;
@@ -1943,6 +1976,10 @@ impl Desk {
                     _ => continue,
                 };
                 let first = m.told == Told::No && matches!(way, None | Some(Way::NeedsUser));
+                // The cursor only skips reminders, never a new notice.
+                if !first && letter.id < sent_from {
+                    continue;
+                }
                 reports.push(SendReport {
                     id: letter.id,
                     to: &letter.to,
@@ -2005,7 +2042,14 @@ impl Desk {
         }
         let rest = &reports[sent.len()..];
         let sent_more = rest.iter().filter(|r| r.notify.is_some()).count();
-        let mut result = read_frame(more, sent_more, rest.len() - sent_more);
+        let sent_next = rest.first().filter(|_| sent_more == 0).map(|r| r.id);
+        let mut result = read_frame(
+            more,
+            sent_more,
+            rest.len() - sent_more,
+            sent_from,
+            sent_next,
+        );
         result["messages"] = Value::Array(messages);
         result["sent"] = Value::Array(sent.into_values().collect());
         self.refresh(now);

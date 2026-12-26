@@ -735,12 +735,21 @@ fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
             text: args["text"].as_str().ok_or(INVALID)?,
             time: stamp(),
         }),
-        "read_tab_messages" => Ok(Tool::Read {
-            wait_seconds: match args.get("wait_seconds") {
+        "read_tab_messages" => {
+            let wait_seconds = match args.get("wait_seconds") {
                 Some(n) => n.as_u64().ok_or("Set wait_seconds between 0 and 100.")?,
                 None => 0,
-            },
-        }),
+            };
+            match &args["sent_from"] {
+                Value::Null => Ok(Tool::Read { wait_seconds }),
+                _ if wait_seconds != 0 => Err("Omit wait_seconds or set it to 0 with sent_from. To wait, omit sent_from."),
+                from => from
+                    .as_str()
+                    .and_then(desk::message_number)
+                    .map(Tool::ReadFrom)
+                    .ok_or("Use the message id from sent_next (such as m12) for sent_from, or omit it to start over."),
+            }
+        }
         _ => Err(INVALID),
     }
 }
