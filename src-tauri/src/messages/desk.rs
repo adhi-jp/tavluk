@@ -658,6 +658,8 @@ struct Wait {
     // A read and a competing tool can both retry while waiting for Working.
     started: Instant,
     parent: Option<CodexParent>,
+    // Only for matching a late registration in this tab.
+    client: Option<u32>,
     // A read can arrive before its link. Remember which parent it must
     // match once registered, or Unknown if no parent could match them all.
     later: Option<CodexParent>,
@@ -693,7 +695,7 @@ struct Tab {
     screen_reset: Instant,
     /// Only this parent may still have a valid earlier tool in flight.
     screen_parent: Option<(CodexParent, Instant)>,
-    /// A parent identified by polling can rule out an older call without
+    /// A parent identified at registration can rule out an older call without
     /// taking the foreground. Keep the read's start time after delivery.
     late_readers: Parents,
     /// Calls can identify the thread even before their link is registered.
@@ -1192,6 +1194,33 @@ impl Tab {
         {
             self.screen_reset = self.screen_reset.max(at);
         }
+    }
+
+    fn identify_readers(&mut self, client: u32, parent: CodexParent) {
+        // Even a superseded read identifies who could have held an earlier wait.
+        let Some(latest) = self
+            .waits
+            .iter()
+            .filter(|(_, wait)| wait.client == Some(client))
+            .map(|(&id, wait)| (wait.started, id))
+            .max()
+        else {
+            return;
+        };
+        self.waits.retain(|&id, wait| {
+            if wait.client != Some(client) {
+                return (wait.started, id) > latest || wait.keep_for(parent);
+            }
+            if wait.later.is_some_and(|expected| expected != parent)
+                || self.late_readers.overtook(parent, wait.started)
+            {
+                return false;
+            }
+            wait.client = None;
+            wait.parent = Some(parent);
+            true
+        });
+        self.late_readers.record(parent, latest.0);
     }
 
     fn codex_tool(
@@ -1700,11 +1729,23 @@ impl Desk {
             .map(|(id, _)| id)
     }
 
+    #[cfg(test)]
     pub fn register(
         &mut self,
         token: &str,
         kind: Kind,
         origin: Option<(&str, Option<bool>)>,
+        now: Instant,
+    ) -> Result<(u64, bool), String> {
+        self.register_with_client(token, kind, origin, None, now)
+    }
+
+    pub fn register_with_client(
+        &mut self,
+        token: &str,
+        kind: Kind,
+        origin: Option<(&str, Option<bool>)>,
+        client: Option<u32>,
         now: Instant,
     ) -> Result<(u64, bool), String> {
         let key = self.key(token)?;
@@ -1753,6 +1794,11 @@ impl Desk {
             tab.new_parents.push(parent);
         }
         tab.links.push((id, kind, link));
+        if kind == Kind::Codex
+            && let Some(client) = client
+        {
+            tab.identify_readers(client, parent);
+        }
         self.refresh(now);
         Ok((id, matches!(link.state, LinkState::Checking(_))))
     }
@@ -2089,11 +2135,23 @@ impl SendReport<'_> {
 }
 
 impl Desk {
+    #[cfg(test)]
     pub fn call(
         &mut self,
         token: &str,
         caller: Caller,
         tool: Tool,
+        now: Instant,
+    ) -> Result<Reply, String> {
+        self.call_with_client(token, caller, tool, None, now)
+    }
+
+    pub fn call_with_client(
+        &mut self,
+        token: &str,
+        caller: Caller,
+        tool: Tool,
+        client: Option<u32>,
         now: Instant,
     ) -> Result<Reply, String> {
         let key = self.key(token)?;
@@ -2289,6 +2347,7 @@ impl Desk {
                     end,
                     started,
                     parent,
+                    client: client.filter(|_| kind == Kind::Codex && parent.is_none()),
                     later: None,
                 };
                 self.tabs.get_mut(&key).unwrap().waits.insert(id, wait);
@@ -2534,45 +2593,9 @@ impl Desk {
         Ok(result)
     }
 
-    #[cfg(test)]
-    fn poll(&mut self, token: &str, id: u64, now: Instant) -> Result<Reply, String> {
-        self.poll_link(token, id, None, now)
-    }
-
-    pub fn poll_link(
-        &mut self,
-        token: &str,
-        id: u64,
-        link: Option<u64>,
-        now: Instant,
-    ) -> Result<Reply, String> {
+    pub fn poll(&mut self, token: &str, id: u64, now: Instant) -> Result<Reply, String> {
         let key = self.key(token)?;
-        let tab = self.tabs.get_mut(&key).unwrap();
-        let wait = tab.waits.get(&id).ok_or(ENDED)?;
-        let end = wait.end;
-        if wait.parent.is_none()
-            && let Some(link) = link
-            && tab.agent.as_ref().is_some_and(|a| a.kind == Kind::Codex)
-            && let Some(parent) = tab.codex_parent(Target::Link(link))
-        {
-            // Even a superseded reader identifies who could have held an
-            // earlier wait. Apply that evidence once, when the link arrives.
-            let started = wait.started;
-            tab.late_readers.record(parent, started);
-            let keep = wait.later.is_none_or(|expected| expected == parent)
-                && !tab.late_readers.overtook(parent, started);
-            tab.waits.retain(|&other, reader| {
-                if other == id {
-                    reader.parent = Some(parent);
-                    return keep;
-                }
-                (reader.started, other) > (started, id) || reader.keep_for(parent)
-            });
-            if !keep {
-                self.refresh(now);
-                return Err(ENDED.into());
-            }
-        }
+        let end = self.tabs[&key].waits.get(&id).ok_or(ENDED)?.end;
         Ok(self.read(&key, id, end, now, 0))
     }
 

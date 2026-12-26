@@ -546,7 +546,10 @@ impl Service {
             let origin = client.and_then(|_| codex_origin(&request));
             let registration = kind.and_then(|kind| {
                 self.change(|room, now| {
-                    let (link, probe) = room.desk.register(token, kind, origin, now).ok()?;
+                    let (link, probe) = room
+                        .desk
+                        .register_with_client(token, kind, origin, client, now)
+                        .ok()?;
                     room.links.extend(client.map(|client| (client, link)));
                     room.pipes.insert(link, Arc::downgrade(&pipe));
                     Some((link, probe))
@@ -727,14 +730,14 @@ impl Service {
             }
             let mut room = self.room.lock().unwrap();
             let now = Instant::now();
-            let link = client.and_then(|client| room.links.get(&client).copied());
             let reply = match waiting {
-                Some(id) => room.desk.poll_link(token, id, link, now),
+                Some(id) => room.desk.poll(token, id, now),
                 None => {
+                    let link = client.and_then(|client| room.links.get(&client).copied());
                     let caller = caller(request, started, link)?;
                     // Even a malformed tool call can identify who is working in the tab.
                     let tool = tool(request).unwrap_or_else(Tool::Invalid);
-                    room.desk.call(token, caller, tool, now)
+                    room.desk.call_with_client(token, caller, tool, client, now)
                 }
             };
             let pending = room.wakes.len();

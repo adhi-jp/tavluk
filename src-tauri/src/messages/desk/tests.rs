@@ -2934,6 +2934,65 @@ fn wait_main(p: &mut Pair, link: Option<u64>) -> u64 {
     id
 }
 
+fn unlinked_wait(p: &mut Pair, client: u32) -> u64 {
+    let caller = codex("main", None, p.now);
+    let tool = Tool::Read { wait_seconds: 100 };
+    let Ok(Reply::Wait(id)) = p.d.call_with_client(B, caller, tool, Some(client), p.now) else {
+        panic!()
+    };
+    id
+}
+
+fn register_reader(p: &mut Pair, client: u32, owner: u64) -> u64 {
+    let owner = format!("parent{owner}");
+    p.d.register_with_client(B, Codex, Some((&owner, Some(true))), Some(client), p.now)
+        .unwrap()
+        .0
+}
+
+#[test]
+fn codex_wait_registration_resolves_all_matching_reads_before_any_poll() {
+    let (mut p, first) = with_main_link();
+    p.state(B, Working);
+    let superseded = unlinked_wait(&mut p, 20);
+    let old = wait_main(&mut p, Some(first));
+    let current = unlinked_wait(&mut p, 20);
+    let other = unlinked_wait(&mut p, 30);
+    let latest = unlinked_wait(&mut p, 20);
+    let anonymous = wait_main(&mut p, None);
+    register_reader(&mut p, 20, 11);
+    p.post(A, "a2");
+    for id in [old, superseded] {
+        assert_eq!(p.d.poll(B, id, p.now).unwrap_err(), ENDED);
+    }
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    let Reply::Read(id, result) = p.poll(B, current) else {
+        panic!()
+    };
+    assert_eq!(result["messages"][0]["id"], "m1");
+    p.d.settle(id);
+    assert_eq!(p.poll(B, other), Reply::Wait(other));
+    register_reader(&mut p, 30, 10);
+    assert_eq!(p.d.poll(B, other, p.now).unwrap_err(), ENDED);
+    assert_eq!(p.poll(B, latest), Reply::Wait(latest));
+    assert_eq!(p.poll(B, anonymous), Reply::Wait(anonymous));
+}
+
+#[test]
+fn codex_wait_only_matches_a_codex_registration_in_the_same_tab() {
+    let (mut p, first) = with_main_link();
+    let old = wait_main(&mut p, Some(first));
+    let new = unlinked_wait(&mut p, 1);
+    for (token, kind) in [(A, Codex), (B, Claude)] {
+        p.d.register_with_client(token, kind, None, Some(1), p.now)
+            .unwrap();
+        assert_eq!(p.poll(B, old), Reply::Wait(old));
+    }
+    register_reader(&mut p, 1, 11);
+    assert_eq!(p.d.poll(B, old, p.now).unwrap_err(), ENDED);
+    assert_eq!(p.poll(B, new), Reply::Wait(new));
+}
+
 #[test]
 fn codex_wait_follows_the_parent_even_when_two_programs_share_a_thread() {
     let (mut p, first) = with_main_link();
@@ -2983,18 +3042,19 @@ fn codex_wait_checks_a_late_registration_before_reading() {
     for (register_first, poll_first) in [(true, true), (true, false), (false, false)] {
         let (mut p, second) = with_main_link();
         p.state(B, Working);
-        let wait = wait_main(&mut p, None);
-        let mut first = register_first.then(|| origin_link(&mut p, 11, Some(true)));
+        let wait = unlinked_wait(&mut p, 1);
+        if register_first {
+            register_reader(&mut p, 1, 11);
+        }
         if poll_first {
-            assert_eq!(p.d.poll_link(B, wait, first, p.now), Ok(Reply::Wait(wait)));
+            assert_eq!(p.poll(B, wait), Reply::Wait(wait));
         }
         main_list(&mut p, second);
-        if first.is_none() {
+        if !register_first {
             assert_eq!(p.poll(B, wait), Reply::Wait(wait));
-            first = Some(origin_link(&mut p, 11, Some(true)));
+            register_reader(&mut p, 1, 11);
         }
         p.post(A, "a2");
-        assert_eq!(p.d.poll_link(B, wait, first, p.now).unwrap_err(), ENDED);
         assert_eq!(p.d.poll(B, wait, p.now).unwrap_err(), ENDED);
         assert_eq!(p.delivery(0), Delivery::Unread);
         assert_eq!(
@@ -3011,21 +3071,25 @@ fn codex_wait_a_late_parent_supersedes_earlier_reads_even_if_superseded_itself()
             let (mut p, first) = with_main_link();
             p.state(B, Working);
             // All three can arrive in the same clock tick. The wait id breaks ties.
-            let old = wait_main(&mut p, identified.then_some(first));
-            let middle = wait_main(&mut p, None);
-            let other = origin_link(&mut p, 11, Some(true));
+            let old = if identified {
+                wait_main(&mut p, Some(first))
+            } else {
+                unlinked_wait(&mut p, 1)
+            };
+            let middle = unlinked_wait(&mut p, 2);
             let newest = superseded.then(|| wait_main(&mut p, Some(first)));
-            let result = p.d.poll_link(B, middle, Some(other), p.now);
+            register_reader(&mut p, 2, 11);
+            let result = p.d.poll(B, middle, p.now);
             if superseded {
                 assert_eq!(result.unwrap_err(), ENDED);
             } else {
                 assert_eq!(result, Ok(Reply::Wait(middle)));
             }
             p.post(A, "a2");
-            assert_eq!(
-                p.d.poll_link(B, old, Some(first), p.now).unwrap_err(),
-                ENDED
-            );
+            if !identified {
+                register_reader(&mut p, 1, 10);
+            }
+            assert_eq!(p.d.poll(B, old, p.now).unwrap_err(), ENDED);
             assert_eq!(p.delivery(0), Delivery::Unread);
             assert!(matches!(
                 p.poll(B, newest.unwrap_or(middle)),
@@ -3036,34 +3100,32 @@ fn codex_wait_a_late_parent_supersedes_earlier_reads_even_if_superseded_itself()
 }
 
 #[test]
-fn codex_wait_an_older_retry_checks_a_newer_read_already_identified_by_polling() {
+fn codex_wait_an_older_retry_checks_a_newer_read_identified_at_registration() {
     for known in [true, false] {
         for same in [false, true] {
             let (mut p, first) = with_main_link();
             let owner = if same { 10 } else { 11 };
             origin_link(&mut p, owner, Some(true));
             p.state(B, Idle);
-            let read = |p: &mut Pair, link, started| {
+            let read = |p: &mut Pair, client, link, started| {
                 let caller = codex("main", link, started);
-                p.d.call(B, caller, Tool::Read { wait_seconds: 100 }, p.now)
+                let tool = Tool::Read { wait_seconds: 100 };
+                p.d.call_with_client(B, caller, tool, Some(client), p.now)
             };
             let link = known.then_some(first);
             let early = p.now;
-            assert_eq!(read(&mut p, link, early), Ok(Reply::Retry));
+            assert_eq!(read(&mut p, 1, link, early), Ok(Reply::Retry));
             p.advance(1);
             let late = p.now;
-            assert_eq!(read(&mut p, None, late), Ok(Reply::Retry));
+            assert_eq!(read(&mut p, 2, None, late), Ok(Reply::Retry));
             p.state(B, Working);
-            let Ok(Reply::Wait(new)) = read(&mut p, None, late) else {
+            let Ok(Reply::Wait(new)) = read(&mut p, 2, None, late) else {
                 panic!()
             };
-            let sibling = origin_link(&mut p, owner, Some(true));
-            assert_eq!(
-                p.d.poll_link(B, new, Some(sibling), p.now),
-                Ok(Reply::Wait(new))
-            );
+            register_reader(&mut p, 2, owner);
+            assert_eq!(p.poll(B, new), Reply::Wait(new));
             p.advance(5);
-            let retry = read(&mut p, link, early);
+            let retry = read(&mut p, 1, link, early);
             p.post(A, "a2");
             if known && !same {
                 assert_eq!(retry.unwrap_err(), OFF_SCREEN);
@@ -3071,7 +3133,10 @@ fn codex_wait_an_older_retry_checks_a_newer_read_already_identified_by_polling()
                 let Ok(Reply::Wait(old)) = retry else {
                     panic!()
                 };
-                let result = p.d.poll_link(B, old, Some(first), p.now);
+                if !known {
+                    register_reader(&mut p, 1, 10);
+                }
+                let result = p.d.poll(B, old, p.now);
                 if same {
                     assert!(matches!(result, Ok(Reply::Read(..))));
                     assert_eq!(p.poll(B, new), Reply::Wait(new));
@@ -3094,10 +3159,10 @@ fn codex_wait_a_late_parent_still_blocks_older_tools_after_delivery() {
     assert_eq!(list_started(&mut p, old, early), Ok(Reply::Retry));
     p.advance(1);
     p.state(B, Working);
-    let wait = wait_main(&mut p, None);
-    let sibling = origin_link(&mut p, 11, Some(true));
+    let wait = unlinked_wait(&mut p, 1);
+    register_reader(&mut p, 1, 11);
     p.post(A, "a2");
-    let Ok(Reply::Read(id, _)) = p.d.poll_link(B, wait, Some(sibling), p.now) else {
+    let Ok(Reply::Read(id, _)) = p.d.poll(B, wait, p.now) else {
         panic!()
     };
     p.d.settle(id);
@@ -3136,25 +3201,24 @@ fn codex_wait_even_a_superseded_reader_orders_tools_from_the_other_parent() {
     let early = p.now;
     p.advance(1);
     let middle = p.now;
-    let older = wait_main(&mut p, None);
+    let older = unlinked_wait(&mut p, 2);
     p.advance(1);
-    let newer = wait_main(&mut p, None);
-    assert_eq!(
-        p.d.poll_link(B, newer, Some(first), p.now),
-        Ok(Reply::Wait(newer))
-    );
-    assert_eq!(
-        p.d.poll_link(B, older, Some(second), p.now).unwrap_err(),
-        ENDED
-    );
+    let newer = unlinked_wait(&mut p, 1);
+    register_reader(&mut p, 1, 10);
+    assert_eq!(p.poll(B, newer), Reply::Wait(newer));
+    register_reader(&mut p, 2, 11);
+    assert_eq!(p.d.poll(B, older, p.now).unwrap_err(), ENDED);
     p.d.cancel(newer, p.now);
 
-    // The latest reader shares this caller's parent. The previous one does not.
+    // Registration can also advance screen_reset. Check the original read times separately.
+    let tab = &p.d.tabs[&key(B)];
+    let parent = tab.codex_parent(Target::Link(first)).unwrap();
+    let other = tab.codex_parent(Target::Link(second)).unwrap();
+    assert!(tab.late_readers.overtook(parent, early));
+    assert!(!tab.late_readers.overtook(parent, middle));
+    assert!(tab.late_readers.overtook(other, middle));
     assert_eq!(list_started(&mut p, first, early).unwrap_err(), OFF_SCREEN);
-    assert!(matches!(
-        list_started(&mut p, first, middle),
-        Ok(Reply::Result(_))
-    ));
+    main_list(&mut p, first);
 }
 
 #[test]
@@ -3164,13 +3228,13 @@ fn codex_wait_only_counts_later_tools_when_identifying_its_parent() {
         main_list(&mut p, other);
         let started = p.now;
         p.advance(1);
-        let wait = wait_main(&mut p, None);
+        let wait = unlinked_wait(&mut p, 1);
         let when = if older { started } else { p.now };
         list_started(&mut p, other, when).unwrap();
-        let own = origin_link(&mut p, 11, Some(true));
+        let own = register_reader(&mut p, 1, 11);
         main_list(&mut p, own);
         p.post(A, "a2");
-        let result = p.d.poll_link(B, wait, Some(own), p.now);
+        let result = p.d.poll(B, wait, p.now);
         if older {
             assert!(matches!(result, Ok(Reply::Read(..))));
         } else {
@@ -3187,7 +3251,7 @@ fn codex_wait_orders_retried_tools_by_their_original_arrival() {
         let request = |p: &mut Pair, read, at| {
             if read {
                 let tool = Tool::Read { wait_seconds: 100 };
-                p.d.call(B, codex("main", None, at), tool, p.now)
+                p.d.call_with_client(B, codex("main", None, at), tool, Some(1), p.now)
             } else {
                 list_started(p, other, at)
             }
@@ -3209,9 +3273,9 @@ fn codex_wait_orders_retried_tools_by_their_original_arrival() {
             panic!()
         };
         assert!(matches!(request(&mut p, false, list), Ok(Reply::Result(_))));
-        let own = origin_link(&mut p, 11, Some(true));
+        register_reader(&mut p, 1, 11);
         p.post(A, "a2");
-        let result = p.d.poll_link(B, id, Some(own), p.now);
+        let result = p.d.poll(B, id, p.now);
         if read_first {
             assert_eq!(result.unwrap_err(), ENDED);
             assert_eq!(p.delivery(0), Delivery::Unread);
