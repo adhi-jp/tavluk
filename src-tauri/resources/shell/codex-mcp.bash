@@ -35,8 +35,14 @@ conversation() {
     sessions=$(readlink -e -- "$home/sessions") || return 1
     [[ -d $sessions ]] || return 1
     for fd in "/proc/$parent/fd/"*; do
-        path=$(readlink "$fd") || return 1
-        [[ ${path##*/} == rollout-*.jsonl* ]] || continue
+        IFS= read -r -d '' path < <(readlink -z -- "$fd") || return 1
+        if [[ ${path##*/} != rollout-*.jsonl* ]]; then
+            # A rollout may have been renamed completely while still open.
+            if [[ $path == "$sessions/"* ]]; then
+                [[ -d $fd && $fd -ef $path ]] || return 1
+            fi
+            continue
+        fi
         # A moved or deleted rollout can still belong to the active conversation.
         [[ $path == "$sessions/"*.jsonl ]] || return 1
         [[ ! ${seen[$path]-} ]] || continue
@@ -51,7 +57,7 @@ conversation() {
 # At startup even one subagent makes the helper's identity uncertain.
 initial_clear() {
     local deadline=$1 home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
-    local exe sessions= fd_dir=/proc/$parent/fd attempt i path seen= match line main
+    local exe sessions= fd_dir=/proc/$parent/fd attempt complete i fd path seen= match line main
     local -a fds paths current
     IFS= read -r -d '' exe < <(readlink -z -- "$codex") || return 1
     [[ ${exe##*/} == codex && $home == /* ]] || return 1
@@ -68,16 +74,27 @@ initial_clear() {
         # Only a complete readlink writes the extra empty entry. Keep any rollout
         # seen in a partial result when checking subsequent scans.
         mapfile -d '' -t paths < <(readlink -z -- "${fds[@]}" && printf '\0') || return 1
+        complete=
+        if (( ${#paths[@]} == ${#fds[@]} + 1 )) && [[ -z ${paths[-1]} ]]; then
+            complete=1
+        fi
         match=
         for i in "${!paths[@]}"; do
             path=${paths[i]}
-            [[ ${path##*/} == rollout-*.jsonl* ]] || continue
+            if [[ ${path##*/} != rollout-*.jsonl* ]]; then
+                if [[ $sessions && $path == "$sessions/"* ]]; then
+                    [[ $complete ]] || return 1
+                    fd=${fds[i]}
+                    [[ -d $fd && $fd -ef $path ]] || return 1
+                fi
+                continue
+            fi
             [[ $sessions && $path == "$sessions/"*.jsonl ]] || return 1
             [[ ! $seen || $path == "$seen" ]] || return 1
             seen=$path
             match=$i
         done
-        if (( ${#paths[@]} == ${#fds[@]} + 1 )) && [[ -z ${paths[-1]} ]]; then
+        if [[ $complete ]]; then
             [[ ! $seen || $match ]] || return 1
             if [[ ! $match ]] || read_rollout_line "${fds[match]}" "$seen" line; then
                 current=("$fd_dir/"*)

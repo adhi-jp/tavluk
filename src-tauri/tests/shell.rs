@@ -313,7 +313,16 @@ expect looking 17
 mv -- "$other.bak" "$dir/${other##*/}"
 echo 17 >&7
 expect looking 17
-exec 10>&-
+mv -- "$dir/${other##*/}" "$sessions/active"
+echo 17 >&7
+expect looking 17
+# Losing the trailing newline would make the later descriptor look like the old main.
+exec 11>&10 10>&9
+mv -- "$sessions/active" "$main"$'\n'
+echo 17 >&7
+expect looking 17
+exec 11>&-
+exec 10<"$sessions"
 echo 17 >&7
 delivered 17
 
@@ -429,6 +438,15 @@ startup 0
 exec 9>>"$main"
 exec 10>&-
 startup 1
+exec 10>"$other"
+meta new new >&10; echo >&10
+mv -- "$other" "$sessions/active.jsonl"
+startup 0
+mv -- "$sessions/active.jsonl" "$sessions/active"
+startup 0
+exec 10<"$sessions"
+startup 1
+exec 10<&-
 echo passed
 "###;
     let result = std::process::Command::new("wsl.exe")
