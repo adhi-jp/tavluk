@@ -261,13 +261,10 @@ fn discovery_handshake_tools_and_acknowledgements() {
             result["serverInfo"],
             json!({"name":"tavluk","version":env!("CARGO_PKG_VERSION")})
         );
-        let first = result["instructions"]
-            .as_str()
-            .unwrap()
-            .lines()
-            .next()
-            .unwrap();
+        let instructions = result["instructions"].as_str().unwrap();
+        let first = instructions.lines().next().unwrap();
         assert!(first.chars().count() <= 250 && first.contains("伝言"));
+        assert!(instructions.contains("A reply may start") && instructions.contains("Do not poll"));
     }
     client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     client.request(2, "tools/list", json!({}));
@@ -292,6 +289,24 @@ fn discovery_handshake_tools_and_acknowledgements() {
         ),
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
+        let description = tool["description"].as_str().unwrap();
+        if matches!(name, "list_tab_agents" | "send_tab_message") {
+            for hint in [
+                "arrives",
+                "now",
+                "after_turn",
+                "estimate",
+                "does not guarantee delivery",
+                "has read",
+                "needs_user",
+            ] {
+                assert!(description.contains(hint), "{description}");
+            }
+            assert_eq!(
+                description.contains("tell_user"),
+                name == "send_tab_message"
+            );
+        }
         if name == "list_tab_agents" {
             let schema = &tool["inputSchema"];
             assert_eq!(schema["required"], json!([]));
@@ -299,10 +314,9 @@ fn discovery_handshake_tools_and_acknowledgements() {
             assert_eq!(after["type"], json!(["string", "null"]));
             assert_eq!(after["pattern"], "^a[1-9][0-9]{0,19}-[0-9a-f]{16}$");
             assert!(after["description"].as_str().unwrap().contains("next"));
-            assert!(tool["description"].as_str().unwrap().contains("after"));
+            assert!(description.contains("next") && description.contains("as after"));
         }
         if name == "read_tab_messages" {
-            let description = tool["description"].as_str().unwrap();
             for field in [
                 "send_tab_message",
                 "sent_more",
