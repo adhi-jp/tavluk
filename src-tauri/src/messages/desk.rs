@@ -207,6 +207,20 @@ struct Receipt {
     free: bool,
 }
 
+// Keep the sender's outstanding notice when the letter leaves the page.
+struct FailedDelivery {
+    id: u64,
+    session: Option<String>,
+    to: Side,
+    told: Told,
+}
+
+impl FailedDelivery {
+    fn ready(&self, session: &Option<String>) -> bool {
+        self.told == Told::No && &self.session == session
+    }
+}
+
 impl Message {
     fn receipt(&self) -> Receipt {
         Receipt {
@@ -308,6 +322,7 @@ struct Agent {
     address: String,
     kind: Kind,
     receipts: VecDeque<Receipt>,
+    failures: Vec<FailedDelivery>,
     attempt: Option<Attempt>,
     queued: Vec<QueuedTurn>,
     check: Option<Check>,
@@ -315,6 +330,11 @@ struct Agent {
 }
 
 impl Agent {
+    fn trim_failures(&mut self) {
+        // All conversations share the limit. Reads in flight keep their place.
+        limit_history(&mut self.failures, |f| f.told != Told::No, drop);
+    }
+
     fn report(&mut self, before: State, state: State, now: Instant) {
         if matches!(state, State::Working | State::Blocked)
             && !matches!(before, State::Working | State::Blocked)
@@ -546,6 +566,7 @@ impl Tab {
                 address: format!("a{count}"),
                 kind,
                 receipts: VecDeque::new(),
+                failures: Vec::new(),
                 attempt: None,
                 queued: Vec::new(),
                 check: None,
@@ -1322,8 +1343,10 @@ impl Desk {
 
     fn read(&mut self, key: &Key, id: u64, end: Instant, now: Instant) -> Reply {
         let tab = &self.tabs[key];
-        let address = &tab.agent.as_ref().unwrap().address;
+        let agent = tab.agent.as_ref().unwrap();
+        let address = &agent.address;
         if now < end
+            && !agent.failures.iter().any(|f| f.ready(&tab.session))
             && !self.messages.iter().any(|m| {
                 (m.letter.to.address == *address && m.letter.state == Delivery::Unread)
                     || (m.mine(address, &tab.session) && m.wakes_reader(now))
@@ -1334,39 +1357,46 @@ impl Desk {
         }
         let mut messages = Vec::new();
         let mut more = 0;
-        let mut sent = Vec::new();
         let mut left = BATCH;
         let group = self.places.get(&key.id).map(|p| p.group_id);
+        // Failures can leave the page in a different order from their message ids.
+        let mut sent = BTreeMap::new();
+        let mut report = |letter_id, to: &Side, way: Option<Way>| {
+            // Show a new name only while the sender may still see it.
+            let place = self
+                .places
+                .get(&to.key.id)
+                .filter(|p| self.setting == Setting::All || Some(p.group_id) == group);
+            let tab = place.map_or(&to.tab, |place| &place.tab);
+            let mut item = json!({ "id": name(letter_id), "to": to.address, "tab": tab });
+            if let Some(way) = way {
+                item["state"] = json!(Delivery::Unread);
+                way.describe(&mut item, tab);
+            } else {
+                item["state"] = json!(Delivery::Undelivered);
+                item["tell_user"] =
+                    format!("タブ「{tab}」に伝言が届きませんでした。送り先を確認してください。")
+                        .into();
+            }
+            sent.insert(letter_id, item);
+        };
         for m in &mut self.messages {
             if m.mine(address, &tab.session) {
                 let letter = &m.letter;
-                // Show a new name only while the sender may still see it.
-                let place = self
-                    .places
-                    .get(&letter.to.key.id)
-                    .filter(|p| self.setting == Setting::All || Some(p.group_id) == group);
-                let to = place.map_or(&letter.to.tab, |place| &place.tab);
-                let mut item = json!({
-                    "id": name(letter.id), "to": letter.to.address, "tab": to, "state": letter.state
-                });
                 match letter.state {
                     Delivery::Unread => {
                         let way = self.tabs[&letter.to.key].way(m.called, now);
-                        way.describe(&mut item, to);
                         if matches!(way, Way::NeedsUser) && m.told == Told::No {
                             m.told = Told::InRead(id);
                         }
+                        report(letter.id, &letter.to, Some(way));
                     }
                     Delivery::Undelivered if m.told == Told::No => {
-                        item["tell_user"] = format!(
-                            "タブ「{to}」に伝言が届きませんでした。送り先を確認してください。"
-                        )
-                        .into();
                         m.told = Told::InRead(id);
+                        report(letter.id, &letter.to, None);
                     }
                     _ => continue,
                 }
-                sent.push(item);
             } else if m.letter.to.address == *address && m.letter.state == Delivery::Unread {
                 let letter = &mut m.letter;
                 let len = letter.text.chars().count();
@@ -1389,7 +1419,15 @@ impl Desk {
                 self.changed = true;
             }
         }
-        self.tabs.get_mut(key).unwrap().waits.remove(&id);
+        let tab = self.tabs.get_mut(key).unwrap();
+        tab.waits.remove(&id);
+        for f in &mut tab.agent.as_mut().unwrap().failures {
+            if f.ready(&tab.session) {
+                f.told = Told::InRead(id);
+                report(f.id, &f.to, None);
+            }
+        }
+        let sent: Vec<_> = sent.into_values().collect();
         self.refresh(now);
         let mut note = NOTE.to_owned();
         if more > 0 {
@@ -1422,6 +1460,9 @@ impl Desk {
                 m.told = Told::Yes;
             }
         }
+        for agent in self.tabs.values_mut().filter_map(|t| t.agent.as_mut()) {
+            agent.failures.retain(|f| f.told != Told::InRead(id));
+        }
         self.trim();
     }
 
@@ -1436,8 +1477,31 @@ impl Desk {
                 m.told = Told::No;
             }
         }
+        for agent in self.tabs.values_mut().filter_map(|t| t.agent.as_mut()) {
+            for f in &mut agent.failures {
+                if f.told == Told::InRead(id) {
+                    f.told = Told::No;
+                }
+            }
+            agent.trim_failures();
+        }
         self.refresh(now);
     }
+}
+
+fn limit_history<T>(items: &mut Vec<T>, keep: impl Fn(&T) -> bool, removed: impl FnMut(T)) {
+    if items.len() <= HISTORY {
+        return;
+    }
+    let excess = items
+        .iter()
+        .filter(|m| !keep(m))
+        .count()
+        .saturating_sub(HISTORY);
+    items
+        .extract_if(.., |m| !keep(m))
+        .take(excess)
+        .for_each(removed);
 }
 
 fn fail(attempt: &mut Attempt, messages: &mut [Message]) {
@@ -1511,22 +1575,25 @@ impl Desk {
     }
 
     fn trim(&mut self) {
-        if self.messages.len() <= HISTORY {
-            return;
-        }
-        let mut drop = self
-            .messages
-            .iter()
-            .filter(|m| !m.keep())
-            .count()
-            .saturating_sub(HISTORY);
-        self.messages.retain(|m| {
-            if drop == 0 || m.keep() {
-                return true;
-            }
-            drop -= 1;
+        limit_history(&mut self.messages, Message::keep, |m| {
             self.changed = true;
-            false
+            let letter = m.letter;
+            if letter.state == Delivery::Undelivered
+                && m.told == Told::No
+                && let Some(agent) = self
+                    .tabs
+                    .get_mut(&letter.from.key)
+                    .and_then(|t| t.agent.as_mut())
+                && agent.address == letter.from.address
+            {
+                agent.failures.push(FailedDelivery {
+                    id: letter.id,
+                    session: m.session,
+                    to: letter.to,
+                    told: Told::No,
+                });
+                agent.trim_failures();
+            }
         });
     }
 

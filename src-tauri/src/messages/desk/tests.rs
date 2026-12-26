@@ -831,6 +831,195 @@ fn fill_history_from_b(p: &mut Pair) {
 }
 
 #[test]
+fn trimmed_failure_ends_the_senders_wait_without_starting_a_turn() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    fill_history_from_b(&mut p);
+    p.state(A, Done);
+    let hook = p.rest(A, Source::Stop);
+    let wait = p.wait(A);
+    p.d.close(&key(B), p.now);
+    let page = p.d.page();
+    assert_eq!(page.len(), HISTORY);
+    assert_eq!(page.last().unwrap()["id"], 2);
+    let Reply::Read(id, v) = p.poll(A, wait) else {
+        panic!("the sender is still waiting")
+    };
+    assert_eq!(v["sent"][0]["id"], "m1");
+    assert_eq!(v["sent"][0]["state"], "undelivered");
+    assert_eq!(p.take(A)["sent"], json!([]));
+    p.d.undo(id, p.now);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.take(A)["sent"], v["sent"]);
+    assert_eq!(p.take(A)["sent"], json!([]));
+    assert!(p.d.resting(hook));
+    assert_eq!(p.d.page(), page);
+}
+
+#[test]
+fn trimmed_failures_keep_send_order_and_respect_the_current_range() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    let (read, _) = p.read(B);
+    p.post(A, "a2");
+    fill_history_from_b(&mut p);
+    let last = p.post(A, "a2");
+    // m2 leaves the page before m1. The last message stays on it.
+    let mut moved = places("different");
+    moved.get_mut(&key(B).id).unwrap().tab = "private".into();
+    p.d.sweep(Setting::Group, moved.clone(), p.now);
+    p.d.undo(read, p.now);
+    let (id, v) = p.read(A);
+    let sent = v["sent"].as_array().unwrap();
+    assert_eq!(sent.len(), 3);
+    for (item, expected) in sent
+        .iter()
+        .zip([json!("m1"), json!("m2"), last["id"].clone()])
+    {
+        let mut notice = sent[2].clone();
+        notice["id"] = expected;
+        assert_eq!(*item, notice);
+        assert_eq!(item["tab"], "窓two");
+        assert!(!item.to_string().contains("private"));
+    }
+    p.d.undo(id, p.now);
+    p.d.sweep(Setting::All, moved, p.now);
+    let v = p.take(A);
+    assert_eq!(v["sent"][0]["tab"], "private");
+    assert!(
+        v["sent"][0]["tell_user"]
+            .as_str()
+            .unwrap()
+            .contains("private")
+    );
+    assert_eq!(p.take(A)["sent"], json!([]));
+}
+
+#[test]
+fn trimmed_failures_settle_and_undo_by_read_even_in_another_session() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    p.d.use_session(A, "other", None, p.now).unwrap();
+    p.post(A, "a2");
+    fill_history_from_b(&mut p);
+    p.d.close(&key(B), p.now);
+    let (second, v) = p.read(A);
+    assert_eq!(v["sent"].as_array().unwrap().len(), 1);
+    assert_eq!(v["sent"][0]["id"], "m2");
+    p.d.use_session(A, A, None, p.now).unwrap();
+    let (first, v) = p.read(A);
+    assert_eq!(v["sent"][0]["id"], "m1");
+    p.d.settle(second);
+    p.d.use_session(A, "other", None, p.now).unwrap();
+    p.d.undo(first, p.now);
+    assert_eq!(p.take(A)["sent"], json!([]));
+    p.d.use_session(A, A, None, p.now).unwrap();
+    assert_eq!(p.take(A)["sent"], v["sent"]);
+    assert_eq!(p.take(A)["sent"], json!([]));
+}
+
+#[test]
+fn trimmed_failure_confirmed_before_leaving_the_page_is_not_reported_again() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    p.sweep(Setting::Group, "different");
+    assert_eq!(p.take(A)["sent"][0]["state"], "undelivered");
+    p.sweep(Setting::Group, "same");
+    fill_history_from_b(&mut p);
+    assert_eq!(p.d.page().last().unwrap()["id"], 2);
+    assert_eq!(p.take(A)["sent"], json!([]));
+}
+
+#[test]
+fn trimmed_failure_after_sender_replacement_cannot_reach_the_same_session() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    fill_history_from_b(&mut p);
+    p.d.prompt(&key(A), p.now);
+    p.d.link(A, Claude, p.now).unwrap();
+    p.d.use_session(A, A, None, p.now).unwrap();
+    assert_eq!(p.list(B)["agents"][0]["to"], "a3");
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    p.d.close(&key(B), p.now);
+    assert_eq!(p.d.page().last().unwrap()["id"], 2);
+    assert_eq!(p.take(A)["sent"], json!([]));
+}
+
+#[test]
+fn trimmed_failures_do_not_follow_the_tab_to_a_new_address() {
+    for off in [false, true] {
+        let mut p = Pair::new(Claude, Claude);
+        p.post(A, "a2");
+        fill_history_from_b(&mut p);
+        p.d.close(&key(B), p.now);
+        let (id, v) = p.read(A);
+        assert_eq!(v["sent"][0]["id"], "m1");
+        if off {
+            p.sweep(Setting::Off, "same");
+            p.sweep(Setting::All, "same");
+            p.d.open(key(A), A.into(), p.now);
+        } else {
+            p.d.prompt(&key(A), p.now);
+        }
+        p.d.link(A, Claude, p.now).unwrap();
+        p.d.use_session(A, A, None, p.now).unwrap();
+        p.d.undo(id, p.now);
+        assert_eq!(p.take(A)["sent"], json!([]));
+    }
+}
+
+#[test]
+fn trimmed_failures_share_one_limit_across_sessions_excluding_unconfirmed_reads() {
+    fn lose_messages(p: &mut Pair, count: usize) {
+        for _ in 0..count {
+            p.d.enter(&key(A));
+            p.post(A, "a2");
+            p.sweep(Setting::Group, "different");
+            p.sweep(Setting::Group, "same");
+        }
+    }
+
+    for settle_others_first in [false, true] {
+        let mut p = Pair::new(Claude, Claude);
+        p.post(A, "a2");
+        p.d.use_session(A, "other", None, p.now).unwrap();
+        lose_messages(&mut p, HISTORY);
+        p.d.use_session(A, A, None, p.now).unwrap();
+        let (id, v) = p.read(A);
+        assert_eq!(v["sent"][0]["id"], "m1");
+        p.d.use_session(A, "other", None, p.now).unwrap();
+        lose_messages(&mut p, HISTORY + 1);
+        // m1 is still in flight. The extra failure must already have displaced m2.
+        if !settle_others_first {
+            p.d.undo(id, p.now);
+        }
+        let mut next = 3;
+        loop {
+            let v = p.take(A);
+            let sent = v["sent"].as_array().unwrap();
+            if sent.is_empty() {
+                break;
+            }
+            for item in sent {
+                assert_eq!(item["id"], name(next));
+                next += 1;
+            }
+        }
+        assert_eq!(next, 3 + 2 * HISTORY as u64);
+        if settle_others_first {
+            p.d.undo(id, p.now);
+        }
+        p.d.use_session(A, A, None, p.now).unwrap();
+        let sent = p.take(A)["sent"].clone();
+        if settle_others_first {
+            assert_eq!(sent, v["sent"]);
+        } else {
+            assert_eq!(sent, json!([]));
+        }
+    }
+}
+
+#[test]
 fn recent_reply_survives_leaving_the_page_on_receipt() {
     let mut p = Pair::new(Claude, Claude);
     p.post(A, "a2");
