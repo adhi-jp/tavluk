@@ -1492,7 +1492,8 @@ impl Desk {
         self.expire(now);
         let mut calls = Vec::new();
         for tab in self.tabs.values_mut() {
-            if tab.agent.is_none() {
+            // Even after its deadline, a waiting read can take the message on its final poll.
+            if tab.agent.is_none() || !tab.waits.is_empty() {
                 continue;
             }
             let Way::Call(target) = tab.way(None, now) else {

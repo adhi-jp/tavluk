@@ -441,6 +441,94 @@ fn read_wait_beats_both_wakes_and_can_be_cancelled() {
     }
 }
 
+fn waiting_at_done(kind: Kind) -> (Pair, u64) {
+    let mut p = Pair::new(Claude, kind);
+    p.state(B, Working);
+    let wait = p.wait(B);
+    p.state(B, Done);
+    if kind == Claude {
+        p.rest(B, Source::Stop);
+    }
+    (p, wait)
+}
+
+fn check_read_deadline(kind: Kind) {
+    for elapsed in [99_999, 100_000, 100_001, 100_499] {
+        let (mut p, wait) = waiting_at_done(kind);
+        p.advance(elapsed);
+        p.post(A, "a2");
+        // The pipe can still return this message on its next poll.
+        assert!(p.calls().is_empty(), "{kind:?} at {elapsed} ms");
+        let Reply::Read(id, v) = p.poll(B, wait) else {
+            panic!()
+        };
+        assert_eq!(v["messages"][0]["id"], "m1");
+        p.d.settle(id);
+        assert_eq!(p.delivery(0), Delivery::Read);
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn read_wait_deadline_keeps_the_claude_hook_quiet() {
+    check_read_deadline(Claude);
+}
+
+#[test]
+fn read_wait_deadline_keeps_codex_from_starting_a_lookup() {
+    check_read_deadline(Codex);
+}
+
+fn expect_one_call(p: &mut Pair, kind: Kind) {
+    let wake = p.wake();
+    if kind == Codex {
+        assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+    }
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, wake.id);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn read_wait_deadline_cancel_or_undo_keeps_the_same_opportunity() {
+    for kind in [Claude, Codex] {
+        for cancel in [true, false] {
+            let (mut p, wait) = waiting_at_done(kind);
+            p.advance(100_001);
+            p.post(A, "a2");
+            assert!(p.calls().is_empty());
+            if cancel {
+                p.d.cancel(wait, p.now);
+            } else {
+                let Reply::Read(id, v) = p.poll(B, wait) else {
+                    panic!()
+                };
+                assert_eq!(v["messages"][0]["id"], "m1");
+                assert!(p.calls().is_empty());
+                p.d.undo(id, p.now);
+            }
+            assert_eq!(p.delivery(0), Delivery::Unread);
+            expect_one_call(&mut p, kind);
+        }
+    }
+}
+
+#[test]
+fn read_wait_deadline_an_empty_poll_and_another_tabs_wait_do_not_block_a_call() {
+    for kind in [Claude, Codex] {
+        let (mut p, wait) = waiting_at_done(kind);
+        p.advance(100_000);
+        let Reply::Read(id, v) = p.poll(B, wait) else {
+            panic!()
+        };
+        assert_eq!(v["messages"], json!([]));
+        p.d.settle(id);
+        let other = p.wait(A);
+        p.post(A, "a2");
+        expect_one_call(&mut p, kind);
+        assert_eq!(p.poll(A, other), Reply::Wait(other));
+    }
+}
+
 #[test]
 fn interrupted_read_ends_outstanding_waits_but_keeps_an_unsettled_reply() {
     for kind in [Claude, Codex] {
@@ -2914,23 +3002,25 @@ fn codex_message_during_lookup_after_a_group_move_retries_on_queue_failure() {
 
 #[test]
 fn codex_go_skips_an_unsettled_read_even_if_it_is_undone_later() {
-    for late in [false, true] {
+    for second_in_range in [false, true] {
         let mut p = Pair::new(Claude, Codex);
-        let read = p.wait(B);
-        p.state(B, Done);
-        p.advance(100000);
+        p.state(B, Working);
         p.post(A, "a2");
-        let w = p.wake();
-        // A wait that expired before lookup can still return a message.
-        let Reply::Read(id, v) = p.poll(B, read) else {
-            panic!()
-        };
+        let (id, v) = p.read(B);
         assert_eq!(v["messages"][0]["id"], "m1");
-        if late {
-            p.post(A, "a2");
+        // A second message starts lookup while the first read is still in flight.
+        p.post(A, "a2");
+        p.state(B, Done);
+        let w = p.wake();
+        if !second_in_range {
+            p.sweep(Setting::Group, "different");
+            p.sweep(Setting::Group, "same");
+            assert_eq!(p.delivery(1), Delivery::Undelivered);
         }
-        assert_eq!(p.d.go(B, w.id, B, p.now).unwrap(), late);
+        assert!(p.d.looking(B, w.id, p.now));
+        assert_eq!(p.d.go(B, w.id, B, p.now).unwrap(), second_in_range);
         p.d.undo(id, p.now);
+        assert_eq!(p.delivery(0), Delivery::Unread);
         assert!(p.d.messages[0].called.is_none());
         assert!(p.calls().is_empty());
         p.state(B, Working);
@@ -2938,9 +3028,10 @@ fn codex_go_skips_an_unsettled_read_even_if_it_is_undone_later() {
         let next = p.wake();
         assert!(p.d.go(B, next.id, B, p.now).unwrap());
         assert_eq!(p.d.messages[0].called.unwrap().attempt, next.id);
-        if late {
-            assert_eq!(p.d.messages[1].called.unwrap().attempt, w.id);
-        }
+        assert_eq!(
+            p.d.messages[1].called.map(|c| c.attempt),
+            second_in_range.then_some(w.id)
+        );
     }
 }
 
