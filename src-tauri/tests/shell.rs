@@ -182,6 +182,11 @@ mkfifo events replies
 exec 7<>replies 8<>events
 cat > mcp <<'EOF'
 [[ $1 == codex-wsl ]] || exit 1
+if [[ ${TAVLUK_TEST_STARTUP-} ]]; then
+    [[ $# == 3 && $2 ]] || exit 1
+    echo "$3"
+    exit 0
+fi
 while read -r id; do
     [[ $id != end ]] || exit 0
     echo "wake $id" >&2
@@ -201,6 +206,7 @@ case $1 in
     6) exit 1 ;;
     7) exec sleep 30 ;;
     8) echo '{'; exit 1 ;;
+    16) read -r -t 8 reply < replies && [[ $reply == "$1" ]] ;;
 esac
 EOF
 cat > queue <<'EOF'
@@ -257,6 +263,20 @@ stopped() {
 }
 meta() {
     printf '{"type":"session_meta","payload":{"id":"%s","session_id":"%s"}}' "$1" "$2"
+}
+startup() {
+    local clear status=0 started=${EPOCHREALTIME:-$SECONDS.000000}
+    clear=$(TAVLUK_TEST_STARTUP=1 timeout -s KILL 5 ./codex -c 'bash codex-mcp.bash; exit $?' </dev/null 2>/dev/null) || status=$?
+    [[ $status == 0 && $clear == "$1" ]] && return 0
+    local ended=${EPOCHREALTIME:-$SECONDS.000000}
+    local elapsed=$(( (${ended/./} - ${started/./}) / 1000 ))
+    if (( status != 0 )); then
+        printf 'startup exited with status %d after %d ms\n' "$status" "$elapsed" >&2
+    else
+        [[ $clear == [01] ]] || clear=invalid
+        printf 'expected startup flag %s, got %s after %d ms\n' "$1" "$clear" "$elapsed" >&2
+    fi
+    exit 1
 }
 main=$sessions/rollout-main.jsonl
 other=$sessions/rollout-other.jsonl
@@ -347,6 +367,48 @@ for child in "$pid" "${children[@]}" "$waiting"; do
     stopped "$child"
 done
 quiet
+
+# Let only the synthetic Codex parent exit while the go response is pending.
+exec 10>&-
+exec 9>"$main"
+meta main main >&9; echo >&9
+mkfifo leave
+exec 6<>leave
+coproc MCP {
+    exec 5<&0
+    bash codex-mcp.bash <&5 5<&- &
+    echo "$!" > events
+    read -r -t 18 <&6
+}
+owner=$MCP_PID
+exec 11>&"${MCP[1]}"
+read -r -t 2 pid <&8
+send 16
+expect go 16 main
+echo leave >&6
+wait "$owner"
+echo 16 >&7
+expect woken 16 0
+echo end >&11
+exec 11>&-
+stopped "$pid"
+
+cp "$BASH" codex
+exec 9>&-
+CODEX_HOME=$dir startup 1
+exec 9>"$main"
+meta main main >&9
+startup 0
+echo >&9
+startup 1
+exec 10>"$other"
+meta sub main >&10; echo >&10
+startup 0
+exec 9>&-
+startup 0
+exec 9>>"$main"
+exec 10>&-
+startup 1
 echo passed
 "###;
     let result = std::process::Command::new("wsl.exe")

@@ -81,7 +81,8 @@ impl Pair {
             Codex => Caller::Codex {
                 thread: session.as_deref().unwrap_or(t),
                 started: self.now,
-                link: None,
+                link: tab.link(Codex),
+                user_turn: false,
             },
         };
         self.d.call(t, caller, tool, self.now)
@@ -1076,6 +1077,7 @@ fn read_replaced_session_ends_wait_and_keeps_sent_private() {
                     thread: "new",
                     started: p.now,
                     link: None,
+                    user_turn: false,
                 };
                 p.d.call(A, caller, Tool::List, p.now).unwrap();
             }
@@ -1167,6 +1169,7 @@ fn read_answers_stay_with_the_asking_session_even_on_undo() {
                     thread: "other",
                     started: p.now,
                     link: None,
+                    user_turn: false,
                 };
                 p.d.call(A, caller, Tool::List, p.now).unwrap();
             }
@@ -2198,6 +2201,1559 @@ fn codex(thread: &str, link: Option<u64>, started: Instant) -> Caller<'_> {
         thread,
         started,
         link,
+        user_turn: false,
+    }
+}
+
+fn origin_link(p: &mut Pair, owner: u64, clear: Option<bool>) -> u64 {
+    let owner = format!("parent{owner}");
+    p.d.register(B, Codex, Some((&owner, clear)), p.now)
+        .unwrap()
+        .0
+}
+
+fn confirmed(p: &mut Pair, id: u64, ok: bool) {
+    p.d.checked(B, id, ok, p.now);
+}
+
+fn with_main_link() -> (Pair, u64) {
+    let mut p = Pair::new(Claude, Codex);
+    let initial = p.d.tabs[&key(B)].links[0].0;
+    p.d.unlink(initial, p.now);
+    let main = origin_link(&mut p, 10, Some(true));
+    (p, main)
+}
+
+fn main_call(p: &mut Pair, link: u64, tool: Tool) -> Result<Reply, String> {
+    p.d.call(B, codex("main", Some(link), p.now), tool, p.now)
+}
+
+fn main_read(p: &mut Pair, link: u64) -> Result<Value, String> {
+    let Reply::Read(id, result) = main_call(p, link, Tool::Read { wait_seconds: 0 })? else {
+        panic!()
+    };
+    p.d.settle(id);
+    Ok(result)
+}
+
+#[test]
+fn codex_origin_extra_links_cannot_steal_done_lookup_or_the_queued_turn_guard() {
+    let (mut p, main) = with_main_link();
+    p.post(A, "a2");
+    p.state(B, Working);
+    origin_link(&mut p, 10, Some(false));
+    p.state(B, Done);
+    origin_link(&mut p, 10, Some(true));
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(main));
+    let extra = origin_link(&mut p, 10, None);
+    confirmed(&mut p, extra, true);
+    assert!(p.d.looking(B, wake.id, p.now));
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+    p.d.woken(B, wake.id, true, p.now).unwrap();
+
+    p.state(B, Idle);
+    p.state(B, Working);
+    assert!(main_read(&mut p, main).is_err());
+    assert_eq!(p.delivery(0), Delivery::Unread);
+}
+
+#[test]
+fn codex_origin_extra_link_after_queue_keeps_the_free_recheck_on_the_main() {
+    let (mut p, main) = with_main_link();
+    p.post(A, "a2");
+    p.state(B, Done);
+    let first = p.wake();
+    assert_eq!(first.target, Target::Link(main));
+    assert!(p.d.go(B, first.id, "main", p.now).unwrap());
+    p.d.woken(B, first.id, true, p.now).unwrap();
+    origin_link(&mut p, 10, Some(false));
+    p.state(B, Idle);
+    p.state(B, Working);
+    p.state(B, Done);
+    let check = p.wake();
+    assert_eq!(check.target, first.target);
+    assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+    p.d.woken(B, check.id, false, p.now).unwrap();
+    assert!(p.calls().is_empty());
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+    p.state(B, Working);
+    assert_eq!(main_read(&mut p, main).unwrap()["messages"][0]["id"], "m1");
+}
+
+#[test]
+fn codex_origin_remembers_a_parent_even_with_no_links_left() {
+    for overlap in [false, true] {
+        let (mut p, main) = with_main_link();
+        if !overlap {
+            p.d.unlink(main, p.now);
+        }
+        let next = origin_link(&mut p, 10, Some(true));
+        if overlap {
+            p.d.unlink(main, p.now);
+        }
+        p.post(A, "a2");
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        assert_eq!(main_read(&mut p, next).unwrap()["messages"][0]["id"], "m1");
+        p.post(A, "a2");
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Link(next));
+    }
+}
+
+#[test]
+fn codex_origin_disconnect_does_not_restore_paid_calls_on_an_older_link() {
+    for owner in [10, 11] {
+        let (mut p, old) = with_main_link();
+        let current = origin_link(&mut p, owner, Some(true));
+        p.state(B, Working);
+        if owner == 10 {
+            // A second link of the same parent needs evidence from a tool.
+            main_call(&mut p, current, Tool::List).unwrap();
+        }
+        p.post(A, "a2");
+        p.d.unlink(current, p.now);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        main_call(&mut p, old, Tool::List).unwrap();
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Link(old));
+    }
+}
+
+#[test]
+fn codex_origin_the_first_clear_result_can_use_the_pending_done() {
+    let mut p = Pair::new(Claude, Codex);
+    let next = origin_link(&mut p, 10, None);
+    p.post(A, "a2");
+    p.state(B, Working);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    p.advance(9_999);
+    confirmed(&mut p, next, true);
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(next));
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_origin_an_unclear_parent_cannot_wake_either_program() {
+    for clear in [Some(false), None] {
+        let mut p = Pair::new(Claude, Codex);
+        if clear.is_some() {
+            // Only a secondary helper managed to register for this program.
+            let initial = p.d.tabs[&key(B)].links[0].0;
+            p.d.unlink(initial, p.now);
+        }
+        let next = origin_link(&mut p, 10, clear);
+        if clear.is_none() {
+            confirmed(&mut p, next, false);
+        }
+        p.post(A, "a2");
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        main_call(&mut p, next, Tool::List).unwrap();
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Link(next));
+    }
+}
+
+#[test]
+fn codex_origin_a_late_result_cannot_override_a_tool_or_a_new_parent() {
+    for replaced in [false, true] {
+        let mut p = Pair::new(Claude, Codex);
+        let checking = origin_link(&mut p, 10, None);
+        p.state(B, Working);
+        let current = if replaced {
+            let other = origin_link(&mut p, 11, Some(true));
+            confirmed(&mut p, checking, true);
+            other
+        } else {
+            main_call(&mut p, checking, Tool::List).unwrap();
+            confirmed(&mut p, checking, false);
+            checking
+        };
+        p.post(A, "a2");
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Link(current));
+    }
+}
+
+#[test]
+fn codex_origin_a_stale_positive_result_cannot_restore_automatic_calls() {
+    for reason in ["timeout", "disconnect", "prompt", "overlap"] {
+        let mut p = Pair::new(Claude, Codex);
+        let checking = origin_link(&mut p, 10, None);
+        match reason {
+            "timeout" => p.advance(10_000),
+            "disconnect" => p.d.unlink(checking, p.now),
+            "prompt" => p.d.prompt(&key(B), p.now),
+            _ => {
+                let other = p.d.link(B, Claude, p.now).unwrap();
+                p.d.unlink(other, p.now);
+            }
+        }
+        confirmed(&mut p, checking, true);
+        if reason == "prompt" {
+            assert_eq!(p.list(A)["agents"], json!([]));
+            assert_eq!(p.d.tabs[&key(B)].link(Codex), None);
+            continue;
+        }
+        p.post(A, "a2");
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty(), "{reason}");
+    }
+}
+
+#[test]
+fn codex_origin_only_a_matching_unexpired_probe_can_clear_a_link() {
+    let mut p = Pair::new(Claude, Codex);
+    let id = origin_link(&mut p, 10, None);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    p.d.checked(A, id, true, p.now);
+    confirmed(&mut p, id + 1, true);
+    assert!(p.calls().is_empty());
+    p.advance(10_000);
+    assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+
+    let next = origin_link(&mut p, 11, None);
+    confirmed(&mut p, next, false);
+    confirmed(&mut p, next, true);
+    p.state(B, Working);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_origin_free_recheck_cannot_start_a_turn_for_new_messages() {
+    let (mut p, first, old) = queued();
+    p.d.woken(B, first.id, true, p.now).unwrap();
+    p.state(B, Idle);
+    let other = origin_link(&mut p, 10, Some(false));
+    p.state(B, Working);
+    p.state(B, Done);
+    p.d.unlink(other, p.now);
+    assert!(p.calls().is_empty());
+    p.post(A, "a2");
+    p.state(B, Working);
+    p.state(B, Done);
+    let check = p.wake();
+    assert_eq!(check.target, Target::Link(old));
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(!p.d.go(B, check.id, "old", p.now).unwrap());
+    assert!(p.d.messages[1..].iter().all(|m| m.called.is_none()));
+    p.state(B, Working);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_origin_a_prompt_keeps_the_parent_history_until_the_tab_closes() {
+    let (mut p, _) = with_main_link();
+    p.d.prompt(&key(B), p.now);
+    origin_link(&mut p, 10, Some(true));
+    assert_eq!(p.d.tabs[&key(B)].link(Codex), None);
+    p.d.close(&key(B), p.now);
+    p.d.open(key(B), B.into(), p.now);
+    let fresh = origin_link(&mut p, 10, Some(true));
+    assert_eq!(p.d.tabs[&key(B)].link(Codex), Some(fresh));
+}
+
+#[test]
+fn codex_origin_missing_or_excess_parents_cannot_inherit_a_ready_link() {
+    for missing in [false, true] {
+        let mut p = Pair::new(Claude, Codex);
+        if missing {
+            p.d.register(B, Codex, None, p.now).unwrap();
+        } else {
+            for owner in 1..256 {
+                let id = origin_link(&mut p, owner, Some(true));
+                if owner < 255 {
+                    p.d.unlink(id, p.now);
+                }
+            }
+            assert!(p.d.tabs[&key(B)].link(Codex).is_some());
+            origin_link(&mut p, 256, Some(true));
+        }
+        p.post(A, "a2");
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn codex_mixed_parents_need_a_new_turn_with_one_main_tool() {
+    for thread in ["main", "other"] {
+        let (mut p, first) = with_main_link();
+        let second = origin_link(&mut p, 11, Some(true));
+        p.post(A, "a2");
+        p.state(B, Done);
+        let stale = p.wake();
+        p.state(B, Working);
+        if thread == "main" {
+            assert!(!p.d.go(B, stale.id, thread, p.now).unwrap());
+        }
+        main_call(&mut p, first, Tool::List).unwrap();
+        let caller = codex(thread, Some(second), p.now);
+        p.d.call(B, caller, Tool::List, p.now).unwrap();
+        main_call(&mut p, first, Tool::List).unwrap();
+        assert!(!p.d.go(B, stale.id, thread, p.now).unwrap());
+        p.d.unlink(second, p.now);
+
+        // Neither the last caller nor a repeated screen report identifies who finished.
+        p.state(B, Working);
+        p.state(B, Blocked);
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+        assert_eq!(p.delivery(0), Delivery::Unread);
+        let sent = p.take(A);
+        assert_eq!(sent["sent"][0]["arrives"], "needs_user");
+        assert!(
+            sent["sent"][0]["tell_user"]
+                .as_str()
+                .unwrap()
+                .contains("窓two")
+        );
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+        p.advance(70_001);
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+
+        p.state(B, Working);
+        main_call(&mut p, first, Tool::List).unwrap();
+        p.state(B, Done);
+        let wake = p.wake();
+        assert_eq!(wake.target, Target::Link(first));
+        assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn codex_mixed_parents_include_a_main_tool_accepted_before_working() {
+    let (mut p, first) = with_main_link();
+    let second = origin_link(&mut p, 11, Some(true));
+    assert!(matches!(
+        main_call(&mut p, first, Tool::List),
+        Ok(Reply::Result(_))
+    ));
+    p.state(B, Working);
+    main_call(&mut p, second, Tool::List).unwrap();
+    p.post(A, "a2");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+}
+
+#[test]
+fn codex_mixed_parents_exclude_siblings_and_rejected_calls() {
+    let (mut p, first) = with_main_link();
+    let other = origin_link(&mut p, 11, Some(true));
+    p.state(B, Working);
+    let expired = codex("other", Some(other), p.now);
+    main_call(&mut p, first, Tool::List).unwrap();
+    p.advance(5_000);
+    assert!(p.d.call(B, expired, Tool::List, p.now).is_err());
+    let next = origin_link(&mut p, 10, Some(false));
+    main_call(&mut p, next, Tool::List).unwrap();
+    origin_link(&mut p, 10, Some(false));
+    p.post(A, "a2");
+    p.state(B, Done);
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(next));
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+}
+
+fn main_list(p: &mut Pair, link: u64) {
+    assert!(matches!(
+        main_call(p, link, Tool::List),
+        Ok(Reply::Result(_))
+    ));
+}
+
+fn start_main(p: &mut Pair, link: u64) -> u64 {
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(link));
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+    assert!(p.calls().is_empty());
+    wake.id
+}
+
+fn unlinked_list(p: &mut Pair, thread: &str, link: Option<u64>) {
+    let caller = codex(thread, link, p.now);
+    assert!(matches!(
+        p.d.call(B, caller, Tool::List, p.now),
+        Ok(Reply::Result(_))
+    ));
+}
+
+#[test]
+fn codex_unlinked_calls_need_a_known_main_in_a_new_turn() {
+    for case in [
+        "none",
+        "other tab",
+        "known first",
+        "known last",
+        "twice",
+        "new thread",
+        "late link",
+    ] {
+        let mut p = Pair::new(Codex, Codex);
+        let mut main = p.d.tabs[&key(B)].link(Codex).unwrap();
+        let foreign = p.d.tabs[&key(A)].link(Codex).unwrap();
+        p.state(B, Working);
+        if matches!(case, "known first" | "new thread") {
+            main_list(&mut p, main);
+        }
+        let thread = if case == "new thread" {
+            "other"
+        } else {
+            "main"
+        };
+        unlinked_list(&mut p, thread, (case == "other tab").then_some(foreign));
+        p.state(B, Blocked);
+        p.state(B, Working);
+        match case {
+            "known last" => main_list(&mut p, main),
+            "twice" => unlinked_list(&mut p, thread, None),
+            "late link" => {
+                p.d.unlink(main, p.now);
+                main = origin_link(&mut p, 11, Some(true));
+                main_list(&mut p, main);
+            }
+            _ => {}
+        }
+        let sent = p.post(A, "a2");
+        p.state(B, Done);
+        assert!(p.calls().is_empty(), "{case}");
+        assert_eq!(sent["arrives"], "needs_user");
+        assert!(sent["tell_user"].is_string());
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        main_list(&mut p, main);
+        p.state(B, Done);
+        start_main(&mut p, main);
+    }
+}
+
+#[test]
+fn codex_unlinked_tools_can_exchange_messages_without_waking_a_suspended_program() {
+    let (mut p, _) = with_main_link();
+    p.d.prompt(&key(B), p.now);
+    p.state(B, Working);
+    unlinked_list(&mut p, "main", None);
+    p.post(A, "a3");
+    let caller = |now| codex("main", None, now);
+    let read = Tool::Read { wait_seconds: 0 };
+    let Reply::Read(id, result) = p.d.call(B, caller(p.now), read, p.now).unwrap() else {
+        panic!()
+    };
+    assert_eq!(result["messages"][0]["id"], "m1");
+    p.d.settle(id);
+    let answer = Tool::Send {
+        to: "m1",
+        text: "reply",
+        time: stamp(),
+    };
+    p.d.call(B, caller(p.now), answer, p.now).unwrap();
+    assert_eq!(p.take(A)["messages"][0]["text"], "reply");
+    p.post(A, "a3");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+}
+
+#[test]
+fn codex_unlinked_call_cannot_resume_the_previous_lookup() {
+    let (mut p, wake) = looking();
+    p.state(B, Working);
+    unlinked_list(&mut p, "main", None);
+    assert!(!p.d.go(B, wake.id, "main", p.now).unwrap());
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert!(p.d.messages[0].called.is_none());
+}
+
+#[test]
+fn codex_cross_recheck_recovers_the_only_remaining_parent_after_mixed_tools() {
+    for scenario in ["alone", "sibling", "disconnect after done"] {
+        let (mut p, first) = with_main_link();
+        let second = origin_link(&mut p, 11, Some(true));
+        p.post(A, "a2");
+        p.state(B, Done);
+        let initial = start_main(&mut p, second);
+        // Both tools ran before the helper reported that queue finished.
+        p.advance(1_000);
+        p.state(B, Working);
+        main_list(&mut p, first);
+        main_list(&mut p, second);
+        p.d.woken(B, initial, true, p.now).unwrap();
+        p.state(B, Idle);
+        if scenario == "sibling" {
+            origin_link(&mut p, 11, Some(false));
+        }
+        if scenario != "disconnect after done" {
+            p.d.unlink(first, p.now);
+        }
+        p.post(A, "a2");
+        p.state(B, Working);
+        assert!(main_call(&mut p, second, Tool::List).is_err());
+        p.state(B, Done);
+        if scenario == "disconnect after done" {
+            assert!(p.calls().is_empty());
+            p.d.unlink(first, p.now);
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            assert!(main_call(&mut p, second, Tool::List).is_err());
+            p.state(B, Done);
+        }
+        let check = p.wake();
+        assert_eq!(check.target, Target::Link(second));
+        assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+        assert!(p.d.messages[1].called.is_none());
+        p.state(B, Working);
+        main_list(&mut p, second);
+        p.state(B, Done);
+        let next = start_main(&mut p, second);
+        assert_eq!(p.d.messages[0].called.unwrap().attempt, initial);
+        assert_eq!(p.d.messages[1].called.unwrap().attempt, next);
+    }
+}
+
+#[test]
+fn codex_cross_a_new_registration_cannot_claim_the_callers_done() {
+    for confirmation in ["inline", "before done", "after done"] {
+        for caller in ["working", "disconnected", "before working"] {
+            let (mut p, first) = with_main_link();
+            if caller != "before working" {
+                p.state(B, Working);
+            }
+            main_list(&mut p, first);
+            if caller == "disconnected" {
+                p.d.unlink(first, p.now);
+            }
+            p.state(B, Working);
+            let second = origin_link(&mut p, 11, (confirmation == "inline").then_some(true));
+            if confirmation == "before done" {
+                confirmed(&mut p, second, true);
+            }
+            let sent = p.post(A, "a2");
+            p.state(B, Blocked);
+            p.state(B, Working);
+            p.state(B, Done);
+            assert!(p.calls().is_empty(), "{confirmation}, {caller}");
+            if confirmation == "after done" {
+                confirmed(&mut p, second, true);
+                assert!(p.calls().is_empty());
+            }
+            assert_eq!(sent["arrives"], "needs_user");
+            assert!(sent["tell_user"].is_string());
+            assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+            p.state(B, Working);
+            main_list(&mut p, second);
+            p.state(B, Done);
+            start_main(&mut p, second);
+        }
+    }
+}
+
+#[test]
+fn codex_cross_a_disconnected_callers_done_cannot_recheck_another_parent() {
+    let (mut p, first) = with_main_link();
+    let second = origin_link(&mut p, 11, Some(true));
+    p.post(A, "a2");
+    p.state(B, Done);
+    let initial = start_main(&mut p, second);
+    p.d.woken(B, initial, true, p.now).unwrap();
+    p.state(B, Idle);
+    p.state(B, Working);
+    main_list(&mut p, first);
+    p.d.unlink(first, p.now);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    p.state(B, Done);
+    let check = p.wake();
+    assert_eq!(check.target, Target::Link(second));
+    assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+}
+
+#[test]
+fn codex_cross_the_same_caller_can_reclaim_the_turn_or_idle_can_end_it() {
+    for idle in [false, true] {
+        let (mut p, first) = with_main_link();
+        p.state(B, Working);
+        main_list(&mut p, first);
+        let second = origin_link(&mut p, 11, Some(true));
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        if idle {
+            p.state(B, Idle);
+            p.state(B, Working);
+            p.state(B, Done);
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            main_list(&mut p, second);
+        } else {
+            main_list(&mut p, first);
+        }
+        assert_eq!(p.list(A)["agents"][0]["arrives"], "after_turn");
+        p.state(B, Done);
+        start_main(&mut p, if idle { second } else { first });
+    }
+}
+
+fn queued_main() -> (Pair, u64) {
+    let (mut p, main) = with_main_link();
+    p.post(A, "a2");
+    p.state(B, Done);
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(main));
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+    p.d.woken(B, wake.id, true, p.now).unwrap();
+    p.state(B, Idle);
+    (p, main)
+}
+
+fn replace_and_disconnect(p: &mut Pair) {
+    let other = origin_link(p, 11, Some(true));
+    p.d.unlink(other, p.now);
+}
+
+fn user_main(link: Option<u64>, started: Instant) -> Caller<'static> {
+    Caller::Codex {
+        thread: "main",
+        started,
+        link,
+        user_turn: true,
+    }
+}
+
+#[test]
+fn codex_boundary_a_negative_probe_keeps_the_parent_for_later_user_turns() {
+    let mut p = Pair::new(Claude, Codex);
+    let main = origin_link(&mut p, 10, None);
+    confirmed(&mut p, main, false);
+    p.state(B, Working);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    main_list(&mut p, main);
+    p.state(B, Done);
+    let id = start_main(&mut p, main);
+    p.d.woken(B, id, true, p.now).unwrap();
+    p.state(B, Idle);
+    let sibling = origin_link(&mut p, 10, None);
+    p.state(B, Working);
+    assert!(main_read(&mut p, sibling).is_err());
+    let caller = user_main(Some(sibling), p.now);
+    assert!(matches!(
+        p.d.call(B, caller, Tool::List, p.now),
+        Ok(Reply::Result(_))
+    ));
+    assert!(main_read(&mut p, main).is_err());
+    assert_eq!(p.delivery(0), Delivery::Unread);
+}
+
+#[test]
+fn codex_user_turn_can_resume_on_either_link_without_clearing_the_guard() {
+    for sibling in [false, true] {
+        let (mut p, first) = queued_main();
+        let second = origin_link(&mut p, 10, Some(false));
+        let link = if sibling { second } else { first };
+        let started = p.now;
+        let user = || user_main(Some(link), started);
+        assert_eq!(p.d.call(B, user(), Tool::List, p.now), Ok(Reply::Retry));
+        p.advance(2_000);
+        p.state(B, Working);
+        assert!(matches!(
+            p.d.call(B, user(), Tool::List, p.now),
+            Ok(Reply::Result(_))
+        ));
+        for id in [first, second] {
+            assert!(main_read(&mut p, id).is_err());
+        }
+        assert_eq!(p.delivery(0), Delivery::Unread);
+        p.state(B, Done);
+        let check = p.wake();
+        assert_eq!(check.target, Target::Link(link));
+        assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        assert_eq!(main_read(&mut p, first).unwrap()["messages"][0]["id"], "m1");
+    }
+}
+
+#[test]
+fn codex_user_turn_requests_a_new_check_only_on_the_next_done() {
+    for other in [false, true] {
+        let (mut p, link) = queued_main();
+        p.state(B, Working);
+        p.state(B, Done);
+        let old = p.wake();
+        if other {
+            assert!(!p.d.go(B, old.id, "other", p.now).unwrap());
+        }
+        p.state(B, Working);
+        let caller = user_main(Some(link), p.now);
+        assert!(matches!(
+            p.d.call(B, caller, Tool::List, p.now),
+            Ok(Reply::Result(_))
+        ));
+        assert!(!p.d.looking(B, old.id, p.now));
+        assert!(!p.d.go(B, old.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+        // No refused tool is needed to request this check.
+        p.state(B, Done);
+        let fresh = p.wake();
+        assert_ne!(fresh.id, old.id);
+        assert!(!p.d.go(B, fresh.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn codex_user_turn_still_requires_a_known_parent_for_a_guarded_thread() {
+    let (mut p, _) = with_main_link();
+    let unknown = p.d.register(B, Codex, None, p.now).unwrap().0;
+    p.state(B, Working);
+    main_list(&mut p, unknown);
+    p.post(A, "a2");
+    p.state(B, Done);
+    let id = start_main(&mut p, unknown);
+    p.d.woken(B, id, true, p.now).unwrap();
+    p.state(B, Idle);
+    p.state(B, Working);
+    for link in [None, Some(u64::MAX), Some(unknown)] {
+        assert!(
+            p.d.call(B, user_main(link, p.now), Tool::List, p.now)
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn codex_user_turn_still_requires_a_current_screen_report() {
+    for case in ["off screen", "late screen", "reset", "expired"] {
+        let (mut p, link) = queued_main();
+        let caller = user_main(Some(link), p.now);
+        match case {
+            "off screen" => p.advance(2_000),
+            "late screen" => {
+                p.advance(2_001);
+                p.state(B, Working);
+            }
+            "reset" => {
+                p.advance(1);
+                p.state(B, Error);
+                p.state(B, Working);
+            }
+            _ => {
+                p.state(B, Working);
+                p.advance(5_000);
+            }
+        }
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err(), "{case}");
+    }
+}
+
+#[test]
+fn codex_invalid_arguments_count_as_a_main_call_without_sending_or_reading() {
+    for same_parent in [false, true] {
+        let (mut p, first) = with_main_link();
+        let second = origin_link(&mut p, if same_parent { 10 } else { 11 }, Some(true));
+        p.state(B, Working);
+        main_list(&mut p, second);
+        p.post(A, "a2");
+        let error = main_call(&mut p, first, Tool::Invalid("bad address")).unwrap_err();
+        assert_eq!(error, "bad address");
+        let tab = &p.d.tabs[&key(B)];
+        assert_eq!(tab.link(Codex), Some(first));
+        assert_eq!(tab.sent, 0);
+        assert!(tab.waits.is_empty());
+        assert_eq!(p.delivery(0), Delivery::Unread);
+        p.state(B, Done);
+        if same_parent {
+            start_main(&mut p, first);
+        } else {
+            assert!(p.calls().is_empty());
+            assert_eq!(p.list(A)["agents"][0]["arrives"], "needs_user");
+        }
+    }
+}
+
+#[test]
+fn codex_invalid_arguments_still_wait_for_the_screen_and_respect_the_queue_guard() {
+    let (mut p, main) = queued_main();
+    let started = p.now;
+    let invalid = |p: &mut Pair, thread: &str| {
+        let caller = codex(thread, Some(main), started);
+        p.d.call(B, caller, Tool::Invalid("bad wait"), p.now)
+    };
+    assert_eq!(invalid(&mut p, "other"), Ok(Reply::Retry));
+    p.advance(1);
+    p.state(B, Working);
+    assert_eq!(invalid(&mut p, "main").unwrap_err(), OFF_SCREEN);
+    assert_eq!(invalid(&mut p, "other").unwrap_err(), "bad wait");
+    assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("other"));
+    assert_eq!(p.delivery(0), Delivery::Unread);
+}
+
+#[test]
+fn codex_lock_a_registration_before_the_first_call_cannot_claim_the_turn() {
+    for source in ["known", "missing", "disconnected"] {
+        let (mut p, old) = with_main_link();
+        p.state(B, Working);
+        let caller = codex("main", (source != "missing").then_some(old), p.now);
+        p.advance(1);
+        let next = origin_link(&mut p, 11, Some(true));
+        if source == "disconnected" {
+            p.d.unlink(old, p.now);
+        }
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+        let sent = p.post(A, "a2");
+        p.state(B, Done);
+        assert!(p.calls().is_empty(), "{source}");
+        assert_eq!(sent["arrives"], "needs_user");
+        p.state(B, Working);
+        main_list(&mut p, next);
+        p.state(B, Done);
+        start_main(&mut p, next);
+    }
+}
+
+#[test]
+fn codex_lock_a_foreground_change_distinguishes_parents_from_siblings() {
+    for same in [false, true] {
+        let (mut p, first) = with_main_link();
+        let next = origin_link(&mut p, 10, Some(false));
+        let old = if same {
+            first
+        } else {
+            origin_link(&mut p, 11, Some(true))
+        };
+        p.state(B, Working);
+        let caller = codex("main", Some(old), p.now);
+        p.advance(1);
+        main_list(&mut p, next);
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+        assert_eq!(p.d.tabs[&key(B)].link(Codex), Some(next));
+        p.post(A, "a2");
+        p.state(B, Done);
+        if same {
+            start_main(&mut p, next);
+        } else {
+            assert!(p.calls().is_empty());
+        }
+    }
+}
+
+#[test]
+fn codex_lock_the_original_screen_and_tool_deadlines_still_apply() {
+    for (busy, delay, hold) in [
+        (false, 2_000, true),
+        (false, 2_001, false),
+        (true, 4_999, true),
+        (true, 5_000, false),
+    ] {
+        let (mut p, old) = with_main_link();
+        p.state(B, Idle);
+        let caller = codex("main", Some(old), p.now);
+        p.advance(1);
+        let next = origin_link(&mut p, 11, Some(true));
+        if busy {
+            p.state(B, Working);
+        }
+        p.advance(delay - 1);
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+        p.state(B, Blocked);
+        p.post(A, "a2");
+        p.state(B, Done);
+        if hold {
+            assert!(p.calls().is_empty(), "{delay}");
+        } else {
+            start_main(&mut p, next);
+        }
+    }
+}
+
+#[test]
+fn codex_lock_a_previous_turn_or_prompt_cannot_block_the_new_parent() {
+    for boundary in [Idle, Error, Unknown, Shell] {
+        let (mut p, old) = with_main_link();
+        p.state(B, Working);
+        let caller = codex("main", Some(old), p.now);
+        p.advance(1);
+        p.state(B, boundary);
+        p.advance(1);
+        let next = origin_link(&mut p, 11, Some(true));
+        p.state(B, Working);
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+        p.post(A, if boundary == Shell { "a3" } else { "a2" });
+        p.state(B, Done);
+        start_main(&mut p, next);
+    }
+}
+
+#[test]
+fn codex_lock_a_call_started_before_done_cannot_cancel_its_lookup() {
+    let (mut p, old) = with_main_link();
+    p.state(B, Working);
+    let caller = codex("main", Some(old), p.now);
+    p.advance(1);
+    let next = origin_link(&mut p, 11, Some(true));
+    p.state(B, Done);
+    p.post(A, "a2");
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(next));
+    assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+}
+
+#[test]
+fn codex_lock_a_rejected_tool_is_not_a_request_to_recheck_the_queue() {
+    for overlap in [true, false] {
+        let (mut p, main) = queued_main();
+        if !overlap {
+            p.state(B, Working);
+            p.state(B, Done);
+            let check = p.wake();
+            assert!(!p.d.go(B, check.id, "other", p.now).unwrap());
+        }
+        p.state(B, Working);
+        let caller = codex("main", Some(main), p.now);
+        p.advance(1);
+        if overlap {
+            let other = p.d.link(B, Claude, p.now).unwrap();
+            p.d.unlink(other, p.now);
+        } else {
+            let sibling = origin_link(&mut p, 10, Some(false));
+            let other = codex("other", Some(sibling), p.now);
+            p.d.call(B, other, Tool::List, p.now).unwrap();
+        }
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn codex_retry_before_working_holds_even_an_existing_lookup_for_another_parent() {
+    for underway in [false, true] {
+        let (mut p, old) = with_main_link();
+        let current = origin_link(&mut p, 11, Some(true));
+        p.state(B, Done);
+        let lookup = underway.then(|| {
+            p.post(A, "a2");
+            p.wake()
+        });
+        assert_eq!(main_call(&mut p, old, Tool::List), Ok(Reply::Retry));
+        let sent = p.post(A, "a2");
+        if let Some(wake) = lookup {
+            assert_eq!(wake.target, Target::Link(current));
+            assert!(!p.d.go(B, wake.id, "main", p.now).unwrap());
+        }
+        assert_ne!(sent["arrives"], "needs_user");
+        assert!(sent.get("tell_user").is_none());
+        p.advance(1_999);
+        assert!(p.calls().is_empty());
+        p.advance(2);
+        start_main(&mut p, current);
+    }
+}
+
+#[test]
+fn codex_retry_survives_a_screen_reset_only_until_the_working_deadline() {
+    for already_ready in [false, true] {
+        let (mut p, old) = with_main_link();
+        let current = already_ready.then(|| origin_link(&mut p, 11, Some(true)));
+        p.state(B, Done);
+        let started = p.now;
+        let caller = || codex("main", Some(old), started);
+        assert_eq!(p.d.call(B, caller(), Tool::List, p.now), Ok(Reply::Retry));
+        p.advance(1);
+        p.state(B, Idle);
+        let current = current.unwrap_or_else(|| origin_link(&mut p, 11, Some(true)));
+        assert!(p.d.call(B, caller(), Tool::List, p.now).is_err());
+        p.post(A, "a2");
+        p.advance(if already_ready { 2_000 } else { 1_999 });
+        p.state(B, Working);
+        p.state(B, Done);
+        if already_ready {
+            start_main(&mut p, current);
+        } else {
+            assert!(p.calls().is_empty());
+        }
+    }
+}
+
+#[test]
+fn codex_retry_restores_only_the_live_free_check_on_the_same_done() {
+    for status in ["live", "failed", "completed", "consumed"] {
+        let (mut p, old) = with_main_link();
+        let current = origin_link(&mut p, 11, Some(true));
+        p.post(A, "a2");
+        p.state(B, Done);
+        let id = start_main(&mut p, current);
+        p.d.woken(B, id, true, p.now).unwrap();
+        p.state(B, Idle);
+        p.state(B, Working);
+        p.state(B, Done);
+        let check = p.wake();
+        match status {
+            "failed" => p.d.woken(B, check.id, false, p.now).unwrap(),
+            "completed" => assert!(!p.d.go(B, check.id, "main", p.now).unwrap()),
+            "consumed" => {
+                assert!(!p.d.go(B, check.id, "other", p.now).unwrap());
+                p.state(B, Working);
+                p.state(B, Done);
+                // A resumed thread must wait for a later Done.
+                assert!(main_call(&mut p, current, Tool::List).is_err());
+            }
+            _ => {}
+        }
+        assert_eq!(main_call(&mut p, old, Tool::List), Ok(Reply::Retry));
+        assert!(!p.d.looking(B, check.id, p.now));
+        p.advance(1_999);
+        assert!(p.calls().is_empty());
+        p.advance(2);
+        if status == "live" {
+            let fresh = p.wake();
+            assert_eq!(fresh.target, Target::Link(current));
+            assert_ne!(fresh.id, check.id);
+            assert!(!p.d.go(B, fresh.id, "main", p.now).unwrap());
+        }
+        assert!(p.calls().is_empty(), "{status}");
+    }
+}
+
+#[test]
+fn codex_retry_refusal_before_or_during_overlap_cannot_authorize_a_check() {
+    for during in [false, true] {
+        let (mut p, main) = queued_main();
+        p.state(B, Working);
+        let other = during.then(|| p.d.link(B, Claude, p.now).unwrap());
+        assert!(main_call(&mut p, main, Tool::List).is_err());
+        let other = other.unwrap_or_else(|| p.d.link(B, Claude, p.now).unwrap());
+        p.d.unlink(other, p.now);
+        p.state(B, Done);
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn codex_retry_after_overlap_can_recheck_without_resuming_paid_calls() {
+    let (mut p, main) = queued_main();
+    let other = p.d.link(B, Claude, p.now).unwrap();
+    p.d.unlink(other, p.now);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    for reconnect in [true, false] {
+        p.state(B, Working);
+        assert!(main_call(&mut p, main, Tool::List).is_err());
+        p.state(B, Done);
+        let check = p.wake();
+        assert_eq!(check.target, Target::Link(main));
+        assert!(p.d.looking(B, check.id, p.now));
+        if reconnect {
+            let other = p.d.link(B, Claude, p.now).unwrap();
+            p.d.unlink(other, p.now);
+            assert!(!p.d.looking(B, check.id, p.now));
+        } else {
+            assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        }
+        assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+        assert!(p.d.tabs[&key(B)].paused);
+    }
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    assert_eq!(p.delivery(1), Delivery::Unread);
+    p.state(B, Working);
+    main_list(&mut p, main);
+    p.state(B, Done);
+    start_main(&mut p, main);
+}
+
+#[test]
+fn codex_retry_slow_check_can_repeat_once_after_timeout_or_cancellation() {
+    for timeout in [true, false] {
+        let (mut p, main, old) = paused_check();
+        p.state(B, Working);
+        let started = p.now;
+        let caller = || codex("main", Some(main), started);
+        assert_eq!(p.d.call(B, caller(), Tool::List, p.now), Ok(Reply::Retry));
+        if timeout {
+            p.advance(5_000);
+            assert_eq!(
+                p.d.call(B, caller(), Tool::List, p.now).unwrap_err(),
+                OFF_SCREEN
+            );
+        }
+        p.state(B, Done);
+        assert!(!p.d.looking(B, old.id, p.now));
+        assert!(!p.d.go(B, old.id, "main", p.now).unwrap());
+        let fresh = p.wake();
+        assert_ne!(fresh.id, old.id);
+        assert_eq!(fresh.target, Target::Link(main));
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        assert!(!p.d.go(B, fresh.id, "main", p.now).unwrap());
+        assert!(p.d.messages[1].called.is_none());
+        assert!(p.calls().is_empty());
+    }
+}
+
+fn paused_check() -> (Pair, u64, Wake) {
+    let (mut p, main) = queued_main();
+    let other = p.d.link(B, Claude, p.now).unwrap();
+    p.d.unlink(other, p.now);
+    p.state(B, Working);
+    assert!(main_call(&mut p, main, Tool::List).is_err());
+    p.state(B, Done);
+    let check = p.wake();
+    assert!(p.d.looking(B, check.id, p.now));
+    (p, main, check)
+}
+
+#[test]
+fn codex_retry_slow_check_needs_an_uninterrupted_turn_and_an_unresolved_guard() {
+    for case in ["late screen", "overlap", "idle", "error", "confirmed"] {
+        let (mut p, main, check) = paused_check();
+        if case != "late screen" {
+            p.state(B, Working);
+        }
+        assert_eq!(main_call(&mut p, main, Tool::List), Ok(Reply::Retry));
+        match case {
+            "late screen" => {
+                p.advance(2_001);
+                p.state(B, Working);
+            }
+            "overlap" => {
+                let other = p.d.link(B, Claude, p.now).unwrap();
+                p.d.unlink(other, p.now);
+            }
+            "idle" | "error" => {
+                p.state(B, if case == "idle" { Idle } else { Error });
+                p.state(B, Working);
+            }
+            _ => {
+                assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+                main_list(&mut p, main);
+            }
+        }
+        p.state(B, Done);
+        assert!(p.calls().is_empty(), "{case}");
+    }
+}
+
+#[test]
+fn codex_refused_call_cannot_wake_another_parent() {
+    for case in [
+        "ready",
+        "probe",
+        "later link",
+        "tool before",
+        "tool after",
+        "unknown",
+        "disconnect",
+        "idle",
+    ] {
+        let (mut p, old) = queued_main();
+        let mut next = (case != "later link")
+            .then(|| origin_link(&mut p, 11, (case != "probe").then_some(true)));
+        p.state(B, Working);
+        if case == "tool before" {
+            main_list(&mut p, next.unwrap());
+        }
+        let caller = codex("main", (case != "unknown").then_some(old), p.now);
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+        match case {
+            "later link" => next = Some(origin_link(&mut p, 11, Some(true))),
+            "tool after" => main_list(&mut p, next.unwrap()),
+            "disconnect" => p.d.unlink(old, p.now),
+            _ => {}
+        }
+        let next = next.unwrap();
+        p.state(B, Blocked);
+        p.state(B, Working);
+        let sent = p.post(A, "a2");
+        if case == "idle" {
+            p.state(B, Idle);
+            p.state(B, Working);
+        }
+        p.state(B, Done);
+        if case == "probe" {
+            confirmed(&mut p, next, true);
+        }
+        assert!(p.calls().is_empty(), "{case}");
+        assert_eq!(sent["arrives"], "needs_user");
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        main_list(&mut p, next);
+        p.state(B, Done);
+        start_main(&mut p, next);
+    }
+}
+
+#[test]
+fn codex_refused_call_before_working_holds_the_previous_done_only_for_the_screen_wait() {
+    for delay in [None, Some(2_000), Some(2_001)] {
+        let (mut p, old) = queued_main();
+        let next = origin_link(&mut p, 11, Some(true));
+        p.state(B, Working);
+        p.state(B, Done);
+        assert!(main_call(&mut p, old, Tool::List).is_err());
+        p.post(A, "a2");
+        p.advance(1_999);
+        assert!(p.calls().is_empty());
+        p.advance(delay.unwrap_or(2_001) - 1_999);
+        if delay.is_some() {
+            p.state(B, Working);
+            p.state(B, Done);
+        }
+        if delay == Some(2_000) {
+            assert!(p.calls().is_empty());
+        } else {
+            start_main(&mut p, next);
+        }
+    }
+}
+
+#[test]
+fn codex_refused_stale_calls_cannot_block_the_current_parent() {
+    for reason in ["late screen", "timeout", "reset"] {
+        let (mut p, old) = queued_main();
+        let next = origin_link(&mut p, 11, Some(true));
+        let caller = codex("main", Some(old), p.now);
+        match reason {
+            "late screen" => p.advance(2_001),
+            "timeout" => {
+                p.state(B, Working);
+                p.advance(5_000);
+            }
+            _ => {
+                p.advance(1);
+                p.state(B, Error);
+            }
+        }
+        p.state(B, Working);
+        assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
+        p.post(A, "a2");
+        p.state(B, Done);
+        start_main(&mut p, next);
+    }
+}
+
+#[test]
+fn codex_refused_retry_still_counts_if_a_new_registration_interrupts_the_check() {
+    let (mut p, old) = queued_main();
+    p.state(B, Working);
+    p.state(B, Done);
+    let check = p.wake();
+    p.state(B, Working);
+    let started = p.now;
+    let caller = || codex("main", Some(old), started);
+    assert_eq!(p.d.call(B, caller(), Tool::List, p.now), Ok(Reply::Retry));
+    p.advance(1);
+    origin_link(&mut p, 11, Some(true));
+    assert!(p.d.call(B, caller(), Tool::List, p.now).is_err());
+    assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+    p.post(A, "a2");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_refused_parents_remain_distinct_throughout_the_same_turn() {
+    let (mut p, first) = queued_main();
+    let second = origin_link(&mut p, 11, Some(true));
+    p.post(A, "a2");
+    p.state(B, Done);
+    let id = start_main(&mut p, second);
+    p.d.woken(B, id, true, p.now).unwrap();
+    p.state(B, Idle);
+    p.state(B, Working);
+    assert!(main_call(&mut p, first, Tool::List).is_err());
+    p.advance(3_100);
+    assert!(main_call(&mut p, second, Tool::List).is_err());
+    p.post(A, "a2");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_sibling_cannot_read_around_a_guard_even_when_the_main_disconnects() {
+    for disconnect in ["neither", "main", "both"] {
+        let (mut p, main) = queued_main();
+        let mut other = origin_link(&mut p, 10, Some(false));
+        if disconnect != "neither" {
+            p.d.unlink(main, p.now);
+        }
+        if disconnect == "both" {
+            p.d.unlink(other, p.now);
+            other = origin_link(&mut p, 10, Some(true));
+        }
+        p.state(B, Working);
+        if disconnect != "both" {
+            assert!(main_read(&mut p, other).is_err());
+            assert_eq!(p.delivery(0), Delivery::Unread);
+            p.state(B, Done);
+            let check = p.wake();
+            let target = if disconnect == "main" { other } else { main };
+            assert_eq!(check.target, Target::Link(target));
+            assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+            p.state(B, Working);
+        }
+        assert_eq!(main_read(&mut p, other).unwrap()["messages"][0]["id"], "m1");
+    }
+}
+
+#[test]
+fn codex_sibling_one_check_covers_both_links_and_only_new_mail_can_start_work() {
+    for case in ["ready", "both retired", "failed", "paid"] {
+        let (mut p, first) = with_main_link();
+        let second = origin_link(&mut p, 10, Some(false));
+        p.post(A, "a2");
+        p.state(B, Done);
+        let initial = start_main(&mut p, first);
+        p.state(B, Working);
+        main_list(&mut p, second);
+        p.d.woken(B, initial, true, p.now).unwrap();
+        p.state(B, Idle);
+        if case == "both retired" {
+            replace_and_disconnect(&mut p);
+        }
+        p.state(B, Working);
+        assert!(main_call(&mut p, first, Tool::List).is_err());
+        let paid = case == "paid";
+        if paid {
+            p.post(A, "a2");
+        }
+        p.state(B, Done);
+        if case == "failed" {
+            let lost = p.wake();
+            p.d.woken(B, lost.id, false, p.now).unwrap();
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            p.state(B, Done);
+        }
+        let wake = p.wake();
+        if case != "both retired" {
+            assert_eq!(wake.target, Target::Link(second));
+        }
+        assert_eq!(main_call(&mut p, first, Tool::List), Ok(Reply::Retry));
+        assert_eq!(p.d.go(B, wake.id, "main", p.now).unwrap(), paid);
+        assert!(p.calls().is_empty());
+        assert_eq!(p.d.messages[0].called.unwrap().attempt, initial);
+        if paid {
+            assert_eq!(p.d.messages[1].called.unwrap().attempt, wake.id);
+        }
+        p.state(B, Working);
+        main_list(&mut p, first);
+        assert_eq!(
+            main_read(&mut p, second).unwrap()["messages"][0]["id"],
+            "m1"
+        );
+    }
+}
+
+#[test]
+fn codex_sibling_pending_alone_must_wait_for_a_fresh_done_to_recheck() {
+    let (mut p, first) = queued_main();
+    let sibling = origin_link(&mut p, 10, Some(false));
+    p.d.unlink(first, p.now);
+    let other = origin_link(&mut p, 11, Some(true));
+    p.state(B, Working);
+    p.state(B, Done);
+    p.d.unlink(other, p.now);
+    assert!(p.calls().is_empty());
+    for thread in ["other", "main"] {
+        p.state(B, Working);
+        p.state(B, Done);
+        let check = p.wake();
+        assert_eq!(check.target, Target::Link(sibling));
+        assert!(!p.d.go(B, check.id, thread, p.now).unwrap());
+        if thread == "other" {
+            p.state(B, Working);
+            p.state(B, Done);
+            assert!(p.calls().is_empty());
+            assert!(main_read(&mut p, sibling).is_err());
+            assert!(p.calls().is_empty());
+        }
+    }
+    p.state(B, Working);
+    assert_eq!(
+        main_read(&mut p, sibling).unwrap()["messages"][0]["id"],
+        "m1"
+    );
+}
+
+#[test]
+fn codex_pending_sibling_does_not_block_a_free_recheck_of_the_main() {
+    for timing in [
+        "first",
+        "between",
+        "last",
+        "drop before check",
+        "drop during check",
+    ] {
+        let (mut p, main) = queued_main();
+        let sibling = |p: &mut Pair| origin_link(p, 10, Some(false));
+        let early = (timing == "first").then(|| sibling(&mut p));
+        let other = origin_link(&mut p, 11, Some(true));
+        let between = (timing == "between").then(|| sibling(&mut p));
+        p.d.unlink(other, p.now);
+        let sibling = early.or(between).unwrap_or_else(|| sibling(&mut p));
+        p.state(B, Working);
+        assert!(main_read(&mut p, main).is_err());
+        p.state(B, Done);
+        if timing == "drop before check" {
+            p.d.unlink(sibling, p.now);
+        }
+        let check = p.wake();
+        assert_eq!(check.target, Target::Link(main));
+        if timing == "drop during check" {
+            p.d.unlink(sibling, p.now);
+        }
+        assert!(p.d.looking(B, check.id, p.now));
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        let read = main_read(&mut p, main).unwrap();
+        assert_eq!(read["messages"][0]["id"], "m1");
+        assert_eq!(read["messages"][1]["id"], "m2");
+    }
+}
+
+#[test]
+fn codex_pending_only_known_siblings_may_accompany_the_old_main() {
+    for other in ["pending", "unknown", "ready", "check only"] {
+        let (mut p, main) = queued_main();
+        origin_link(&mut p, 10, Some(false));
+        if other == "unknown" {
+            p.d.register(B, Codex, None, p.now).unwrap();
+        } else {
+            origin_link(&mut p, 12, Some(other != "pending"));
+            if other == "check only" {
+                replace_and_disconnect(&mut p);
+            }
+        }
+        p.state(B, Working);
+        assert!(main_read(&mut p, main).is_err());
+        p.state(B, Done);
+        assert!(p.calls().is_empty(), "{other}");
+    }
+}
+
+#[test]
+fn codex_pending_new_sibling_after_done_invalidates_the_old_mains_check() {
+    for started in [false, true] {
+        let (mut p, main) = queued_main();
+        replace_and_disconnect(&mut p);
+        p.state(B, Working);
+        p.state(B, Done);
+        let stale = started.then(|| p.wake());
+        origin_link(&mut p, 10, Some(false));
+        if let Some(wake) = stale {
+            assert!(!p.d.looking(B, wake.id, p.now));
+            assert!(!p.d.go(B, wake.id, "main", p.now).unwrap());
+        }
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        assert!(main_read(&mut p, main).is_err());
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Link(main));
+    }
+}
+
+#[test]
+fn codex_pending_refused_tool_must_wait_for_a_later_done_to_recheck() {
+    let (mut p, main) = queued_main();
+    replace_and_disconnect(&mut p);
+    p.state(B, Working);
+    p.state(B, Done);
+    let check = p.wake();
+    assert!(!p.d.go(B, check.id, "other", p.now).unwrap());
+    p.state(B, Working);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert!(main_read(&mut p, main).is_err());
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    p.state(B, Done);
+    let next = p.wake();
+    assert_eq!(next.target, Target::Link(main));
+    assert!(!p.d.go(B, next.id, "other", p.now).unwrap());
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    assert!(main_read(&mut p, main).is_err());
+}
+
+#[test]
+fn codex_pending_probe_reports_the_work_in_progress_until_its_deadline() {
+    let mut p = Pair::new(Claude, Codex);
+    origin_link(&mut p, 10, None);
+    p.advance(9_999);
+    for (state, expected) in [
+        (Idle, "needs_user"),
+        (Error, "needs_user"),
+        (Working, "after_turn"),
+        (Blocked, "after_turn"),
+        (Done, "now"),
+    ] {
+        p.state(B, state);
+        let sent = p.post(A, "a2");
+        assert_eq!(sent["arrives"], expected);
+        assert_eq!(sent.get("tell_user").is_some(), expected == "needs_user");
+    }
+    p.state(B, Working);
+    p.advance(1);
+    let sent = p.post(A, "a2");
+    assert_eq!(sent["arrives"], "needs_user");
+    assert!(sent["tell_user"].is_string());
+}
+
+#[test]
+fn codex_pending_sender_waits_ten_seconds_after_probe_failure_or_expiry() {
+    for failed in [false, true] {
+        let mut p = Pair::new(Claude, Codex);
+        let probe = origin_link(&mut p, 10, None);
+        p.state(B, Working);
+        p.post(A, "a2");
+        let wait = p.wait(A);
+        if failed {
+            p.advance(2_000);
+            confirmed(&mut p, probe, false);
+        } else {
+            p.advance(10_000);
+        }
+        p.advance(9_999);
+        assert_eq!(p.poll(A, wait), Reply::Wait(wait));
+        p.advance(1);
+        let Reply::Read(id, report) = p.poll(A, wait) else {
+            panic!()
+        };
+        assert_eq!(report["sent"][0]["arrives"], "needs_user");
+        assert!(report["sent"][0]["tell_user"].is_string());
+        p.d.settle(id);
     }
 }
 
@@ -2504,6 +4060,11 @@ fn codex_queued_turn_on_an_old_link_cannot_take_over_a_new_one() {
     assert!(p.d.call(B, stale(p.now), Tool::List, p.now).is_err());
     p.post(A, "a2");
     p.state(B, Done);
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    let caller = codex("new", Some(new), p.now);
+    p.d.call(B, caller, Tool::List, p.now).unwrap();
+    p.state(B, Done);
     let w = p.wake();
     assert_eq!(w.target, Target::Link(new));
     assert!(p.d.go(B, w.id, "new", p.now).unwrap());
@@ -2534,6 +4095,11 @@ fn codex_recheck_belongs_to_the_link_even_when_the_thread_id_matches() {
 
         let active = if new_message {
             p.post(A, "a2");
+            assert!(p.calls().is_empty());
+            p.state(B, Working);
+            let caller = codex("old", Some(new), p.now);
+            p.d.call(B, caller, Tool::List, p.now).unwrap();
+            p.state(B, Done);
             new
         } else {
             p.d.unlink(new, p.now);
@@ -2755,6 +4321,7 @@ fn codex_call_must_be_on_screen_within_two_seconds() {
                     thread: "other",
                     started,
                     link: None,
+                    user_turn: false,
                 },
                 Tool::List,
                 p.now,
@@ -2781,6 +4348,7 @@ fn codex_call_must_be_on_screen_within_two_seconds() {
             thread: "active",
             started,
             link: None,
+            user_turn: false,
         };
         assert!(matches!(
             p.d.call(B, caller, Tool::List, p.now),
@@ -2811,7 +4379,8 @@ fn a_program_continued_after_a_prompt_is_called_again() {
             Codex => Caller::Codex {
                 thread: B,
                 started: p.now,
-                link: None,
+                link: Some(link),
+                user_turn: false,
             },
         };
         p.d.call(B, caller, Tool::List, p.now).unwrap();
@@ -2975,6 +4544,7 @@ fn codex_that_called_last_is_called_instead_of_a_newer_suspended_one() {
         thread: B,
         started: p.now,
         link: Some(first),
+        user_turn: false,
     };
     let nobody = Tool::Send {
         to: "a0",
@@ -3221,6 +4791,7 @@ fn overlapping_links_wait_for_a_tool_call_from_the_new_program() {
                 thread: "next",
                 started: now,
                 link: Some(new),
+                user_turn: false,
             },
         };
         assert_eq!(p.list(A)["agents"][0]["to"], "a2");
@@ -3265,6 +4836,7 @@ fn overlapping_links_never_wake_a_suspended_codex_on_disconnect() {
         thread: "main",
         started: now,
         link: Some(link),
+        user_turn: false,
     };
     p.d.call(B, caller(first, p.now), Tool::List, p.now)
         .unwrap();
@@ -3349,6 +4921,7 @@ fn handoff_send_an_old_wait_does_not_promise_delivery_to_the_next_program() {
         thread: B,
         started: p.now,
         link: Some(next),
+        user_turn: false,
     };
     p.d.call(B, caller, Tool::List, p.now).unwrap();
     assert!(p.d.poll(B, wait, p.now).is_err());
@@ -3370,6 +4943,7 @@ fn overlap_cancels_a_lookup_until_the_owner_calls_after_the_conflict() {
         thread: B,
         started: now,
         link: Some(owner),
+        user_turn: false,
     };
     p.state(B, Working);
     p.d.call(B, caller(p.now), Tool::List, p.now).unwrap();
@@ -3412,6 +4986,7 @@ fn overlap_cannot_reuse_a_given_call_or_treat_a_reconnecting_owner_as_alone() {
         thread: B,
         started: p.now,
         link: Some(link),
+        user_turn: false,
     };
     p.d.call(B, caller, Tool::List, p.now).unwrap();
     p.state(B, Done);
@@ -3550,6 +5125,7 @@ fn overlap_a_prompt_excludes_suspended_links_until_they_call_again() {
         thread: B,
         started: p.now,
         link: Some(old),
+        user_turn: false,
     };
     p.d.call(B, caller, Tool::List, p.now).unwrap();
     assert!(p.d.blockers(B, Claude).contains(&old));
@@ -3580,25 +5156,52 @@ fn overlap_a_refused_call_from_a_suspended_program_still_blocks_automatic_calls(
 }
 
 #[test]
-fn overlap_same_kind_disconnect_returns_to_the_last_active_parent_after_new_work() {
+fn overlap_same_kind_disconnect_requires_a_main_tool_to_restore_the_previous_parent() {
     let mut p = Pair::new(Claude, Codex);
     let parent = p.d.tabs[&key(B)].links[0].0;
     p.d.link(B, Codex, p.now).unwrap();
     p.state(B, Working);
-    let caller = Caller::Codex {
-        thread: B,
-        started: p.now,
-        link: Some(parent),
-    };
-    p.d.call(B, caller, Tool::List, p.now).unwrap();
-    let child = p.d.link(B, Codex, p.now).unwrap();
+    let caller = |now| codex(B, Some(parent), now);
+    p.d.call(B, caller(p.now), Tool::List, p.now).unwrap();
+    let third = p.d.link(B, Codex, p.now).unwrap();
     p.state(B, Done);
-    p.d.unlink(child, p.now);
+    p.d.unlink(third, p.now);
     p.post(A, "a2");
     assert!(p.calls().is_empty());
+    // The third helper disconnected. Its program could still own the screen.
     p.state(B, Working);
     p.state(B, Done);
-    assert_eq!(p.wake().target, Target::Link(parent));
+    assert!(p.calls().is_empty());
+    p.advance(70_001);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    let sent = p.take(A);
+    let report = &sent["sent"][0];
+    assert_eq!(report["arrives"], "needs_user");
+    assert!(
+        report["tell_user"]
+            .as_str()
+            .unwrap()
+            .contains("タブ「窓two」を開き、「Tavluk の伝言を確認して」")
+    );
+
+    p.state(B, Working);
+    p.d.call(B, caller(p.now), Tool::List, p.now).unwrap();
+    p.state(B, Done);
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(parent));
+    assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+    p.d.woken(B, wake.id, true, p.now).unwrap();
+    assert!(p.calls().is_empty());
+    p.state(B, Working);
+    let read =
+        p.d.call(B, caller(p.now), Tool::Read { wait_seconds: 0 }, p.now)
+            .unwrap();
+    let Reply::Read(id, result) = read else {
+        panic!()
+    };
+    assert_eq!(result["messages"][0]["id"], "m1");
+    p.d.settle(id);
 }
 
 #[test]
@@ -3916,6 +5519,7 @@ fn sequence(seed: u64) {
                 thread: session,
                 started: p.now,
                 link: None,
+                user_turn: false,
             },
         };
         let tab = p.d.tabs.get(&key(t));

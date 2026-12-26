@@ -386,10 +386,143 @@ fn claude_tool_use_forwards_only_nonempty_string_ids_from_both_sources() {
 }
 
 #[test]
+fn codex_boundary_send_limit_includes_the_token_and_newline() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex-wsl");
+    let _link = server.expect(json!({"op":"link","agent":"codex"}));
+    let reply = client.replies();
+    // The oversized request must leave the same pipe instance free for the next call.
+    for size in [65_536, 65_537, 65_536] {
+        let mut request = json!({
+            "op":"call","agent":"codex","tool":"send_tab_message","thread":"main",
+            "token":TOKEN,"args":{"to":"a1","text":"🦀\n"}
+        });
+        let padding = "x".repeat(size - format!("{request}\n").len());
+        request["args"]["text"] = format!("🦀\n{padding}").into();
+        assert_eq!(format!("{request}\n").len(), size);
+        client.request(
+            1,
+            "tools/call",
+            json!({
+                "name":"send_tab_message","arguments":request["args"],
+                "_meta":{"threadId":"main","sessionId":"main"}
+            }),
+        );
+        if size == 65_536 {
+            let mut call = server.expect(request);
+            call.send(json!({"result":{"id":"m1"}}));
+            assert_eq!(reply()["result"]["isError"], false);
+            call.got();
+        } else {
+            let response = reply();
+            assert_eq!(response["result"]["isError"], true);
+            let text = response["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(
+                text.contains("Nothing was sent")
+                    && text.contains("too large")
+                    && text.contains("file"),
+                "{text}"
+            );
+            server.quiet();
+        }
+    }
+}
+
+#[test]
+fn codex_boundary_a_lost_send_reply_warns_against_sending_twice() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex-wsl");
+    let _link = server.expect(json!({"op":"link","agent":"codex"}));
+    let reply = client.replies();
+    let args = json!({"to":"a1","text":"hello"});
+    client.request(
+        1,
+        "tools/call",
+        json!({
+            "name":"send_tab_message","arguments":args,
+            "_meta":{"threadId":"main","sessionId":"main"}
+        }),
+    );
+    drop(server.expect(json!({
+        "op":"call","agent":"codex","tool":"send_tab_message","thread":"main","args":args
+    })));
+    let response = reply();
+    assert_eq!(response["result"]["isError"], true);
+    let text = response["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("did not confirm") && text.contains("do not resend"),
+        "{text}"
+    );
+}
+
+#[test]
+fn codex_user_turn_requires_matching_metadata_from_the_main_conversation() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex");
+    let _link = codex_link(&mut server, None);
+    let reply = client.replies();
+    let turn = |thread: &str, session: &str, trigger: Value| {
+        json!({
+            "thread_id":thread,"session_id":session,"turn_trigger":trigger
+        })
+    };
+    for (thread, session) in [("child", "main"), ("", "")] {
+        client.request(
+            1,
+            "tools/call",
+            json!({"name":"list_tab_agents","_meta":{
+                "threadId":thread,"sessionId":session,
+                "x-codex-turn-metadata":turn(thread, session, json!("user"))
+            }}),
+        );
+        assert_eq!(reply()["result"]["isError"], true);
+    }
+
+    let user = turn("main", "main", json!("user"));
+    for (metadata, marked) in [
+        (None, false),
+        (Some(json!(user.to_string())), false),
+        (Some(json!({"turn_trigger":"user"})), false),
+        (Some(json!({"thread_id":"main","session_id":"main"})), false),
+        (Some(turn("other", "main", json!("user"))), false),
+        (Some(turn("main", "other", json!("user"))), false),
+        (Some(turn("main", "main", json!(true))), false),
+        (Some(turn("main", "main", json!("User"))), false),
+        (Some(turn("main", "main", json!("queue"))), false),
+        (Some(turn("main", "main", json!("unknown"))), false),
+        (Some(user.clone()), true),
+        (Some(Value::Null), false),
+    ] {
+        let mut meta = json!({"threadId":"main","sessionId":"main"});
+        let mut args = json!({});
+        if let Some(value) = metadata {
+            meta["x-codex-turn-metadata"] = value;
+        } else {
+            args = json!({"user_turn":true,"turn_trigger":"user","x-codex-turn-metadata":user});
+        }
+        client.request(
+            2,
+            "tools/call",
+            json!({"name":"list_tab_agents","arguments":args,"_meta":meta}),
+        );
+        let mut expected = json!({
+            "op":"call","agent":"codex","thread":"main","tool":"list_tab_agents","args":args
+        });
+        if marked {
+            expected["user_turn"] = true.into();
+        }
+        let mut call = server.expect(expected);
+        call.send(json!({"result":{"agents":[]}}));
+        assert_eq!(reply()["result"]["isError"], false);
+        call.got();
+    }
+}
+
+#[test]
 fn overlapping_calls_cancel_only_the_pending_connection() {
     let mut server = Server::new();
     let mut client = server.start("mcp codex");
-    let _link = server.expect(json!({"op":"link","agent":"codex"}));
+    let _link = codex_link(&mut server, None);
     let reply = client.replies();
     for meta in [
         json!({}),
@@ -568,7 +701,11 @@ fn link_end_stops_idle_and_blocked_servers() {
         let agent = if mode == "claude" { "claude" } else { "codex" };
         for blocked in [false, true] {
             let mut client = server.start(&format!("mcp {mode}"));
-            let mut link = server.expect(json!({"op":"link","agent":agent}));
+            let mut link = if mode == "codex" {
+                codex_link(&mut server, None)
+            } else {
+                server.expect(json!({"op":"link","agent":agent}))
+            };
             if mode == "codex-wsl" {
                 link.send(json!({"wake":72}));
                 let stderr = client.0.stderr.take().unwrap();
@@ -603,6 +740,28 @@ fn link_end_stops_idle_and_blocked_servers() {
                 waiting.closed();
             }
         }
+    }
+}
+
+#[test]
+fn wsl_link_forwards_its_parent_check_without_a_native_probe() {
+    for clear in [true, false] {
+        let mut server = Server::new();
+        let mut client = server.start(&format!("mcp codex-wsl boot:ns:3:4 {}", u8::from(clear)));
+        let mut link = server.expect(json!({
+            "op":"link", "agent":"codex", "owner":"l:boot:ns:3:4", "clear":clear
+        }));
+        link.send(json!({"probe":1}));
+        link.send(json!({"wake":2}));
+        let stderr = client.0.stderr.take().unwrap();
+        bounded(move || {
+            assert_eq!(
+                BufReader::new(stderr).lines().next().unwrap().unwrap(),
+                "wake 2"
+            );
+        });
+        drop(link);
+        client.exit(0, 1000);
     }
 }
 
@@ -675,13 +834,13 @@ impl Drop for Running {
     }
 }
 
-fn codex(dir: &Path, server: &Server) -> Client {
+fn codex(dir: &Path, server: &Server, name: &str) -> Client {
     let node = Command::new("node.exe")
         .args(["-p", "process.execPath"])
         .output()
         .unwrap();
     assert!(node.status.success());
-    let exe = dir.join("codex.exe");
+    let exe = dir.join(name);
     fs::copy(std::str::from_utf8(&node.stdout).unwrap().trim(), &exe).unwrap();
     fs::write(dir.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
     fs::write(dir.join("parent.cjs"),r#"
@@ -749,15 +908,102 @@ fn queued(dir: &Path, thread: &str) -> Value {
     record["pid"].clone()
 }
 
+fn codex_link(server: &mut Server, parent: Option<&Client>) -> Pipe {
+    let (handle, pid) = match parent {
+        Some(parent) => (HANDLE(parent.0.as_raw_handle()), parent.0.id()),
+        None => (unsafe { GetCurrentProcess() }, std::process::id()),
+    };
+    let mut start = FILETIME::default();
+    unsafe {
+        GetProcessTimes(
+            handle,
+            &mut start,
+            &mut FILETIME::default(),
+            &mut FILETIME::default(),
+            &mut FILETIME::default(),
+        )
+        .unwrap();
+    }
+    let ticks = (u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime);
+    let owner = format!("w:{pid}:{ticks}");
+    server.expect(json!({"op":"link","agent":"codex","owner":owner}))
+}
+
+#[test]
+fn codex_boundary_a_renamed_parent_keeps_its_identity_but_never_clears_the_probe() {
+    for open in [false, true] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let mut server = Server::new();
+        let mut parent = codex(dir.path(), &server, "renamed.exe");
+        let reply = parent.replies();
+        let helper = Running::open(&reply());
+        let mut link = codex_link(&mut server, Some(&parent));
+        if open {
+            parent.send(json!(["one", "main", "main"]));
+            assert_eq!(reply(), true);
+        }
+        let start = Instant::now();
+        link.send(json!({"probe":41}));
+        let mut checked = server.expect(json!({"op":"checked","id":41,"clear":false}));
+        assert!(start.elapsed() < Duration::from_secs(10));
+        checked.send(json!({}));
+        checked.closed();
+        drop(link);
+        helper.stopped();
+        parent.exit(0, 1000);
+    }
+}
+
+#[test]
+fn codex_probes_once_and_only_clears_an_empty_or_single_main_session() {
+    let main = json!(["one", "main", "main"]);
+    let sub = json!(["two", "child", "main"]);
+    for (files, clear) in [
+        (vec![], true),
+        (vec![main.clone()], true),
+        (vec![sub.clone()], false),
+        (vec![main.clone(), sub], false),
+        (vec![main, json!(["two", "new", "new"])], false),
+        (vec![json!(["one", "main", "main", true])], false),
+    ] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let mut server = Server::new();
+        let mut parent = codex(dir.path(), &server, "codex.exe");
+        let reply = parent.replies();
+        let helper = Running::open(&reply());
+        let mut link = codex_link(&mut server, Some(&parent));
+        for file in &files {
+            parent.send(file.clone());
+            assert_eq!(reply(), true);
+        }
+        link.send(json!({"probe":41}));
+        let checked = server.expect(json!({"op":"checked","id":41,"clear":clear}));
+        if clear && !files.is_empty() {
+            // A second probe must not run. A wake can proceed while checked waits.
+            link.send(json!({"probe":42}));
+            link.send(json!({"wake":43}));
+            let mut go = server.expect(json!({"op":"go","id":43,"thread":"main"}));
+            go.send(json!({"go":false}));
+            let mut done = server.expect(json!({"op":"woken","id":43,"ok":false}));
+            done.send(json!({}));
+            done.closed();
+        }
+        drop(link);
+        helper.stopped();
+        checked.closed();
+        parent.exit(0, 1000);
+    }
+}
+
 #[test]
 fn codex_identifies_the_open_main_conversation_before_queueing() {
     let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let dir = temp.path();
     let mut server = Server::new();
-    let mut parent = codex(dir, &server);
+    let mut parent = codex(dir, &server, "codex.exe");
     let reply = parent.replies();
     let helper = Running::open(&reply());
-    let mut link = server.expect(json!({"op":"link","agent":"codex"}));
+    let mut link = codex_link(&mut server, Some(&parent));
     let mut hold = |spec| {
         parent.send(spec);
         assert_eq!(reply(), true);

@@ -9,6 +9,8 @@ use std::{
 
 const HISTORY: usize = 200;
 const TOOL_USES: usize = 64;
+const CODEX_OWNERS: usize = 256;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(70);
 const CODEX_GRACE: Duration = Duration::from_secs(30);
 const BUDGET: usize = 10;
@@ -22,7 +24,8 @@ const READ_FRAME: usize = 1024;
 const SENT_RESERVE: usize = 4 * 1024;
 const ENDED: &str = "This conversation ended. Read again in the current conversation.";
 const OFF_SCREEN: &str = "This Codex conversation may be off screen. Nothing was read or sent. \
-    Do not retry this turn. You can finish. Tell the user to ask again after this turn.";
+    Do not retry this turn. Tell the user to ask again after this turn with the same conversation \
+    on screen. If this keeps happening, the user can relay messages manually from Tavluk's message list.";
 const RECIPIENT: &str = "List the tab agents again and choose another agent in range.";
 const NO_PLACE: &str = "Tavluk is still saving this tab. Try again in a moment.";
 const FOLDER: usize = 1000;
@@ -82,10 +85,12 @@ pub enum Caller<'a> {
         thread: &'a str,
         started: Instant,
         link: Option<u64>,
+        user_turn: bool,
     },
 }
 
 pub enum Tool<'a> {
+    Invalid(&'static str),
     List,
     ListAfter(u64),
     Send {
@@ -320,7 +325,7 @@ enum Progress {
 
 struct QueuedTurn {
     attempt: u64,
-    link: u64,
+    parent: CodexParent,
     thread: String,
     state: QueueState,
     progress: Progress,
@@ -329,6 +334,7 @@ struct QueuedTurn {
 // A check can share the helper's lookup with a call, but cannot start a turn.
 struct Check {
     wake: Wake,
+    parent: CodexParent,
     ends: u64,
     started: Instant,
 }
@@ -341,7 +347,7 @@ struct Agent {
     attempt: Option<Attempt>,
     queued: Vec<QueuedTurn>,
     check: Option<Check>,
-    last_check: Option<(Target, u64)>,
+    last_check: Option<(CodexParent, u64)>,
 }
 
 impl Agent {
@@ -374,9 +380,9 @@ impl Agent {
         }
     }
 
-    fn confirm(&mut self, target: Target, thread: &str) {
+    fn confirm(&mut self, parent: CodexParent, thread: &str) {
         self.queued.retain_mut(|q| {
-            if Target::Link(q.link) != target {
+            if q.parent != parent {
                 return true;
             }
             if q.thread != thread {
@@ -404,8 +410,31 @@ impl Agent {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LinkState {
     Ready,
+    Checking(Instant),
+    // A previously active Codex helper may identify a queued conversation,
+    // but a disconnect is never enough to give it another paid turn.
+    CheckOnly,
     Pending,
     Suspended,
+}
+
+#[derive(Clone, Copy)]
+struct Link {
+    state: LinkState,
+    owner: Option<usize>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CodexParent {
+    Owner(usize),
+    Link(u64),
+    Unknown,
+}
+
+impl Link {
+    fn parent(self, id: u64) -> CodexParent {
+        self.owner.map_or(CodexParent::Link(id), CodexParent::Owner)
+    }
 }
 
 struct ToolUse {
@@ -423,7 +452,9 @@ struct Tab {
     /// Only while the last Done still belongs to the current program.
     done_at: Option<Instant>,
     screen_since: Option<Instant>,
-    /// A tool waiting for the screen or a lookup cannot cross a turn boundary.
+    /// Earliest start time for a newly observed call to count toward this turn.
+    turn_boundary: Instant,
+    /// A change of connections also invalidates a waiting tool.
     screen_reset: Instant,
     worked: bool,
     after_switch: AfterSwitch,
@@ -437,7 +468,16 @@ struct Tab {
     tool_uses: Vec<ToolUse>,
     agent: Option<Agent>,
     /// The last registered or foreground program comes last.
-    links: Vec<(u64, Kind, LinkState)>,
+    links: Vec<(u64, Kind, Link)>,
+    /// Keep the first registration of each parent across disconnects and prompts.
+    codex_owners: Vec<String>,
+    /// Screen reports name the tab but cannot distinguish two active parents.
+    first_parent: Option<CodexParent>,
+    /// A refused tool can identify a conflict but never claim the foreground.
+    refused: Option<(CodexParent, Instant)>,
+    /// Only a guard hit after the overlap ended can request a check while paused.
+    paused_guard: Option<Instant>,
+    mixed_parents: bool,
     /// A disconnect alone cannot tell us which program is on screen.
     paused: bool,
     waits: BTreeMap<u64, Instant>,
@@ -499,6 +539,7 @@ impl Tab {
             ends: 0,
             done_at: None,
             screen_since: Some(now),
+            turn_boundary: now,
             screen_reset: now,
             worked: false,
             after_switch: AfterSwitch::Ready,
@@ -510,6 +551,11 @@ impl Tab {
             tool_uses: Vec::new(),
             agent: None,
             links: Vec::new(),
+            codex_owners: Vec::new(),
+            first_parent: None,
+            refused: None,
+            paused_guard: None,
+            mixed_parents: false,
             paused: false,
             waits: BTreeMap::new(),
         }
@@ -519,39 +565,230 @@ impl Tab {
         self.links
             .iter()
             .rev()
-            .find_map(|&(id, k, state)| (k == kind && state == LinkState::Ready).then_some(id))
+            .find_map(|&(id, k, link)| (k == kind && link.state == LinkState::Ready).then_some(id))
     }
 
     fn connected(&self, kind: Kind) -> bool {
         self.links
             .iter()
-            .any(|&(_, k, state)| k == kind && state != LinkState::Suspended)
+            .any(|&(_, k, link)| k == kind && link.state != LinkState::Suspended)
     }
 
     fn blockers(&self, kind: Kind) -> impl Iterator<Item = u64> + '_ {
-        self.links.iter().filter_map(move |&(id, k, state)| {
-            (k != kind && state != LinkState::Suspended).then_some(id)
+        self.links.iter().filter_map(move |&(id, k, link)| {
+            (k != kind && link.state != LinkState::Suspended).then_some(id)
         })
+    }
+
+    fn codex_parent(&self, target: Target) -> Option<CodexParent> {
+        let Target::Link(id) = target else {
+            return None;
+        };
+        self.links
+            .iter()
+            .find_map(|&(l, kind, link)| (l == id && kind == Kind::Codex).then(|| link.parent(id)))
+    }
+
+    fn check_only(&self) -> Option<(u64, CodexParent)> {
+        // All live helpers must belong to one program. Prefer its most recent
+        // main, but even a pending sibling can check an existing queued turn.
+        let mut main = None;
+        let mut last = None;
+        for &(id, kind, link) in &self.links {
+            if link.state == LinkState::Suspended {
+                continue;
+            }
+            let parent = link.parent(id);
+            if kind != Kind::Codex || last.is_some_and(|(_, previous)| previous != parent) {
+                return None;
+            }
+            last = Some((id, parent));
+            match link.state {
+                LinkState::Ready if self.mixed_parents => main = last,
+                LinkState::CheckOnly => main = last,
+                LinkState::Pending => {}
+                _ => return None,
+            }
+        }
+        if main.is_some() {
+            return main;
+        }
+        let (_, parent) = last?;
+        let queued = &self.agent.as_ref()?.queued;
+        last.filter(|_| {
+            matches!(parent, CodexParent::Owner(_)) && queued.iter().any(|q| q.parent == parent)
+        })
+    }
+
+    fn recheck_link(&self, ready: Option<u64>) -> Option<u64> {
+        ready
+            .filter(|_| !self.mixed_parents)
+            .or_else(|| self.check_only().map(|(id, _)| id))
+    }
+
+    fn refused_parent(&self, now: Instant) -> Option<CodexParent> {
+        let (parent, until) = self.refused?;
+        (matches!(self.state, State::Working | State::Blocked) || now <= until).then_some(parent)
+    }
+
+    fn refuse(
+        &mut self,
+        parent: Option<CodexParent>,
+        until: Instant,
+        now: Instant,
+        guarded: bool,
+    ) -> bool {
+        let mut parent = parent.unwrap_or(CodexParent::Unknown);
+        if self.refused_parent(now).is_some_and(|old| old != parent) {
+            parent = CodexParent::Unknown;
+        }
+        if self.paused
+            && guarded
+            && matches!(parent, CodexParent::Owner(_))
+            && self.check_only().is_some_and(|(_, owner)| owner == parent)
+        {
+            self.paused_guard = Some(self.paused_guard.map_or(until, |end| end.max(until)));
+        }
+        let previous = self.refused;
+        self.refused = Some((
+            parent,
+            self.refused.map_or(until, |(_, end)| end.max(until)),
+        ));
+        self.refused != previous
+    }
+
+    fn expire_refusals(&mut self, now: Instant) {
+        if !matches!(self.state, State::Working | State::Blocked) {
+            self.refused.take_if(|(_, end)| now > *end);
+            self.paused_guard.take_if(|end| now > *end);
+        }
+    }
+
+    fn different_parent(&self, now: Instant) -> bool {
+        let refused = self.refused_parent(now);
+        if let (Some(first), Some(other)) = (self.first_parent, refused)
+            && first != other
+        {
+            return true;
+        }
+        self.first_parent.or(refused).is_some_and(|first| {
+            self.links.iter().any(|&(id, kind, link)| {
+                kind == Kind::Codex
+                    && matches!(link.state, LinkState::Ready | LinkState::Checking(_))
+                    && link.parent(id) != first
+            })
+        })
+    }
+
+    fn finish_work(&mut self, now: Instant) -> bool {
+        // A reset between two non-working reports invalidates the tool itself,
+        // but its parent still matters if Working arrives within two seconds.
+        if !matches!(self.state, State::Working | State::Blocked) {
+            return !self.paused;
+        }
+        // A conflict survives the end of work. Without a successful tool,
+        // the sole remaining program may still recheck its own queued turn.
+        self.mixed_parents |= self.different_parent(now);
+        let first = self.first_parent.take();
+        let refused = self.refused.take().map(|(parent, _)| parent);
+        let guarded = self.paused_guard.take().is_some();
+        if first.is_some() && self.mixed_parents {
+            return false;
+        }
+        if self.paused {
+            return guarded
+                && self
+                    .check_only()
+                    .is_some_and(|(_, parent)| Some(parent) == refused);
+        }
+        let Some(observed) = first.or(refused) else {
+            return true;
+        };
+        observed == CodexParent::Unknown
+            || self
+                .check_only()
+                .is_none_or(|(_, parent)| observed == parent)
+    }
+
+    fn retire_codex(&mut self) {
+        for (_, kind, link) in &mut self.links {
+            if *kind == Kind::Codex {
+                link.state = match link.state {
+                    LinkState::Ready => LinkState::CheckOnly,
+                    LinkState::Checking(_) => LinkState::Pending,
+                    other => other,
+                };
+            }
+        }
+    }
+
+    // The parent identifies siblings, not a caller's right to use the tools.
+    // A sibling cannot replace the main link or invalidate its Done.
+    fn codex_link(&mut self, origin: Option<(&str, Option<bool>)>, now: Instant) -> (Link, bool) {
+        let mut link = Link {
+            state: LinkState::Pending,
+            owner: None,
+        };
+        if let Some((owner, clear)) = origin {
+            if let Some(index) = self.codex_owners.iter().position(|o| o == owner) {
+                link.owner = Some(index);
+                if self.links.iter().any(|(_, _, old)| {
+                    old.owner == link.owner
+                        && matches!(old.state, LinkState::Ready | LinkState::Checking(_))
+                }) {
+                    return (link, true);
+                }
+            } else if self.codex_owners.len() < CODEX_OWNERS {
+                link.owner = Some(self.codex_owners.len());
+                self.codex_owners.push(owner.to_owned());
+                link.state = match clear {
+                    Some(true) => LinkState::Ready,
+                    Some(false) => LinkState::Pending,
+                    None => LinkState::Checking(now + PROBE_TIMEOUT),
+                };
+            }
+        }
+        self.retire_codex();
+        (link, false)
+    }
+
+    fn invalidate_done(&mut self) {
+        self.done_at = None;
+        self.paused_guard = None;
+        if let Some(agent) = &mut self.agent {
+            agent.check = None;
+        }
     }
 
     fn pause(&mut self) {
         // Reports identify a tab, not a program. Neither the previous Done
         // nor a waiting hook can establish who owns the next turn.
         self.paused = true;
-        self.done_at = None;
+        self.invalidate_done();
         self.hook = None;
-        for (_, _, state) in &mut self.links {
-            if *state == LinkState::Ready {
-                *state = LinkState::Pending;
+        for (_, _, link) in &mut self.links {
+            if link.state != LinkState::Suspended {
+                link.state = LinkState::Pending;
             }
         }
     }
 
     fn foreground(&mut self, kind: Kind, link: Option<u64>, now: Instant) {
+        // Even an unregistered Claude tool rules out an uncontested Codex check.
+        if self.paused && (kind == Kind::Claude || link.is_some()) {
+            self.invalidate_done();
+        }
         let id = match (link, self.links.as_slice()) {
             (Some(id), _) => id,
-            // After fg there may be just one suspended program and no client id.
-            (None, [(id, _, LinkState::Suspended)]) if !self.paused && self.agent.is_none() => *id,
+            // Only Claude can recover a lone suspended link after fg without a client id.
+            (None, [(id, _, link)])
+                if kind == Kind::Claude
+                    && link.state == LinkState::Suspended
+                    && !self.paused
+                    && self.agent.is_none() =>
+            {
+                *id
+            }
             _ => return,
         };
         if let Some(i) = self
@@ -562,13 +799,34 @@ impl Tab {
             if self.link(Kind::Codex).is_some_and(|old| old != id) {
                 self.screen_reset = now;
             }
-            self.links[i].2 = LinkState::Ready;
+            if kind == Kind::Codex {
+                self.retire_codex();
+            }
+            self.links[i].2.state = LinkState::Ready;
             self.links[i..].rotate_left(1);
             if self.blockers(kind).next().is_some() {
                 self.pause();
             } else {
                 self.paused = false;
             }
+        }
+    }
+
+    fn codex_tool(&mut self, caller: Option<CodexParent>) {
+        if let Some(parent) = caller {
+            if let Some(first) = self.first_parent {
+                self.mixed_parents |= first != parent;
+            } else {
+                self.first_parent = Some(parent);
+                if matches!(self.state, State::Working | State::Blocked) {
+                    self.mixed_parents = false;
+                }
+            }
+        } else {
+            // A tool can arrive before its link. Later registration cannot
+            // prove which program owns this turn.
+            self.first_parent.get_or_insert(CodexParent::Unknown);
+            self.mixed_parents = true;
         }
     }
 
@@ -610,6 +868,10 @@ impl Tab {
 
     fn end(&mut self) {
         self.done_at = None;
+        self.first_parent = None;
+        self.refused = None;
+        self.paused_guard = None;
+        self.mixed_parents = false;
         self.after_switch = AfterSwitch::Ready;
         self.agent = None;
         self.session = None;
@@ -648,24 +910,45 @@ impl Tab {
     }
 
     fn expire_lookups(&mut self, now: Instant) {
-        let target = self.link(Kind::Codex).map(Target::Link);
+        self.expire_refusals(now);
+        for (_, _, link) in &mut self.links {
+            if matches!(link.state, LinkState::Checking(end) if now >= end) {
+                link.state = LinkState::Pending;
+            }
+        }
+        let ready = self.link(Kind::Codex);
+        let target = ready.map(Target::Link);
+        let check_target = self.recheck_link(ready).map(Target::Link);
+        let hold = self.done_at.is_some() && !self.mixed_parents && self.different_parent(now);
         let Some(agent) = &mut self.agent else {
             return;
         };
-        let stale = |wake: Wake, ends: u64, started: Instant| {
-            self.paused
-                || self.ends != ends
-                || target != Some(wake.target)
-                || now >= started + LOOKUP_TIMEOUT
-        };
+        let stale =
+            |ends: u64, started: Instant| self.ends != ends || now >= started + LOOKUP_TIMEOUT;
         // Working or Blocked may follow Done immediately. The lookup can
         // still identify the conversation, but cannot authorize a new turn.
-        agent.check.take_if(|c| stale(c.wake, c.ends, c.started));
+        agent
+            .check
+            .take_if(|c| check_target != Some(c.wake.target) || stale(c.ends, c.started));
         if let Some(a) = &mut agent.attempt
             && a.stage == Stage::Lookup
-            && (self.done_at.is_none() || stale(a.wake, a.ends, a.started))
+            && (self.paused
+                || self.mixed_parents
+                || self.done_at.is_none()
+                || target != Some(a.wake.target)
+                || stale(a.ends, a.started))
         {
             a.stage = Stage::Failed;
+        }
+        // A tool can precede Working. Restore only live, unpaid lookups if
+        // the expected screen report never arrives.
+        if hold {
+            agent.attempt.take_if(|a| a.stage == Stage::Lookup);
+            if let Some(check) = agent.check.take()
+                && agent.last_check == Some((check.parent, check.ends))
+            {
+                agent.last_check = None;
+            }
         }
     }
 
@@ -675,7 +958,19 @@ impl Tab {
         {
             return Way::Now;
         }
-        if self.paused {
+        if self.paused || self.mixed_parents {
+            return Way::NeedsUser;
+        }
+        let last = agent.attempt.as_ref().filter(|a| a.ends == self.ends);
+        let can_start = self.done_at.is_some() && last.is_none();
+        if self.different_parent(now) {
+            if called.is_none()
+                && can_start
+                && let Some((_, end)) = self.refused
+                && self.link(Kind::Codex).is_some()
+            {
+                return Way::Soon(end);
+            }
             return Way::NeedsUser;
         }
         let busy = matches!(self.state, State::Working | State::Blocked);
@@ -689,7 +984,6 @@ impl Tab {
             return Self::grace(agent.kind, call.at, now).unwrap_or(Way::NeedsUser);
         }
         // A called turn that has not begun yet can read this message as well.
-        let last = agent.attempt.as_ref().filter(|a| a.ends == self.ends);
         let starting = || match last?.stage {
             Stage::Lookup => Some(Way::Now),
             Stage::Given(at) => Self::grace(agent.kind, at, now),
@@ -720,11 +1014,20 @@ impl Tab {
             }
             Kind::Codex => {
                 let Some(link) = self.link(Kind::Codex) else {
+                    if let Some(end) = self.links.iter().find_map(|(_, _, link)| match link.state {
+                        LinkState::Checking(end) if now < end => Some(end),
+                        _ => None,
+                    }) {
+                        if busy {
+                            return Way::Grace(end);
+                        }
+                        if self.done_at.is_some() {
+                            return Way::Soon(end);
+                        }
+                    }
                     return starting().unwrap_or(Way::NeedsUser);
                 };
-                if self.done_at.is_some()
-                    && agent.attempt.as_ref().is_none_or(|a| a.ends != self.ends)
-                {
+                if can_start {
                     Way::Call(Target::Link(link))
                 } else if busy {
                     Way::AfterTurn
@@ -863,12 +1166,13 @@ impl Desk {
         if let Some(tab) = self.tabs.get_mut(key) {
             tab.state = State::Unknown;
             tab.screen_since = Some(now);
+            tab.turn_boundary = now;
             tab.screen_reset = now;
             tab.worked = false;
             tab.end();
             tab.paused = false;
-            for (_, _, state) in &mut tab.links {
-                *state = LinkState::Suspended;
+            for (_, _, link) in &mut tab.links {
+                link.state = LinkState::Suspended;
             }
             self.refresh(now);
         }
@@ -898,9 +1202,16 @@ impl Desk {
             {
                 tab.interrupted_through = self.serial;
             }
-            tab.done_at = (state == State::Done && !tab.paused).then_some(now);
-            if !busy {
+            tab.done_at = None;
+            if busy {
+                // A refusal just before Working belongs to this turn only if
+                // the screen arrived within the original tool's two seconds.
+                tab.expire_refusals(now);
+            } else {
+                let current = tab.finish_work(now);
+                tab.done_at = (state == State::Done && current).then_some(now);
                 tab.ends += 1;
+                tab.turn_boundary = now;
                 tab.screen_reset = now;
             }
         }
@@ -922,49 +1233,99 @@ impl Desk {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn link(&mut self, token: &str, kind: Kind, now: Instant) -> Result<u64, String> {
+        let owner = format!("fixture{}", self.serial);
+        self.register(token, kind, Some((&owner, Some(true))), now)
+            .map(|(id, _)| id)
+    }
+
+    pub fn register(
+        &mut self,
+        token: &str,
+        kind: Kind,
+        origin: Option<(&str, Option<bool>)>,
+        now: Instant,
+    ) -> Result<(u64, bool), String> {
         let key = self.key(token)?;
         let id = self.next();
         let tab = self.tabs.get_mut(&key).unwrap();
+        let (mut link, sibling) = match kind {
+            Kind::Claude => (
+                Link {
+                    state: LinkState::Ready,
+                    owner: None,
+                },
+                false,
+            ),
+            Kind::Codex => tab.codex_link(origin, now),
+        };
         // The helper registers only once. Keep an overlapping connection for
         // its next tool call without letting it take over the current address.
         if tab.blockers(kind).next().is_none() {
             // The first link can arrive after Done. A later Codex link can
             // belong to a new program even before the old one disconnects.
-            let replacement =
-                tab.agent.is_some() && (kind == Kind::Codex || tab.link(kind).is_some());
+            let replacement = !sibling
+                && tab.agent.is_some()
+                && (kind == Kind::Codex || tab.link(kind).is_some());
             tab.ensure(kind, &mut self.agents)?;
             if replacement {
-                tab.done_at = None;
+                tab.invalidate_done();
                 tab.screen_reset = now;
             }
         } else {
             tab.pause();
             tab.screen_reset = now;
         }
-        let state = if tab.paused {
-            LinkState::Pending
-        } else {
-            LinkState::Ready
-        };
-        tab.links.push((id, kind, state));
+        if tab.paused {
+            link.state = LinkState::Pending;
+        }
+        tab.links.push((id, kind, link));
         self.refresh(now);
-        Ok(id)
+        Ok((id, matches!(link.state, LinkState::Checking(_))))
+    }
+
+    pub fn checked(&mut self, token: &str, id: u64, clear: bool, now: Instant) {
+        let Ok(key) = self.key(token) else {
+            return;
+        };
+        let tab = self.tabs.get_mut(&key).unwrap();
+        if let Some((_, _, link)) = tab.links.iter_mut().find(|l| l.0 == id)
+            && let LinkState::Checking(end) = link.state
+        {
+            link.state = if clear && now < end {
+                LinkState::Ready
+            } else {
+                LinkState::Pending
+            };
+            self.refresh(now);
+        }
     }
 
     pub fn unlink(&mut self, id: u64, now: Instant) {
         for tab in self.tabs.values_mut() {
-            if tab
+            let Some(i) = tab.links.iter().position(|l| l.0 == id) else {
+                continue;
+            };
+            let active = tab
                 .agent
                 .as_ref()
-                .is_some_and(|a| tab.link(a.kind) == Some(id))
-            {
-                tab.done_at = None;
+                .is_some_and(|a| tab.link(a.kind) == Some(id));
+            let previous = tab.check_only();
+            let (_, _, removed) = tab.links.remove(i);
+            // A newly eligible helper cannot recheck against the other program's Done.
+            if active || previous != tab.check_only() {
+                tab.invalidate_done();
                 tab.screen_reset = now;
             }
-            tab.links.retain(|&(link, _, _)| link != id);
-            if let Some(agent) = &mut tab.agent {
-                agent.queued.retain(|q| q.link != id);
+            let parent = removed.parent(id);
+            if let Some(agent) = &mut tab.agent
+                && !tab
+                    .links
+                    .iter()
+                    .any(|&(l, _, link)| link.parent(l) == parent)
+            {
+                agent.queued.retain(|q| q.parent != parent);
             }
             if let Some(a) = tab.attempt()
                 && a.wake.target == Target::Link(id)
@@ -1018,7 +1379,10 @@ impl Desk {
         if tab.paused {
             // SessionStart runs in a separate process. It cannot choose
             // between two live servers, and can precede its own server.
-            let mut live = tab.links.iter().filter(|l| l.2 != LinkState::Suspended);
+            let mut live = tab
+                .links
+                .iter()
+                .filter(|l| l.2.state != LinkState::Suspended);
             let one_claude = live.clone().filter(|l| l.1 == Kind::Claude).count() == 1;
             match (live.next(), live.next()) {
                 (Some(&(id, Kind::Claude, _)), None) => {
@@ -1194,42 +1558,74 @@ impl Desk {
                 thread,
                 started,
                 link,
+                user_turn,
             } => {
-                if started < tab.screen_reset || now >= started + Duration::from_secs(5) {
+                if now >= started + Duration::from_secs(5) {
                     return Err(OFF_SCREEN.into());
                 }
                 let end = started + Duration::from_secs(2);
                 let on_screen = tab.screen_since.is_some_and(|since| since <= end);
-                let done_link = tab.done_at.and_then(|_| tab.link(Kind::Codex));
-                let known = link.filter(|&id| {
-                    tab.links
-                        .iter()
-                        .any(|&(l, k, _)| l == id && k == Kind::Codex)
-                });
-                if let Some(agent) = &mut tab.agent
+                let timely = now <= end
+                    || (on_screen && matches!(tab.state, State::Working | State::Blocked));
+                let parent = link.and_then(|id| tab.codex_parent(Target::Link(id)));
+                if started < tab.screen_reset {
+                    // A link change can overtake a tool from this turn. Its
+                    // parent can still rule out a call to a different program.
+                    if started >= tab.turn_boundary && timely && tab.refuse(parent, end, now, false)
+                    {
+                        self.refresh(now);
+                    }
+                    return Err(OFF_SCREEN.into());
+                }
+                let done_parent = tab
+                    .done_at
+                    .and_then(|_| tab.recheck_link(tab.link(Kind::Codex)))
+                    .and_then(|id| tab.codex_parent(Target::Link(id)));
+                // A user can resume a conversation while a queued turn for it
+                // is still pending. Trust this call alone, never the queued turn.
+                let manual = user_turn && matches!(parent, Some(CodexParent::Owner(_)));
+                if !manual
+                    && let Some(agent) = &mut tab.agent
                     && let Some(turn) = agent.queued.iter_mut().find(|q| {
                         q.thread == thread
-                            && known.is_none_or(|id| id == q.link)
+                            && parent.is_none_or(|p| p == q.parent)
                             && q.state != QueueState::Starting
                     })
                 {
-                    if let Some(check) = &agent.check
-                        && check.wake.target == Target::Link(turn.link)
-                        && now < check.started + LOOKUP_TIMEOUT
-                        && (on_screen || now < end)
-                    {
-                        return Ok(Reply::Retry);
+                    let retry = agent.check.as_ref().is_some_and(|check| {
+                        check.parent == turn.parent
+                            && now < check.started + LOOKUP_TIMEOUT
+                            && (on_screen || now < end)
+                    });
+                    if !retry {
+                        // A refused call can be the first sign of a resumed thread.
+                        // Only a later Done can confirm it.
+                        if turn.state == QueueState::OtherThread && done_parent == Some(turn.parent)
+                        {
+                            // This Done is spent even if another tool later delays a lookup.
+                            agent.last_check = Some((turn.parent, tab.ends));
+                            agent
+                                .check
+                                .take_if(|c| c.parent == turn.parent && c.ends == tab.ends);
+                        }
+                        turn.state = QueueState::NeedsCheck;
                     }
-                    // A refused call can be the first sign of a resumed thread.
-                    // Only a later Done can confirm it.
-                    if turn.state == QueueState::OtherThread && done_link == Some(turn.link) {
-                        agent.last_check = Some((Target::Link(turn.link), tab.ends));
+                    // Even on Retry, the guard can justify a free check of
+                    // the same parent on the next Done.
+                    if timely && tab.refuse(parent, end, now, true) {
+                        self.refresh(now);
                     }
-                    turn.state = QueueState::NeedsCheck;
-                    return Err(OFF_SCREEN.into());
+                    return if retry {
+                        Ok(Reply::Retry)
+                    } else {
+                        Err(OFF_SCREEN.into())
+                    };
                 }
                 if !on_screen {
                     if now < end {
+                        if tab.refuse(parent, end, now, false) {
+                            self.refresh(now);
+                        }
                         return Ok(Reply::Retry);
                     }
                     return Err(
@@ -1237,7 +1633,11 @@ impl Desk {
                             .into(),
                     );
                 }
-                (Kind::Codex, link, Some(thread))
+                (
+                    Kind::Codex,
+                    link.filter(|_| parent.is_some()),
+                    Some((thread, parent)),
+                )
             }
         };
         tab.foreground(kind, link, now);
@@ -1246,20 +1646,26 @@ impl Desk {
             self.refresh(now);
             return Err(error);
         }
-        if let Some(thread) = session {
-            // A tool from another thread may arrive before an older lookup.
-            // It has already identified the foreground conversation.
+        if let Some((thread, parent)) = session {
+            tab.codex_tool(parent);
+            // The tool identifies the foreground conversation. Queued calls
+            // in a resumed thread still need a fresh check on Done.
             let agent = tab.agent.as_mut().unwrap();
             agent.check = None;
             for turn in &mut agent.queued {
-                if link.is_none_or(|id| turn.link == id) && turn.state == QueueState::NeedsCheck {
-                    turn.state = QueueState::OtherThread;
+                if parent.is_none_or(|p| turn.parent == p) && turn.state != QueueState::Starting {
+                    turn.state = if turn.thread == thread {
+                        QueueState::NeedsCheck
+                    } else {
+                        QueueState::OtherThread
+                    };
                 }
             }
             tab.change_session(thread);
         }
         self.refresh(now);
         match tool {
+            Tool::Invalid(reason) => Err(reason.into()),
             Tool::List => Ok(Reply::Result(self.list(&key, 0, now))),
             Tool::ListAfter(after) => Ok(Reply::Result(self.list(&key, after, now))),
             Tool::Send { to, text, time } => {
@@ -1750,23 +2156,32 @@ impl Desk {
             if tab.agent.is_none() || !tab.waits.is_empty() {
                 continue;
             }
-            let Way::Call(target) = tab.way(None, now) else {
+            let (target, can_call) = if let Way::Call(target) = tab.way(None, now) {
+                (target, true)
+            } else if tab.done_at.is_some()
+                && let Some((link, _)) = tab.check_only()
+            {
+                (Target::Link(link), false)
+            } else {
                 continue;
             };
             if !accept(target) {
                 continue;
             }
+            let parent = tab.codex_parent(target);
             let agent = tab.agent.as_mut().unwrap();
             if agent.check.is_some() {
                 continue;
             }
-            let waiting = self.messages.iter().any(|m| m.waiting(&agent.address));
-            let check = agent.last_check != Some((target, tab.ends))
-                && agent
-                    .queued
-                    .iter()
-                    .any(|q| q.state == QueueState::NeedsCheck && target == Target::Link(q.link));
-            if !waiting && !check {
+            let waiting = can_call && self.messages.iter().any(|m| m.waiting(&agent.address));
+            let check = parent.filter(|&parent| {
+                agent.last_check != Some((parent, tab.ends))
+                    && agent
+                        .queued
+                        .iter()
+                        .any(|q| q.state == QueueState::NeedsCheck && q.parent == parent)
+            });
+            if !waiting && check.is_none() {
                 continue;
             }
             self.serial += 1;
@@ -1775,10 +2190,11 @@ impl Desk {
                 target,
             };
             calls.push(wake);
-            if check {
-                agent.last_check = Some((target, tab.ends));
+            if let Some(parent) = check {
+                agent.last_check = Some((parent, tab.ends));
                 agent.check = Some(Check {
                     wake,
+                    parent,
                     ends: tab.ends,
                     started: now,
                 });
@@ -1833,7 +2249,7 @@ impl Desk {
         if let Some(check) = &check {
             let can_call = matches!(tab.way(None, now), Way::Call(t) if t == check.wake.target);
             let agent = tab.agent.as_mut().unwrap();
-            agent.confirm(check.wake.target, thread);
+            agent.confirm(check.parent, thread);
             // A letter may have arrived during a check that started without one.
             if can_call && self.messages.iter().any(|m| m.waiting(&agent.address)) {
                 agent.attempt = Some(Attempt {
@@ -1850,7 +2266,8 @@ impl Desk {
         else {
             return Ok(false);
         };
-        let Target::Link(link) = a.wake.target else {
+        let target = a.wake.target;
+        let Some(parent) = tab.codex_parent(target) else {
             return Ok(false);
         };
         tab.change_session(thread);
@@ -1860,14 +2277,14 @@ impl Desk {
         let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut().unwrap();
         if check.is_none() {
             // A fresh lookup on Done also proves the active conversation if
-            // its earlier check failed. Keep guards for every other target.
-            agent.confirm(Target::Link(link), thread);
+            // its earlier check failed. Keep guards for every other parent.
+            agent.confirm(parent, thread);
         }
         let given = agent.mark_called(&mut self.messages, id, now);
         agent.attempt.as_mut().unwrap().stage = if given {
             agent.queued.push(QueuedTurn {
                 attempt: id,
-                link,
+                parent,
                 thread: thread.into(),
                 state: QueueState::Starting,
                 progress: Progress::Running(now),

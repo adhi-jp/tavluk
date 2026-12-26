@@ -382,6 +382,22 @@ fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, &'static str> {
     value[key].as_str().filter(|s| !s.is_empty()).ok_or(INVALID)
 }
 
+// A missing or unrecognized origin leaves the link available for manual tools.
+fn codex_origin(request: &Value) -> Option<(&str, Option<bool>)> {
+    let owner = request["owner"].as_str()?;
+    if owner.len() > 128 || !owner.is_ascii() {
+        return None;
+    }
+    if owner.starts_with("l:") && owner.len() > 2 {
+        return Some((owner, Some(request["clear"].as_bool()?)));
+    }
+    let (pid, ticks) = owner.strip_prefix("w:")?.split_once(':')?;
+    let pid = pid.parse::<u32>().ok()?;
+    let ticks = ticks.parse::<u64>().ok()?;
+    (request.get("clear").is_none() && pid != 0 && owner == format!("w:{pid}:{ticks}"))
+        .then_some((owner, None))
+}
+
 impl Service {
     fn listen(&self, name: HSTRING, mut pipe: File, serve: impl Fn(File)) {
         while !self.stopped() {
@@ -464,15 +480,21 @@ impl Service {
         if request["op"] == "link" {
             let pipe = Arc::new(pipe);
             let client = client(&pipe);
-            let link = kind.and_then(|kind| {
+            let origin = client.and_then(|_| codex_origin(&request));
+            let registration = kind.and_then(|kind| {
                 self.change(|room, now| {
-                    let link = room.desk.link(token, kind, now).ok()?;
+                    let (link, probe) = room.desk.register(token, kind, origin, now).ok()?;
                     room.links.extend(client.map(|client| (client, link)));
                     room.pipes.insert(link, Arc::downgrade(&pipe));
-                    Some(link)
+                    Some((link, probe))
                 })
             });
-            self.follow(&pipe, link.map(Target::Link));
+            if let Some((id, true)) = registration
+                && !write(&mut pipe.as_ref(), json!({"probe":id}))
+            {
+                self.change(|room, now| room.desk.checked(token, id, false, now));
+            }
+            self.follow(&pipe, registration.map(|(id, _)| Target::Link(id)));
         } else if let Err(error) = self.request(&mut pipe, token, &request) {
             write(&mut pipe, json!({"error":error}));
         }
@@ -522,6 +544,27 @@ impl Service {
                 self.change(|room, now| {
                     room.desk.use_session(token, session()?, tool_use_id, now)
                 })?;
+                json!({})
+            }
+            "checked" => {
+                let id = id()?;
+                let clear = request["clear"].as_bool().ok_or(INVALID)?;
+                let pid = client(pipe).ok_or(INVALID)?;
+                // follow() may still be sleeping after the link was closed.
+                let link = self
+                    .room
+                    .lock()
+                    .unwrap()
+                    .pipes
+                    .get(&id)
+                    .and_then(Weak::upgrade);
+                if link.is_some_and(|link| available(&link).is_some()) {
+                    self.change(|room, now| {
+                        if room.links.get(&pid) == Some(&id) {
+                            room.desk.checked(token, id, clear, now);
+                        }
+                    });
+                }
                 json!({})
             }
             "looking" => {
@@ -591,7 +634,9 @@ impl Service {
                 Some(id) => room.desk.poll(token, id, now),
                 None => {
                     let caller = caller(request, started, link)?;
-                    room.desk.call(token, caller, tool(request)?, now)
+                    // Even a malformed tool call can identify who is working in the tab.
+                    let tool = tool(request).unwrap_or_else(Tool::Invalid);
+                    room.desk.call(token, caller, tool, now)
                 }
             };
             let pending = room.wakes.len();
@@ -649,6 +694,7 @@ fn caller(
             thread: field(request, "thread")?,
             started,
             link,
+            user_turn: request["user_turn"].as_bool() == Some(true),
         }),
         _ => Err(INVALID),
     }

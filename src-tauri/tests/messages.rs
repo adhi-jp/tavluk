@@ -348,7 +348,7 @@ fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
     let a = tabs.open(1);
     let b = tabs.open(2);
     let (mut claude, first) = Client::mcp(&a, "mcp claude");
-    let (mut codex, second) = Client::mcp(&b, "mcp codex-wsl");
+    let (mut codex, second) = Client::mcp(&b, "mcp codex-wsl main 1");
     let wake = lines(codex.0.stderr.take().unwrap());
     tabs.service.folder(key(2), "/work".into());
     tabs.service.report(key(1), State::Working);
@@ -425,15 +425,221 @@ fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
 }
 
 #[test]
+fn codex_origin_only_the_first_helper_gets_the_wake_and_the_old_read_is_blocked() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let mut main = Client::new(&b, "mcp codex-wsl shared 1");
+    let reply = main.replies();
+    let wake = lines(main.0.stderr.take().unwrap());
+    let peer = other(&a, "needs_user");
+    let (_extra, _) = Client::mcp(&b, "mcp codex-wsl shared 0");
+    tabs.service.report(key(2), State::Working);
+    assert_eq!(send(&a, &peer["to"], "one")["arrives"], "after_turn");
+    tabs.service.report(key(2), State::Done);
+    let id = wake().strip_prefix("wake ").unwrap().to_owned();
+    Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
+    Client::new(&b, &format!("woken {id} 1")).exit(0, TIMEOUT);
+    tabs.service.report(key(2), State::Idle);
+    tabs.service.report(key(2), State::Working);
+    main.call(1, READ, json!({}));
+    assert_eq!(reply(1)["isError"], true);
+    assert_eq!(tabs.service.page()["list"][0]["state"], "unread");
+}
+
+#[test]
+fn codex_user_turn_can_list_a_resumed_conversation_without_releasing_queued_calls() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let mut main = Client::new(&b, "mcp codex-wsl main 1");
+    let reply = main.replies();
+    let wake = lines(main.0.stderr.take().unwrap());
+    let peer = other(&a, "needs_user");
+    tabs.service.report(key(2), State::Done);
+    assert_eq!(send(&a, &peer["to"], "one")["arrives"], "now");
+    let id = wake().strip_prefix("wake ").unwrap().to_owned();
+    Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
+    Client::new(&b, &format!("woken {id} 1")).exit(0, TIMEOUT);
+    tabs.service.report(key(2), State::Idle);
+    tabs.service.report(key(2), State::Working);
+    for (id, trigger) in [(1, "queue"), (2, "unknown"), (3, "user"), (4, "queue")] {
+        let name = if trigger == "user" { LIST } else { READ };
+        main.send(json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+            "name":name,"_meta":{"threadId":"main","sessionId":"main",
+                "x-codex-turn-metadata":{"thread_id":"main","session_id":"main","turn_trigger":trigger}
+            }
+        }}));
+        assert_eq!(reply(id)["isError"], trigger != "user", "{trigger}");
+    }
+    assert_eq!(tabs.service.page()["list"][0]["state"], "unread");
+}
+
+#[test]
+fn codex_origin_a_manual_tool_can_restore_an_unconfirmed_program() {
+    for mode in ["mcp codex-wsl", "mcp codex-wsl uncertain 0"] {
+        let tabs = Tabs::new();
+        let a = tabs.open(1);
+        let b = tabs.open(2);
+        let (mut main, reply) = Client::mcp(&b, mode);
+        let wake = lines(main.0.stderr.take().unwrap());
+        let peer = other(&a, "needs_user");
+        tabs.service.report(key(2), State::Working);
+        tabs.service.report(key(2), State::Done);
+        assert_eq!(send(&a, &peer["to"], "one")["arrives"], "needs_user");
+        tabs.service.report(key(2), State::Working);
+        main.call(1, LIST, json!({}));
+        reply(1);
+        tabs.service.report(key(2), State::Done);
+        let id = wake().strip_prefix("wake ").unwrap().to_owned();
+        Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
+    }
+}
+
+#[test]
+fn codex_origin_a_native_probe_is_bound_to_the_tab_and_link() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let register = |owner: &str| {
+        let mut pipe = request(&b, json!({"op":"link","agent":"codex","owner":owner}));
+        let id = line(&mut pipe)["probe"].as_u64().unwrap();
+        (pipe, id)
+    };
+    let checked = |address, id, clear| {
+        let mut pipe = request(address, json!({"op":"checked","id":id,"clear":clear}));
+        assert_eq!(line(&mut pipe), json!({}));
+    };
+    let (_first, first) = register("w:7:123");
+    tabs.service.report(key(2), State::Done);
+    let peer = other(&a, "now");
+    send(&a, &peer["to"], "one");
+    checked(&a, first, true);
+    checked(&b, first, false);
+    checked(&b, first, true);
+    assert_eq!(agents(&a)[0]["arrives"], "needs_user");
+    let (mut second, next) = register("w:7:124");
+    tabs.service.report(key(2), State::Working);
+    tabs.service.report(key(2), State::Done);
+    checked(&b, next, true);
+    let id = line(&mut second)["wake"].as_u64().unwrap();
+    assert_eq!(
+        line(&mut request(&b, json!({"op":"go","id":id,"thread":"main"})))["go"],
+        true
+    );
+}
+
+#[test]
+fn codex_invalid_list_arguments_still_identify_the_calling_program() {
+    for same_parent in [false, true] {
+        for invalid_first in [true, false] {
+            let tabs = Tabs::new();
+            let a = tabs.open(1);
+            let b = tabs.open(2);
+            let start = |owner: &str| {
+                let mut client = Client::new(&b, &format!("mcp codex-wsl {owner} 1"));
+                let reply = client.replies();
+                client.send(json!({"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}));
+                assert_eq!(reply(0)["serverInfo"]["name"], "tavluk");
+                client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+                (client, reply)
+            };
+            let (mut alpha, rejected) = start("alpha");
+            let peer = other(&a, "needs_user");
+            let (mut beta, accepted) = start(if same_parent { "alpha" } else { "beta" });
+            // Initialization can overtake link registration. Confirm the second
+            // helper in a separate turn so an unregistered call cannot mask the bug.
+            until(|| {
+                tabs.service.report(key(2), State::Working);
+                beta.call(1, LIST, json!({}));
+                let ready =
+                    accepted(1)["isError"] == false && agents(&a)[0]["arrives"] == "after_turn";
+                tabs.service.report(key(2), State::Idle);
+                ready
+            });
+
+            tabs.service.report(key(2), State::Working);
+            for invalid in [invalid_first, !invalid_first] {
+                if invalid {
+                    alpha.call(2, LIST, json!({"after":"m1"}));
+                    let error = rejected(2);
+                    assert_eq!(error["isError"], true);
+                    assert_eq!(
+                        error["content"][0]["text"],
+                        "Use the address from next (such as a3) for after, or omit it to start over."
+                    );
+                } else {
+                    beta.call(2, LIST, json!({}));
+                    assert_eq!(accepted(2)["isError"], false);
+                }
+            }
+            let sent = send(&a, &peer["to"], "one");
+            tabs.service.report(key(2), State::Done);
+            if same_parent {
+                assert_eq!(sent["arrives"], "after_turn");
+                let last = if invalid_first { &mut beta } else { &mut alpha };
+                let wake = lines(last.0.stderr.take().unwrap());
+                let id = wake().strip_prefix("wake ").unwrap().to_owned();
+                Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
+            } else {
+                assert_eq!(sent["arrives"], "needs_user");
+                assert_eq!(agents(&a)[0]["arrives"], "needs_user");
+                assert_eq!(available(alpha.0.stderr.as_ref().unwrap()), Some(0));
+                assert_eq!(available(beta.0.stderr.as_ref().unwrap()), Some(0));
+            }
+        }
+    }
+}
+
+#[test]
+fn codex_unlinked_call_before_registration_cannot_wake_either_program() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let (first, _) = Client::mcp(&b, "mcp codex-wsl first 1");
+    tabs.service.report(key(2), State::Working);
+    let peer = other(&a, "after_turn");
+
+    // The second program's tool reaches the service before its link.
+    let list = || {
+        let mut pipe = request(
+            &b,
+            json!({"op":"call","agent":"codex","thread":"main","tool":LIST,"args":{}}),
+        );
+        assert!(line(&mut pipe)["result"]["agents"].is_array());
+    };
+    list();
+    let sent = send(&a, &peer["to"], "one");
+    let mut second = request(&b, json!({"op":"link","agent":"codex","owner":"w:7:123"}));
+    let probe = line(&mut second)["probe"].as_u64().unwrap();
+    let mut checked = request(&b, json!({"op":"checked","id":probe,"clear":true}));
+    assert_eq!(line(&mut checked), json!({}));
+    list();
+    tabs.service.report(key(2), State::Done);
+    assert_eq!(agents(&a)[0]["arrives"], "needs_user");
+    assert_eq!(sent["arrives"], "needs_user");
+    assert_eq!(available(&second), Some(0));
+    assert_eq!(available(first.0.stderr.as_ref().unwrap()), Some(0));
+
+    tabs.service.report(key(2), State::Working);
+    list();
+    tabs.service.report(key(2), State::Done);
+    let id = line(&mut second)["wake"].as_u64().unwrap();
+    let mut go = request(&b, json!({"op":"go","id":id,"thread":"main"}));
+    assert_eq!(line(&mut go)["go"], true);
+    assert_eq!(available(first.0.stderr.as_ref().unwrap()), Some(0));
+}
+
+#[test]
 fn a_program_that_calls_again_is_woken_instead_of_a_newer_one() {
     let tabs = Tabs::new();
     let a = tabs.open(1);
     let b = tabs.open(2);
-    let mut older = Client::new(&b, "mcp codex-wsl");
+    let mut older = Client::new(&b, "mcp codex-wsl older 1");
     let reply = older.replies();
     let wake = lines(older.0.stderr.take().unwrap());
     other(&a, "needs_user");
-    let (mut newer, _reply) = Client::mcp(&b, "mcp codex-wsl");
+    let (mut newer, _reply) = Client::mcp(&b, "mcp codex-wsl newer 1");
     let other_wake = lines(newer.0.stderr.take().unwrap());
     // Nothing shows when the service has taken up a second program.
     thread::sleep(Duration::from_millis(500));
@@ -462,7 +668,7 @@ fn overlapping_links_keep_the_new_servers_wake_pipe() {
     let previous = other(&a, "after_turn");
     assert_eq!(previous["agent"], "Claude Code");
 
-    let mut codex = Client::new(&b, "mcp codex-wsl");
+    let mut codex = Client::new(&b, "mcp codex-wsl main 1");
     let reply = codex.replies();
     let wake = lines(codex.0.stderr.take().unwrap());
     codex.call(1, LIST, json!({}));
@@ -1059,7 +1265,7 @@ fn shutdown_stops_the_wsl_wrapper_and_its_running_queue_command() {
         b"{\"payload\":{\"id\":\"main\",\"session_id\":\"main\"}}\n",
     )
     .unwrap();
-    // The parent image is bash. Its queue argument names this script.
+    // A copy of Bash named codex holds the session and runs this script for queue.
     fs::write(bin.join("queue"), "echo $$ > running\nexec sleep 30\n").unwrap();
     let a = tabs.open(1);
     let b = tabs.open(2);
@@ -1067,8 +1273,8 @@ fn shutdown_stops_the_wsl_wrapper_and_its_running_queue_command() {
 set -eu
 cd "$TAVLUK_BIN"
 export CODEX_HOME=$PWD
-exec 9<sessions/test/rollout-main.jsonl
-bash codex-mcp.bash
+cp "$BASH" codex
+./codex -c 'exec 9<sessions/test/rollout-main.jsonl; bash codex-mcp.bash; exit $?'
 pid=$(cat running)
 for ((i=0; i<80; i++)); do
     if ! kill -0 "$pid" 2>/dev/null || grep -q ') Z ' "/proc/$pid/stat" 2>/dev/null; then exit 0; fi
