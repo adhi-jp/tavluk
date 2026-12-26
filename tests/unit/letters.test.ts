@@ -424,6 +424,124 @@ test("the bell opens notices immediately and retries a failed first letter fetch
   expect(read).toHaveBeenCalledTimes(2);
 });
 
+test("the bell restores a failed letters listener and catches up once", async () => {
+  const ws = new Workspace();
+  const newer = { ...letter, id: 2 };
+  const newest = { ...letter, id: 3 };
+  const read = vi.spyOn(ipc, "letters").mockResolvedValueOnce({ on: true, list: [letter] })
+    .mockResolvedValueOnce({ on: true, list: [newer, letter] })
+    .mockResolvedValue({ on: true, list: [newest, newer, letter] });
+  let stale!: () => void;
+  let change!: () => void;
+  let registered!: () => void;
+  const unlisten = vi.fn();
+  const listen = vi.fn<(callback: () => void) => Promise<() => void>>()
+    .mockImplementationOnce(async callback => { stale = callback; throw "listen failed"; })
+    .mockImplementationOnce(callback => {
+      change = callback;
+      return new Promise(resolve => registered = () => resolve(unlisten));
+    });
+  await ws.letters.listenForChanges(listen);
+  await ws.letters.refresh();
+  const alert = `${ws.words.lettersFailed} listen failed`;
+  expect(ws.messages).toEqual([]);
+  expect(alertTexts(ws)).toEqual([alert]);
+
+  ws.openNotices();
+  expect(ws.active?.kind).toBe("notices");
+  ws.openNotices();
+  stale();
+  change();
+  expect(listen).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledOnce();
+
+  registered();
+  await vi.waitFor(() => expect(ws.letters.list).toEqual([newer, letter]));
+  expect(alertTexts(ws)).toEqual([alert]);
+  ws.openNotices();
+  stale();
+  expect(listen).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(2);
+
+  change();
+  await vi.waitFor(() => expect(ws.letters.list).toEqual([newest, newer, letter]));
+  ws.stop();
+  change();
+  ws.stop();
+  await vi.waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+test("subscription and fetch failures recover independently, including during a fetch", async () => {
+  const ws = new Workspace();
+  const listen = vi.fn().mockRejectedValueOnce("first listener failure")
+    .mockRejectedValueOnce("second listener failure").mockResolvedValue(vi.fn());
+  const recovered = { ...letter, state: "read" } as const;
+  let fetched!: () => void;
+  const read = vi.spyOn(ipc, "letters")
+    .mockReturnValueOnce(new Promise(resolve => fetched = () => resolve({ on: true, list: [letter] })))
+    .mockResolvedValueOnce({ on: true, list: [letter] }).mockRejectedValueOnce("fetch failure")
+    .mockResolvedValue({ on: true, list: [recovered] });
+  await ws.letters.listenForChanges(listen);
+  ws.dismissAlert(ws.alerts[0]!);
+  expect(alertTexts(ws)).toEqual([]);
+
+  const pending = ws.letters.refresh();
+  ws.openNotices();
+  await vi.waitFor(() => expect(alertTexts(ws)).toEqual([`${ws.words.lettersFailed} second listener failure`]));
+  expect(read).toHaveBeenCalledOnce();
+  fetched();
+  await pending;
+  expect(read).toHaveBeenCalledTimes(2);
+
+  ws.openNotices();
+  await vi.waitFor(() => expect(alertTexts(ws)).toEqual([`${ws.words.lettersFailed} fetch failure`]));
+  expect(listen).toHaveBeenCalledTimes(3);
+  expect(ws.letters.list).toEqual([letter]);
+  ws.openNotices();
+  await vi.waitFor(() => expect(ws.letters.list).toEqual([recovered]));
+  expect(listen).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenCalledTimes(4);
+  ws.stop();
+});
+
+test.each([true, false])("stopping ignores delayed listener callbacks and reports (registered=%s)", async succeeds => {
+  const ws = new Workspace();
+  const read = vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list: [] });
+  const unlisten = vi.fn();
+  let change!: () => void;
+  let finish!: () => void;
+  const pending = ws.letters.listenForChanges(callback => {
+    change = callback;
+    return new Promise((resolve, reject) => {
+      finish = () => succeeds ? resolve(unlisten) : reject("old registration failure");
+    });
+  });
+  ws.stop();
+  change();
+  finish();
+  await pending;
+  change();
+  ws.stop();
+  expect(unlisten).toHaveBeenCalledTimes(Number(succeeds));
+  expect(read).not.toHaveBeenCalled();
+  expect(alertTexts(ws)).toEqual([]);
+});
+
+test("a late session attachment after stopping does not fetch letters", async () => {
+  const ws = new Workspace();
+  let attached!: () => void;
+  vi.spyOn(ipc, "attach").mockReturnValue(new Promise(resolve => {
+    attached = () => resolve({ epoch: 1, sessions: [] });
+  }));
+  const read = vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list: [] });
+  const pending = ws.attach();
+  ws.stop();
+  attached();
+  await pending;
+  expect(read).not.toHaveBeenCalled();
+});
+
 test("the bell can retry again after an event update and a full fetch both fail", async () => {
   const ws = new Workspace();
   const missing = { on: false, list: [{ ...metadata(letter), id: 2 }] };

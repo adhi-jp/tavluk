@@ -142,6 +142,7 @@ export class Workspace implements Actions {
   async attach() {
     try {
       const attached = await ipc.attach();
+      if (this.stopped) return;
       this.sessions.epoch = attached.epoch;
       const [data] = await Promise.all([ipc.desktop(), this.letters.refresh()]);
       if (this.stopped) return;
@@ -206,6 +207,7 @@ export class Workspace implements Actions {
     this.stopped = true;
     clearInterval(this.interval);
     clearInterval(this.gitInterval);
+    this.letters.stop();
     this.previews.stop();
     this.saver?.stop();
     this.sessions.stop();

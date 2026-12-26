@@ -7,6 +7,9 @@ export type Letter = {
 };
 export type LetterSide = "from" | "to";
 type LetterPosition = { id: number; side: LetterSide; offset: number };
+type Unlisten = () => void;
+type Listen = (change: () => void) => Promise<Unlisten>;
+type Subscription = { unlisten?: Unlisten };
 
 function restoreBodies(rows: LetterRow[], known?: ReadonlyMap<number, string>) {
   const letters: Letter[] = [];
@@ -18,6 +21,10 @@ function restoreBodies(rows: LetterRow[], known?: ReadonlyMap<number, string>) {
   return letters;
 }
 
+function release(unlisten: Unlisten) {
+  void Promise.resolve().then(unlisten).catch(() => {});
+}
+
 export class Letters {
   on = $state(false);
   list = $state.raw<Letter[]>([]);
@@ -27,6 +34,8 @@ export class Letters {
   private returnTo?: LetterPosition & { newest: number };
   private pending?: { again: boolean };
   private failed = false;
+  private listen?: Listen;
+  private subscription?: Subscription;
   private counts = $derived.by(() => {
     const tabs = new Map<number, number>();
     let total = 0;
@@ -72,8 +81,44 @@ export class Letters {
     else void this.refresh();
   }
 
+  listenForChanges(listen: Listen) {
+    this.listen = listen;
+    return this.subscribe(false);
+  }
+
+  private async subscribe(refresh: boolean) {
+    if (!this.listen || this.subscription) return;
+    const subscription: Subscription = {};
+    this.subscription = subscription;
+    try {
+      const unlisten = await this.listen(() => {
+        if (this.subscription === subscription && subscription.unlisten) this.change();
+      });
+      if (this.subscription !== subscription) {
+        release(unlisten);
+        return;
+      }
+      subscription.unlisten = unlisten;
+    } catch (error) {
+      if (this.subscription !== subscription) return;
+      this.subscription = undefined;
+      this.error = String(error);
+    }
+    // Load anything missed before the listener was ready.
+    if (refresh) this.change();
+  }
+
   retry() {
-    if (this.failed && !this.pending) void this.refresh();
+    if (this.listen && !this.subscription?.unlisten) void this.subscribe(true);
+    else if (this.failed && !this.pending) void this.refresh();
+  }
+
+  stop() {
+    const unlisten = this.subscription?.unlisten;
+    this.subscription = undefined;
+    this.listen = undefined;
+    this.pending = undefined;
+    if (unlisten) release(unlisten);
   }
 
   private fail(reason = "") {

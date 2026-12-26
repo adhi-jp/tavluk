@@ -32,22 +32,26 @@
 
   onMount(() => {
     const win = getCurrentWindow();
+    let mounted = true;
     const off: Promise<UnlistenFn>[] = [
       listen<number>("request-close", e => {
         void ws.windowClose(e.payload, connected, () => win.destroy()).catch(ws.report);
       }),
       listen<[number, number]>("select-tab", e => ws.activate(...e.payload)),
       listen("notification-failed", ws.notificationError),
-      listen("letters", () => ws.letters.change()),
       listen<ImageChange>("image-change", e => ws.previews.change(e.payload)),
       listen<Update>("update", e => ws.pendingUpdate = e.payload),
     ];
-    const registered = Promise.all(off.map(listener => listener.catch(ws.report)));
+    const registered = Promise.all([
+      ...off.map(listener => listener.catch(ws.report)),
+      ws.letters.listenForChanges(change => listen("letters", change)),
+    ]);
     window.addEventListener("keydown", ws.key, true);
     focus();
-    const connected = registered.then(() => ws.attach());
+    const connected = registered.then(() => { if (mounted) return ws.attach(); });
     void connected.then(async () => {
       await tick();
+      if (!mounted) return;
       ws.focus();
       if (import.meta.env.MODE === "e2e") {
         const { expose } = await import("./lib/e2e");
@@ -55,6 +59,7 @@
       }
     });
     return () => {
+      mounted = false;
       for (const listener of off) void listener.then(unlisten => unlisten()).catch(ws.report);
       window.removeEventListener("keydown", ws.key, true);
       ws.stop();
