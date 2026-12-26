@@ -2,7 +2,7 @@ use crate::{pty::transport::Key, status::State};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashSet, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -198,7 +198,25 @@ struct Message {
     told: Told,
 }
 
+// A message can leave the page as soon as its first read is acknowledged.
+#[derive(Clone)]
+struct Receipt {
+    id: u64,
+    address: String,
+    session: Option<String>,
+    free: bool,
+}
+
 impl Message {
+    fn receipt(&self) -> Receipt {
+        Receipt {
+            id: self.letter.id,
+            address: self.letter.from.address.clone(),
+            session: self.session.clone(),
+            free: self.letter.answers.is_none() && !self.answered,
+        }
+    }
+
     fn pending(&self) -> bool {
         self.letter.state == Delivery::Unread || self.read.is_some()
     }
@@ -289,6 +307,7 @@ struct Check {
 struct Agent {
     address: String,
     kind: Kind,
+    receipts: VecDeque<Receipt>,
     attempt: Option<Attempt>,
     queued: Vec<QueuedTurn>,
     check: Option<Check>,
@@ -526,6 +545,7 @@ impl Tab {
             Agent {
                 address: format!("a{count}"),
                 kind,
+                receipts: VecDeque::new(),
                 attempt: None,
                 queued: Vec::new(),
                 check: None,
@@ -1172,6 +1192,20 @@ impl Desk {
         })
     }
 
+    fn receipt(&self, key: &Key, to: &str) -> Option<Receipt> {
+        let id = to.strip_prefix('m')?.parse::<u64>().ok()?;
+        if name(id) != to {
+            return None;
+        }
+        let agent = self.tabs[key].agent.as_ref().unwrap();
+        // The tool can answer before the helper confirms the read.
+        if let Some(m) = self.messages.iter().find(|m| m.letter.id == id) {
+            return (m.letter.to.address == agent.address && m.letter.state == Delivery::Read)
+                .then(|| m.receipt());
+        }
+        agent.receipts.iter().find(|r| r.id == id).cloned()
+    }
+
     fn send(
         &mut self,
         key: &Key,
@@ -1182,27 +1216,14 @@ impl Desk {
     ) -> Result<Value, String> {
         let text = clean(text)?;
         let from = self.side(key)?;
-        let mut bound = None;
-        let mut free = false;
-        let mut answer = None;
-        let address = if to.starts_with('m') {
-            let (i, m) = self
-                .messages
-                .iter()
-                .enumerate()
-                .find(|(_, m)| {
-                    name(m.letter.id) == to
-                        && m.letter.to.address == from.address
-                        && m.letter.state == Delivery::Read
-                })
-                .ok_or("Reply with the id of a message you have read, or use an address from list_tab_agents.")?;
-            answer = Some(i);
-            bound.clone_from(&m.session);
-            free = !m.answered && m.letter.answers.is_none();
-            &m.letter.from.address
+        let answer = if to.starts_with('m') {
+            Some(self.receipt(key, to).ok_or(
+                "Reply with the id of a message you have read, or use an address from list_tab_agents.",
+            )?)
         } else {
-            to
+            None
         };
+        let address = answer.as_ref().map_or(to, |r| r.address.as_str());
         let (other, target) = self
             .tabs
             .iter()
@@ -1226,7 +1247,10 @@ impl Desk {
                 "The recipient disconnected. Tell the user “{prompt}” Then call list_tab_agents again."
             ));
         }
-        if replaced(&bound, &target.session) {
+        if answer
+            .as_ref()
+            .is_some_and(|r| replaced(&r.session, &target.session))
+        {
             return Err(format!(
                 "The asking conversation changed. Send a new message to {address} instead."
             ));
@@ -1240,19 +1264,25 @@ impl Desk {
         {
             return Err("The inbox is full. Wait for the other agent to read its messages.".into());
         }
+        let free = answer.as_ref().is_some_and(|r| r.free);
         if !free && self.tabs[key].sent >= BUDGET {
             return Err("Send limit reached. Tell the user 「このタブで入力して Enter を押すと、また伝言を送れます。」".into());
         }
-        let answers = answer.map(|i| self.messages[i].letter.id);
         let to = self.side(other)?;
         self.letters += 1;
         let id = self.letters;
         let mut result = json!({ "id": name(id) });
         target.way(None, now).describe(&mut result, &to.tab);
-        if let Some(i) = answer {
-            self.messages[i].answered = true;
-        }
         let tab = self.tabs.get_mut(key).unwrap();
+        if let Some(answer) = &answer {
+            if let Some(m) = self.messages.iter_mut().find(|m| m.letter.id == answer.id) {
+                m.answered = true;
+            }
+            let agent = tab.agent.as_mut().unwrap();
+            if let Some(r) = agent.receipts.iter_mut().find(|r| r.id == answer.id) {
+                r.free = false;
+            }
+        }
         tab.sent += usize::from(!free);
         self.messages.push(Message {
             letter: Letter {
@@ -1260,12 +1290,12 @@ impl Desk {
                 from,
                 to,
                 time,
-                answers,
+                answers: answer.as_ref().map(|r| r.id),
                 text,
                 state: Delivery::Unread,
             },
             session: tab.session.clone(),
-            bound,
+            bound: answer.and_then(|r| r.session),
             called: None,
             read: None,
             answered: false,
@@ -1375,6 +1405,18 @@ impl Desk {
         for m in &mut self.messages {
             if m.read == Some(id) {
                 m.read = None;
+                let to = &m.letter.to;
+                if let Some(agent) = self
+                    .tabs
+                    .get_mut(&to.key)
+                    .and_then(|tab| tab.agent.as_mut())
+                    && agent.address == to.address
+                {
+                    if agent.receipts.len() == INBOX {
+                        agent.receipts.pop_front();
+                    }
+                    agent.receipts.push_back(m.receipt());
+                }
             }
             if m.told == Told::InRead(id) {
                 m.told = Told::Yes;

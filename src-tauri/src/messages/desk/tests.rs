@@ -820,6 +820,138 @@ fn read_message_that_left_the_history_names_the_other_way_to_answer() {
     p.post(B, "a1");
 }
 
+// Fill the page without adding any newer receipts for B.
+fn fill_history_from_b(p: &mut Pair) {
+    for _ in 0..HISTORY {
+        p.d.enter(&key(B));
+        p.post(B, "a1");
+        p.take(A);
+    }
+    p.d.enter(&key(B));
+}
+
+#[test]
+fn recent_reply_survives_leaving_the_page_on_receipt() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    fill_history_from_b(&mut p);
+    let (id, _) = p.read(B);
+    p.d.undo(id, p.now);
+    assert!(p.send(B, "m1", "not read").is_err());
+    assert_eq!(p.take(B)["messages"][0]["id"], "m1");
+    let page = p.d.page();
+    assert_eq!(page.len(), HISTORY);
+    assert_eq!(page.last().unwrap()["id"], 2);
+    assert!(p.send(A, "m1", "not mine").is_err());
+    for invalid in ["m01", "m+1", "m", "m18446744073709551616"] {
+        assert!(p.send(B, invalid, "invalid id").is_err(), "{invalid}");
+    }
+    p.sweep(Setting::Group, "different");
+    assert!(p.send(B, "m1", "out of range").is_err());
+    p.sweep(Setting::Group, "same");
+    p.post(B, "m1");
+    assert_eq!(p.d.tabs[&key(B)].sent, 0);
+    p.post(B, "m1");
+    assert_eq!(p.d.tabs[&key(B)].sent, 1);
+    assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
+}
+
+#[test]
+fn recent_reply_cannot_pass_to_an_agent_that_started_before_the_read_was_confirmed() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    fill_history_from_b(&mut p);
+    let (id, v) = p.read(B);
+    assert_eq!(v["messages"][0]["id"], "m1");
+    p.d.prompt(&key(B), p.now);
+    p.d.link(B, Claude, p.now).unwrap();
+    assert_eq!(p.list(A)["agents"][0]["to"], "a3");
+    p.d.settle(id);
+    assert_eq!(p.d.page().last().unwrap()["id"], 2);
+    assert!(p.send(B, "m1", "new agent").is_err());
+}
+
+#[test]
+fn recent_reply_keeps_the_cost_of_earlier_answers() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    p.post(A, "a2");
+    let (id, _) = p.read(B);
+    p.post(B, "m1");
+    p.d.settle(id);
+    p.post(B, "m2");
+    assert_eq!(p.d.tabs[&key(B)].sent, 0);
+    p.take(A);
+    p.post(A, "m3");
+    assert_eq!(p.take(B)["messages"][0]["answers"], "m3");
+    p.post(A, "a2");
+    let (id, _) = p.read(B);
+    p.post(B, "m6");
+    p.d.undo(id, p.now);
+    assert!(p.send(B, "m6", "before rereading").is_err());
+    assert_eq!(p.take(B)["messages"][0]["id"], "m6");
+    fill_history_from_b(&mut p);
+    // m5 was itself a reply. Undoing the read of m6 left its answer in place.
+    for (i, id) in ["m1", "m2", "m5", "m6"].into_iter().enumerate() {
+        p.post(B, id);
+        assert_eq!(p.d.tabs[&key(B)].sent, i + 1);
+    }
+}
+
+#[test]
+fn recent_reply_counts_messages_in_receipt_order_including_batches() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    let (first, _) = p.read(B);
+    for _ in 1..INBOX {
+        p.d.enter(&key(A));
+        p.post(A, "a2");
+    }
+    assert_eq!(p.take(B)["messages"].as_array().unwrap().len(), INBOX - 1);
+    p.d.settle(first);
+    fill_history_from_b(&mut p);
+    // The new message is still on the page. Its receipt displaces m2 since m1 settled later.
+    p.post(A, "a2");
+    let (id, _) = p.read(B);
+    p.d.undo(id, p.now);
+    p.post(B, "m2");
+    p.take(B);
+    assert!(p.send(B, "m2", "too old").unwrap_err().contains("address"));
+    p.post(B, "m1");
+    p.post(B, "m3");
+}
+
+#[test]
+fn recent_reply_stays_with_the_recipient_address_and_asking_conversation() {
+    for off in [false, true] {
+        let mut p = Pair::new(Claude, Claude);
+        p.post(A, "a2");
+        p.take(B);
+        fill_history_from_b(&mut p);
+        p.d.use_session(A, "other", None, p.now).unwrap();
+        assert!(
+            p.send(B, "m1", "wrong conversation")
+                .unwrap_err()
+                .contains("a1")
+        );
+        p.d.use_session(A, A, None, p.now).unwrap();
+        p.post(B, "m1");
+        assert_eq!(p.d.tabs[&key(B)].sent, 0);
+        if off {
+            p.sweep(Setting::Off, "same");
+            p.sweep(Setting::All, "same");
+            for t in [A, B] {
+                p.d.open(key(t), t.into(), p.now);
+                p.d.link(t, Claude, p.now).unwrap();
+            }
+        } else {
+            p.d.prompt(&key(B), p.now);
+            p.d.link(B, Claude, p.now).unwrap();
+        }
+        assert!(p.send(B, "m1", "new agent").is_err());
+    }
+}
+
 #[test]
 fn sweep_group_ids_and_moves() {
     let mut p = Pair::new(Claude, Claude);
