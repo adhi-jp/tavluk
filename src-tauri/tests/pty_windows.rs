@@ -420,6 +420,35 @@ fn codex_messages(page: &mut Page, bash: bool) {
     ] {
         typed(page, line, &[&format!("{text}{args}!")]);
     }
+    if bash {
+        let without_no_daemon = with_messages.strip_prefix("[--no-daemon]").unwrap();
+        for (line, args, options) in [
+            ("codex -C Queue", "[-C][Queue]", with_messages.as_str()),
+            ("codex -C E", "[-C][E]", with_messages.as_str()),
+            ("codex Queue x", "[Queue][x]", with_messages.as_str()),
+            (
+                "codex --Remote=host",
+                "[--Remote=host]",
+                with_messages.as_str(),
+            ),
+            ("codex", "", with_messages.as_str()),
+            ("codex -C queue", "[-C][queue]", ""),
+            ("codex e", "[e]", TEXT),
+            ("codex --remote=host", "[--remote=host]", without_no_daemon),
+        ] {
+            typed(
+                page,
+                &format!(
+                    r#"(shopt -s nocasematch; {line}; status=$?; shopt -p nocasematch; printf 'CODE=%s!\n' "$status")"#
+                ),
+                &[
+                    &format!("ARGS{options}{args}!"),
+                    "shopt -s nocasematch",
+                    "CODE=37!",
+                ],
+            );
+        }
+    }
     if !bash {
         typed(
             page,

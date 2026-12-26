@@ -16,21 +16,24 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-} ]] && ! alias codex &>/dev/nul
     function codex {
         local options=() arg messages=${TAVLUK_MESSAGES-} no_daemon=1
         local after_options= ambiguous_daemon=
-        case ${1-} in
-            queue|remote-control) no_daemon= ;;
-        esac
+        # Codex argument names are case-sensitive even with Bash's nocasematch on.
+        if [ "${1-}" = queue ] || [ "${1-}" = remote-control ]; then
+            no_daemon=
+        fi
         for arg do
-            case $arg in
-                exec|e|review) messages= ;;
-                --) after_options=1 ;;
-                queue|remote-control) ambiguous_daemon=1 ;;
-                --no-daemon|--remote*)
-                    if [[ -n $after_options ]]; then
-                        ambiguous_daemon=1
-                    else
-                        no_daemon=
-                    fi ;;
-            esac
+            if [ "$arg" = exec ] || [ "$arg" = e ] || [ "$arg" = review ]; then
+                messages=
+            elif [ "$arg" = -- ]; then
+                after_options=1
+            elif [ "$arg" = queue ] || [ "$arg" = remote-control ]; then
+                ambiguous_daemon=1
+            elif [ "$arg" = --no-daemon ] || [ "${arg:0:8}" = --remote ]; then
+                if [[ -n $after_options ]]; then
+                    ambiguous_daemon=1
+                else
+                    no_daemon=
+                fi
+            fi
         done
         if [[ -n $no_daemon && -n $ambiguous_daemon ]]; then
             command codex "$@"
