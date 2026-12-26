@@ -360,6 +360,8 @@ struct QueuedTurn {
     conflict_until: Option<Instant>,
     // A guarded call in another thread matters only if no tool succeeds.
     guarded_until: Option<Instant>,
+    // Work that a user requested before the screen report is not a queued turn.
+    manual_until: Option<Instant>,
 }
 
 impl QueuedTurn {
@@ -370,12 +372,22 @@ impl QueuedTurn {
     }
 
     fn accounted_for(&self) -> bool {
-        self.progress == Progress::Worked && self.guarded_until.is_none()
+        self.progress == Progress::Worked
+            && self.guarded_until.is_none()
+            && self.manual_until.is_none()
     }
 
     fn require_new_work(&mut self) {
         if self.progress == Progress::Worked {
             self.progress = Progress::Landed;
+        }
+    }
+
+    fn manual_work(&mut self) {
+        self.require_new_work();
+        // A link without a known owner cannot resume past a guard.
+        if matches!(self.parent, CodexParent::Owner(_)) {
+            self.guard();
         }
     }
 }
@@ -468,22 +480,35 @@ impl Agent {
             // If the reply was lost, require fresh work after the grace period.
             // One screen transition can account for at most one queued
             // turn per conversation, in the order they were handed off.
-            let mut seen = (self.queued.len() > 1).then(HashSet::new);
+            let mut starts = (self.queued.len() > 1).then(HashMap::new);
             for q in &mut self.queued {
                 if q.conflict_until.is_some() {
                     q.guard();
                 }
-                if q.progress == Progress::Worked
-                    || matches!(q.progress, Progress::Running(at) if now < at + CODEX_GRACE)
-                {
+                if q.manual_until.is_some() {
+                    q.manual_work();
                     continue;
                 }
-                if let Some(seen) = &mut seen
-                    && !seen.insert((q.parent, q.thread.as_str()))
-                {
+                if matches!(q.progress, Progress::Running(at) if now < at + CODEX_GRACE) {
                     continue;
                 }
-                q.progress = Progress::Worked;
+                let Some(starts) = &mut starts else {
+                    q.progress = Progress::Worked;
+                    continue;
+                };
+                let key = (q.parent, q.thread.as_str());
+                if q.progress == Progress::Worked {
+                    // An unresolved start already occupies this conversation's
+                    // slot, even if an older queue has only just landed.
+                    starts.insert(key, None);
+                } else {
+                    starts.entry(key).or_insert(Some(&mut q.progress));
+                }
+            }
+            if let Some(starts) = starts {
+                for progress in starts.into_values().flatten() {
+                    *progress = Progress::Worked;
+                }
             }
         } else if !busy {
             // No other caller accounted for this work before it ended.
@@ -498,7 +523,10 @@ impl Agent {
     fn confirm(&mut self, parent: CodexParent, thread: &str, busy: bool) {
         self.queued.retain_mut(|q| {
             // A lookup for the previous Done cannot override newer evidence.
-            if q.parent != parent || q.conflict_until.is_some() {
+            if q.parent != parent
+                || q.conflict_until.is_some()
+                || (q.manual_until.is_some() && matches!(q.parent, CodexParent::Owner(_)))
+            {
                 return true;
             }
             if q.thread != thread {
@@ -603,24 +631,6 @@ struct ToolUse {
     session: Option<String>,
 }
 
-struct ScreenParent {
-    parent: CodexParent,
-    at: Instant,
-    // Within a parent, order calls by receipt even if they wait for Working.
-    thread: Option<(String, Instant)>,
-}
-
-impl ScreenParent {
-    fn overtook(&self, parent: Option<CodexParent>, thread: &str, started: Instant) -> bool {
-        if parent != Some(self.parent) {
-            return started < self.at;
-        }
-        self.thread
-            .as_ref()
-            .is_some_and(|(current, at)| current != thread && started < *at)
-    }
-}
-
 struct Tab {
     token: String,
     folder: String,
@@ -637,7 +647,9 @@ struct Tab {
     /// A change of connections also invalidates a waiting tool.
     screen_reset: Instant,
     /// Only this parent may still have a valid earlier tool in flight.
-    screen_parent: Option<ScreenParent>,
+    screen_parent: Option<(CodexParent, Instant)>,
+    /// Calls can identify the thread even before their link is registered.
+    screen_thread: Option<(String, Instant)>,
     worked: bool,
     after_switch: AfterSwitch,
     sent: usize,
@@ -729,6 +741,7 @@ impl Tab {
             turn_boundary: now,
             screen_reset: now,
             screen_parent: None,
+            screen_thread: None,
             worked: false,
             after_switch: AfterSwitch::Ready,
             sent: 0,
@@ -828,6 +841,27 @@ impl Tab {
         active
     }
 
+    // A guard can reject the tool while still identifying the work as manual.
+    fn manual_call(
+        &mut self,
+        parent: Option<CodexParent>,
+        thread: &str,
+        on_screen: bool,
+        until: Instant,
+    ) {
+        if let Some(agent) = &mut self.agent {
+            for turn in &mut agent.queued {
+                if turn.thread == thread && parent.is_none_or(|p| turn.parent == p) {
+                    if on_screen {
+                        turn.manual_work();
+                    } else {
+                        turn.manual_until = turn.manual_until.max(Some(until));
+                    }
+                }
+            }
+        }
+    }
+
     fn refuse(
         &mut self,
         parent: Option<CodexParent>,
@@ -879,8 +913,9 @@ impl Tab {
                 agent.queued.retain_mut(|turn| {
                     turn.conflict_until.take_if(|end| now > *end);
                     // A confirmed turn may have been kept only for this retry.
-                    let expired = turn.guarded_until.take_if(|end| now > *end).is_some();
-                    !(expired
+                    let guarded = turn.guarded_until.take_if(|end| now > *end);
+                    let manual = turn.manual_until.take_if(|end| now > *end);
+                    !((guarded.is_some() || manual.is_some())
                         && turn.state == QueueState::Starting
                         && turn.conflict_until.is_none()
                         && turn.accounted_for())
@@ -943,6 +978,7 @@ impl Tab {
                     turn.guard();
                 }
                 turn.conflict_until = None;
+                turn.manual_until = None;
             }
         }
     }
@@ -1101,33 +1137,11 @@ impl Tab {
         }
     }
 
-    fn identify_parent(
-        &mut self,
-        parent: CodexParent,
-        tool: Option<(&str, Instant)>,
-        now: Instant,
-    ) {
-        let screen = self.screen_parent.get_or_insert(ScreenParent {
-            parent,
-            at: now,
-            thread: None,
-        });
-        // Returning to a parent or thread cannot revive calls from before the switch.
-        if screen.parent != parent {
-            self.screen_reset = self.screen_reset.max(screen.at);
-            screen.parent = parent;
-            screen.thread = None;
-        }
-        screen.at = now;
-        if let Some((thread, started)) = tool {
-            if let Some((current, at)) = &mut screen.thread {
-                if current == thread {
-                    *at = (*at).max(started);
-                    return;
-                }
-                self.screen_reset = self.screen_reset.max(*at);
-            }
-            screen.thread = Some((thread.into(), started));
+    fn identify_parent(&mut self, parent: CodexParent, now: Instant) {
+        if let Some((previous, at)) = self.screen_parent.replace((parent, now))
+            && previous != parent
+        {
+            self.screen_reset = self.screen_reset.max(at);
         }
     }
 
@@ -1140,7 +1154,16 @@ impl Tab {
         now: Instant,
     ) {
         if let Some(parent) = caller {
-            self.identify_parent(parent, Some((thread, started)), now);
+            self.identify_parent(parent, now);
+        }
+        // Use receipt order even if one tool had to wait for Working.
+        match &mut self.screen_thread {
+            Some((current, at)) if current == thread => *at = (*at).max(started),
+            previous => {
+                if let Some((_, at)) = previous.replace((thread.into(), started)) {
+                    self.screen_reset = self.screen_reset.max(at);
+                }
+            }
         }
         if self.busy() && self.accepted.latest.is_none() && caller.is_some() {
             self.mixed_parents = false;
@@ -1532,6 +1555,7 @@ impl Desk {
             tab.turn_boundary = now;
             tab.screen_reset = now;
             tab.screen_parent = None;
+            tab.screen_thread = None;
             tab.worked = false;
             tab.end_address();
             tab.clear_parents();
@@ -1656,7 +1680,7 @@ impl Desk {
                 && tab.agent.is_some()
                 && (kind == Kind::Codex || tab.link(kind).is_some());
             if kind == Kind::Codex && tab.agent.is_none() {
-                tab.identify_parent(link.parent(id), None, now);
+                tab.identify_parent(link.parent(id), now);
             }
             tab.ensure(kind, &mut self.agents)?;
             if replacement {
@@ -2048,18 +2072,24 @@ impl Desk {
                 let on_screen = tab.screen_since.is_some_and(|since| since <= end);
                 let timely = now <= end || (on_screen && tab.busy());
                 let parent = link.and_then(|id| tab.codex_parent(Target::Link(id)));
+                let record_refusal = |tab: &mut Tab, guarded| {
+                    if user_turn {
+                        tab.manual_call(parent, thread, on_screen, end);
+                    }
+                    tab.refuse(parent, thread, end, now, guarded)
+                };
                 if started < tab.screen_reset
                     || tab
                         .screen_parent
+                        .is_some_and(|(owner, at)| parent != Some(owner) && started < at)
+                    || tab
+                        .screen_thread
                         .as_ref()
-                        .is_some_and(|s| s.overtook(parent, thread, started))
+                        .is_some_and(|(current, at)| current != thread && started < *at)
                 {
                     // A link change can overtake a tool from this turn. Its
                     // parent can still rule out a call to a different program.
-                    if started >= tab.turn_boundary
-                        && timely
-                        && tab.refuse(parent, thread, end, now, false)
-                    {
+                    if started >= tab.turn_boundary && timely && record_refusal(tab, false) {
                         self.refresh(now);
                     }
                     return Err(OFF_SCREEN.into());
@@ -2099,7 +2129,7 @@ impl Desk {
                     }
                     // Even on Retry, the guard can justify a free check of
                     // the same parent on the next Done.
-                    if timely && tab.refuse(parent, thread, end, now, true) {
+                    if timely && record_refusal(tab, true) {
                         self.refresh(now);
                     }
                     return if retry {
@@ -2109,10 +2139,12 @@ impl Desk {
                     };
                 }
                 if !on_screen {
+                    // At the deadline a user call still identifies work starting
+                    // at this instant, even though the caller can no longer wait.
+                    if (now < end || (user_turn && now == end)) && record_refusal(tab, false) {
+                        self.refresh(now);
+                    }
                     if now < end {
-                        if tab.refuse(parent, thread, end, now, false) {
-                            self.refresh(now);
-                        }
                         return Ok(Reply::Retry);
                     }
                     return Err(
@@ -2145,6 +2177,7 @@ impl Desk {
             agent.check = None;
             agent.queued.retain_mut(|turn| {
                 if parent.is_some_and(|p| turn.parent != p) {
+                    turn.require_new_work();
                     return true;
                 }
                 // Neither a manual turn nor work in a different conversation
@@ -2895,6 +2928,7 @@ impl Desk {
                 progress: Progress::Running(now),
                 conflict_until: None,
                 guarded_until: None,
+                manual_until: None,
             });
             Stage::Given(now)
         } else {
