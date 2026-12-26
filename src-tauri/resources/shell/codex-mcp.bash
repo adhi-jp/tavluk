@@ -29,15 +29,18 @@ read_rollout_line() {
 
 conversation() {
     local home=${CODEX_HOME:-${HOME:+$HOME/.codex}}
-    local sessions fd path line lines= seen=:
+    local sessions fd path line lines=
+    local -A seen=()
     [[ $home ]] || return 1
     sessions=$(readlink -e -- "$home/sessions") || return 1
     [[ -d $sessions ]] || return 1
     for fd in "/proc/$parent/fd/"*; do
         path=$(readlink "$fd") || return 1
-        [[ $path == "$sessions"/* && ${path##*/} == rollout-*.jsonl* ]] || continue
-        [[ $path == *.jsonl && $seen != *":$path:"* ]] || continue
-        seen+=$path:
+        [[ ${path##*/} == rollout-*.jsonl* ]] || continue
+        # A moved or deleted rollout can still belong to the active conversation.
+        [[ $path == "$sessions/"*.jsonl ]] || return 1
+        [[ ! ${seen[$path]-} ]] || continue
+        seen[$path]=1
         # Without its line break the first line is not complete yet.
         read_rollout_line "$fd" "$path" line || return 1
         lines+=$line$'\n'

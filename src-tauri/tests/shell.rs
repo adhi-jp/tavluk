@@ -283,6 +283,7 @@ other=$sessions/rollout-other.jsonl
 meta closed closed > "$sessions/rollout-closed.jsonl"
 exec 9>"$main"
 meta main main >&9; echo >&9
+exec 10<"$main"
 send 1
 delivered 1
 exec 10>"$other"
@@ -297,6 +298,25 @@ expect looking 3
 exec 10>&-
 echo 3 >&7
 delivered 3
+
+# Keep the old main open while the new main's descriptor no longer names a valid rollout.
+exec 10>"$other"
+meta new new >&10; echo >&10
+rm -- "$other"
+send 17
+expect looking 17
+exec 10>"$other"
+meta new new >&10; echo >&10
+mv -- "$other" "$other.bak"
+echo 17 >&7
+expect looking 17
+mv -- "$other.bak" "$dir/${other##*/}"
+echo 17 >&7
+expect looking 17
+exec 10>&-
+echo 17 >&7
+delivered 17
+
 exec 10>"$other"
 meta sub main >&10
 send 4
