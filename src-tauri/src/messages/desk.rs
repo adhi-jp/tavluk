@@ -22,12 +22,16 @@ const LIST_FRAME: usize = 512;
 const READ_BYTES: usize = 44 * 1024;
 const READ_FRAME: usize = 1024;
 const SENT_RESERVE: usize = 4 * 1024;
-const ENDED: &str = "This conversation ended. Read again in the current conversation.";
+const ENDED: &str = "The wait in this conversation ended. Do not retry this turn or switch \
+    conversations. If needed, ask the user to request another check in the intended conversation.";
 const OFF_SCREEN: &str = "This Codex conversation may be off screen. Nothing was read or sent. \
     Do not retry this turn. Tell the user to ask again after this turn with the same conversation \
     on screen. If this keeps happening, ask the user to check whether another Codex is open \
     in this tab. Do not close it yourself. The user may need to ask again after it exits. \
     They can relay messages from Tavluk's message list or ask the sender for any unsent text.";
+const AMBIGUOUS_CODEX: &str = "Tavluk cannot tell which Codex is active. Nothing was read or sent. \
+    Do not retry. Tell the user to relay messages to the intended conversation, using Tavluk's \
+    message list or asking the sender for unsent text. Use a separate tab for future exchanges.";
 const RECIPIENT: &str = "Call list_tab_agents again. Verify the intended recipient and use its full address only if listed.";
 pub(super) const AFTER: &str =
     "Use the full address from next for after, or omit after to start over.";
@@ -473,6 +477,12 @@ impl Agent {
         }
     }
 
+    fn ambiguous_queue(&self, parent: CodexParent, thread: &str) -> bool {
+        self.queued
+            .iter()
+            .any(|q| q.thread == thread && q.parent != parent && !q.parent.distinct_owner(parent))
+    }
+
     fn report(&mut self, before: State, state: State, now: Instant) {
         let busy = matches!(state, State::Working | State::Blocked);
         if busy && !matches!(before, State::Working | State::Blocked) {
@@ -577,8 +587,15 @@ enum CodexParent {
     Unknown,
 }
 
-// Only the two latest deadlines from different parents matter. By the
-// time either expires, every other parent has already expired as well.
+impl CodexParent {
+    // Two different helpers can belong to the same program.
+    fn distinct_owner(self, other: Self) -> bool {
+        matches!((self, other), (Self::Owner(a), Self::Owner(b)) if a != b)
+    }
+}
+
+// The two latest times from different parents suffice to decide whether
+// any other parent has a later call or deadline.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Parents {
     latest: Option<(CodexParent, Instant)>,
@@ -617,6 +634,11 @@ impl Parents {
     fn entries(self) -> impl Iterator<Item = (CodexParent, Instant)> {
         self.latest.into_iter().chain(self.other)
     }
+
+    fn overtook(self, parent: CodexParent, started: Instant) -> bool {
+        self.entries()
+            .any(|(other, at)| other != parent && started < at)
+    }
 }
 
 impl Link {
@@ -629,6 +651,29 @@ struct ToolUse {
     id: String,
     // Reuse across conversations makes the id inconclusive.
     session: Option<String>,
+}
+
+struct Wait {
+    end: Instant,
+    // A read and a competing tool can both retry while waiting for Working.
+    started: Instant,
+    parent: Option<CodexParent>,
+    // A read can arrive before its link. Remember which parent it must
+    // match once registered, or Unknown if no parent could match them all.
+    later: Option<CodexParent>,
+}
+
+impl Wait {
+    fn keep_for(&mut self, parent: CodexParent) -> bool {
+        if let Some(reader) = self.parent {
+            return reader == parent;
+        }
+        self.later = Some(match self.later {
+            Some(previous) if previous != parent => CodexParent::Unknown,
+            _ => parent,
+        });
+        true
+    }
 }
 
 struct Tab {
@@ -648,6 +693,9 @@ struct Tab {
     screen_reset: Instant,
     /// Only this parent may still have a valid earlier tool in flight.
     screen_parent: Option<(CodexParent, Instant)>,
+    /// A parent identified by polling can rule out an older call without
+    /// taking the foreground. Keep the read's start time after delivery.
+    late_readers: Parents,
     /// Calls can identify the thread even before their link is registered.
     screen_thread: Option<(String, Instant)>,
     worked: bool,
@@ -678,7 +726,7 @@ struct Tab {
     mixed_parents: bool,
     /// A disconnect alone cannot tell us which program is on screen.
     paused: bool,
-    waits: BTreeMap<u64, Instant>,
+    waits: BTreeMap<u64, Wait>,
 }
 
 enum Way {
@@ -741,6 +789,7 @@ impl Tab {
             turn_boundary: now,
             screen_reset: now,
             screen_parent: None,
+            late_readers: Parents::default(),
             screen_thread: None,
             worked: false,
             after_switch: AfterSwitch::Ready,
@@ -851,7 +900,7 @@ impl Tab {
     ) {
         if let Some(agent) = &mut self.agent {
             for turn in &mut agent.queued {
-                if turn.thread == thread && parent.is_none_or(|p| turn.parent == p) {
+                if turn.thread == thread && parent.is_none_or(|p| !turn.parent.distinct_owner(p)) {
                     if on_screen {
                         turn.manual_work();
                     } else {
@@ -1153,8 +1202,11 @@ impl Tab {
         end: Instant,
         now: Instant,
     ) {
+        self.change_session(thread);
         if let Some(parent) = caller {
             self.identify_parent(parent, now);
+            self.waits
+                .retain(|_, wait| wait.started > started || wait.keep_for(parent));
         }
         // Use receipt order even if one tool had to wait for Working.
         match &mut self.screen_thread {
@@ -1317,7 +1369,8 @@ impl Tab {
 
     fn way(&self, called: Option<Called>, now: Instant) -> Way {
         let agent = self.agent.as_ref().unwrap();
-        if self.waits.values().any(|&end| end > now) && (!self.paused || self.connected(agent.kind))
+        if self.waits.values().any(|wait| wait.end > now)
+            && (!self.paused || self.connected(agent.kind))
         {
             return Way::Now;
         }
@@ -1555,6 +1608,7 @@ impl Desk {
             tab.turn_boundary = now;
             tab.screen_reset = now;
             tab.screen_parent = None;
+            tab.late_readers = Parents::default();
             tab.screen_thread = None;
             tab.worked = false;
             tab.end_address();
@@ -1756,15 +1810,13 @@ impl Desk {
                     .iter()
                     .any(|&(l, _, link)| link.parent(l) == parent)
             {
-                // A helper can reconnect while the same program still has
-                // queued work. A link without an owner cannot be identified again.
-                agent.queued.retain_mut(|q| {
-                    if q.parent != parent {
-                        return true;
+                // Even without an owner, a disconnected helper can leave
+                // queued work behind. A late failure clears only its own turn.
+                for q in &mut agent.queued {
+                    if q.parent == parent {
+                        q.guard();
                     }
-                    q.guard();
-                    matches!(parent, CodexParent::Owner(_))
-                });
+                }
             }
             if let Some(a) = tab.attempt()
                 && a.wake.target == Target::Link(id)
@@ -2082,6 +2134,7 @@ impl Desk {
                     || tab
                         .screen_parent
                         .is_some_and(|(owner, at)| parent != Some(owner) && started < at)
+                    || parent.is_some_and(|p| tab.late_readers.overtook(p, started))
                     || tab
                         .screen_thread
                         .as_ref()
@@ -2101,6 +2154,18 @@ impl Desk {
                 // A user can resume a conversation while a queued turn for it
                 // is still pending. Trust this call alone, never the queued turn.
                 let manual = user_turn && matches!(parent, Some(CodexParent::Owner(_)));
+                if !manual
+                    && let Some(parent) = parent
+                    && tab
+                        .agent
+                        .as_ref()
+                        .is_some_and(|a| a.ambiguous_queue(parent, thread))
+                {
+                    if timely && record_refusal(tab, true) {
+                        self.refresh(now);
+                    }
+                    return Err(AMBIGUOUS_CODEX.into());
+                }
                 if !manual
                     && let Some(agent) = &mut tab.agent
                     && let Some(turn) = agent.queued.iter_mut().find(|q| {
@@ -2200,7 +2265,6 @@ impl Desk {
                 }
                 true
             });
-            tab.change_session(thread);
         }
         self.refresh(now);
         match tool {
@@ -2217,9 +2281,17 @@ impl Desk {
                 if wait_seconds > 100 {
                     return Err("Set wait_seconds between 0 and 100.".into());
                 }
+                let (parent, started) =
+                    session.map_or((None, now), |(_, parent, started, ..)| (parent, started));
                 let id = self.next();
                 let end = now + Duration::from_secs(wait_seconds);
-                self.tabs.get_mut(&key).unwrap().waits.insert(id, end);
+                let wait = Wait {
+                    end,
+                    started,
+                    parent,
+                    later: None,
+                };
+                self.tabs.get_mut(&key).unwrap().waits.insert(id, wait);
                 Ok(self.read(&key, id, end, now, 0))
             }
             Tool::ReadFrom(from) => {
@@ -2462,9 +2534,45 @@ impl Desk {
         Ok(result)
     }
 
-    pub fn poll(&mut self, token: &str, id: u64, now: Instant) -> Result<Reply, String> {
+    #[cfg(test)]
+    fn poll(&mut self, token: &str, id: u64, now: Instant) -> Result<Reply, String> {
+        self.poll_link(token, id, None, now)
+    }
+
+    pub fn poll_link(
+        &mut self,
+        token: &str,
+        id: u64,
+        link: Option<u64>,
+        now: Instant,
+    ) -> Result<Reply, String> {
         let key = self.key(token)?;
-        let end = *self.tabs[&key].waits.get(&id).ok_or(ENDED)?;
+        let tab = self.tabs.get_mut(&key).unwrap();
+        let wait = tab.waits.get(&id).ok_or(ENDED)?;
+        let end = wait.end;
+        if wait.parent.is_none()
+            && let Some(link) = link
+            && tab.agent.as_ref().is_some_and(|a| a.kind == Kind::Codex)
+            && let Some(parent) = tab.codex_parent(Target::Link(link))
+        {
+            // Even a superseded reader identifies who could have held an
+            // earlier wait. Apply that evidence once, when the link arrives.
+            let started = wait.started;
+            tab.late_readers.record(parent, started);
+            let keep = wait.later.is_none_or(|expected| expected == parent)
+                && !tab.late_readers.overtook(parent, started);
+            tab.waits.retain(|&other, reader| {
+                if other == id {
+                    reader.parent = Some(parent);
+                    return keep;
+                }
+                (reader.started, other) > (started, id) || reader.keep_for(parent)
+            });
+            if !keep {
+                self.refresh(now);
+                return Err(ENDED.into());
+            }
+        }
         Ok(self.read(&key, id, end, now, 0))
     }
 
@@ -2926,7 +3034,12 @@ impl Desk {
         self.refresh(now);
         // One call covers all messages still waiting, including arrivals during lookup.
         let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut().unwrap();
-        let given = agent.mark_called(&mut self.messages, id, now);
+        // Only late mail can turn a free check into an attempted start.
+        if check_only.is_some() && !self.messages.iter().any(|m| m.waiting(agent.address)) {
+            return Ok(false);
+        }
+        let given = !agent.ambiguous_queue(parent, thread)
+            && agent.mark_called(&mut self.messages, id, now);
         let stage = if given {
             agent.unconfirmed = Some(id);
             agent.queued.push(QueuedTurn {
@@ -2944,9 +3057,6 @@ impl Desk {
             Stage::Failed
         };
         if let Some(check) = check_only {
-            if !given {
-                return Ok(false);
-            }
             agent.attempt = Some(Attempt {
                 wake: check.wake,
                 ends: check.ends,

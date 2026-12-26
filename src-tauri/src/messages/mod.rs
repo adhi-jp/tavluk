@@ -729,7 +729,7 @@ impl Service {
             let now = Instant::now();
             let link = client.and_then(|client| room.links.get(&client).copied());
             let reply = match waiting {
-                Some(id) => room.desk.poll(token, id, now),
+                Some(id) => room.desk.poll_link(token, id, link, now),
                 None => {
                     let caller = caller(request, started, link)?;
                     // Even a malformed tool call can identify who is working in the tab.

@@ -37,6 +37,7 @@ const LIST: &str = "list_tab_agents";
 const SEND: &str = "send_tab_message";
 const READ: &str = "read_tab_messages";
 
+#[track_caller]
 fn until(mut ready: impl FnMut() -> bool) {
     let start = Instant::now();
     while !ready() {
@@ -194,6 +195,7 @@ fn agents(address: &str) -> Value {
     call(address, LIST, json!({}))["agents"].clone()
 }
 
+#[track_caller]
 fn other(address: &str, arrives: &str) -> Value {
     let mut agent = Value::Null;
     until(|| {
@@ -853,6 +855,7 @@ fn overlapping_links_keep_the_new_servers_wake_pipe() {
     let mut codex = Client::new(&b, "mcp codex-wsl main 1");
     let reply = codex.replies();
     let wake = lines(codex.0.stderr.take().unwrap());
+    assert_eq!(other(&a, "needs_user")["to"], previous["to"]);
     codex.call(1, LIST, json!({}));
     assert_eq!(reply(1)["isError"], true);
     assert_eq!(agents(&a)[0]["to"], previous["to"]);
