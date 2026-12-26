@@ -736,6 +736,47 @@ fn sweep_without_a_place_keeps_the_tab_and_messages_of_a_closed_sender() {
 }
 
 #[test]
+fn last_group_of_a_missing_recipient_limits_reads_and_calls() {
+    for (before, last) in [
+        ("different", "different"),
+        ("same", "different"),
+        ("different", "same"),
+        ("same", "same"),
+    ] {
+        let mut p = Pair::new(Claude, Claude);
+        p.sweep(Setting::All, before);
+        p.post(A, "a2");
+        p.sweep(Setting::All, last);
+        let mut visible = places(last);
+        visible.remove(&key(B).id);
+        p.d.sweep(Setting::Group, visible, p.now);
+        p.state(B, Done);
+        let hook = p.rest(B, Source::Stop);
+        if last == "same" {
+            assert_eq!(p.wake().target, Target::Hook(hook));
+            assert_eq!(p.take(B)["messages"][0]["id"], "m1");
+        } else {
+            assert!(p.calls().is_empty());
+            assert_eq!(p.take(B)["messages"], json!([]));
+            assert_eq!(p.delivery(0), Delivery::Undelivered);
+        }
+    }
+}
+
+#[test]
+fn last_group_includes_a_move_during_a_read_that_is_undone() {
+    let mut p = Pair::new(Claude, Claude);
+    p.post(A, "a2");
+    let (read, _) = p.read(B);
+    p.sweep(Setting::All, "different");
+    p.d.sweep(Setting::Group, BTreeMap::new(), p.now);
+    assert_eq!(p.delivery(0), Delivery::Read);
+    p.d.undo(read, p.now);
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert_eq!(p.take(B)["messages"], json!([]));
+}
+
+#[test]
 fn sweep_to_the_group_ends_messages_of_a_sender_that_was_closed_before() {
     let mut p = Pair::new(Claude, Claude);
     p.sweep(Setting::All, "different");
@@ -2204,6 +2245,28 @@ fn a_new_claude_startup_hook_can_arrive_before_either_link_changes() {
 }
 
 #[test]
+fn claude_reconnect_needs_a_new_turn_even_in_the_same_session() {
+    for stop_first in [true, false] {
+        let mut p = Pair::new(Claude, Claude);
+        p.state(B, Working);
+        p.state(B, Done);
+        let stop = stop_first.then(|| p.rest(B, Source::Stop));
+        let old = p.d.tabs[&key(B)].link(Claude).unwrap();
+        p.d.unlink(old, p.now);
+        p.d.link(B, Claude, p.now).unwrap();
+        let stop = stop.unwrap_or_else(|| p.rest(B, Source::Stop));
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        assert!(p.calls().is_empty());
+        p.d.gone(stop, p.now);
+        p.state(B, Working);
+        p.state(B, Done);
+        let fresh = p.rest(B, Source::Stop);
+        assert_eq!(p.wake().target, Target::Hook(fresh));
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
 fn a_new_codex_link_invalidates_a_lookup_on_the_old_link() {
     let (mut p, wake) = looking();
     let link = p.d.link(B, Codex, p.now).unwrap();
@@ -2454,6 +2517,80 @@ fn overlap_ends_claude_hooks_but_preserves_the_owners_waiting_read() {
     assert!(p.calls().is_empty());
     let new = p.d.rest(B, "new", Source::Startup, p.now).unwrap();
     assert_eq!(p.wake().target, Target::Hook(new));
+}
+
+#[test]
+fn claude_overlap_switch_ends_old_replies_and_waits_without_resuming_calls() {
+    for source in [Source::Clear, Source::Resume] {
+        let mut p = Pair::new(Claude, Claude);
+        let owner = p.d.tabs[&key(B)].link(Claude).unwrap();
+        p.d.use_session(B, B, Some("old"), p.now).unwrap();
+        p.post(B, "a1");
+        p.take(A);
+        let wait = p.wait(B);
+        p.post(A, "m1");
+        p.state(B, Done);
+        let other = p.d.link(B, Codex, p.now).unwrap();
+        assert_eq!(p.d.rest(B, "next", source, p.now), Err(ENDED.into()));
+        assert!(p.send(A, "m1", "late").unwrap_err().contains("a2"));
+        assert_eq!(p.delivery(1), Delivery::Undelivered);
+        assert!(p.d.poll(B, wait, p.now).is_err());
+        let tab = &p.d.tabs[&key(B)];
+        assert!(tab.paused && tab.hook.is_none() && tab.done_at.is_none());
+        assert!(tab.link(Claude).is_none());
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        let old = claude(Some(owner), Some("old"));
+        let read = Tool::Read { wait_seconds: 0 };
+        assert!(p.d.call(B, old, read, p.now).is_err());
+        assert_eq!(p.delivery(2), Delivery::Unread);
+        p.d.unlink(other, p.now);
+        assert!(p.calls().is_empty());
+        let current = claude(Some(owner), None);
+        p.d.call(B, current, Tool::List, p.now).unwrap();
+        assert!(p.calls().is_empty());
+        p.state(B, Working);
+        p.state(B, Done);
+        let hook = p.d.rest(B, "next", Source::Stop, p.now).unwrap();
+        assert_eq!(p.wake().target, Target::Hook(hook));
+        assert!(p.calls().is_empty());
+        let body = p.take(B);
+        assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(body["messages"][0]["id"], "m3");
+    }
+}
+
+#[test]
+fn claude_overlap_switch_can_identify_the_first_session_despite_a_suspended_link() {
+    let mut p = Pair::new(Claude, Claude);
+    p.d.prompt(&key(B), p.now);
+    p.d.link(B, Claude, p.now).unwrap();
+    let wait = p.wait(B);
+    p.d.link(B, Codex, p.now).unwrap();
+    assert_eq!(p.d.rest(B, "next", Source::Clear, p.now), Err(ENDED.into()));
+    assert!(p.d.poll(B, wait, p.now).is_err());
+    assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("next"));
+}
+
+#[test]
+fn claude_overlap_switch_ignores_ambiguous_hooks() {
+    for (owner, extra, source, session) in [
+        (Claude, false, Source::Startup, "next"),
+        (Claude, false, Source::Stop, "next"),
+        (Claude, false, Source::Resume, B),
+        (Claude, true, Source::Clear, "next"),
+        (Codex, false, Source::Resume, "next"),
+    ] {
+        let mut p = Pair::new(Claude, owner);
+        let wait = p.wait(B);
+        if extra {
+            p.d.link(B, Claude, p.now).unwrap();
+        }
+        let other = if owner == Claude { Codex } else { Claude };
+        p.d.link(B, other, p.now).unwrap();
+        assert_eq!(p.d.rest(B, session, source, p.now), Err(ENDED.into()));
+        assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some(B));
+        assert_eq!(p.poll(B, wait), Reply::Wait(wait));
+    }
 }
 
 #[test]
@@ -2789,6 +2926,11 @@ impl Trace {
         assert_eq!(d.messages.len(), d.letters as usize);
         for m in &d.messages {
             let letter = &m.letter;
+            for side in [&letter.from, &letter.to] {
+                if let Some(place) = d.places.get(&side.key.id) {
+                    assert_eq!(side.group, place.group_id);
+                }
+            }
             let handed = self.handed.contains_key(&letter.id);
             match letter.state {
                 Delivery::Unread => {
@@ -2798,7 +2940,9 @@ impl Trace {
                     if let (Some(bound), Some(current)) = (&m.bound, &tab.session) {
                         assert_eq!(bound, current);
                     }
-                    assert!(!d.apart(letter.from.group, &letter.to.key));
+                    if d.setting == Setting::Group {
+                        assert_eq!(letter.from.group, letter.to.group);
+                    }
                 }
                 Delivery::Read => assert!(handed),
                 Delivery::Undelivered => assert!(!handed),

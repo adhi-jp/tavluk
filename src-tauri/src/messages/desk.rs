@@ -672,13 +672,12 @@ impl Desk {
             && self
                 .places
                 .get(&from.id)
-                .is_none_or(|place| !self.apart(place.group_id, to))
-            && self.places.contains_key(&to.id)
+                .zip(self.places.get(&to.id))
+                .is_some_and(|(a, b)| !self.apart(a.group_id, b.group_id))
     }
 
-    fn apart(&self, group: u32, to: &Key) -> bool {
-        self.setting == Setting::Group
-            && self.places.get(&to.id).is_some_and(|p| p.group_id != group)
+    fn apart(&self, from: u32, to: u32) -> bool {
+        self.setting == Setting::Group && from != to
     }
 
     fn next(&mut self) -> u64 {
@@ -908,13 +907,26 @@ impl Desk {
             // SessionStart runs in a separate process. It cannot choose
             // between two live servers, and can precede its own server.
             let mut live = tab.links.iter().filter(|l| l.2 != LinkState::Suspended);
+            let one_claude = live.clone().filter(|l| l.1 == Kind::Claude).count() == 1;
             match (live.next(), live.next()) {
                 (Some(&(id, Kind::Claude, _)), None) => {
                     tab.foreground(Kind::Claude, Some(id), now);
                     tab.ensure(Kind::Claude, &mut self.agents)?;
                 }
                 (None, None) => tab.paused = false,
-                _ => return Err(ENDED.into()),
+                _ => {
+                    // The sole live Claude can end its old conversation even
+                    // while the other program prevents any automatic call.
+                    if !same
+                        && matches!(source, Source::Clear | Source::Resume)
+                        && one_claude
+                        && tab.agent.as_ref().is_some_and(|a| a.kind == Kind::Claude)
+                    {
+                        tab.change_session(session);
+                        self.refresh(now);
+                    }
+                    return Err(ENDED.into());
+                }
             }
         }
         self.use_session(token, session, None, now)?;
@@ -1395,9 +1407,11 @@ impl Desk {
         let mut messages = std::mem::take(&mut self.messages);
         for m in &mut messages {
             let letter = &mut m.letter;
-            // A closed sender keeps its last group: its messages still arrive there.
-            if let Some(place) = self.places.get(&letter.from.key.id) {
-                letter.from.group = place.group_id;
+            // Either place can disappear before a change of range or a read rollback.
+            for side in [&mut letter.from, &mut letter.to] {
+                if let Some(place) = self.places.get(&side.key.id) {
+                    side.group = place.group_id;
+                }
             }
             if letter.state != Delivery::Unread {
                 continue;
@@ -1406,7 +1420,7 @@ impl Desk {
                 t.agent
                     .as_ref()
                     .is_some_and(|a| a.address == letter.to.address)
-                    && !self.apart(letter.from.group, &letter.to.key)
+                    && !self.apart(letter.from.group, letter.to.group)
                     && !replaced(&m.bound, &t.session)
             }) else {
                 letter.state = Delivery::Undelivered;
