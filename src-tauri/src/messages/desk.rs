@@ -1907,12 +1907,23 @@ impl JsonBudget {
     }
 }
 
-fn list_frame(total: usize, remaining: usize, next: &Value) -> Value {
-    let note = format!(
+const RECHECK_LIMIT: &str =
+    "If the list is still incomplete on that pass, tell the user and do not retry.";
+
+fn list_frame(total: usize, remaining: usize, next: &Value, missing: bool) -> Value {
+    let mut note = format!(
         "Partial list of {total} reachable agents with {remaining} still to show. \
          To continue, call list_tab_agents with next as after. \
-         Check all pages before choosing by name, listing everyone or concluding an agent is absent."
+         Check all pages before choosing by name or folder, listing everyone or concluding an agent is absent."
     );
+    if missing {
+        // A tab saved before the last page may fall behind the cursor.
+        note.push_str(
+            " Some tabs have no saved location yet. After the last page, \
+             wait briefly and start over once without after. ",
+        );
+        note.push_str(RECHECK_LIMIT);
+    }
     json!({"agents": [], "next": next, "note": note})
 }
 
@@ -2212,10 +2223,8 @@ impl Desk {
                 candidates.push((agent, tab, place));
             }
         }
-        if candidates.is_empty() {
-            let note = if missing {
-                "Some tabs have no saved location yet. Call list_tab_agents again without after in a moment."
-            } else if after > 0 {
+        if candidates.is_empty() && !missing {
+            let note = if after > 0 {
                 "No agents follow that address. Call list_tab_agents without after to start from the first page."
             } else if outside {
                 "The other agents are outside this group. Ask the user to put both tabs in the same group."
@@ -2246,7 +2255,19 @@ impl Desk {
         }
         let mut result = if agents.len() < count {
             // Even at six bytes per character, one folder and both labels fit.
-            list_frame(total, count - agents.len(), &agents.last().unwrap()["to"])
+            list_frame(
+                total,
+                count - agents.len(),
+                &agents.last().unwrap()["to"],
+                missing,
+            )
+        } else if missing {
+            let note = format!(
+                "Some tabs are omitted because their locations are not saved yet. \
+                 Before choosing by name or folder, listing everyone or concluding an agent is absent, \
+                 wait briefly and call list_tab_agents once without after. {RECHECK_LIMIT}"
+            );
+            json!({ "note": note })
         } else {
             json!({})
         };

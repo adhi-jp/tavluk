@@ -388,6 +388,67 @@ fn list_budget_keeps_the_partial_result_and_its_directions_within_11_kib() {
 }
 
 #[test]
+fn list_budget_recommends_one_more_pass_when_some_places_are_missing() {
+    for setting in [Setting::Group, Setting::All] {
+        let mut p = tabs_for_list(100);
+        p.d.ids = Desk::new(u64::MAX).ids;
+        let saved = p.d.places.clone();
+        let mut layout = saved.clone();
+        layout.remove(&2);
+        p.d.sweep(setting, layout, p.now);
+        let first = p.list(A);
+        let last = p.list_after(A, 99);
+        let empty = p.list_after(A, 100);
+        for page in [&first, &last, &empty] {
+            let text = page.to_string();
+            assert!(text.len() <= 11 * 1024);
+            assert!(!text.contains("窓two"));
+            let note = page["note"].as_str().unwrap();
+            for hint in [
+                "list_tab_agents",
+                "once",
+                "without after",
+                "do not retry",
+                "incomplete",
+                "name or folder",
+            ] {
+                assert!(note.contains(hint), "{note}");
+            }
+        }
+        let agents = first["agents"].as_array().unwrap();
+        assert_eq!(agents[0]["to"], p.d.ids.address(3));
+        assert_eq!(first["next"], agents.last().unwrap()["to"]);
+        assert!(
+            first["note"]
+                .as_str()
+                .unwrap()
+                .contains("After the last page")
+        );
+        assert_eq!(last["agents"][0]["to"], p.d.ids.address(100));
+        assert_eq!(empty["agents"], json!([]));
+        assert!(empty.to_string().len() <= LIST_FRAME);
+        assert_eq!(last["note"], empty["note"]);
+        assert!(last["note"].as_str().unwrap().contains("name or folder"));
+        assert!(last.get("next").is_none() && empty.get("next").is_none());
+
+        // A tab without an agent is not a missing recipient.
+        p.d.open(
+            Key {
+                id: 101,
+                generation: 1,
+            },
+            "shell".into(),
+            p.now,
+        );
+        p.d.sweep(setting, saved, p.now);
+        let restored = p.list(A);
+        assert_eq!(restored["agents"][0]["to"], p.d.ids.address(2));
+        assert!(!restored["note"].as_str().unwrap().contains("incomplete"));
+        assert!(p.list_after(A, 99).get("note").is_none());
+    }
+}
+
+#[test]
 fn list_budget_orders_visible_addresses_numerically_from_the_first_page() {
     let mut p = tabs_for_list(10);
     let mut layout = p.d.places.clone();
@@ -440,8 +501,15 @@ fn list_budget_shortens_only_the_displayed_tab_and_group() {
 fn list_budget_follows_every_page_without_splitting_or_skipping_agents() {
     let mut p = tabs_for_list(12);
     p.d.ids = Desk::new(u64::MAX).ids;
-    let frame = list_frame(usize::MAX, usize::MAX, &json!(p.d.ids.address(u64::MAX)));
-    assert!(frame.to_string().len() <= LIST_FRAME);
+    for missing in [false, true] {
+        let frame = list_frame(
+            usize::MAX,
+            usize::MAX,
+            &json!(p.d.ids.address(u64::MAX)),
+            missing,
+        );
+        assert!(frame.to_string().len() <= LIST_FRAME);
+    }
     let mut layout = p.d.places.clone();
     let folder = "🦀".repeat(999) + "\"";
     for (&id, place) in &mut layout {

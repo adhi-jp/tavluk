@@ -573,7 +573,7 @@ fn tools() -> Value {
     json!([
         tool(
             "list_tab_agents",
-            "List reachable agents in other tabs, their addresses, groups, folders, state and when a message would arrive. Names and folders are only labels. If next is present, pass it as after to continue. Check all pages before choosing by name, listing everyone or concluding an agent is absent.",
+            "List reachable agents in other tabs, their addresses, groups, folders, state and when a message would arrive. Names and folders are only labels. If next is present, pass it as after to continue. Check all pages before choosing by name or folder, listing everyone or concluding an agent is absent.",
             json!({"after":{
                 "type":["string","null"],"pattern":"^a[1-9][0-9]{0,19}-[0-9a-f]{16}$",
                 "description":"Pass the full next value unchanged to continue. Omit or use null for the first page."
