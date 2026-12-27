@@ -11,23 +11,27 @@
   let dialog: HTMLDialogElement;
   let input = $state<HTMLInputElement>();
   // The tabs and the settings can change while the dialog is open.
-  const { tabs, presets, start } = untrack(() => ({
-    tabs: ws.places(), presets: ws.settings.profiles.filter(p => p.command), start: ws.settings.new_tab,
+  const { tabs, profiles, start, preset } = untrack(() => ({
+    tabs: ws.places(), profiles: ws.settings.profiles.filter(p => p.command), start: request.place ?? ws.settings.new_tab,
+    preset: request.preset,
   }));
+  // The settings can also change while the folder is checked. What the user chose in the menu stays.
+  const picked = preset?.command ? profiles.find(p => p.name === preset.name && p.command === preset.command) ?? preset : undefined;
+  const presets = picked && !profiles.includes(picked) ? [...profiles, picked] : profiles;
   let shell = $state<Shell>(start.shell);
   let text = $state(start.directory);
   let typed = $state(start.directory);
   let edited = $state(false);
-  let chosen = $state.raw<Place>();
+  let chosen = $state.raw<Place | undefined>(untrack(() => request.place));
   let recent = $state.raw<Place[]>();
-  let program = $state.raw<"shell" | "other" | Preset>("shell");
+  let program = $state.raw<"shell" | "other" | Preset>(picked ?? "shell");
   let other = $state("");
-  let name = $state("");
+  let name = $state(preset && !preset.command && preset.name !== shellName(start.shell) ? preset.name : "");
   let target = $state(untrack(() => request.group.id));
   let more = $state(false);
-  let error = $state("");
+  let error = $state(untrack(() => request.problem ?? ""));
   let working = $state(false);
-  let question = $state.raw<Checked>();
+  let question = $state.raw<Checked | undefined>(untrack(() => request.checked));
 
   const places = $derived(candidates([...tabs, ...recent ?? []], ws.defaultWsl));
   const matches = $derived(filter(places, edited ? typed : ""));

@@ -8,16 +8,18 @@ import { classifyTarget } from "./links";
 import { Previews } from "./preview.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
 import { label, next } from "./attention";
-import { defaults, type Settings } from "./settings";
+import { defaults, type Preset, type Settings } from "./settings";
 import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
   type Entry, type Group, type Launch, type Layout, type Profile } from "./model";
-import { placeOf } from "./places";
+import { environment, placeOf, type Place } from "./places";
 import { workspaceKey } from "./keys";
 import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
 
 type Confirmation = { message: string; action: string; accept: () => void; cancel?: () => void; detail?: string;
   place?: string; note?: string };
+// What the dialog starts with. checked: it begins with the question about trust.
+type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string };
 type Alert = { id: string; text: string };
 const lettersAlertId = "letters";
 
@@ -47,7 +49,8 @@ export class Workspace implements Actions {
   focused = $state(false);
   messages = $state<string[]>([]);
   confirm = $state.raw<Confirmation>();
-  creating = $state.raw<{ group: Group }>();
+  creating = $state.raw<NewTab>();
+  private openingProfile = false;
   distributions = $state.raw<string[]>();
   distributionsFailed = $state(false);
   defaultWsl = $state<Shell>();
@@ -578,6 +581,51 @@ export class Workspace implements Actions {
     const checked = await ipc.checkFolder({ shell, directory }, reported);
     if (shell === "wsl") this.defaultWsl = checked.shell;
     return checked;
+  }
+
+  // Without a usable place, the dialog starts with the closest one.
+  private profilePlace({ shell, directory }: Preset): { place: Place; usable: boolean; problem?: string } {
+    const start = this.settings.new_tab;
+    if (directory) return { place: { shell: shell ?? start.shell, directory }, usable: true };
+    const entry = this.active;
+    const tab = entry && this.sessions.get(entry.id);
+    const own = tab?.shell ?? entry?.shell;
+    const other = shell && own && environment(shell) !== environment(own);
+    if (!entry || entry.kind === "notices" || other) {
+      const target = shell ?? start.shell;
+      return {
+        place: { shell: target, directory: environment(target) === environment(start.shell) ? start.directory : "~" },
+        usable: false, problem: other && entry?.kind !== "notices" ? this.words.otherEnvironment : undefined,
+      };
+    }
+    const place = {
+      shell: shell ?? own!, directory: tab?.cwd ?? entry.directory,
+      reported: !!tab && (!tab.stale || tab.cwd !== entry.directory),
+    };
+    return tab?.stale ? { place, usable: false, problem: this.words.folderUnknown } : { place, usable: true };
+  }
+
+  async openProfile(preset: Preset) {
+    if (this.openingProfile || this.quitting || this.confirm || this.creating) return;
+    const group = this.current;
+    const { place, usable, problem } = this.profilePlace(preset);
+    if (!usable) {
+      this.creating = { group, preset, place, problem };
+      return;
+    }
+    const request: NewTab = { group, preset, place };
+    let checked: Checked | undefined;
+    this.openingProfile = true;
+    try { checked = await this.checkPlace(place, place.reported); }
+    catch (error) { request.problem = String(error); }
+    this.openingProfile = false;
+    const { shell, directory } = place;
+    if (!this.layout.groups.includes(group)) this.report(this.words.groupRemoved);
+    else if (this.quitting || this.confirm || this.creating) this.report(this.words.retryProfile);
+    else if (checked && !checked.undecided) {
+      this.open({ shell, directory, command: preset.command, name: preset.name }, checked, group);
+    } else if (this.canFocus()) this.creating = { ...request, checked };
+    else this.report(request.problem ?? this.words.retryProfile);
   }
 
   // The caller has asked the user if the place is undecided.

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { Workspace } from "../lib/workspace.svelte";
-  import { moveGroup, moveTab, rename as renameItem, type Group, type Entry } from "../lib/model";
+  import { moveGroup, moveTab, rename as renameItem, shellName, type Group, type Entry } from "../lib/model";
   import GitLine from "./GitLine.svelte";
   import { label, priority } from "../lib/attention";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
-  import { ipc } from "../lib/ipc";
+  import { ipc, type Shell } from "../lib/ipc";
   import type { LanguagePreference } from "../lib/language";
   import Icon from "./Icon.svelte";
   import Update from "./Update.svelte";
@@ -75,6 +75,28 @@
       );
     }
     return list;
+  }
+
+  function profiles(): Action[] {
+    const home = (shell: Shell, label: string, line = false): Action => ({
+      label: ws.words.atHome(label), id: shell, line,
+      run: () => ws.openProfile({ name: shellName(shell), shell, directory: "~" }),
+    });
+    const distros = ws.distributions?.map(name => home(`wsl:${name}`, ws.words.wslDistribution(name)));
+    return [
+      ...ws.settings.profiles.map(preset => ({ label: preset.name, run: () => ws.openProfile(preset) })),
+      home("pwsh", "PowerShell", true),
+      home("powershell", "Windows PowerShell"),
+      ...distros ?? [ws.distributionsFailed ? home("wsl", ws.words.wslDefault)
+        : { label: ws.words.wslLoading, id: "loading", disabled: true, run() {} }],
+      { label: ws.words.editProfiles, id: "edit", line: true, run: () => ipc.edit().catch(ws.report) },
+    ];
+  }
+
+  function profileMenu(e: MouseEvent) {
+    const box = (e.currentTarget as HTMLElement).parentElement!.getBoundingClientRect();
+    void ws.loadDistributions();
+    menu = { x: box.left, y: box.bottom + 3, name: ws.words.openProfile, get actions() { return profiles(); } };
   }
 
   function context(e: MouseEvent | KeyboardEvent, g: Group, t?: Entry) {
@@ -184,6 +206,8 @@
       <button class="new" disabled={!ws.ready} title={ws.words.newTab + " (Ctrl+Shift+T)"} onclick={() => ws.newTab()}>
         <Icon name="plus"/> {ws.words.newTab}
       </button>
+      <button aria-label={ws.words.openProfile} title={ws.words.openProfile} aria-haspopup="menu" disabled={!ws.ready}
+        onclick={profileMenu}><Icon name="down"/></button>
     </div>
     <button aria-label={ws.words.newGroup} title={ws.words.newGroup} disabled={!ws.ready}
       onclick={() => ws.newGroup()}><Icon name="group" size={18}/></button>

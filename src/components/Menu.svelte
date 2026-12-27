@@ -25,7 +25,8 @@
   oncancel={() => { dialog.close(); cancel(); }}
   onpointerdown={e => { if (e.target === dialog) dialog.close(); }}>
   <div role="menu" aria-label={menu.name} onkeydown={navigate} tabindex="-1">
-    {#each menu.actions as item}
+    {#each menu.actions as item, i (item.id ?? i)}
+      {#if item.line}<hr/>{/if}
       <button role="menuitem" disabled={item.disabled} onclick={() => {
         dialog.close();
         dismiss();

@@ -30,6 +30,7 @@ Tavluk is installed for the current user only. It updates itself to new versions
 | How to open | What happens |
 |---|---|
 | **New tab**, `Ctrl+Shift+T`, or **+** on a group | A dialog opens. You choose the folder and what to run |
+| **∨** to the right of **New tab** | A menu opens. Choose a [profile](#open-a-profile) such as **Claude Code**, or a shell in its home folder |
 | **Duplicate tab** in the menu of a tab, or `Ctrl+Shift+D` for the selected tab | A tab with the same shell opens directly below, in the current folder of that tab (if that folder cannot be used or is on the network, in its start folder). The tab name and startup command are not copied. The notification list cannot be duplicated |
 
 The dialog starts with the shell and folder of `[new_tab]` in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. The line above the buttons says what will open, or what is missing.
@@ -43,9 +44,23 @@ The dialog starts with the shell and folder of `[new_tab]` in the [settings](#se
 
 The suggestions are the folders of your tabs, followed by up to 100 recently opened folders. Choose one with `↑` `↓` or a click. If only one matches what you typed, it is chosen for you.
 
+#### Open a profile
+
+The menu under **∨** lists your [profiles](#profiles), then PowerShell, Windows PowerShell and each WSL distribution. The shells open in the home folder. **Edit profiles** opens the settings file.
+
+A profile with a folder opens in that folder. A profile without one, such as the built-in **Claude Code** and **Codex**, opens in the current folder of the selected tab, with the shell of the profile or else of that tab. If the selected tab has not been started, its start folder is used.
+
+In these cases the dialog opens instead, with the profile already chosen under **Run**.
+
+- There is no tab, or the notification list is selected
+- The current folder of the tab is not known (**Last known**), for example because its prompt has not appeared yet
+- The shell of the profile belongs to another system than the tab, for example PowerShell and WSL, or two distributions. `wsl` and `wsl:Ubuntu` also count as different
+- The folder cannot be used, for example because it is gone or the tab moved to a network drive
+- You open the folder [for the first time](#folders-that-you-open-for-the-first-time)
+
 #### Folders that you open for the first time
 
-When you open a folder for the first time, the dialog asks whether you trust it. In a repository, the answer applies to the whole repository.
+When you open a folder for the first time from the dialog or the menu, Tavluk asks whether you trust it. In a repository, the answer applies to the whole repository.
 
 | Button | Result |
 |---|---|
@@ -653,14 +668,14 @@ If there is a mistake, the reason appears at the bottom of the screen. It disapp
 
 ### Profiles
 
-A profile is something that you often start, such as an agent or a development server. **Claude Code** (`claude`) and **Codex** (`codex`) are built in. To add your own, write one `[[profiles]]` block for each in the settings.
+A profile is something that you often start, such as an agent or a development server. **Claude Code** (`claude`) and **Codex** (`codex`) are built in. To add your own, write one `[[profiles]]` block for each in the settings. They appear in the [menu beside **New tab**](#open-a-profile).
 
 | Key | Content |
 |---|---|
-| `name` | The name in the list and of the tab. Required. With the name **Claude Code** or **Codex**, your profile replaces the built-in one |
+| `name` | The name in the menu and of the tab. Required. With the name **Claude Code** or **Codex**, your profile replaces the built-in one |
 | `command` | The startup command. Without it, only the shell starts |
-| `shell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>` |
-| `directory` | The start folder, written as in `new_tab.directory`. Without `shell`, it belongs to the shell of `[new_tab]` |
+| `shell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>`. Without it, the shell of the selected tab is used, or with `directory` the shell of `[new_tab]` |
+| `directory` | The start folder, written as in `new_tab.directory`. Without it, the current folder of the selected tab is used |
 
 Under **Run** in the **New tab** dialog, you choose only the command of a profile. The shell and the folder are the ones in the dialog.
 

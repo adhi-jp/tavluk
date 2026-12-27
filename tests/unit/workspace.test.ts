@@ -4,9 +4,9 @@ import { Terminal } from "@xterm/xterm";
 import { render } from "svelte/server";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
-import { ipc, type GitReport, type Repository } from "../../src/lib/ipc";
+import { ipc, type Checked, type GitReport, type Repository } from "../../src/lib/ipc";
 import { Saver } from "../../src/lib/layout";
-import { initial } from "../../src/lib/model";
+import { initial, type Profile } from "../../src/lib/model";
 import { defaults } from "../../src/lib/settings";
 import { deferred } from "./deferred";
 import { open as openTab } from "./open";
@@ -488,6 +488,130 @@ test("a check of the default distribution names it", async () => {
   await ws.checkPlace({ shell: "wsl", directory: "/a" }, true);
   expect(ipc.checkFolder).toHaveBeenLastCalledWith({ shell: "wsl", directory: "/a" }, true);
   expect(ws.defaultWsl).toBe("wsl:Ubuntu");
+});
+
+const claude = { name: "Claude Code", command: "claude" };
+const ubuntu = { shell: "wsl:Ubuntu", directory: "/start" } as const;
+
+// A tab with the shell and start folder, in the state that the case names.
+function profileTab(state: string, start: Profile = ubuntu) {
+  const ws = new Workspace();
+  ws.settings.new_tab = { ...start };
+  if (state === "notices") ws.openNotices();
+  else if (state === "not started") {
+    ws.current.tabs.push({ id: 9, name: "A", ...start });
+    ws.select(9);
+  } else if (state !== "none") {
+    const tab = ws.sessions.get(ws.repeat()!)!;
+    tab.started = true;
+    if (state !== "silent") tab.event({ cwd: start.shell.startsWith("wsl") ? "/now" : "C:\\now" });
+    if (state === "unknown") tab.event({ prompt: "A" });
+  }
+  ws.settings.new_tab = { shell: "powershell", directory: "C:\\default" };
+  return ws;
+}
+
+const windows = { shell: "pwsh", directory: "C:\\start" } as const;
+test.each<[string, string, Profile | undefined, Partial<Profile>, Profile & { reported?: boolean }]>([
+  ["its own folder", "running", undefined, { shell: "wsl:Debian", directory: "~/dev" }, { shell: "wsl:Debian", directory: "~/dev" }],
+  ["its own folder without a tab", "none", undefined, { shell: "wsl", directory: "~" }, { shell: "wsl", directory: "~" }],
+  ["the reported folder", "running", undefined, {}, { shell: "wsl:Ubuntu", directory: "/now", reported: true }],
+  ["the start folder", "not started", undefined, {}, { shell: "wsl:Ubuntu", directory: "/start" }],
+  ["the same distribution", "running", undefined, { shell: "wsl:ubuntu" }, { shell: "wsl:ubuntu", directory: "/now", reported: true }],
+  ["the other PowerShell", "running", windows, { shell: "powershell" }, { shell: "powershell", directory: "C:\\now", reported: true }],
+])("a profile opens at %s (%s)", async (_, state, start, fields, { shell, directory, reported }) => {
+  const ws = profileTab(state, start);
+  const count = ws.tabs.length;
+  await ws.openProfile({ ...claude, ...fields });
+  expect(ipc.checkFolder).toHaveBeenCalledExactlyOnceWith({ shell, directory }, !!reported);
+  expect(ws.creating).toBeUndefined();
+  expect(ws.tabs).toHaveLength(count + 1);
+  expect(ws.active).toMatchObject({ shell, directory, command: "claude", name: "Claude Code" });
+  expect(ipc.rememberFolder).toHaveBeenCalledExactlyOnceWith(shell, directory, undefined);
+  expect(ws.messages).toEqual([]);
+});
+
+test.each<[string, Partial<Profile>, Profile & { reported?: boolean }, string | undefined]>([
+  ["none", {}, { shell: "powershell", directory: "C:\\default" }, undefined],
+  ["none", { shell: "wsl" }, { shell: "wsl", directory: "~" }, undefined],
+  ["notices", {}, { shell: "powershell", directory: "C:\\default" }, undefined],
+  ["notices", { shell: "wsl" }, { shell: "wsl", directory: "~" }, undefined],
+  ["silent", {}, { shell: "wsl:Ubuntu", directory: "/start", reported: false }, "現在のフォルダーを確認できません"],
+  ["unknown", {}, { shell: "wsl:Ubuntu", directory: "/now", reported: true }, "現在のフォルダーを確認できません"],
+  ["running", { shell: "wsl:Debian" }, { shell: "wsl:Debian", directory: "~" }, "選択中のタブのフォルダーを使えません"],
+  ["running", { shell: "wsl" }, { shell: "wsl", directory: "~" }, "選択中のタブのフォルダーを使えません"],
+  ["not started", { shell: "pwsh" }, { shell: "pwsh", directory: "C:\\default" }, "選択中のタブのフォルダーを使えません"],
+])("a profile without a usable folder asks for one (%s, %j)", async (state, fields, place, problem) => {
+  const ws = profileTab(state);
+  const count = ws.tabs.length;
+  const preset = { ...claude, ...fields };
+  await ws.openProfile(preset);
+  expect(ipc.checkFolder).not.toHaveBeenCalled();
+  expect(ws.tabs).toHaveLength(count);
+  expect(ws.creating).toMatchObject({ group: ws.current, preset, place });
+  if (problem) expect(ws.creating!.problem).toContain(problem);
+  else expect(ws.creating!.problem).toBeUndefined();
+});
+
+test("a profile whose folder is refused or undecided opens the dialog, filled in", async () => {
+  const ws = profileTab("running");
+  const place = { shell: "wsl:Ubuntu", directory: "/now", reported: true };
+  vi.mocked(ipc.checkFolder).mockRejectedValueOnce("refused");
+  await ws.openProfile(claude);
+  expect(ws.creating).toEqual({ group: ws.current, preset: claude, place, problem: "refused", checked: undefined });
+  ws.creating = undefined;
+  const checked = { shell: "wsl:Ubuntu" as const, directory: "/now", undecided: { path: "/", repository: true } };
+  vi.mocked(ipc.checkFolder).mockResolvedValueOnce(checked);
+  await ws.openProfile(claude);
+  expect(ws.creating).toEqual({ group: ws.current, preset: claude, place, checked });
+  expect(ws.tabs).toHaveLength(1);
+  expect(ipc.rememberFolder).not.toHaveBeenCalled();
+});
+
+test("two quick clicks on a profile open one tab", async () => {
+  const ws = profileTab("running");
+  await Promise.all([ws.openProfile(claude), ws.openProfile(claude)]);
+  expect(ipc.checkFolder).toHaveBeenCalledOnce();
+  expect(ws.tabs).toHaveLength(2);
+  ws.select(1);
+  await ws.openProfile(claude);
+  expect(ws.tabs).toHaveLength(3);
+});
+
+test.each(["group", "question", "dialog", "undecided while renaming"])("a profile gives way to what began during its check: %s", async reason => {
+  const ws = profileTab("running");
+  ws.newGroup();
+  ws.editing = undefined;
+  const group = ws.current;
+  const answer = deferred<Checked>();
+  vi.mocked(ipc.checkFolder).mockReturnValueOnce(answer.promise);
+  const opening = ws.openProfile(claude);
+  const question = { message: "終了しますか？", action: "終了", accept() {} };
+  if (reason === "group") {
+    ws.deleteGroup(group);
+    ws.confirm!.accept();
+    ws.confirm = undefined;
+  } else if (reason === "question") ws.confirm = question;
+  else if (reason === "dialog") ws.newTab();
+  else ws.editing = ws.active;
+  const { creating } = ws;
+  answer.resolve({ ...ubuntu, ...(reason.startsWith("undecided") && { undecided: { path: "/start", repository: false } }) });
+  await opening;
+  expect(ws.tabs).toHaveLength(1);
+  expect(ws.creating).toBe(creating);
+  expect(ws.messages).toEqual([reason === "group"
+    ? "グループが削除されました。移動先を選び直してください。"
+    : "別の操作が始まったため、開きませんでした。もう一度プロファイルを選んでください。"]);
+});
+
+test("a failed list of distributions is asked for again", async () => {
+  const ws = new Workspace();
+  const list = vi.spyOn(ipc, "distributions").mockRejectedValueOnce("failed").mockResolvedValue(["Ubuntu"]);
+  await ws.loadDistributions();
+  expect([ws.distributions, ws.distributionsFailed]).toEqual([undefined, true]);
+  await ws.loadDistributions();
+  expect([ws.distributions, ws.distributionsFailed]).toEqual([["Ubuntu"], false]);
+  expect(list).toHaveBeenCalledTimes(2);
 });
 
 test("notification activation selects before showing the window and leaves the previous tab unread", async () => {
