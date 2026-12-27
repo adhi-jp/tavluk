@@ -10,7 +10,7 @@
   --working: #5fb0e8;
   --done: #6cc495;
   --error: #ee7a6f;
-  font: 13px/1.5 "Yu Gothic UI", "Segoe UI", sans-serif;
+  font: 13px/1.5 "Segoe UI", "Yu Gothic UI", sans-serif;
   color-scheme: dark;
   color: var(--text);
   background: var(--background);
@@ -286,7 +286,7 @@ section { position: absolute; inset: 8px 0 6px 10px; }
 @container (width < 430px) {
   #notices article { grid-template-columns: minmax(0, 1fr); }
 }
-kbd { font: 12px "Segoe UI", sans-serif; color: var(--secondary); margin-left: 8px; }
+kbd { font-family: inherit; font-size: 12px; color: var(--secondary); margin-left: 8px; }
 .start { width: min(420px, 88%); max-height: 90vh; overflow: auto; overflow-wrap: anywhere; }
 h2 { display: flex; align-items: center; gap: 9px; margin: 0 0 18px; font-size: 16px; font-weight: 600; }
 dl { display: grid; grid-template-columns: auto 1fr; margin: 0 0 24px; gap: 10px 22px; }

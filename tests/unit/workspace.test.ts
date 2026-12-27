@@ -255,7 +255,7 @@ test("duplicating does nothing without a tab or on the notification list", () =>
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
-  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: ["syntax"] };
+  const settings = { app: { font_families: [] }, terminal: defaults, new_tab: ws.settings.new_tab, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: ["syntax"] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: ws.language, layout: null, settings, warning: "layout", update: null, retained: { tab: 0, group: 0 },
@@ -357,7 +357,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout, update: null, retained: { tab: 0, group: 0 }, settings: {
-    terminal: defaults, new_tab: saved, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: [],
+    app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.mocked(ipc.checkFolder).mockRejectedValue("bad path");

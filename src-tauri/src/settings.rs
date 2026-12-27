@@ -20,6 +20,14 @@ const FONTS: [&str; 6] = [
     "Segoe UI Emoji",
     "monospace",
 ];
+// In a Japanese font, a backslash looks like a yen sign.
+const APP_FONTS: [&str; 3] = ["Segoe UI", "Yu Gothic UI", "sans-serif"];
+
+/// The page around the terminals.
+#[derive(Serialize, Debug, Clone)]
+pub struct App {
+    pub font_families: Vec<String>,
+}
 
 #[derive(Serialize, Debug, Clone)]
 pub struct Terminal {
@@ -43,6 +51,7 @@ pub struct Preset {
 
 #[derive(Serialize, Debug, Clone)]
 pub struct Settings {
+    pub app: App,
     pub terminal: Terminal,
     pub new_tab: Profile,
     pub profiles: Vec<Preset>,
@@ -91,6 +100,9 @@ fn ai_for_page<S: serde::Serializer>(ai: &Option<Ai>, serializer: S) -> Result<S
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            app: App {
+                font_families: APP_FONTS.map(String::from).into(),
+            },
             terminal: Terminal {
                 scrollback: 1000,
                 font_size: 15,
@@ -121,6 +133,9 @@ fn template_for(locale: Locale) -> String {
     let label = |text: Text| text.in_locale(locale);
     format!(
         r#"# {header}
+[app]
+# font_families = {app_fonts}
+
 [terminal]
 # scrollback = 1000
 # font_size = 15
@@ -157,6 +172,7 @@ fn template_for(locale: Locale) -> String {
 # api_key_command = ["op", "read", "op://Private/AI/credential"]
 "#,
         header = label(Text::SettingsHeader),
+        app_fonts = serde_json::to_string(&APP_FONTS).unwrap(),
         fonts = serde_json::to_string(&FONTS).unwrap(),
         shell = shell::default_shell(),
         directory = label(Text::SettingsDirectory),
@@ -255,6 +271,17 @@ fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
         timeout,
         options,
     })
+}
+
+fn font_families(value: &Value) -> Option<Vec<String>> {
+    let list = value.as_array().filter(|list| !list.is_empty())?;
+    list.iter()
+        .map(|font| {
+            font.as_str()
+                .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control))
+                .map(|s| s.trim().into())
+        })
+        .collect()
 }
 
 fn fits_shell(directory: &str, shell: &str) -> bool {
@@ -359,7 +386,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         let Some(values) = values.as_table().filter(|_| {
             matches!(
                 section.as_str(),
-                "terminal" | "new_tab" | "notifications" | "update" | "agents"
+                "app" | "terminal" | "new_tab" | "notifications" | "update" | "agents"
             )
         }) else {
             result.errors.push(invalid(section));
@@ -378,19 +405,11 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                 ("terminal.line_height", _) if number.is_some_and(|n| (1.0..=3.0).contains(&n)) => {
                     terminal.line_height = number.unwrap()
                 }
-                ("terminal.font_families", Value::Array(a))
-                    if !a.is_empty()
-                        && a.iter().all(|f| {
-                            f.as_str().is_some_and(|s| {
-                                !s.trim().is_empty() && !s.contains(char::is_control)
-                            })
-                        }) =>
-                {
-                    terminal.font_families = a
-                        .iter()
-                        .map(|f| f.as_str().unwrap().trim().into())
-                        .collect();
-                }
+                ("app.font_families" | "terminal.font_families", _) => match font_families(v) {
+                    Some(list) if section == "app" => result.app.font_families = list,
+                    Some(list) => terminal.font_families = list,
+                    None => result.errors.push(invalid(&key)),
+                },
                 ("new_tab.shell", Value::String(s)) if shell::parse_shell(s).is_some() => {
                     result.new_tab.shell = s.clone()
                 }

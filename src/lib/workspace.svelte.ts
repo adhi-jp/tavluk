@@ -30,7 +30,7 @@ export class Workspace implements Actions {
   get words() { return messages[this.locale]; }
   layout = $state<Layout>(initial(this.locale));
   settings = $state<Settings>({
-    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, profiles: [], enabled: true, agent_text: true,
+    app: { font_families: [] }, terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, profiles: [], enabled: true, agent_text: true,
     auto_update: true, ai: null, errors: [],
   });
   size = $state<number>();

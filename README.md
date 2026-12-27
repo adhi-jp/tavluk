@@ -615,10 +615,11 @@ If you delete the whole line of an item such as tab messages or automatic update
 
 | Key | Default | Content |
 |---|---|---|
+| `app.font_families` | `["Segoe UI", "Yu Gothic UI", "sans-serif"]` | Fonts of Tavluk itself, such as tabs, menus and dialogs, in order of priority. With a Japanese font in the first place, `\` can look like `¥` |
 | `terminal.scrollback` | `1000` | Number of lines you can scroll back. 0 to 1000000. A smaller value does not take effect in tabs that are already open |
 | `terminal.font_size` | `15` | Text size in pixels. An integer from 6 to 96 |
 | `terminal.line_height` | `1.0` | Line height as a multiple. 1.0 to 3.0 |
-| `terminal.font_families` | See the example below | Fonts in order of priority. Characters that a font does not have are taken from the fonts after it |
+| `terminal.font_families` | See the example below | Fonts of the terminal in order of priority. Characters that a font does not have are taken from the fonts after it |
 | `new_tab.shell` | `pwsh`. If it is not there, `powershell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>` |
 | `new_tab.directory` | `~` | `~`, a path from home such as `~/dev`, an absolute Windows path, or for WSL a path that starts with `/` |
 | `notifications.enabled` | `true` | Whether to show Windows notifications |
@@ -635,6 +636,9 @@ If you delete the whole line of an item such as tab messages or automatic update
 `[new_tab]` sets the initial shell and folder of the **New tab** dialog.
 
 ```toml
+[app]
+font_families = ["Segoe UI", "Yu Gothic UI", "sans-serif"]
+
 [terminal]
 scrollback = 5000
 font_size = 15

@@ -252,6 +252,8 @@ fn invalid_settings_fall_back_independently_and_name_the_key() {
         line_height = nan
         font_families = ["a", ""]
         size = 9
+        [app]
+        font_families = []
         [new_tab]
         shell = "cmd"
         directory = 3
@@ -265,12 +267,14 @@ fn invalid_settings_fall_back_independently_and_name_the_key() {
     assert_eq!(s.terminal.line_height, 1.);
     assert_eq!(s.terminal.font_families[4], "Segoe UI Emoji");
     assert!(s.enabled);
-    assert_eq!(s.errors.len(), 8);
+    assert_eq!(s.app.font_families[0], "Segoe UI");
+    assert_eq!(s.errors.len(), 9);
     for name in [
         "terminal.scrollback",
         "terminal.line_height",
         "terminal.font_families",
         "terminal.size",
+        "app.font_families",
         "new_tab.shell",
         "new_tab.directory",
         "notifications.enabled",
@@ -279,6 +283,31 @@ fn invalid_settings_fall_back_independently_and_name_the_key() {
         assert!(s.errors.iter().any(|e| e.contains(name)), "{name}");
     }
     assert!(!parse("[terminal\n").errors.is_empty());
+}
+
+#[test]
+fn the_page_and_the_terminal_have_fonts_of_their_own() {
+    let default = parse("");
+    let app = parse("[app]\nfont_families = [' One, Two ', 'serif']");
+    assert_eq!(app.app.font_families, ["One, Two", "serif"]);
+    assert_eq!(app.terminal.font_families, default.terminal.font_families);
+    let terminal = parse("[terminal]\nfont_families = ['Consolas']");
+    assert_eq!(terminal.terminal.font_families, ["Consolas"]);
+    assert_eq!(terminal.app.font_families, default.app.font_families);
+    for text in ["[]", "['a', '']", "['a', 1]", "'a'", "[\"a\\n\"]"] {
+        let s = parse(&format!("[app]\nfont_families = {text}"));
+        assert_eq!(s.errors.len(), 1, "{text}");
+        assert_eq!(s.app.font_families, default.app.font_families);
+    }
+    // The example in the file stands for the default.
+    let example = template().replace("# font_families", "font_families");
+    let example = parse(&example);
+    assert!(example.errors.is_empty());
+    assert_eq!(example.app.font_families, default.app.font_families);
+    assert_eq!(
+        example.terminal.font_families,
+        default.terminal.font_families
+    );
 }
 
 #[test]

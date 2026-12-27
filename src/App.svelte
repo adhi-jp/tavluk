@@ -5,6 +5,7 @@
   import { Workspace } from "./lib/workspace.svelte";
   import type { ImageChange, Update } from "./lib/ipc";
   import { containing } from "./lib/model";
+  import { fontFamily } from "./lib/settings";
   import Preview from "./components/Preview.svelte";
   import OpenImage from "./components/OpenImage.svelte";
   import LinkTarget from "./components/LinkTarget.svelte";
@@ -24,6 +25,7 @@
   });
 
   $effect(() => { document.documentElement.lang = ws.locale; });
+  $effect(() => { document.documentElement.style.fontFamily = fontFamily(ws.settings.app.font_families); });
 
   function focus() {
     ws.focused = document.hasFocus() && !document.hidden;

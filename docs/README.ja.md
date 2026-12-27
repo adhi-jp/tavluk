@@ -615,10 +615,11 @@ Claude Code のタブでは、環境変数 `CLAUDE_CODE_PLUGIN_DIRS` で伝言�
 
 | キー | 既定値 | 内容 |
 |---|---|---|
+| `app.font_families` | `["Segoe UI", "Yu Gothic UI", "sans-serif"]` | タブ、メニュー、ダイアログなど、Tavluk 自体のフォントの優先順。日本語のフォントを先頭にすると、`\` が `¥` と表示されることがあります |
 | `terminal.scrollback` | `1000` | さかのぼれる行数。0 ～ 1000000。減らした値は、開いているタブには反映しません |
 | `terminal.font_size` | `15` | 文字の大きさ（ピクセル）。6 ～ 96 の整数 |
 | `terminal.line_height` | `1.0` | 行の高さの倍率。1.0 ～ 3.0 |
-| `terminal.font_families` | 下の例を参照 | フォントの優先順。前のフォントにない文字は、後ろのフォントで補います |
+| `terminal.font_families` | 下の例を参照 | ターミナルのフォントの優先順。前のフォントにない文字は、後ろのフォントで補います |
 | `new_tab.shell` | `pwsh`。なければ `powershell` | `pwsh`、`powershell`、`wsl`、`wsl:ディストリビューション名` |
 | `new_tab.directory` | `~` | `~`、`~/dev` のようなホームからのパス、Windows の絶対パス、WSL では `/` から始まるパス |
 | `notifications.enabled` | `true` | Windows の通知を出すか |
@@ -635,6 +636,9 @@ Claude Code のタブでは、環境変数 `CLAUDE_CODE_PLUGIN_DIRS` で伝言�
 `[new_tab]` は、「新しいタブ」のダイアログに最初に入るシェルとフォルダーです。
 
 ```toml
+[app]
+font_families = ["Segoe UI", "Yu Gothic UI", "sans-serif"]
+
 [terminal]
 scrollback = 5000
 font_size = 15
