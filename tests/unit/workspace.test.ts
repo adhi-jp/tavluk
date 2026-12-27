@@ -63,6 +63,7 @@ test("a running or exited tab opens its last folder in File Explorer and reports
 const repository: Repository = {
   kind: "repository", root: "/app", branch: "main", detached: false, upstream: null, ahead: null, behind: null,
   staged: 0, unstaged: 0, untracked: 0, conflicted: 0,
+  files: { conflicted: [], staged: [], unstaged: [], untracked: [] },
 };
 
 function gitTabs(count: number) {
@@ -76,6 +77,28 @@ function gitTabs(count: number) {
   }
   return { ws, tabs, flush: () => vi.advanceTimersByTimeAsync(100) };
 }
+
+test("showing Git of a tab selects it and reads its state again, but not after a timeout", async () => {
+  const { ws, tabs: [a, b], flush } = gitTabs(2);
+  const git = vi.spyOn(ipc, "git").mockResolvedValue({ kind: "noRepository", reason: "" });
+  await flush();
+  expect(ws.view).toBeUndefined();
+  git.mockClear().mockResolvedValue(repository);
+  ws.showGit(ws.tabs[0]!);
+  await flush();
+  expect(ws.active!.id).toBe(a!.key.id);
+  expect(ws.view).toBe("git");
+  expect(git.mock.calls.map(([location]) => location.key.id)).toEqual([a!.key.id]);
+  expect(a!.git.repo).toEqual(repository);
+  expect(b!.git.repo).toBeUndefined();
+  git.mockClear().mockResolvedValue({ kind: "timeout", reason: "timeout" });
+  ws.show("git");
+  await flush();
+  expect(git).toHaveBeenCalledOnce();
+  ws.show("git");
+  await flush();
+  expect(git).toHaveBeenCalledOnce();
+});
 
 test("a decision about trust sends the place of the question and asks again in every tab", async () => {
   const { ws, tabs: [a, b], flush } = gitTabs(2);

@@ -31,6 +31,7 @@ use windows::Win32::{
 
 pub const LIMIT: Duration = Duration::from_secs(15);
 const MAX_OUTPUT: usize = 32 * 1024 * 1024;
+const MAX_FILES: usize = 500;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Status {
@@ -44,6 +45,24 @@ pub struct Status {
     pub unstaged: usize,
     pub untracked: usize,
     pub conflicted: usize,
+    pub files: Files,
+}
+
+/// The first files of each kind. The numbers in the status count all of them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Files {
+    pub conflicted: Vec<Change>,
+    pub staged: Vec<Change>,
+    pub unstaged: Vec<Change>,
+    pub untracked: Vec<Change>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Change {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub state: char,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -71,6 +90,23 @@ pub(crate) fn no_repository() -> Report {
 fn timeout() -> Report {
     Report::Timeout {
         reason: Text::GitTimeout.get().into(),
+    }
+}
+
+// The path is the rest of the record after this many fields. It can hold spaces itself.
+fn path_after(fields: usize, record: &[u8]) -> Option<&[u8]> {
+    let path = record.splitn(fields + 1, |&b| b == b' ').nth(fields)?;
+    (!path.is_empty()).then_some(path)
+}
+
+fn list(files: &mut Vec<Change>, path: &[u8], from: Option<&[u8]>, state: u8) {
+    if files.len() < MAX_FILES {
+        let text = |name| String::from_utf8_lossy(name).into_owned();
+        files.push(Change {
+            path: text(path),
+            from: from.filter(|_| matches!(state, b'R' | b'C')).map(text),
+            state: state.into(),
+        });
     }
 }
 
@@ -105,15 +141,38 @@ fn parse(root: String, bytes: &[u8]) -> Report {
                 }
             }
             [kind @ (b'1' | b'2'), b' ', x, y, b' ', ..] => {
-                status.staged += usize::from(*x != b'.');
-                status.unstaged += usize::from(*y != b'.');
+                let renamed = *kind == b'2';
+                let Some(path) = path_after(if renamed { 9 } else { 8 }, record) else {
+                    return invalid();
+                };
                 // In -z mode the original name of a rename is a separate record.
-                if *kind == b'2' && records.next().is_none_or(<[u8]>::is_empty) {
+                let from = if renamed { records.next() } else { None };
+                if renamed && from.is_none_or(<[u8]>::is_empty) {
                     return invalid();
                 }
+                if *x != b'.' {
+                    status.staged += 1;
+                    list(&mut status.files.staged, path, from, *x);
+                }
+                if *y != b'.' {
+                    status.unstaged += 1;
+                    list(&mut status.files.unstaged, path, from, *y);
+                }
             }
-            [b'u', b' ', ..] => status.conflicted += 1,
-            [b'?', b' ', ..] => status.untracked += 1,
+            [b'u', b' ', ..] => {
+                let Some(path) = path_after(10, record) else {
+                    return invalid();
+                };
+                status.conflicted += 1;
+                list(&mut status.files.conflicted, path, None, b'U');
+            }
+            [b'?', b' ', ..] => {
+                let Some(path) = path_after(1, record) else {
+                    return invalid();
+                };
+                status.untracked += 1;
+                list(&mut status.files.untracked, path, None, b'?');
+            }
             [b'!', b' ', ..] | [] => (),
             _ => return invalid(),
         }
@@ -608,16 +667,92 @@ mod tests {
     use super::*;
     use crate::folders::Decision;
 
+    fn parsed(records: &[&[u8]]) -> Report {
+        let head = b"# branch.head main".as_slice();
+        let mut bytes = [&[head], records].concat().join(&0);
+        bytes.push(0);
+        parse("root".into(), &bytes)
+    }
+
+    fn change(path: &str, from: Option<&str>, state: char) -> Change {
+        Change {
+            path: path.into(),
+            from: from.map(Into::into),
+            state,
+        }
+    }
+
     #[test]
     fn renamed_paths_are_opaque_and_missing_upstream_has_no_counts() {
-        let Report::Repository(s) = parse("root".into(),
-            b"# branch.head main\0# branch.upstream origin/main\x002 RM x\0? old\x001 .M x\0u UU x\0? new\0") else {panic!()};
+        let Report::Repository(s) = parsed(&[
+            b"# branch.upstream origin/main",
+            b"2 RM N... 100644 100644 100644 1a 1a R100 new  name",
+            b"? old",
+            b"2 .C N... 100644 100644 100644 1a 1a C75 copy",
+            b"1 .M N... 0 0 0 1a 1a x",
+            b"1 MD N... 100644 100644 000000 1a 2b a\nb ",
+            b"1 A. N... 000000 100644 100644 00 2b \xff\xe7\x8c\xab",
+            b"u UU N... 100644 100644 100644 100644 1a 2b 3c both sides",
+            b"? new folder/",
+        ]) else {
+            panic!()
+        };
         assert_eq!(s.upstream.as_deref(), Some("origin/main"));
         assert_eq!((s.ahead, s.behind), (None, None));
         assert_eq!(
             (s.staged, s.unstaged, s.conflicted, s.untracked),
-            (1, 2, 1, 1)
+            (3, 3, 1, 1)
         );
+        assert_eq!(
+            s.files,
+            Files {
+                conflicted: vec![change("both sides", None, 'U')],
+                staged: vec![
+                    change("new  name", Some("? old"), 'R'),
+                    change("a\nb ", None, 'M'),
+                    change("\u{fffd}猫", None, 'A'),
+                ],
+                unstaged: vec![
+                    change("new  name", None, 'M'),
+                    change("copy", Some("1 .M N... 0 0 0 1a 1a x"), 'C'),
+                    change("a\nb ", None, 'D'),
+                ],
+                untracked: vec![change("new folder/", None, '?')],
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(&s.files.staged[..2]).unwrap(),
+            serde_json::json!([
+                { "path": "new  name", "from": "? old", "state": "R" },
+                { "path": "a\nb ", "state": "M" },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_long_list_is_cut_while_the_number_stays_complete() {
+        let names: Vec<_> = (0..1234).map(|i| format!("? {i}").into_bytes()).collect();
+        let records: Vec<_> = names.iter().map(Vec::as_slice).collect();
+        let Report::Repository(s) = parsed(&records) else {
+            panic!()
+        };
+        assert_eq!((s.untracked, s.files.untracked.len()), (1234, 500));
+        assert_eq!(s.files.untracked[499], change("499", None, '?'));
+    }
+
+    #[test]
+    fn a_record_without_its_path_is_refused() {
+        for records in [
+            &[b"1 .M N... 100644 100644 100644 1a 1a".as_slice()][..],
+            &[b"1 .M N... 100644 100644 100644 1a 1a "],
+            &[b"2 R. N... 100644 100644 100644 1a 1a R100", b"old"],
+            &[b"2 R. N... 100644 100644 100644 1a 1a R100 new"],
+            &[b"u UU N... 100644 100644 100644 100644 1a 2b 3c"],
+            &[b"? "],
+        ] {
+            let report = parsed(records);
+            assert_eq!(report, failed(Text::GitInvalidOutput.get()), "{records:?}");
+        }
     }
 
     #[test]

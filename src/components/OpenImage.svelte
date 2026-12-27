@@ -34,7 +34,7 @@
     working = true;
     error = "";
     try {
-      if (await ws.previews.open(tab.git.location(), [value])) dismiss();
+      if (await ws.openImage(tab.git.location(), [value])) dismiss();
     } catch (e) {
       error = String(e);
       // The button that started this was disabled and lost the focus.

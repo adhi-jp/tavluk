@@ -41,7 +41,7 @@ function api(ws: Workspace) {
     get preview() {
       return ws.picture ? {
         ...ws.picture, pinned: ws.previews.fixed, width: ws.layout.previewWidth,
-        loaded: !!document.querySelector<HTMLImageElement>("#preview img")?.naturalWidth,
+        loaded: !!document.querySelector<HTMLImageElement>("#side .canvas img")?.naturalWidth,
       } : null;
     },
     findLinks,

@@ -27,6 +27,7 @@ test("prompts and state changes refresh Git and missing reports keep the last di
   const query = vi.spyOn(ipc, "git").mockResolvedValue({
     kind: "repository", root: "C:\\work", branch: "main", detached: false, upstream: null,
     ahead: null, behind: null, staged: 0, unstaged: 0, untracked: 0, conflicted: 0,
+    files: { conflicted: [], staged: [], unstaged: [], untracked: [] },
   });
   const tab = new Tab(2, key, "pwsh", undefined,
     { id: key.id, name: "A", shell: "pwsh", directory: "C:\\start" });

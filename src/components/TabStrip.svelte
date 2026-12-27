@@ -57,6 +57,7 @@
       } else if (tab && !tab.exited && tab.git.repo) {
         list.unshift({ get label() { return ws.words.stopTrusting; }, run: () => ws.stopTrusting(tab) });
       }
+      if (!t.kind) list.unshift({ get label() { return ws.words.showGit; }, disabled: !tab, run: () => ws.showGit(t) });
       if (tab) list.unshift({ get label() { return ws.words.refreshGit; }, disabled: tab.exited, run: () => {
         tab.git.request(true);
         ws.focus();

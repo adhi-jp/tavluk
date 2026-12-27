@@ -2,7 +2,7 @@
 
 English | [日本語](docs/README.ja.md)
 
-Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. Images that appear in the terminal can be viewed in the pane on the right.
+Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. The pane on the right shows the changed files of the Git repository, and images that appear in the terminal.
 
 Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar. Tavluk remembers your choice. Names that you typed do not change.
 
@@ -165,6 +165,21 @@ The Git state is updated when the prompt returns, when the folder or the state o
 
 To see the reason for **Stale Git info** or **Git unavailable**, place the pointer on it. If the update does not finish within 15 seconds, it is canceled. It is not tried again until you show the tab again, press **↻**, or move to another folder.
 
+#### List of changed files
+
+To see which files changed, right-click the tab and choose **Show Git changes**. The tab is selected, and the [pane on the right](#right-pane) shows its repository, the branch and the files. For a tab that has not been started, press **Start** first. When you switch tabs, the list follows the selected tab.
+
+| Section | Files |
+|---|---|
+| **Conflicts** | Files with conflicts |
+| **Staged** | Changes that are staged |
+| **Changed, not staged** | Changes that are not staged. A file that you changed again after staging it is in both sections |
+| **Untracked** | Untracked files. An untracked folder is one entry that ends with `/` |
+
+The letter before a name tells the kind of change: `M` modified, `A` added, `D` deleted, `R` renamed, `C` copied, `T` type changed, `U` conflict, `?` untracked. The folder stands after the name, and the old path below a renamed file. Place the pointer on a line to see the whole path. Clicking a file does nothing.
+
+Each section lists up to 500 files. The number beside its name counts all of them, and a line such as **First 500 of 1,234** follows the list. The list is updated when you open it and together with the Git state of the tab. To update immediately, press **↻** at the top of the pane. After the shell has exited, the last state stays visible.
+
 #### Trust a repository
 
 Tavluk runs Git by itself only in repositories that you trust, because the settings of a repository can make Git start a program or contact an outside server. In all others, the tab shows **Git off**.
@@ -245,15 +260,17 @@ The table shows the default keys of the agents. If you have changed the key bind
 
 If you opened a menu or a confirmation from a row of the sidebar and close it with `Esc`, you can continue to move from that row with the arrow keys.
 
-### Image pane
+### Right pane
+
+The pane has two views, and the buttons at its top switch between them. **Git** shows the [changed files](#list-of-changed-files) of the selected tab. **Image** appears while there is an [image](#image-pane) to show. An image that you open comes to the front. When you close one view, the other appears if it is still open. After Tavluk restarts, the pane is closed.
 
 | Operation | Action |
 |---|---|
-| `Ctrl+wheel` | Zoom in or out |
-| Drag | Move an image that is larger than the pane |
-| **Fit** and **Actual size** | Switch the size |
-| `Esc` | Close. This works only while you are operating the image pane. `Esc` in the terminal goes to the program |
+| **×** / `Esc` | Close the view that is shown. `Esc` works only while you are operating the pane. In the terminal, `Esc` goes to the program |
 | Drag the left edge | Change the width |
+| `Ctrl+wheel` on an image | Zoom in or out |
+| Drag an image | Move an image that is larger than the pane |
+| **Fit** and **Actual size** | Switch the size of the image |
 
 ## Links and images
 

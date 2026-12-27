@@ -20,6 +20,8 @@ type Confirmation = { message: string; action: string; accept: () => void; cance
   place?: string; note?: string };
 // What the dialog starts with. checked: it begins with the question about trust.
 type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string };
+type Tool = "git";
+export type View = Tool | "image";
 type Alert = { id: string; text: string };
 const lettersAlertId = "letters";
 
@@ -91,6 +93,10 @@ export class Workspace implements Actions {
   });
   previews = new Previews(this.report);
   picture = $derived(this.previews.shown(this.layout.active));
+  private tool = $state<Tool>();
+  // The tabs whose image covers the tool.
+  private front = new SvelteSet<number>();
+  view = $derived<View | undefined>(this.picture && (!this.tool || this.front.has(this.picture.tab)) ? "image" : this.tool);
 
   dismissAlert(alert: Alert) {
     if (alert.id === lettersAlertId) this.letters.error = undefined;
@@ -106,7 +112,7 @@ export class Workspace implements Actions {
     } else if (kind === "refused" || (osc && kind === "relative" && /^[a-z][a-z0-9+.-]*:/i.test(target))) {
       this.report(this.words.refusedLink);
     } else {
-      void this.previews.open(location, candidates).catch(this.report);
+      void this.openImage(location, candidates).catch(this.report);
     }
   }
 
@@ -159,8 +165,30 @@ export class Workspace implements Actions {
     if (!this.openingImage) this.report(this.words.startToOpenImage);
   }
 
-  closePreview() {
-    if (this.picture) this.previews.close(this.picture);
+  async openImage(location: Location, candidates: string[]) {
+    const opened = await this.previews.open(location, candidates);
+    if (opened) this.front.add(location.key.id);
+    return opened;
+  }
+
+  show(view: View) {
+    if (view === "image") {
+      if (this.picture) this.front.add(this.picture.tab);
+      return;
+    }
+    this.tool = view;
+    this.front.clear();
+    if (this.active) this.sessions.get(this.active.id)?.git.request();
+  }
+
+  showGit(entry: Entry) {
+    this.select(entry.id);
+    this.show("git");
+  }
+
+  closeView() {
+    if (this.view !== "image") this.tool = undefined;
+    else if (this.picture) this.previews.close(this.picture);
     void tick().then(() => this.focus());
   }
 
@@ -478,14 +506,14 @@ export class Workspace implements Actions {
     if (!document.activeElement?.matches('nav [role="treeitem"]')) this.focus();
   }
 
-  focus(target: "terminal" | "preview" | "imagePath" = "terminal") {
+  focus(target: "terminal" | "pane" | "imagePath" = "terminal") {
     if (target === "imagePath" && this.openingImage && !this.confirm) {
       document.getElementById("image-path")?.focus();
       return;
     }
     if (!this.canFocus()) return;
-    if (target === "preview" && this.picture) {
-      document.getElementById("preview")?.focus();
+    if (target === "pane" && this.view) {
+      document.getElementById("side")?.focus();
       return;
     }
     if (!this.active) return;
@@ -790,11 +818,11 @@ export class Workspace implements Actions {
   }
 
   key = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && this.picture &&
-        document.activeElement?.closest("#preview") && !document.querySelector("dialog[open]")) {
+    if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && this.view &&
+        document.activeElement?.closest("#side") && !document.querySelector("dialog[open]")) {
       e.preventDefault();
       e.stopPropagation();
-      this.closePreview();
+      this.closeView();
       return;
     }
     const key = workspaceKey(e);

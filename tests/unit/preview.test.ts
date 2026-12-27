@@ -67,23 +67,113 @@ test("superseded or cancelled slow opens release their watchers", async () => {
   expect(pane.shown(2)).toBeUndefined();
 });
 
+const place = () => vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+
+test("Git stays open over tabs, an opened image covers it and closing either shows the other", async () => {
+  place();
+  const ws = new Workspace();
+  ws.layout.active = 1;
+  ws.show("image");
+  expect(ws.view).toBeUndefined();
+  ws.show("git");
+  ws.layout.active = 2;
+  expect(ws.view).toBe("git");
+  expect(await ws.openImage(location(2), ["two"])).toBe(true);
+  expect(ws.view).toBe("image");
+  ws.layout.active = 1;
+  expect(ws.view).toBe("git");
+  ws.layout.active = 2;
+  expect(ws.view).toBe("image");
+  ws.closeView();
+  expect(ipc.closeImage).toHaveBeenCalledExactlyOnceWith("two");
+  expect(ws.view).toBe("git");
+  await ws.openImage(location(2), ["three"]);
+  ws.show("git");
+  expect(ws.view).toBe("git");
+  ws.show("image");
+  expect(ws.view).toBe("image");
+  ws.show("git");
+  ws.closeView();
+  expect(ws.view).toBe("image");
+  expect(ipc.closeImage).toHaveBeenCalledOnce();
+  ws.layout.active = 1;
+  expect(ws.view).toBeUndefined();
+});
+
+test("an image comes to the front only in its own tab and only when it opened", async () => {
+  place();
+  const ws = new Workspace();
+  ws.layout.active = 1;
+  await ws.openImage(location(1), ["one"]);
+  ws.show("git");
+  let refuse!: (reason: string) => void;
+  vi.mocked(ipc.openImage).mockReturnValueOnce(new Promise((_, reject) => refuse = reject));
+  const late = ws.openImage(location(1), ["bad"]);
+  refuse("refused");
+  await expect(late).rejects.toBe("refused");
+  expect(ws.view).toBe("git");
+  expect(ws.picture?.info.id).toBe("one");
+  let resolve!: (result: PreviewImage) => void;
+  vi.mocked(ipc.openImage).mockReturnValueOnce(new Promise(done => resolve = done));
+  const cancelled = ws.openImage(location(1), ["two"]);
+  ws.previews.cancel(1);
+  resolve(image("two"));
+  expect(await cancelled).toBe(false);
+  expect(ws.view).toBe("git");
+  await ws.openImage(location(2), ["other"]);
+  expect(ws.view).toBe("git");
+  ws.layout.active = 2;
+  expect(ws.view).toBe("image");
+});
+
+test("a pinned image keeps its place over Git until it is released", async () => {
+  place();
+  const ws = new Workspace();
+  ws.layout.active = 1;
+  ws.show("git");
+  await ws.openImage(location(1), ["one"]);
+  ws.previews.pin(ws.picture!);
+  ws.layout.active = 2;
+  expect(ws.view).toBe("image");
+  ws.previews.pin(ws.picture!);
+  expect(ws.view).toBe("git");
+});
+
 test("Escape stays in the terminal unless focus is in the pane", async () => {
   const ws = new Workspace();
   let focused = false;
+  let dialog: object | null = null;
   vi.stubGlobal("document", {
-    querySelector: () => null,
-    activeElement: { closest: () => focused },
+    getElementById: () => null,
+    querySelector: () => dialog,
+    activeElement: { closest: (selector: string) => focused && selector === "#side" },
   });
   ws.layout.active = 1;
-  await ws.previews.open(location(1), ["one"]);
+  ws.show("git");
+  await ws.openImage(location(1), ["one"]);
   const event = { key: "Escape", preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as KeyboardEvent;
   ws.key(event);
   expect(ws.picture).toBeDefined();
   expect(event.preventDefault).not.toHaveBeenCalled();
   focused = true;
+  dialog = {};
+  ws.key(event);
+  dialog = null;
+  ws.key({ ...event, isComposing: true });
+  ws.key({ ...event, keyCode: 229 });
+  expect(ws.view).toBe("image");
+  expect(event.preventDefault).not.toHaveBeenCalled();
   ws.key(event);
   expect(ws.picture).toBeUndefined();
+  expect(ws.view).toBe("git");
   expect(event.preventDefault).toHaveBeenCalledOnce();
+  focused = false;
+  ws.key(event);
+  expect(ws.view).toBe("git");
+  focused = true;
+  ws.key(event);
+  expect(ws.view).toBeUndefined();
+  expect(event.preventDefault).toHaveBeenCalledTimes(2);
 });
 
 test("manual paths accept balanced quotes and preserve inner spaces", () => {

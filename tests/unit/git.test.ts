@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { render } from "svelte/server";
+import Changes from "../../src/components/Changes.svelte";
 import GitLine from "../../src/components/GitLine.svelte";
 import { Tab } from "../../src/lib/sessions.svelte";
-import { Git, description, upstream } from "../../src/lib/git.svelte";
+import { Git, description, fileName, upstream } from "../../src/lib/git.svelte";
 import { ipc, type GitReport, type Repository } from "../../src/lib/ipc";
+import { Workspace } from "../../src/lib/workspace.svelte";
 import { deferred } from "./deferred";
 
 const repo: Repository = {
   kind: "repository", root: "/a", branch: "main", detached: false, upstream: "origin/main",
   ahead: 2, behind: 1, staged: 2, unstaged: 3, untracked: 4, conflicted: 1,
+  files: { conflicted: [], staged: [], unstaged: [], untracked: [] },
 };
 const make = () => new Git(3, { id: 1, generation: 2 }, { directory: "/a/sub" });
 const flush = () => vi.advanceTimersByTimeAsync(100);
@@ -16,7 +19,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.spyOn(ipc, "git").mockResolvedValue(repo);
 });
-afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test("only started tabs refresh and only the focused shown tab polls", async () => {
   const git = make();
@@ -261,6 +264,87 @@ test("Git line offers a decision only while the tab runs", () => {
   expect(line("en")).toContain(">Git off</button>");
   tab.exit(0);
   expect(line()).not.toContain("Git 停止中");
+});
+
+test("no repository differs from a folder that was not read yet", async () => {
+  const git = make();
+  vi.mocked(ipc.git).mockResolvedValueOnce({ kind: "noRepository", reason: "" });
+  git.show(true, false);
+  git.start();
+  expect(git.outside).toBe(false);
+  await flush();
+  expect(git.outside).toBe(true);
+  git.change({ directory: "/b" });
+  expect(git.outside).toBe(false);
+  await flush();
+  expect(git.repo).toEqual(repo);
+  expect(git.outside).toBe(false);
+});
+
+test("a path is divided into its last part and its folder", () => {
+  expect(fileName("a.txt")).toEqual({ name: "a.txt", parent: "" });
+  expect(fileName("src/new name.ts")).toEqual({ name: "new name.ts", parent: "src" });
+  expect(fileName("out/deep/")).toEqual({ name: "deep/", parent: "out" });
+  expect(fileName("notes/")).toEqual({ name: "notes/", parent: "" });
+  expect(fileName("a\\b/c")).toEqual({ name: "c", parent: "a\\b" });
+});
+
+test("the list of changes has its own text for each state", () => {
+  vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+  const ws = new Workspace();
+  const pane = () => render(Changes, { props: { ws } }).body.replace(/<!--.*?-->/g, "");
+  expect(pane()).toContain("このタブには Git の状態がありません。");
+  ws.openNotices();
+  expect(pane()).toContain("このタブには Git の状態がありません。");
+  ws.layout.groups[0]!.tabs.push({ id: 90, name: "A", shell: "wsl", directory: "/a" });
+  ws.layout.active = 90;
+  expect(pane()).toContain("タブを開始すると、Git の状態を表示します。");
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  const { git } = tab;
+  expect(pane()).toContain("確認中…");
+  git.outside = true;
+  expect(pane()).toContain("Git リポジトリではありません。");
+  git.reason = "why";
+  expect(pane()).toMatch(/Git の情報を取得できません。.*why/s);
+  git.untrusted = "/a";
+  expect(pane()).toMatch(/Git を動かしていません。.*>フォルダーを信頼…<\/button>/s);
+  expect(pane()).not.toContain("why");
+  git.untrusted = undefined;
+  git.repo = { ...repo, staged: 0, unstaged: 0, untracked: 0, conflicted: 0 };
+  expect(pane()).toMatch(/Git の情報が古くなっています。.*why.*変更はありません。/s);
+  git.repo = {
+    ...repo, staged: 1, unstaged: 0, untracked: 1234, conflicted: 1,
+    files: {
+      conflicted: [{ path: "x/<b>\u202e\ny", state: "U" }],
+      staged: [{ path: "src/new.ts", from: "src/old.ts", state: "R" }],
+      unstaged: [],
+      untracked: [{ path: "\ufffd", state: "?" }, { path: "\ufffd", state: "?" }],
+    },
+  };
+  git.reason = "";
+  const html = pane();
+  expect([...html.matchAll(/<h3>(.*?) <span class="count">(.*?)</g)].map(m => m.slice(1))).toEqual([
+    ["競合", "1"], ["ステージ済み", "1"], ["未追跡", "1,234"],
+  ]);
+  expect(html).toContain('<li title="x/&lt;b>\u202e y">');
+  expect(html).toContain("&lt;b>\u202e y</bdi>");
+  expect(html).toContain('<li title="src/new.ts\nsrc/old.ts">');
+  expect(html).toContain("← <bdi>src/old.ts</bdi>");
+  expect(html).toContain('aria-label="名前変更"');
+  expect(html).not.toContain("<b>");
+  expect(html).toContain("先頭の 2 件を表示（全 1,234 件）");
+  expect(html).toContain('aria-label="Git の状態を更新"');
+  tab.exit(0);
+  expect(pane()).toContain("シェルが終了したため、最後に読み取った状態です。");
+  expect(pane()).toContain("src/old.ts");
+  expect(pane()).not.toContain('aria-label="Git の状態を更新"');
+  git.repo = undefined;
+  git.reason = "why";
+  expect(pane()).toContain("Git リポジトリではありません。");
+  expect(pane()).not.toContain("why");
+  git.outside = false;
+  expect(pane()).toContain("このタブには Git の状態がありません。");
+  ws.stop();
 });
 
 test("distinguish missing upstream, unknown difference and level", () => {

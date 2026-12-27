@@ -17,10 +17,13 @@ export type UpdateProblem = "previousFailure" | "checkFailed" | { inUse: string[
 export type Update = { version: string; notes: string; important: boolean; problem: UpdateProblem | null };
 export type Directory = { directory: string; hostname?: string };
 export type Location = Directory & { epoch: number; key: Key; root?: string };
+export type Change = { path: string; from?: string; state: "M" | "A" | "D" | "R" | "C" | "T" | "U" | "?" };
 export type Repository = {
   kind: "repository"; root: string; branch: string; detached: boolean;
   upstream: string | null; ahead: number | null; behind: number | null;
   staged: number; unstaged: number; untracked: number; conflicted: number;
+  // The first 500 of each kind. The numbers count all of them.
+  files: { conflicted: Change[]; staged: Change[]; unstaged: Change[]; untracked: Change[] };
 };
 export type GitReport = Repository | { kind: "untrusted"; root: string } |
   { kind: "noRepository" | "failed" | "timeout"; reason: string };

@@ -18,12 +18,25 @@ export function description(repo: Repository, locale: Locale = "ja") {
   ].join("\n");
 }
 
+// Git separates folders with a slash everywhere. An untracked folder ends with one.
+export function fileName(path: string) {
+  const end = path.lastIndexOf("/", path.length - 2);
+  return { name: path.slice(end + 1), parent: path.slice(0, Math.max(0, end)) };
+}
+
+// A line break in a name must not look like the end of the path.
+export function oneLine(path: string) {
+  return path.replace(/[\n\v\f\r\x85\u2028\u2029]/g, " ");
+}
+
 export class Git {
   directory = $state.raw<Directory>({ directory: "~" });
   repo = $state.raw<Repository>();
   reason = $state("");
   // The root of a repository in which Git does not run until the user trusts it.
   untrusted = $state<string>();
+  // The folder was looked at and is in no repository.
+  outside = $state(false);
   private revision = 0;
   private started = false;
   private shown = false;
@@ -69,6 +82,7 @@ export class Git {
       this.revision++;
       this.repo = undefined;
       this.untrusted = undefined;
+      this.outside = false;
       this.paused = false;
       this.reason = "";
       this.directory = next;
@@ -130,6 +144,7 @@ export class Git {
       if (report.kind === "repository" || report.kind === "noRepository" || report.kind === "untrusted") {
         this.repo = report.kind === "repository" ? report : undefined;
         this.untrusted = report.kind === "untrusted" ? report.root : undefined;
+        this.outside = report.kind === "noRepository";
         this.reason = "";
       } else {
         this.reason = report.reason;

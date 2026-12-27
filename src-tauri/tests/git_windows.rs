@@ -8,7 +8,7 @@ use std::{
 };
 use tavluk_lib::{
     folders::{Decision, Store},
-    git::{LIMIT, Place, Report, Service, Status},
+    git::{Change, LIMIT, Place, Report, Service, Status},
     images::{Images, recent},
     paths::{Context, Environment, LocalFiles},
 };
@@ -138,6 +138,13 @@ fn status(git: &Git, env: &Environment, dir: &str) -> Status {
         Report::Repository(result) => *result,
         report => panic!("{report:?}"),
     }
+}
+
+fn names(files: &[Change]) -> Vec<(char, &str, Option<&str>)> {
+    files
+        .iter()
+        .map(|file| (file.state, file.path.as_str(), file.from.as_deref()))
+        .collect()
 }
 
 // The filter leaves a file beside the one that it reads.
@@ -456,10 +463,28 @@ fn worktrees_divergence_conflict_rename_and_detached_head() {
     let level = get(&path);
     assert_eq!((level.ahead, level.behind), (Some(0), Some(0)));
     git(&second, &["mv", "猫.txt", "新 1.txt"]);
-    fs::write(second.join("次.txt"), "new").unwrap();
+    fs::create_dir(second.join("次 1")).unwrap();
+    for name in ["次 1/a.txt", "次 1/b.txt", "twice.txt"] {
+        fs::write(second.join(name), "new").unwrap();
+    }
+    git(&second, &["add", "twice.txt"]);
+    fs::write(second.join("twice.txt"), "newer").unwrap();
     let other = get(&second);
     assert_eq!(other.branch, "other");
-    assert_eq!((other.staged, other.untracked), (1, 1));
+    assert_eq!((other.staged, other.unstaged, other.untracked), (2, 1, 1));
+    assert_eq!(
+        names(&other.files.staged),
+        [('A', "twice.txt", None), ('R', "新 1.txt", Some("猫.txt"))]
+    );
+    assert_eq!(names(&other.files.unstaged), [('M', "twice.txt", None)]);
+    assert_eq!(names(&other.files.untracked), [('?', "次 1/", None)]);
+    git(&second, &["rm", "-f", "twice.txt"]);
+    fs::remove_file(second.join("新 1.txt")).unwrap();
+    assert_eq!(
+        names(&get(&second).files.unstaged),
+        [('D', "新 1.txt", None)]
+    );
+    fs::write(second.join("新 1.txt"), "base\n").unwrap();
     assert_eq!(get(&path).staged, 0);
     git(&second, &["mv", "新 1.txt", "猫.txt"]);
     for (dir, content) in [(&path, "here"), (&second, "there")] {
@@ -481,6 +506,7 @@ fn worktrees_divergence_conflict_rename_and_detached_head() {
         (conflict.conflicted, conflict.staged, conflict.unstaged),
         (1, 0, 0)
     );
+    assert_eq!(names(&conflict.files.conflicted), [('U', "猫.txt", None)]);
     git(&second, &["switch", "--detach"]);
     let detached = get(&second);
     assert!(detached.detached && detached.branch.len() == 8);
@@ -687,6 +713,15 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     let s = status(&service, &env, &format!("{path}/child"));
     assert_eq!(s.root, path);
     assert_eq!((s.staged, s.untracked, s.upstream), (1, 3, None));
+    assert_eq!(names(&s.files.staged), [('R', "新 1.txt", Some("猫.txt"))]);
+    assert_eq!(
+        names(&s.files.untracked),
+        [
+            ('?', "link.png", None),
+            ('?', "target/", None),
+            ('?', "画像 1.png", None)
+        ]
+    );
     temp.shell(
         r#"
         mkdir -p 'サブ 1/a' empty/.git/x dangling head/.git

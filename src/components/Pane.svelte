@@ -1,0 +1,62 @@
+<script lang="ts">
+  import type { View, Workspace } from "../lib/workspace.svelte";
+  import Changes from "./Changes.svelte";
+  import Icon from "./Icon.svelte";
+  import Preview from "./Preview.svelte";
+
+  let { ws }: { ws: Workspace } = $props();
+  const views = $derived<{ id: View; name: string }[]>([
+    { id: "git", name: ws.words.git },
+    ...(ws.picture ? [{ id: "image" as const, name: ws.words.image }] : []),
+  ]);
+  const close = $derived(ws.view === "image" ? ws.words.closePreview : ws.words.closeGit);
+  let viewport = $state(window.innerWidth);
+  let limit = $derived(Math.max(220, Math.min(8192, viewport - Math.min(ws.layout.sidebarWidth, viewport - 400) - 180)));
+  let width = $derived(Math.min(limit, ws.layout.previewWidth));
+  let dragWidth = $state<number>();
+
+  function resize(value: number) {
+    return Math.round(Math.max(220, Math.min(limit, value)));
+  }
+</script>
+
+<svelte:window bind:innerWidth={viewport}/>
+<aside class="side" id="side" aria-label={ws.view === "image" ? ws.words.imagePreview : ws.words.git} tabindex="-1"
+  style:width={width + "px"} inert={ws.quitting}>
+  <div class="grip" role="slider" tabindex="0" aria-label={ws.words.paneWidth}
+    aria-valuemin="220" aria-valuemax={limit} aria-valuenow={width}
+    onpointerdown={e => {
+      if (e.button) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragWidth = width;
+    }}
+    onpointermove={e => {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) dragWidth = resize(viewport - e.clientX);
+    }}
+    onpointerup={() => {
+      if (dragWidth !== undefined) ws.layout.previewWidth = dragWidth;
+      dragWidth = undefined;
+    }}
+    onlostpointercapture={() => dragWidth = undefined}
+    onkeydown={e => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      ws.layout.previewWidth = resize(width + (e.key === "ArrowLeft" ? 12 : -12));
+    }}></div>
+  {#if dragWidth !== undefined}
+    <div class="resize-line" style:right={dragWidth + "px"}></div>
+  {/if}
+  <div class="views">
+    {#each views as view (view.id)}
+      <button aria-pressed={ws.view === view.id} onclick={() => ws.show(view.id)}>{view.name}</button>
+    {/each}
+    <button title={close + " (Esc)"} aria-label={close} onclick={() => ws.closeView()}><Icon name="close"/></button>
+  </div>
+  {#if ws.view === "image" && ws.picture}
+    {#key ws.picture.info.id}
+      <Preview {ws} picture={ws.picture}/>
+    {/key}
+  {:else}
+    <Changes {ws}/>
+  {/if}
+</aside>

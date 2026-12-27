@@ -6,7 +6,7 @@
   import type { ImageChange, Update } from "./lib/ipc";
   import { containing } from "./lib/model";
   import { fontFamily } from "./lib/settings";
-  import Preview from "./components/Preview.svelte";
+  import Pane from "./components/Pane.svelte";
   import OpenImage from "./components/OpenImage.svelte";
   import LinkTarget from "./components/LinkTarget.svelte";
   import TabStrip from "./components/TabStrip.svelte";
@@ -119,11 +119,7 @@
   </aside>
   {#if current?.target}<LinkTarget target={current.target} hint={current.targetHint}/>{/if}
 </main>
-{#if ws.picture}
-  {#key ws.picture.info.id}
-    <Preview {ws} picture={ws.picture}/>
-  {/key}
-{/if}
+{#if ws.view}<Pane {ws}/>{/if}
 {#if ws.openingImage}<OpenImage {ws} tab={ws.openingImage}/>{/if}
 {#if ws.creating}<NewTab {ws} request={ws.creating}/>{/if}
 {#if ws.confirm}<Confirm {ws}/>{/if}
