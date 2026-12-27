@@ -294,7 +294,7 @@ impl Session {
     }
 }
 
-fn bind_distribution(
+pub(crate) fn bind_distribution(
     profile: &mut Profile,
     default: impl FnOnce() -> Option<String>,
 ) -> Option<String> {

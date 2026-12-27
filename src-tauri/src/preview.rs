@@ -4,8 +4,8 @@ use crate::{
     git::{self, Place, Report},
     images::{self, ImageInfo, Images},
     paths::{Context, Environment, LocalFiles, ResolveError},
-    pty::{Sessions, transport::Key},
-    shell,
+    pty::{Sessions, bind_distribution, transport::Key},
+    shell::{self, Profile},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -29,6 +29,27 @@ pub struct Location {
 pub struct Preview {
     path: PathBuf,
     info: ImageInfo,
+}
+
+#[derive(Serialize)]
+pub struct Checked {
+    #[serde(flatten)]
+    place: Profile,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    undecided: Option<Undecided>,
+}
+
+/// The folder that the user has to decide about before Git may run there.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Undecided {
+    path: String,
+    repository: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Choice {
+    path: String,
+    trusted: bool,
 }
 
 pub struct Projects {
@@ -160,6 +181,50 @@ impl Projects {
             },
         };
         Ok(git.status(env, &root, deadline))
+    }
+
+    /// Checks the place of a new tab, and whether the user has decided about its repository.
+    pub fn check(&self, mut place: Profile, reported: bool) -> Result<Checked, String> {
+        bind_distribution(&mut place, shell::default_distribution);
+        let env = place.environment();
+        if reported {
+            let env = env.as_ref().ok_or(Text::NeedWslDistribution.get())?;
+            place.directory = place.inherited_directory(&self.files_for(env), &place.directory)?;
+        }
+        place.directory = place.validate()?;
+        // Without the name of the distribution, neither a decision nor Git is possible.
+        let undecided = env.and_then(|env| self.undecided(&env, &place.directory));
+        Ok(Checked { place, undecided })
+    }
+
+    fn undecided(&self, env: &Environment, directory: &str) -> Option<Undecided> {
+        let directory = self
+            .directory(env, directory)
+            .unwrap_or_else(|_| directory.into());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let place = self.git(env).locate(env, &directory, deadline);
+        let place = place.unwrap_or(Place {
+            directory,
+            root: None,
+        });
+        let repository = place.root.is_some();
+        let path = place.root.unwrap_or(place.directory);
+        self.folders
+            .decision(env, &path)
+            .is_none()
+            .then_some(Undecided { path, repository })
+    }
+
+    pub fn remember(&self, place: Profile, choice: Option<Choice>) -> Result<(), String> {
+        let decision = match choice {
+            Some(Choice { path, trusted }) => Some(Decision {
+                environment: place.environment().ok_or(Text::NeedWslDistribution.get())?,
+                path,
+                trusted,
+            }),
+            None => None,
+        };
+        self.folders.remember(place, decision)
     }
 
     pub fn trust(
@@ -483,6 +548,182 @@ mod tests {
             )
             .unwrap();
         assert_eq!(path.to_str().unwrap(), r"\\wsl.localhost\D\home\猫 x\app");
+    }
+
+    fn place(shell: &str, directory: &str) -> Profile {
+        Profile {
+            shell: shell.into(),
+            directory: directory.into(),
+        }
+    }
+
+    fn question(path: &str, repository: bool) -> Option<Undecided> {
+        Some(Undecided {
+            path: path.into(),
+            repository,
+        })
+    }
+
+    #[test]
+    fn each_place_is_asked_about_until_the_user_decides() {
+        // Outside of the checkout, which can itself be a repository.
+        let tmp = tempfile::tempdir().unwrap();
+        let path = |name: &str| tmp.path().join(name).to_str().unwrap().to_owned();
+        for name in [r"repo\.git", r"repo\a", r"repo\b", r"plain\child", "beside"] {
+            fs::create_dir_all(path(name)).unwrap();
+        }
+        fs::write(path(r"repo\.git\HEAD"), []).unwrap();
+        let projects = Projects::new(Store::load(tmp.path()));
+        let check = |directory: &str| {
+            let checked = projects
+                .check(place("powershell", directory), false)
+                .unwrap();
+            assert_eq!(checked.place.shell, "powershell");
+            assert_eq!(checked.place.directory, directory);
+            checked.undecided
+        };
+        let decide = |directory: &str, path: &str, trusted| {
+            let choice = Choice {
+                path: path.into(),
+                trusted,
+            };
+            projects
+                .remember(place("powershell", directory), Some(choice))
+                .unwrap();
+        };
+        let (repo, plain) = (path("repo"), path("plain"));
+        for name in ["repo", r"repo\a", r"repo\b"] {
+            assert_eq!(check(&path(name)), question(&repo, true));
+        }
+        decide(&path(r"repo\a"), &repo, true);
+        for name in ["repo", r"repo\a", r"repo\b"] {
+            assert_eq!(check(&path(name)), None);
+        }
+        assert_eq!(check(&plain), question(&plain, false));
+        decide(&plain, &plain, false);
+        assert_eq!(check(&plain), None);
+        for name in [r"plain\child", "beside"] {
+            assert_eq!(check(&path(name)), question(&path(name), false));
+        }
+        let recent: Vec<_> = projects
+            .folders
+            .recent()
+            .into_iter()
+            .map(|p| p.directory)
+            .collect();
+        assert_eq!(recent, [plain, path(r"repo\a")]);
+
+        let checked = projects.check(place("powershell", "~"), false).unwrap();
+        assert_eq!(checked.place.directory, "~");
+        let home = std::env::home_dir().unwrap();
+        assert!(home.starts_with(checked.undecided.unwrap().path));
+        assert_eq!(
+            serde_json::to_value(projects.check(place("powershell", &repo), true).unwrap())
+                .unwrap(),
+            serde_json::json!({"shell": "powershell", "directory": repo})
+        );
+    }
+
+    #[test]
+    fn a_reported_folder_must_be_local_and_a_typed_one_is_asked_about_itself() {
+        let tmp = tempfile::tempdir_in("target").unwrap();
+        let sub = std::env::current_dir()
+            .unwrap()
+            .join(tmp.path())
+            .join("sub");
+        fs::create_dir_all(sub.join(".git")).unwrap();
+        fs::write(sub.join(".git/HEAD"), []).unwrap();
+        fs::create_dir(sub.join("a")).unwrap();
+        let sub = sub.join("a").to_str().unwrap().to_owned();
+        let refused = Text::ReportedFolderRefused.get();
+        let missing = Text::ShellFolderMissing.get();
+        let error = |projects: &Projects, directory: &str| {
+            projects
+                .check(place("powershell", directory), true)
+                .err()
+                .unwrap()
+        };
+        let local = projects();
+        for share in [r"\\server.invalid\share", r"\\wsl.localhost\D\home", "~"] {
+            assert_eq!(error(&local, share), refused);
+        }
+        assert_eq!(error(&local, &format!(r"{sub}\missing")), missing);
+
+        let network = empty();
+        network.files.get_or_init(|| LocalFiles {
+            local_drive: |_| false,
+            ..LocalFiles::new(vec![])
+        });
+        assert_eq!(error(&network, &sub), refused);
+        assert_eq!(error(&network, &format!(r"{sub}\missing")), refused);
+        let typed = network.check(place("powershell", &sub), false).unwrap();
+        assert_eq!(
+            serde_json::to_value(typed).unwrap(),
+            serde_json::json!({
+                "shell": "powershell",
+                "directory": sub,
+                "undecided": {"path": sub, "repository": false},
+            })
+        );
+    }
+
+    // CI has no WSL and skips this test by the first words of its name.
+    #[test]
+    fn wsl_checks_a_real_directory_before_launch_and_asks_about_its_repository() {
+        let wsl = |args: &[&str]| {
+            let output = Command::new("wsl.exe")
+                .creation_flags(CREATE_NO_WINDOW.0)
+                .stdin(Stdio::null())
+                .arg("--exec")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        struct Folder(String);
+        impl Drop for Folder {
+            fn drop(&mut self) {
+                let _ = Command::new("wsl.exe")
+                    .creation_flags(CREATE_NO_WINDOW.0)
+                    .args(["--exec", "find", "-P", &self.0, "-depth", "-delete"])
+                    .status();
+            }
+        }
+        let folder = Folder(wsl(&["mktemp", "-d", "/tmp/tavluk.XXXXXXXXXX"]));
+        let base = &folder.0;
+        let repo = format!("{base}/猫 x");
+        wsl(&["mkdir", "-p", &format!("{repo}/.git"), &format!("{repo}/a")]);
+        wsl(&["touch", &format!("{repo}/.git/HEAD")]);
+        wsl(&["ln", "-s", "猫 x/a", &format!("{base}/link")]);
+        let shell = format!("wsl:{}", wsl(&["printenv", "WSL_DISTRO_NAME"]));
+        let data = tempfile::tempdir_in("target").unwrap();
+        let projects = Projects::new(Store::load(data.path()));
+        let link = format!("{base}/link");
+        for reported in [false, true] {
+            let start = Instant::now();
+            let checked = projects.check(place("wsl", &link), reported).unwrap();
+            println!("checked in {:?}", start.elapsed());
+            assert_eq!(checked.place.shell, shell);
+            assert_eq!(checked.place.directory, link);
+            assert_eq!(checked.undecided, question(&repo, true));
+        }
+        let choice = Choice {
+            path: repo.clone(),
+            trusted: false,
+        };
+        projects
+            .remember(place(&shell, &link), Some(choice))
+            .unwrap();
+        let checked = projects.check(place(&shell, &repo), true).unwrap();
+        assert_eq!(checked.undecided, None);
+        let home = projects.check(place("wsl", "~"), false).unwrap();
+        assert_eq!(home.place.directory, "~");
+        assert!(home.undecided.unwrap().path.starts_with('/'));
+        let missing = place(&shell, &format!("{base}/missing"));
+        assert!(projects.check(missing, true).is_err());
+        let share = projects.check(place(&shell, "//server.invalid/share"), true);
+        assert_eq!(share.err().unwrap(), Text::ReportedFolderRefused.get());
     }
 
     #[test]

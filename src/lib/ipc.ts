@@ -24,6 +24,8 @@ export type Repository = {
 };
 export type GitReport = Repository | { kind: "untrusted"; root: string } |
   { kind: "noRepository" | "failed" | "timeout"; reason: string };
+// undecided: the user has not said yet whether Tavluk may work in this folder by itself.
+export type Checked = Profile & { undecided?: { path: string; repository: boolean } };
 export type ImageInfo = { id: string; width: number; height: number; size: number; modified: number };
 export type PreviewImage = { path: string; info: ImageInfo };
 export type ImageChange = ({ kind: "updated" } & ImageInfo) | { kind: "waiting" | "gone"; id: string };
@@ -57,6 +59,10 @@ export const ipc = {
   distributions: () => invoke<string[]>("distributions"),
   pick: () => invoke<string | null>("pick_directory"),
   validate: (profile: Profile, inherited?: string) => invoke<string>("validate_profile", { profile, inherited }),
+  checkFolder: (profile: Profile, reported: boolean) => invoke<Checked>("check_folder", { profile, reported }),
+  rememberFolder: (shell: Shell, directory: string, decision?: { path: string; trusted: boolean }) =>
+    invoke<void>("remember_folder", { shell, directory, decision }),
+  recentFolders: () => invoke<Profile[]>("recent_folders"),
   letters: (known: number[]) => invoke<{ on: boolean; list: LetterRow[] }>("letters", { known }),
   keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
   hasAiKey: () => invoke<boolean>("has_ai_key"),

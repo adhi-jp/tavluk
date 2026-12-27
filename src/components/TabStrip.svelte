@@ -41,8 +41,7 @@
     };
     const list: Action[] = [
       t ? { get label() { return ws.words.duplicateTab; }, disabled: t.kind === "notices", run: () => ws.duplicate(t) }
-        : { get label() { return ws.words.newTab; }, run: () => ws.repeat(g) },
-      { get label() { return ws.words.openWithOptions + "…"; }, run: () => ws.creating = g },
+        : { get label() { return ws.words.newTab; }, run: () => ws.newTab(g) },
       { get label() { return ws.words.newGroup; }, run: () => ws.newGroup() },
       { get label() { return ws.words.renameShortcut; }, run: () => beginRename(g, t) },
       { get label() { return ws.words.moveUp; }, disabled: !i, run: () => move(i - 1) },
@@ -182,11 +181,9 @@
 <nav aria-label={ws.words.terminal} inert={ws.quitting} style:width={ws.layout.sidebarWidth + "px"}>
   <header>
     <div class="split">
-      <button class="new" disabled={!ws.ready} title={ws.words.newTab + " (Ctrl+Shift+T)"} onclick={() => ws.repeat()}>
+      <button class="new" disabled={!ws.ready} title={ws.words.newTab + " (Ctrl+Shift+T)"} onclick={() => ws.newTab()}>
         <Icon name="plus"/> {ws.words.newTab}
       </button>
-      <button aria-label={ws.words.openWithOptions} title={ws.words.openWithOptions} disabled={!ws.ready}
-        onclick={() => ws.creating = ws.current}><Icon name="down"/></button>
     </div>
     <button aria-label={ws.words.newGroup} title={ws.words.newGroup} disabled={!ws.ready}
       onclick={() => ws.newGroup()}><Icon name="group" size={18}/></button>
@@ -215,7 +212,7 @@
           {@render mailBadge(group.tabs.reduce((total, tab) => total + ws.letters.unread(tab.id), 0))}
         {/if}
         <button class="minor" title={ws.words.addToGroup} aria-label={ws.words.addToNamedGroup(group.name)}
-          disabled={!ws.ready} tabindex="-1" onclick={() => ws.repeat(group)}><Icon name="plus"/></button>
+          disabled={!ws.ready} tabindex="-1" onclick={() => ws.newTab(group)}><Icon name="plus"/></button>
         <button class="minor" aria-label={ws.words.namedGroupMenu(group.name)} title={ws.words.groupMenu} tabindex="-1"
           disabled={!ws.ready} onclick={e => context(e, group)}><Icon name="more"/></button>
       </div>

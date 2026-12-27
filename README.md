@@ -27,19 +27,33 @@ Tavluk is installed for the current user only. It updates itself to new versions
 
 ### Open a tab
 
-| How to open | Tab that opens |
+| How to open | What happens |
 |---|---|
-| **New tab** or `Ctrl+Shift+T` | The same shell as the selected tab, in its current folder (if that folder cannot be used or is on the network, in the start folder of that tab). When there is no tab, or when the [notification list](#notification-list) is shown, `[new_tab]` in the settings applies |
-| **∨** to the right of it: **Open with options** | You specify the following items |
-| **Duplicate tab** in the menu of a tab, or `Ctrl+Shift+D` for the selected tab | The same shell and folder as with **New tab**, directly below that tab. The tab name and startup command are not copied. The notification list cannot be duplicated |
+| **New tab**, `Ctrl+Shift+T`, or **+** on a group | A dialog opens. You choose the folder and what to run |
+| **Duplicate tab** in the menu of a tab, or `Ctrl+Shift+D` for the selected tab | A tab with the same shell opens directly below, in the current folder of that tab (if that folder cannot be used or is on the network, in its start folder). The tab name and startup command are not copied. The notification list cannot be duplicated |
+
+The dialog starts with the shell and folder of `[new_tab]` in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. The line above the buttons says what will open, or what is missing.
 
 | Item | Content |
 |---|---|
-| **Shell** | PowerShell (pwsh), Windows PowerShell, **WSL (default)**, or one of the WSL distributions |
-| **Starting folder** | `~` (home), a path from home such as `~/dev`, an absolute Windows path, or for WSL a path that starts with `/` |
-| **Tab name** | If empty, the name of the shell |
-| **Startup command** | For example `claude` or `codex`. It is entered at the first prompt of the shell. The shell stays open after the command ends |
-| **Group** | The group that the tab goes into |
+| **Shell** | PowerShell (pwsh), Windows PowerShell, **WSL (default)**, or one of the WSL distributions. When you choose a suggested folder, its shell is selected too |
+| **Starting folder** | `~` (home), a path from home such as `~/dev`, an absolute Windows path, or for WSL a path that starts with `/`. Or type part of a name to search the suggestions |
+| **Run** | **Shell only**, a [profile](#profiles) such as **Claude Code** or **Codex**, or **Other command**. The command is entered at the first prompt of the shell. The shell stays open after the command ends |
+| **Tab name and group** | The name of the tab and the group that it goes into. If the name is empty, the tab gets the name of the profile or the shell |
+
+The suggestions are the folders of your tabs, followed by up to 100 recently opened folders. Choose one with `↑` `↓` or a click. If only one matches what you typed, it is chosen for you.
+
+#### Folders that you open for the first time
+
+When you open a folder for the first time, the dialog asks whether you trust it. In a repository, the answer applies to the whole repository.
+
+| Button | Result |
+|---|---|
+| **Back** | You return to the dialog. Nothing is opened or remembered |
+| **Open without trust** | The tab opens, and Git stays off there |
+| **Trust and open** | The tab opens, and Tavluk shows the Git state |
+
+The shell and the command that you chose run with either answer. Tavluk remembers the answer. You can [change it later](#trust-a-repository). It does not ask when you duplicate or start a tab, or when you move to another folder with `cd`.
 
 Only one Tavluk runs at a time. If you start it again, the open window comes to the front.
 
@@ -140,7 +154,8 @@ To see the reason for **Stale Git info** or **Git unavailable**, place the point
 
 Tavluk runs Git by itself only in repositories that you trust, because the settings of a repository can make Git start a program or contact an outside server. In all others, the tab shows **Git off**.
 
-- To trust a repository, press **Git off**, or right-click the tab and choose **Trust folder…**. Check the folder that the question shows, and press **Trust**.
+- When you [open a folder for the first time](#folders-that-you-open-for-the-first-time), the dialog asks you.
+- To trust a repository in an open tab, press **Git off**, or right-click the tab and choose **Trust folder…**. Check the folder that the question shows, and press **Trust**.
 - To withdraw it, right-click a tab in that repository and choose **Stop trusting folder**. Git is then off at once in all tabs of the repository.
 - Each repository, worktree and submodule counts by itself. If you trust a repository, a submodule or another repository inside it stays off until you trust that one too.
 - After an update from version 0.2.0 or earlier, Git is off in every repository until you trust it once.
@@ -155,7 +170,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 
 | Key | Action |
 |---|---|
-| `Ctrl+Shift+T` | New tab |
+| `Ctrl+Shift+T` | Open the dialog for a new tab |
 | `Ctrl+Shift+D` | Duplicate the tab |
 | `Ctrl+Shift+W` | Close the tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
@@ -602,7 +617,7 @@ If you delete the whole line of an item such as tab messages or automatic update
 | `agents.auto_send` | `true` | Whether [an agent sends tab messages on its own](#when-an-agent-sends-on-its-own) if necessary, even when not asked. This uses usage allowance or costs money in the other tab. It takes effect in tabs that you open after that |
 | `update.auto` | `true` | Whether to check for [updates](#updates) and install them automatically |
 
-`[new_tab]` is used for the **New tab** button and `Ctrl+Shift+T` when there is no tab at all or when the notification list is selected, and for the initial values of **Open with options**.
+`[new_tab]` sets the initial shell and folder of the **New tab** dialog.
 
 ```toml
 [terminal]
@@ -617,6 +632,12 @@ directory = "~"
 
 [notifications]
 enabled = true
+
+[[profiles]]
+name = "Web server"
+command = "pnpm run dev"
+shell = "wsl:Ubuntu"
+directory = "~/dev/site"
 ```
 
 Enclose Windows paths in single quotation marks, as in `'C:\work'`. In double quotation marks, you must write `\` as `\\`.
@@ -627,9 +648,25 @@ If there is a mistake, the reason appears at the bottom of the screen. It disapp
 |---|---|
 | Error in the format | The current settings stay in use. At startup, the default values are used, and automatic updates stop until you correct the error. The file is not changed |
 | Value out of range or of the wrong type, or unknown key | The default value is used only for that key. If `url`, `model`, `api_key_env` or `api_key_command` in `[notifications.ai]` is wrong, the AI is not used, and the notification shows the tidied original |
+| Mistake in a profile | Only that profile is left out. The message names it by its position, for example `profiles[2].shell` |
 | The file cannot be read at startup (for example because it is not UTF-8) | It is kept under the name `tavluk.toml.<number>.broken`, and a new file is created |
 
-Your language choice is saved in `language.json` in the same folder. The layout of groups and tabs is saved automatically in `layout.json`, and the folders that you trust in `folders.json`, also in the same folder. You do not need to edit them by hand. If `folders.json` cannot be read, Tavluk shows a warning, keeps the file under another name, and turns Git off until you trust the repositories again.
+### Profiles
+
+A profile is something that you often start, such as an agent or a development server. **Claude Code** (`claude`) and **Codex** (`codex`) are built in. To add your own, write one `[[profiles]]` block for each in the settings.
+
+| Key | Content |
+|---|---|
+| `name` | The name in the list and of the tab. Required. With the name **Claude Code** or **Codex**, your profile replaces the built-in one |
+| `command` | The startup command. Without it, only the shell starts |
+| `shell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>` |
+| `directory` | The start folder, written as in `new_tab.directory`. Without `shell`, it belongs to the shell of `[new_tab]` |
+
+Under **Run** in the **New tab** dialog, you choose only the command of a profile. The shell and the folder are the ones in the dialog.
+
+### Other files
+
+Your language choice is saved in `language.json` in the same folder. The layout of groups and tabs is saved automatically in `layout.json`, and your answers about trust and the recently opened folders in `folders.json`, also in the same folder. You do not need to edit them by hand. If `folders.json` cannot be read, Tavluk shows a warning, keeps the file under another name, and turns Git off until you trust the repositories again.
 
 ## Closing tabs and the app
 
@@ -663,7 +700,7 @@ Sessions are not saved. To continue a conversation, reopen the tab and use the r
 | **Command skipped** appears. The prompt could not be detected within 5 seconds | If necessary, enter the command by hand. If this happens often, shorten the loading of your profile or the processing in `PROMPT_COMMAND` of bash |
 | When you move to `\\wsl.localhost\…` in a PowerShell tab, the folder stays at **Last known** and does not change, and Git also keeps the state of the previous folder | Open WSL repositories in a WSL tab |
 | A tab whose shell has exited cannot be started again | Choose **Duplicate tab** in the menu of the tab to open a tab with the same shell and folder |
-| The shell, the start folder and the startup command cannot be changed later | Create the tab again with **Open with options** |
+| The shell, the start folder and the startup command cannot be changed later | Create the tab again with **New tab** |
 | In WSL, images cannot be opened from folders with names that Windows reserves, such as `aux` or `con`, or from folders whose name ends with a space or `.` | Rename the folder or copy the image to another place |
 | Images are not displayed inside the terminal (including the image preview of the agent itself) | Open them in the image pane on the right |
 | When a program, for example on an SSH host, copies through the terminal (OSC 52), the text does not reach the clipboard | Select the range and press `Ctrl+C` |
@@ -678,7 +715,7 @@ If the following remain, you can delete them by hand.
 
 | Location | Content |
 |---|---|
-| `%APPDATA%\app.adhi.tavluk` | Settings, tab layout, trusted folders, the registered AI key, and files that were set aside. Keep it if you will install Tavluk again |
+| `%APPDATA%\app.adhi.tavluk` | Settings, tab layout, trusted and recently opened folders, the registered AI key, and files that were set aside. Keep it if you will install Tavluk again |
 | `%LOCALAPPDATA%\app.adhi.tavluk` | WebView2 data and downloaded updates |
 | `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\app.adhi.tavluk` in the registry | The name and icon used for notifications |
 

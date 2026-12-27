@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     env,
     ffi::OsString,
+    io::{self, ErrorKind},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -527,10 +528,10 @@ fn repeated_wsl_directories_obey_the_distribution_and_drive_checks() {
         shell: "wsl:Test".into(),
         directory: "~".into(),
     };
-    assert!(profile.inherited_directory(&files, "/mnt/c/work").is_some());
-    assert!(profile.inherited_directory(&files, "/mnt/z/work").is_none());
+    assert!(profile.inherited_directory(&files, "/mnt/c/work").is_ok());
+    assert!(profile.inherited_directory(&files, "/mnt/z/work").is_err());
     profile.shell = "wsl:Other".into();
-    assert!(profile.inherited_directory(&files, "/home/user").is_none());
+    assert!(profile.inherited_directory(&files, "/home/user").is_err());
 }
 
 impl Profile {
@@ -542,25 +543,44 @@ impl Profile {
         }
     }
 
-    fn inherited_directory(&self, files: &LocalFiles, dir: &str) -> Option<String> {
-        match parse_shell(&self.shell)? {
+    /// Checks a folder that a shell reported. Nothing touches it before `files` allows it.
+    pub(crate) fn inherited_directory(
+        &self,
+        files: &LocalFiles,
+        dir: &str,
+    ) -> Result<String, String> {
+        let refused = Text::ReportedFolderRefused.get();
+        match parse_shell(&self.shell).ok_or(Text::ChooseShell.get())? {
             (Shell::Wsl, name) => {
-                let distro = name.map(str::to_owned).or_else(default_distribution)?;
-                files.wsl_directory(&distro, dir).then(|| dir.to_owned())
+                let distro = name
+                    .map(str::to_owned)
+                    .or_else(default_distribution)
+                    .ok_or(Text::NeedWslDistribution.get())?;
+                if !files.wsl_directory(&distro, dir) {
+                    return Err(refused.into());
+                }
+                Ok(dir.into())
             }
             _ => {
-                let path = files.normalize(dir).ok()?;
-                let file = files.open(&path, false, true).ok()?;
-                file.metadata()
-                    .ok()?
-                    .is_dir()
-                    .then(|| path.to_string_lossy().into_owned())
+                let open = || {
+                    let path = files.normalize(dir)?;
+                    if !files.open(&path, false, true)?.metadata()?.is_dir() {
+                        return Err(ErrorKind::NotADirectory.into());
+                    }
+                    Ok(path.to_string_lossy().into_owned())
+                };
+                open().map_err(|e: io::Error| match e.kind() {
+                    ErrorKind::NotFound | ErrorKind::NotADirectory => {
+                        Text::ShellFolderMissing.get().into()
+                    }
+                    _ => refused.into(),
+                })
             }
         }
     }
 
     pub fn repeat_directory(self, files: &LocalFiles, dir: &str) -> Result<String, String> {
-        if let Some(directory) = self.inherited_directory(files, dir) {
+        if let Ok(directory) = self.inherited_directory(files, dir) {
             let candidate = Self {
                 shell: self.shell.clone(),
                 directory,

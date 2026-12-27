@@ -9,7 +9,7 @@ use crate::{
 use std::sync::Arc;
 use tauri::{State, async_runtime::spawn_blocking, ipc::Response};
 
-use crate::preview::{Location, Preview, Projects};
+use crate::preview::{Checked, Choice, Location, Preview, Projects};
 type App<'a> = State<'a, Arc<Sessions>>;
 type ProjectState<'a> = State<'a, Arc<Projects>>;
 
@@ -361,6 +361,33 @@ pub async fn validate_profile(
         profile.validate()
     })
     .await
+}
+
+#[tauri::command]
+pub async fn check_folder(
+    projects: ProjectState<'_>,
+    profile: Profile,
+    reported: bool,
+) -> Result<Checked, String> {
+    let projects = projects.inner().clone();
+    blocking(move || projects.check(profile, reported)).await
+}
+
+#[tauri::command]
+pub async fn remember_folder(
+    projects: ProjectState<'_>,
+    shell: String,
+    directory: String,
+    decision: Option<Choice>,
+) -> Result<(), String> {
+    let projects = projects.inner().clone();
+    blocking(move || projects.remember(Profile { shell, directory }, decision)).await
+}
+
+#[tauri::command]
+pub async fn recent_folders(projects: ProjectState<'_>) -> Result<Vec<Profile>, String> {
+    let folders = projects.folders.clone();
+    blocking(move || Ok(folders.recent())).await
 }
 
 #[tauri::command]

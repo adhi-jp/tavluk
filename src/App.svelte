@@ -84,7 +84,7 @@
     <div class="empty">
       <Icon name="terminal" size={30}/>
       {#if ws.ready}
-        <button onclick={() => ws.repeat()}>{ws.words.newTab} <kbd>Ctrl + Shift + T</kbd></button>
+        <button onclick={() => ws.newTab()}>{ws.words.newTab} <kbd>Ctrl + Shift + T</kbd></button>
       {:else}
         <p>{ws.words.connecting}</p>
       {/if}
@@ -123,5 +123,5 @@
   {/key}
 {/if}
 {#if ws.openingImage}<OpenImage {ws} tab={ws.openingImage}/>{/if}
-{#if ws.creating}<NewTab {ws} group={ws.creating}/>{/if}
+{#if ws.creating}<NewTab {ws} request={ws.creating}/>{/if}
 {#if ws.confirm}<Confirm {ws}/>{/if}

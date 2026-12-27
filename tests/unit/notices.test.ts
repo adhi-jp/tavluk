@@ -899,6 +899,9 @@ test("shortcuts navigate and close the list and start new tabs with the configur
   expect(ws.current).toBe(group);
   ws.settings.new_tab = { shell: "pwsh", directory: "C:\\work" };
   press("T");
+  expect(ws.creating?.group).toBe(group);
+  ws.creating = undefined;
+  ws.repeat();
   expect(ws.current).toBe(group);
   expect(ws.active).toMatchObject(ws.settings.new_tab);
   press("3");

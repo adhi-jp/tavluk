@@ -238,6 +238,10 @@ catalog! {
             "開始フォルダーが見つかりません。絶対パスか、~/dev のようなホームからのパスを入力してください。",
             "Could not find the starting folder. Enter an absolute path or a path from your home folder, such as ~/dev."
         ),
+        ReportedFolderRefused => (
+            "ローカルのフォルダーか確認できないため、開きません。信頼できる場所なら、パスを入力し直してください。",
+            "Could not confirm that this folder is local. If you trust the location, type its path."
+        ),
         ShellHomeMissing => ("ホームフォルダーが見つかりません", "Could not find the home folder."),
         NeedWslDistribution => (
             "WSL を確認できません。ディストリビューションを指定して開始してください。",
@@ -257,6 +261,10 @@ catalog! {
         SettingsDirectory => (
             "ホーム、~/dev のようなホームからのパス、Windows の絶対パス、または WSL の / から始まるパス",
             "Home folder, a path from it such as ~/dev, an absolute Windows path, or a WSL path starting with /"
+        ),
+        SettingsProfiles => (
+            "「新しいタブ」の横のメニューに加える。必須は name だけ",
+            "Add to the menu beside New tab. Only name is required"
         ),
         SettingsUpdate => (
             "更新を自動でダウンロードし、次の起動時に適用",
@@ -391,6 +399,10 @@ formatted! {
     settings_invalid(key: &str) => (
         "tavluk.toml の {} が無効です。設定例に合わせて修正してください。既定値を使います。",
         "{} is invalid in tavluk.toml. Check the settings example. Tavluk will use the default."
+    ),
+    settings_profile_invalid(key: &str) => (
+        "tavluk.toml の {} が無効です。設定例に合わせて修正してください。このプロファイルは表示しません。",
+        "{} is invalid in tavluk.toml. Check the settings example. Tavluk will skip this profile."
     ),
     settings_parse_failed(line: usize, error: &str, action: &str) => (
         "tavluk.toml の {} 行目（{}）の書式を修正してください。{}",

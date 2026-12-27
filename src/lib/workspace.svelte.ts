@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { ipc, type Location, type Status, type Toast, type Update } from "./ipc";
+import { ipc, type Checked, type Location, type Shell, type Status, type Toast, type Update } from "./ipc";
 import { Letters, type Letter, type LetterSide } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
@@ -11,7 +11,8 @@ import { label, next } from "./attention";
 import { defaults, type Settings } from "./settings";
 import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
-  type Entry, type Group, type Launch, type Layout } from "./model";
+  type Entry, type Group, type Launch, type Layout, type Profile } from "./model";
+import { placeOf } from "./places";
 import { workspaceKey } from "./keys";
 import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
 
@@ -27,7 +28,7 @@ export class Workspace implements Actions {
   get words() { return messages[this.locale]; }
   layout = $state<Layout>(initial(this.locale));
   settings = $state<Settings>({
-    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true,
+    terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, profiles: [], enabled: true, agent_text: true,
     auto_update: true, ai: null, errors: [],
   });
   size = $state<number>();
@@ -46,7 +47,10 @@ export class Workspace implements Actions {
   focused = $state(false);
   messages = $state<string[]>([]);
   confirm = $state.raw<Confirmation>();
-  creating = $state<Group>();
+  creating = $state.raw<{ group: Group }>();
+  distributions = $state.raw<string[]>();
+  distributionsFailed = $state(false);
+  defaultWsl = $state<Shell>();
   openingImage = $state<Tab>();
   editing = $state<Entry | Group>();
   saver?: Saver;
@@ -555,12 +559,42 @@ export class Workspace implements Actions {
     else accept();
   }
 
-  async open(launch: Launch, group = this.current) {
-    const directory = await ipc.validate({ shell: launch.shell, directory: launch.directory });
+  newTab(group = this.current) {
+    if (this.quitting || this.confirm) return;
+    this.creating = { group };
+  }
+
+  async loadDistributions() {
+    this.distributionsFailed = false;
+    try { this.distributions = await ipc.distributions(); }
+    catch { this.distributionsFailed = true; }
+  }
+
+  places() {
+    return this.tabs.filter(t => t.kind !== "notices").map(t => placeOf(t, this.sessions.get(t.id)));
+  }
+
+  async checkPlace({ shell, directory }: Profile, reported = false) {
+    const checked = await ipc.checkFolder({ shell, directory }, reported);
+    if (shell === "wsl") this.defaultWsl = checked.shell;
+    return checked;
+  }
+
+  // The caller has asked the user if the place is undecided.
+  open(launch: Launch, checked: Checked, group: Group, trusted?: boolean) {
     if (!this.layout.groups.includes(group)) throw new Error(this.words.groupRemoved);
-    const id = this.create({ ...launch, directory }, group, true);
+    // The folder can disappear while the user answers. WSL would then start in another one.
+    const id = this.create({ ...launch, directory: checked.directory }, group, !checked.undecided);
     if (id === undefined) throw new Error(this.words.retryOpen);
+    void this.remember(checked, trusted);
     return id;
+  }
+
+  private async remember({ shell, directory, undecided }: Checked, trusted?: boolean) {
+    const decision = undecided && trusted !== undefined ? { path: undecided.path, trusted } : undefined;
+    try { await ipc.rememberFolder(shell, directory, decision); }
+    catch (error) { this.report(error); }
+    if (decision) this.askGitAgain();
   }
 
   private create(launch: Launch, group: Group, validated: boolean, inherited?: string, at = group.tabs.length) {
@@ -721,7 +755,7 @@ export class Workspace implements Actions {
     e.preventDefault();
     e.stopPropagation();
     if (e.repeat && (key === "new" || key === "duplicate" || key === "close")) return;
-    if (key === "new") this.repeat();
+    if (key === "new") this.newTab();
     else if (key === "duplicate") this.duplicate();
     else if (key === "image") this.chooseImage();
     else if (key === "close") { if (this.active) this.close(this.active); }

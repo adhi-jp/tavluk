@@ -1,95 +1,274 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
-  import { ipc, type Shell } from "../lib/ipc";
-  import { shellName, type Group } from "../lib/model";
+  import { onMount, tick, untrack } from "svelte";
+  import { ipc, type Checked, type Shell } from "../lib/ipc";
+  import { folder, shellName } from "../lib/model";
+  import { candidates, environment, filter, isPath, type Place } from "../lib/places";
+  import type { Preset } from "../lib/settings";
   import type { Workspace } from "../lib/workspace.svelte";
   import Icon from "./Icon.svelte";
 
-  let { ws, group }: { ws: Workspace; group: Group } = $props();
+  let { ws, request }: { ws: Workspace; request: NonNullable<Workspace["creating"]> } = $props();
   let dialog: HTMLDialogElement;
-  let shell = $state<Shell>("powershell");
-  let wsl = $derived(shell.startsWith("wsl"));
-  let directory = $state("~");
+  let input = $state<HTMLInputElement>();
+  // The tabs and the settings can change while the dialog is open.
+  const { tabs, presets, start } = untrack(() => ({
+    tabs: ws.places(), presets: ws.settings.profiles.filter(p => p.command), start: ws.settings.new_tab,
+  }));
+  let shell = $state<Shell>(start.shell);
+  let text = $state(start.directory);
+  let typed = $state(start.directory);
+  let edited = $state(false);
+  let chosen = $state.raw<Place>();
+  let recent = $state.raw<Place[]>();
+  let program = $state.raw<"shell" | "other" | Preset>("shell");
+  let other = $state("");
   let name = $state("");
-  let command = $state("");
-  let target = $state(0);
-  let distros = $state<string[]>([]);
+  let target = $state(untrack(() => request.group.id));
+  let more = $state(false);
   let error = $state("");
   let working = $state(false);
+  let question = $state.raw<Checked>();
+
+  const places = $derived(candidates([...tabs, ...recent ?? []], ws.defaultWsl));
+  const matches = $derived(filter(places, edited ? typed : ""));
+  const place = $derived.by((): Place | undefined => {
+    if (chosen) return chosen;
+    if (isPath(text)) return { shell, directory: text };
+    if (edited && text && recent && matches.length === 1) return matches[0];
+  });
+  const index = $derived(matches.findIndex(m => m.directory === place?.directory &&
+    environment(m.shell) === environment(place.shell)));
+  const shown = $derived(place?.shell ?? shell);
+  const windows = $derived(!shown.startsWith("wsl"));
+  const distros = $derived(ws.distributions ?? []);
+  const command = $derived(typeof program === "object" ? program.command : program === "other" ? other.trim() : undefined);
+  const missing = $derived.by(() => {
+    if (!place) {
+      if (!text) return ws.words.enterFolder;
+      if (!recent) return ws.words.searching;
+      return matches.length ? ws.words.chooseFolder : ws.words.noFolder;
+    }
+    return program === "other" && !command ? ws.words.enterCommand : "";
+  });
+
+  const label = (value: Shell) => value === "wsl" ? ws.words.wslDefault : shellName(value);
+  const opens = (value: Place) => ws.words.opens(label(value.shell), value.directory, command);
 
   onMount(() => {
-    shell = ws.settings.new_tab.shell;
-    directory = ws.settings.new_tab.directory;
-    target = group.id;
     dialog.showModal();
-    void ipc.distributions().then(list => distros = list).catch(() => {
-      if (wsl) error = ws.words.distributionsFailed;
+    input?.select();
+    void ipc.recentFolders().then(list => recent = list).catch(e => {
+      recent = [];
+      error ||= String(e);
+    });
+    void ws.loadDistributions().then(() => {
+      if (ws.distributionsFailed && !windows) error ||= ws.words.distributionsFailed;
     });
   });
 
+  function choose(value: Place) {
+    chosen = value;
+    text = value.directory;
+    error = "";
+  }
+
+  function edit() {
+    if (chosen) shell = chosen.shell;
+    chosen = undefined;
+    typed = text;
+    edited = true;
+    error = "";
+  }
+
+  function setFolder(value: string) {
+    chosen = undefined;
+    text = typed = value;
+    edited = false;
+    error = "";
+  }
+
+  function changeShell(next: Shell) {
+    if (environment(next) === environment(shown)) {
+      if (place) chosen = { ...place, shell: next };
+    } else {
+      // A path that was typed for the other system waits for its shell.
+      const fits = next.startsWith("wsl") ? windows && text.startsWith("/") : !windows && /^([a-z]:|\\\\)/i.test(text);
+      setFolder(fits ? text : "~");
+    }
+    shell = next;
+    error = "";
+  }
+
+  function navigate(e: KeyboardEvent) {
+    if (e.isComposing || e.keyCode === 229 || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    e.preventDefault();
+    const next = Math.min(matches.length - 1, index + (e.key === "ArrowDown" ? 1 : -1));
+    if (next < 0) {
+      chosen = undefined;
+      text = typed;
+      return;
+    }
+    choose(matches[next]!);
+    document.getElementById("place-" + next)?.scrollIntoView({ block: "nearest" });
+  }
+
+  function key(e: KeyboardEvent) {
+    // A held Enter must not run through the form and its question.
+    if (e.key !== "Enter") return;
+    if (e.repeat) e.preventDefault();
+    else if (e.target instanceof HTMLSelectElement) {
+      // Enter would unfold the list. Space still does.
+      e.preventDefault();
+      e.target.form?.requestSubmit();
+    }
+  }
+
+  async function fail(e: unknown) {
+    error = e instanceof Error ? e.message : String(e);
+    question = undefined;
+    working = false;
+    await tick();
+    input?.focus();
+  }
+
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    const to = ws.layout.groups.find(g => g.id === target);
-    if (!to || working) return;
+    if (!place || missing || working) return;
+    chosen = place;
     working = true;
     error = "";
     try {
-      await ws.open({ shell, directory, name, command: command.trim() ? command : undefined }, to);
-      dialog.close();
-      ws.creating = undefined;
-      await tick();
-      ws.focus();
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally { working = false; }
+      const checked = await ws.checkPlace(place, place.reported);
+      if (!dialog.open) return;
+      if (checked.undecided) question = checked;
+      else await open(checked);
+      working = false;
+    } catch (e) { void fail(e); }
+  }
+
+  async function open(checked: Checked, trusted?: boolean) {
+    const to = ws.layout.groups.find(g => g.id === target);
+    if (!to) {
+      more = true;
+      throw new Error(ws.words.groupRemoved);
+    }
+    const profile = typeof program === "object" ? program.name : undefined;
+    ws.open({ shell: shown, directory: checked.directory, name: name.trim() || profile, command }, checked, to, trusted);
+    dialog.close();
+    ws.creating = undefined;
+    await tick();
+    ws.focus();
+  }
+
+  async function back() {
+    question = undefined;
+    await tick();
+    input?.select();
+  }
+
+  function closed() {
+    ws.creating = undefined;
+    void tick().then(() => ws.focusAfterCancel());
   }
 </script>
 
-<dialog aria-labelledby="new-title" bind:this={dialog} onclose={() => ws.creating = undefined}
-  oncancel={e => { if (working) e.preventDefault(); }}>
-  <form onsubmit={submit}>
-    <h2 id="new-title">{ws.words.newTab}</h2>
-    <fieldset disabled={working}>
-      <label>{ws.words.state.shell}
-        <select bind:value={shell} onchange={() => { directory = "~"; error = ""; }}>
-          <option value="pwsh">PowerShell (pwsh)</option>
-          <option value="powershell">Windows PowerShell</option>
-          <option value="wsl">{ws.words.wslDefault}</option>
-          {#if shell.startsWith("wsl:") && !distros.includes(shell.slice(4))}
-            <option value={shell}>{shellName(shell)}</option>
-          {/if}
-          {#each distros as distro (distro)}
-            <option value={"wsl:" + distro}>{ws.words.wslDistribution(distro)}</option>
-          {/each}
-        </select>
-      </label>
-      <div>
-        <label for="directory">{ws.words.startDirectory}</label>
-        <div class="path">
-          <input id="directory" bind:value={directory} required spellcheck="false" placeholder="~"/>
-          {#if !wsl}
-            <button type="button" aria-label={ws.words.pickFolder} title={ws.words.pickFolder}
-              onclick={async () => {
-                try {
-                  const path = await ipc.pick();
-                  if (path && !wsl) directory = path;
-                } catch { error = ws.words.pickFolderFailed; }
-              }}><Icon name="folder" size={18}/></button>
-          {/if}
-        </div>
-      </div>
-      <label>{ws.words.tabName}<input bind:value={name} placeholder={shellName(shell)}/></label>
-      <label>{ws.words.startupCommand}<input bind:value={command} placeholder={ws.words.optional} spellcheck="false"/></label>
-      <label>{ws.words.group}
-        <select bind:value={target}>
-          {#each ws.layout.groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
-        </select>
-      </label>
-    </fieldset>
-    {#if error}<p class="problem" role="alert">{error}</p>{/if}
-    <div class="buttons">
-      <button type="button" disabled={working} onclick={() => dialog.close()}>{ws.words.cancel}</button>
-      <button class="primary" disabled={working}>{working ? ws.words.checking : ws.words.open}</button>
+<dialog class="new-tab" aria-labelledby="new-title" aria-describedby={question && "trust-text"} bind:this={dialog}
+  onclose={closed} oncancel={e => { if (working) e.preventDefault(); }} onkeydown={key}>
+  {#if question?.undecided}
+    {@const { path, repository } = question.undecided}
+    <h2 id="new-title">{ws.words.confirmTrust}</h2>
+    <div id="trust-text">
+      <p class="place"><bdi>{path}</bdi></p>
+      <p class="where">{label(shown)}</p>
+      <p>{ws.words.trustFolderNote}{repository ? ws.words.wholeRepository : ""}</p>
+      {#if chosen}<p>{ws.words.eitherWay(opens(chosen))}</p>{/if}
     </div>
-  </form>
+    <div class="buttons">
+      <button type="button" onclick={back} {@attach node => node.focus()}>{ws.words.back}</button>
+      <button type="button" onclick={() => open(question!, false).catch(fail)}>{ws.words.openWithoutTrust}</button>
+      <button type="button" class="primary" onclick={() => open(question!, true).catch(fail)}>{ws.words.trustAndOpen}</button>
+    </div>
+  {:else}
+    <form onsubmit={submit}>
+      <h2 id="new-title">{ws.words.newTab}</h2>
+      <div class="fields">
+        <fieldset disabled={working}>
+          <label>{ws.words.state.shell}
+            <select value={shown} onchange={e => changeShell(e.currentTarget.value as Shell)}>
+              <option value="pwsh">PowerShell (pwsh)</option>
+              <option value="powershell">Windows PowerShell</option>
+              <option value="wsl">{ws.words.wslDefault}</option>
+              {#if shown.startsWith("wsl:") && !distros.includes(shown.slice(4))}
+                <option value={shown}>{shellName(shown)}</option>
+              {/if}
+              {#each distros as distro (distro)}
+                <option value={"wsl:" + distro}>{ws.words.wslDistribution(distro)}</option>
+              {/each}
+            </select>
+          </label>
+          <div>
+            <label for="directory">{ws.words.startDirectory}</label>
+            <div class="path">
+              <input id="directory" bind:this={input} bind:value={text} spellcheck="false" autocomplete="off"
+                placeholder={ws.words.folderPlaceholder} role="combobox" aria-autocomplete="list" aria-controls="places"
+                aria-expanded={!!matches.length} aria-activedescendant={index >= 0 ? "place-" + index : undefined}
+                oninput={edit} onkeydown={navigate}/>
+              {#if windows}
+                <button type="button" aria-label={ws.words.pickFolder} title={ws.words.pickFolder}
+                  onclick={async () => {
+                    try {
+                      const path = await ipc.pick();
+                      if (!path || !windows) return;
+                      shell = shown;
+                      setFolder(path);
+                      input?.focus();
+                    } catch { error = ws.words.pickFolderFailed; }
+                  }}><Icon name="folder" size={18}/></button>
+              {/if}
+            </div>
+            <p class="found" role="status">{places.length ? ws.words.folderCount(matches.length) : ""}</p>
+            <div role="listbox" id="places" aria-label={ws.words.folderCandidates} tabindex="-1" hidden={!matches.length}>
+              {#each matches as item, i (item)}
+                {@const last = folder(item.directory)}
+                <button type="button" role="option" id={"place-" + i} aria-selected={i === index} title={item.directory}
+                  tabindex="-1" onclick={() => { choose(item); input?.focus(); }}>
+                  <bdi class="name">{last}</bdi><bdi class="parent">{item.directory}</bdi>
+                  <span class="where">{label(item.shell)}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+          <label>{ws.words.runs}
+            <select bind:value={program}>
+              <option value="shell">{ws.words.shellOnly}</option>
+              {#each presets as preset (preset)}<option value={preset}>{preset.name}</option>{/each}
+              <option value="other">{ws.words.otherCommand}</option>
+            </select>
+          </label>
+          {#if program === "other"}
+            <input bind:value={other} aria-label={ws.words.startupCommand} placeholder={ws.words.startupCommand} spellcheck="false"/>
+          {/if}
+          <details bind:open={more}>
+            <summary>{ws.words.nameAndGroup}</summary>
+            <div class="pair">
+              <label>{ws.words.tabName}
+                <input bind:value={name} placeholder={typeof program === "object" ? program.name : shellName(shown)}/>
+              </label>
+              <label>{ws.words.group}
+                <select bind:value={target}>
+                  {#each ws.layout.groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
+                </select>
+              </label>
+            </div>
+          </details>
+        </fieldset>
+      </div>
+      <p class="opens" role="status">{missing || (place && opens(place))}</p>
+      {#if error}<p class="problem" role="alert">{error}</p>{/if}
+      <div class="buttons">
+        <button type="button" disabled={working} onclick={() => dialog.close()}>{ws.words.cancel}</button>
+        <button class="primary" disabled={working || !!missing}>{working ? ws.words.checking : ws.words.open}</button>
+      </div>
+    </form>
+  {/if}
 </dialog>

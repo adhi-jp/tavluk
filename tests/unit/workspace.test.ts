@@ -9,6 +9,7 @@ import { Saver } from "../../src/lib/layout";
 import { initial } from "../../src/lib/model";
 import { defaults } from "../../src/lib/settings";
 import { deferred } from "./deferred";
+import { open as openTab } from "./open";
 
 function stubDisplay() {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -20,6 +21,8 @@ beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
   vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list: [] });
   vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
+  vi.spyOn(ipc, "checkFolder").mockImplementation(async profile => profile);
+  vi.spyOn(ipc, "rememberFolder").mockResolvedValue();
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -178,9 +181,16 @@ test("held new and close shortcuts are consumed without repeating", () => {
   const press = (key: string, repeat: boolean) => ws.key({
     key, ctrlKey: true, shiftKey: true, repeat, preventDefault: () => preventDefault(), stopPropagation() {},
   } as KeyboardEvent);
-  press("T", false);
   press("T", true);
-  expect(ws.tabs).toHaveLength(1);
+  expect(ws.creating).toBeUndefined();
+  press("T", false);
+  const request = ws.creating!;
+  expect(request.group).toBe(ws.current);
+  press("T", false);
+  expect(ws.creating).toBe(request);
+  expect(ws.tabs).toHaveLength(0);
+  ws.creating = undefined;
+  ws.repeat();
   press("W", true);
   expect(ws.confirm).toBeUndefined();
   press("W", false);
@@ -192,7 +202,7 @@ test("Ctrl+Shift+D copies the shell and current folder, not the name or command,
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
   const ws = new Workspace();
   ws.ready = true;
-  await ws.open({ shell: "wsl:Ubuntu", directory: "/start", command: "claude", name: "agent" });
+  await openTab(ws, { shell: "wsl:Ubuntu", directory: "/start", command: "claude", name: "agent" });
   const source = ws.active!;
   const last = ws.repeat()!;
   ws.select(source.id);
@@ -245,7 +255,7 @@ test("duplicating does nothing without a tab or on the notification list", () =>
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
-  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, enabled: true, agent_text: true, auto_update: true, ai: null, errors: ["syntax"] };
+  const settings = { terminal: defaults, new_tab: ws.settings.new_tab, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: ["syntax"] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: ws.language, layout: null, settings, warning: "layout", update: null, retained: { tab: 0, group: 0 },
@@ -347,15 +357,15 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout, update: null, retained: { tab: 0, group: 0 }, settings: {
-    terminal: defaults, new_tab: saved, enabled: true, agent_text: true, auto_update: true, ai: null, errors: [],
+    terminal: defaults, new_tab: saved, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
-  vi.mocked(ipc.validate).mockRejectedValue("bad path");
+  vi.mocked(ipc.checkFolder).mockRejectedValue("bad path");
   try {
     await ws.attach();
     expect(ws.active?.command).toBe("dir");
     expect(ws.sessions.tabs).toHaveLength(0);
-    await expect(ws.open(saved)).rejects.toBe("bad path");
+    await expect(openTab(ws, saved)).rejects.toBe("bad path");
     expect(ws.tabs).toHaveLength(1);
     expect(ws.sessions.tabs).toHaveLength(0);
   } finally { ws.stop(); }
@@ -366,12 +376,14 @@ test("the dialog starts and saves the folder that a path from home stands for", 
   ws.saver = new Saver(1, ws.report);
   const save = vi.spyOn(ipc, "save").mockResolvedValue();
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
-  vi.mocked(ipc.validate).mockResolvedValueOnce("/home/me/dev/app");
+  vi.mocked(ipc.checkFolder).mockResolvedValueOnce({ shell: "wsl:Ubuntu", directory: "/home/me/dev/app" });
   stubDisplay();
-  const id = await ws.open({ shell: "wsl", directory: "~/dev/app" });
+  const id = await openTab(ws, { shell: "wsl", directory: "~/dev/app" });
   const display = ws.sessions.get(id)!.mount(new EventTarget() as HTMLElement);
   try {
-    expect(ipc.validate).toHaveBeenCalledExactlyOnceWith({ shell: "wsl", directory: "~/dev/app" });
+    expect(ipc.checkFolder).toHaveBeenCalledExactlyOnceWith({ shell: "wsl", directory: "~/dev/app" }, false);
+    expect(ipc.validate).not.toHaveBeenCalled();
+    expect(ipc.rememberFolder).toHaveBeenCalledExactlyOnceWith("wsl:Ubuntu", "/home/me/dev/app", undefined);
     await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
     expect(start.mock.calls[0]![2]).toEqual({ shell: "wsl", directory: "/home/me/dev/app" });
     await vi.waitFor(() => expect(save).toHaveBeenCalled());
@@ -382,14 +394,100 @@ test("the dialog starts and saves the folder that a path from home stands for", 
   }
 });
 
+test("no shell starts elsewhere if the folder disappears during the question", async () => {
+  const ws = new Workspace();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.mocked(ipc.validate).mockRejectedValueOnce("gone");
+  stubDisplay();
+  const checked = { shell: "wsl:Ubuntu" as const, directory: "/app", undecided: { path: "/app", repository: true } };
+  const id = ws.open({ shell: "wsl", directory: "/app", command: "claude" }, checked, ws.current, true);
+  const display = ws.sessions.get(id)!.mount(new EventTarget() as HTMLElement);
+  try {
+    await vi.waitFor(() => expect(ws.messages.join()).toContain("gone"));
+    expect(ipc.validate).toHaveBeenCalledExactlyOnceWith({ shell: "wsl", directory: "/app" }, undefined);
+    expect(start).not.toHaveBeenCalled();
+  } finally { display.dispose(); }
+});
+
 test.each(["quitting", "confirm"])("dialog open asks for a retry when %s starts during validation", async reason => {
   const ws = new Workspace();
-  const opening = ws.open(ws.settings.new_tab);
+  const opening = openTab(ws, ws.settings.new_tab);
   if (reason === "quitting") ws.quitting = true;
   else ws.confirm = { message: "終了しますか？", action: "終了", accept() {} };
   await expect(opening).rejects.toThrow("もう一度「開く」を押してください。");
   expect(ws.tabs).toHaveLength(0);
   expect(ws.sessions.tabs).toHaveLength(0);
+});
+
+test("a group removed during the check gets no tab", async () => {
+  const ws = new Workspace();
+  ws.newGroup();
+  ws.editing = undefined;
+  const group = ws.layout.groups[1]!;
+  const opening = openTab(ws, ws.settings.new_tab, group);
+  ws.deleteGroup(group);
+  await expect(opening).rejects.toThrow("グループが削除されました。");
+  expect(ws.tabs).toHaveLength(0);
+  expect(ipc.rememberFolder).not.toHaveBeenCalled();
+});
+
+test("a decision is stored for the place of the question and asks Git again, also if storing fails", async () => {
+  const { ws, tabs: [other], flush } = gitTabs(1);
+  const git = vi.spyOn(ipc, "git").mockResolvedValue({ kind: "untrusted", root: "/app" });
+  await flush();
+  const remember = vi.mocked(ipc.rememberFolder).mockRejectedValueOnce("not stored");
+  const checked = { shell: "wsl:Ubuntu" as const, directory: "/app/web", undecided: { path: "/app", repository: true } };
+  git.mockResolvedValue(repository);
+  const id = ws.open({ shell: "wsl", directory: "~/web", command: "claude" }, checked, ws.current, true);
+  expect(ws.active).toMatchObject({ id, shell: "wsl", directory: "/app/web", command: "claude", name: "WSL" });
+  await flush();
+  expect(remember).toHaveBeenCalledExactlyOnceWith("wsl:Ubuntu", "/app/web", { path: "/app", trusted: true });
+  expect(ws.messages).toEqual(["not stored"]);
+  expect(ws.tabs).toHaveLength(2);
+  expect(other!.git.repo).toEqual(repository);
+});
+
+test("opening a place that needs no decision records only the folder", async () => {
+  const { ws, flush } = gitTabs(1);
+  const git = vi.spyOn(ipc, "git").mockResolvedValue(repository);
+  await flush();
+  git.mockClear();
+  await openTab(ws, { shell: "pwsh", directory: "C:\\work" });
+  await flush();
+  expect(ipc.rememberFolder).toHaveBeenCalledExactlyOnceWith("pwsh", "C:\\work", undefined);
+  expect(git).not.toHaveBeenCalled();
+});
+
+test("the dialog offers the folder of every tab and says which ones a shell reported", () => {
+  const ws = new Workspace();
+  ws.openNotices();
+  const tabs = ["/a", "/b", "/c"].map(directory => {
+    ws.settings.new_tab = { shell: "wsl:Ubuntu", directory };
+    return ws.sessions.get(ws.repeat(ws.current, ws.tabs[0])!)!;
+  });
+  for (const tab of tabs) {
+    tab.started = true;
+    tab.event({ cwd: "/now" + tab.key.id });
+  }
+  tabs[1]!.event({ prompt: "A" });
+  tabs[2]!.exit(0);
+  ws.current.tabs.push({ id: 9, name: "A", shell: "pwsh", directory: "C:\\work" });
+  expect(ws.places()).toEqual([
+    { shell: "wsl:Ubuntu", directory: "/now2", reported: true },
+    { shell: "wsl:Ubuntu", directory: "/b" },
+    { shell: "wsl:Ubuntu", directory: "/c" },
+    { shell: "pwsh", directory: "C:\\work" },
+  ]);
+});
+
+test("a check of the default distribution names it", async () => {
+  const ws = new Workspace();
+  vi.mocked(ipc.checkFolder).mockResolvedValue({ shell: "wsl:Ubuntu", directory: "/a" });
+  await ws.checkPlace({ shell: "wsl:Debian", directory: "/a" });
+  expect(ws.defaultWsl).toBeUndefined();
+  await ws.checkPlace({ shell: "wsl", directory: "/a" }, true);
+  expect(ipc.checkFolder).toHaveBeenLastCalledWith({ shell: "wsl", directory: "/a" }, true);
+  expect(ws.defaultWsl).toBe("wsl:Ubuntu");
 });
 
 test("notification activation selects before showing the window and leaves the previous tab unread", async () => {
@@ -450,7 +548,7 @@ test("focus and visibility control unread state, agent text can be disabled and 
   const ws = new Workspace();
   ws.settings.agent_text = false;
   ws.focused = true;
-  await ws.open({ name: "A", shell: "wsl", directory: "~" });
+  await openTab(ws, { name: "A", shell: "wsl", directory: "~" });
   const a = ws.sessions.tabs[0]!;
   a.event({ state: "done" });
   expect(a.unread).toBe(false);
@@ -467,7 +565,7 @@ test("focus and visibility control unread state, agent text can be disabled and 
   await vi.waitFor(() => expect(notice).toHaveBeenLastCalledWith(1, null));
   ws.newGroup();
   ws.editing = undefined;
-  await ws.open({ shell: "pwsh", directory: "~" }, ws.layout.groups[1]!);
+  await openTab(ws, { shell: "pwsh", directory: "~" }, ws.layout.groups[1]!);
   a.event({ state: "blocked", kind: "auth" });
   a.event({ state: "blocked", kind: "question" });
   await vi.advanceTimersByTimeAsync(300);
@@ -485,8 +583,8 @@ test("window close counts running sessions once and a prompt tab closes without 
   vi.spyOn(ipc, "background").mockResolvedValue([]);
   const ws = new Workspace();
   const destroy = vi.fn().mockResolvedValue(undefined);
-  await ws.open({ shell: "pwsh", directory: "~" });
-  await ws.open({ shell: "powershell", directory: "~" });
+  await openTab(ws, { shell: "pwsh", directory: "~" });
+  await openTab(ws, { shell: "powershell", directory: "~" });
   const prompt = ws.sessions.tabs[0]!;
   prompt.event({ prompt: "A" });
   prompt.event({ state: "shell" });
@@ -765,7 +863,7 @@ test("notification failure is reported once and leaves unread marks intact", asy
   vi.useFakeTimers();
   const ws = new Workspace();
   const notify = vi.spyOn(ipc, "notice").mockRejectedValue("disabled");
-  await ws.open({ shell: "wsl", directory: "~" });
+  await openTab(ws, { shell: "wsl", directory: "~" });
   const tab = ws.sessions.tabs[0]!;
   tab.event({ state: "done" });
   await vi.advanceTimersByTimeAsync(300);
@@ -780,7 +878,7 @@ test("notification failure is reported once and leaves unread marks intact", asy
 
 test("removing a nonempty group waits for confirmation and does not end its sessions", async () => {
   const ws = new Workspace();
-  await ws.open({ shell: "wsl", directory: "~" });
+  await openTab(ws, { shell: "wsl", directory: "~" });
   const tab = ws.sessions.tabs[0]!;
   ws.newGroup();
   ws.editing = undefined;
@@ -849,7 +947,7 @@ test.each(["another tab", "a dialog", "a question", "a name", "quitting", "exite
     ws.select(first.tab.key.id);
     const question = { message: "終了しますか？", action: "終了", accept() {} };
     if (reason === "another tab") ws.select(second.tab.key.id);
-    else if (reason === "a dialog") ws.creating = ws.current;
+    else if (reason === "a dialog") ws.newTab();
     else if (reason === "a question") ws.confirm = question;
     else if (reason === "a name") ws.editing = ws.active;
     else if (reason === "quitting") ws.quitting = true;

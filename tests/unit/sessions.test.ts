@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Tab } from "../../src/lib/sessions.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc } from "../../src/lib/ipc";
+import { open as openTab } from "./open";
 
 vi.mock("../../src/lib/terminal", async importOriginal => {
   const { createTerminal } = await importOriginal<typeof import("../../src/lib/terminal")>();
@@ -15,6 +16,8 @@ const key = { id: 7, generation: 2 };
 const host = {} as HTMLElement;
 beforeEach(() => {
   vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
+  vi.spyOn(ipc, "checkFolder").mockImplementation(async profile => profile);
+  vi.spyOn(ipc, "rememberFolder").mockResolvedValue();
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -255,11 +258,12 @@ test("starting a group focuses the active terminal after it mounts", async () =>
 test("a successful dialog check is not repeated during startup", async () => {
   const ws = new Workspace();
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
-  const id = await ws.open({ shell: "wsl", directory: "~" });
+  const id = await openTab(ws, { shell: "wsl", directory: "~" });
   const display = ws.sessions.get(id!)!.mount(host);
   try {
     await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
-    expect(ipc.validate).toHaveBeenCalledOnce();
+    expect(ipc.checkFolder).toHaveBeenCalledOnce();
+    expect(ipc.validate).not.toHaveBeenCalled();
   } finally { display.dispose(); }
 });
 

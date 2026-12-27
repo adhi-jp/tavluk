@@ -29,10 +29,23 @@ pub struct Terminal {
     pub font_families: Vec<String>,
 }
 
+/// What a new tab opens and runs. The page fills in what is missing.
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct Preset {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub directory: Option<String>,
+}
+
 #[derive(Serialize, Debug, Clone)]
 pub struct Settings {
     pub terminal: Terminal,
     pub new_tab: Profile,
+    pub profiles: Vec<Preset>,
     pub enabled: bool,
     pub agent_text: bool,
     #[serde(skip)]
@@ -88,6 +101,7 @@ impl Default for Settings {
                 shell: shell::default_shell().into(),
                 directory: "~".into(),
             },
+            profiles: with_built_in(vec![]),
             enabled: true,
             agent_text: true,
             messages: Setting::Off,
@@ -117,6 +131,12 @@ fn template_for(locale: Locale) -> String {
 # shell = "{shell}"   # pwsh / powershell / wsl / wsl:Ubuntu
 # directory = '~'   # {directory}
 
+# [[profiles]]   # {profiles}
+# name = "Web"
+# command = "claude"
+# shell = "wsl:Ubuntu"
+# directory = '~/dev/web'
+
 [update]
 # auto = true   # {update}
 
@@ -140,6 +160,7 @@ fn template_for(locale: Locale) -> String {
         fonts = serde_json::to_string(&FONTS).unwrap(),
         shell = shell::default_shell(),
         directory = label(Text::SettingsDirectory),
+        profiles = label(Text::SettingsProfiles),
         update = label(Text::SettingsUpdate),
         messages = label(Text::SettingsMessages),
         auto_send = label(Text::SettingsAutoSend),
@@ -236,6 +257,73 @@ fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
     })
 }
 
+fn fits_shell(directory: &str, shell: &str) -> bool {
+    let wsl = shell.starts_with("wsl");
+    directory == "~"
+        || shell::below_home(directory, wsl).is_some()
+        || if wsl {
+            directory.starts_with('/')
+        } else {
+            Path::new(directory).is_absolute()
+        }
+}
+
+fn with_built_in(mut own: Vec<Preset>) -> Vec<Preset> {
+    let mut all: Vec<_> = [("Claude Code", "claude"), ("Codex", "codex")]
+        .map(
+            |(name, command)| match own.iter().position(|p| p.name.eq_ignore_ascii_case(name)) {
+                Some(index) => own.remove(index),
+                None => Preset {
+                    name: name.into(),
+                    command: Some(command.into()),
+                    ..Preset::default()
+                },
+            },
+        )
+        .into();
+    all.append(&mut own);
+    all
+}
+
+fn parse_preset(
+    key: &str,
+    value: &Value,
+    new_tab: &Profile,
+    errors: &mut Vec<String>,
+) -> Option<Preset> {
+    let skipped = |key: &str| text::settings_profile_invalid(Locale::current(), key);
+    let Some(table) = value.as_table() else {
+        errors.push(skipped(key));
+        return None;
+    };
+    let before = errors.len();
+    let mut preset = Preset::default();
+    for (name, value) in table {
+        let text = value.as_str().filter(|s| !s.contains(char::is_control));
+        match (name.as_str(), text) {
+            ("name", Some(s)) if !s.trim().is_empty() => preset.name = s.trim().into(),
+            ("command", Some(s)) if s.trim().is_empty() => (),
+            ("command", Some(s)) => preset.command = Some(s.into()),
+            ("shell", Some(s)) if shell::parse_shell(s).is_some() => preset.shell = Some(s.into()),
+            ("directory", Some(s)) if !s.is_empty() => preset.directory = Some(s.into()),
+            _ => errors.push(skipped(&format!("{key}.{name}"))),
+        }
+    }
+    if !table.contains_key("name") {
+        errors.push(skipped(&format!("{key}.name")));
+    }
+    if errors.len() == before
+        && let Some(directory) = &preset.directory
+        && !fits_shell(
+            directory,
+            preset.shell.get_or_insert_with(|| new_tab.shell.clone()),
+        )
+    {
+        errors.push(skipped(&format!("{key}.directory")));
+    }
+    (errors.len() == before).then_some(preset)
+}
+
 fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) -> (Settings, bool) {
     let text = text.trim_start_matches('\u{feff}');
     let table = match text.parse::<toml::Table>() {
@@ -265,6 +353,9 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
     let mut result = Settings::default();
     let terminal = &mut result.terminal;
     for (section, values) in &table {
+        if section == "profiles" && values.is_array() {
+            continue;
+        }
         let Some(values) = values.as_table().filter(|_| {
             matches!(
                 section.as_str(),
@@ -326,17 +417,16 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         }
     }
     let p = &mut result.new_tab;
-    let wsl = p.shell.starts_with("wsl");
-    if p.directory != "~"
-        && shell::below_home(&p.directory, wsl).is_none()
-        && !(if wsl {
-            p.directory.starts_with('/')
-        } else {
-            Path::new(&p.directory).is_absolute()
-        })
-    {
+    if !fits_shell(&p.directory, &p.shell) {
         result.errors.push(invalid("new_tab.directory"));
         p.directory = "~".into();
+    }
+    if let Some(list) = table.get("profiles").and_then(Value::as_array) {
+        let own = list.iter().zip(1..).filter_map(|(value, number)| {
+            let key = format!("profiles[{number}]");
+            parse_preset(&key, value, p, &mut result.errors)
+        });
+        result.profiles = with_built_in(own.collect());
     }
     // A prefix ending on a line boundary can be valid TOML. Don't let
     // missing keys start downloads, change new agent sessions or disconnect

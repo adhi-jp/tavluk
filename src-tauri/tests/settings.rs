@@ -456,3 +456,107 @@ fn directory_form_is_checked_before_existence() {
         assert!(s.errors[0].contains("new_tab.directory"));
     }
 }
+
+#[test]
+fn profiles_follow_the_built_in_ones_and_can_replace_them() {
+    let profiles = |text: &str| {
+        let settings = parse(text);
+        assert!(settings.errors.is_empty(), "{:?}", settings.errors);
+        serde_json::to_value(settings).unwrap()["profiles"].take()
+    };
+    let claude = json!({"name": "Claude Code", "command": "claude"});
+    let codex = json!({"name": "Codex", "command": "codex"});
+    for text in ["", &template(), "profiles = []"] {
+        assert_eq!(profiles(text), json!([claude, codex]));
+    }
+    let list = profiles(
+        r#"
+        [[profiles]]
+        name = "Web"
+        command = ""
+        directory = "/home/u/web"
+        [[profiles]]
+        name = "CODEX"
+        command = "codex resume"
+        shell = "wsl"
+        [[profiles]]
+        name = "Logs"
+        [[profiles]]
+        name = "Tools"
+        shell = "powershell"
+        directory = 'C:\Tools'
+        [new_tab]
+        shell = "wsl:Ubuntu"
+    "#,
+    );
+    assert_eq!(
+        list,
+        json!([
+            claude,
+            {"name": "CODEX", "command": "codex resume", "shell": "wsl"},
+            {"name": "Web", "shell": "wsl:Ubuntu", "directory": "/home/u/web"},
+            {"name": "Logs"},
+            {"name": "Tools", "shell": "powershell", "directory": r"C:\Tools"},
+        ])
+    );
+    let example = template()
+        .lines()
+        .filter(|line| !line.contains("api_key_env"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("\n# ", "\n");
+    assert_eq!(profiles(&example)[2]["shell"], "wsl:Ubuntu");
+}
+
+#[test]
+fn a_faulty_profile_is_skipped_and_named_and_the_rest_stays() {
+    let check = |profiles: &str, key: &str, names: &[&str]| {
+        let settings = parse(&format!("{profiles}\n[terminal]\nfont_size = 19"));
+        assert_eq!(
+            settings.errors.len(),
+            1,
+            "{profiles}: {:?}",
+            settings.errors
+        );
+        assert!(
+            settings.errors[0].contains(&format!(" {key} ")),
+            "{profiles}: {:?}",
+            settings.errors
+        );
+        assert_eq!(settings.terminal.font_size, 19);
+        let found: Vec<_> = settings.profiles.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(found, names);
+    };
+    for (fields, field) in [
+        ("command = 'x'", "name"),
+        ("name = 1", "name"),
+        ("name = ' '", "name"),
+        (r#"name = "a\tb""#, "name"),
+        ("name = 'A'\ncommand = 1", "command"),
+        ("name = 'A'\ncommand = \"a\\nb\"", "command"),
+        ("name = 'A'\nshell = 'cmd'", "shell"),
+        ("name = 'A'\nshell = 1", "shell"),
+        ("name = 'A'\nshell = 'cmd'\ndirectory = '/home'", "shell"),
+        ("name = 'A'\ndirectory = 3", "directory"),
+        ("name = 'A'\ndirectory = ''", "directory"),
+        ("name = 'A'\ndirectory = '/home'", "directory"),
+        ("name = 'A'\nshell = 'wsl'\ndirectory = 'C:\\'", "directory"),
+        (
+            "name = 'A'\nshell = 'powershell'\ndirectory = 'x'",
+            "directory",
+        ),
+        ("name = 'A'\ndir = '~'", "dir"),
+    ] {
+        check(
+            &format!(
+                "[[profiles]]\nname = 'Good'\n[[profiles]]\n{fields}\n[[profiles]]\nname = 'Last'"
+            ),
+            &format!("profiles[2].{field}"),
+            &["Claude Code", "Codex", "Good", "Last"],
+        );
+    }
+    let built_in = ["Claude Code", "Codex"];
+    check("profiles = ['x']", "profiles[1]", &built_in);
+    check("profiles = 1", "profiles", &built_in);
+    check("[profiles]\nname = 'x'", "profiles", &built_in);
+}

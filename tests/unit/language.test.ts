@@ -7,6 +7,7 @@ import type { Language, Locale } from "../../src/lib/language";
 import { initial, rename, type Entry, type Layout } from "../../src/lib/model";
 import { modified } from "../../src/lib/preview.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
+import { open as openTab } from "./open";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
@@ -16,6 +17,8 @@ beforeEach(() => {
   vi.spyOn(ipc, "keepNotices").mockResolvedValue();
   vi.spyOn(ipc, "notice").mockResolvedValue();
   vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
+  vi.spyOn(ipc, "checkFolder").mockImplementation(async profile => profile);
+  vi.spyOn(ipc, "rememberFolder").mockResolvedValue();
 });
 
 afterEach(() => {
@@ -43,7 +46,7 @@ test("the Windows startup locale and both language choices update controls and l
     expect(sidebar(ws)).toMatch(/value="en" lang="en"[^>]*>English/);
     expect(sidebar(ws)).toMatch(/value="ja" lang="ja"[^>]*>日本語/);
     expect(sidebar(ws)).toContain('aria-label="Open settings"');
-    const id = await ws.open({ shell: "wsl", directory: "~", name: "実装" });
+    const id = await openTab(ws, { shell: "wsl", directory: "~", name: "実装" });
     const tab = ws.sessions.get(id)!;
     tab.event({ state: "blocked", kind: "auth", msg: "External message" });
     ws.openNotices();
@@ -177,8 +180,8 @@ test.each([
   const source = new Workspace();
   source.language = { preference: from, locale: from };
   source.settings.enabled = false;
-  const doneId = await source.open({ shell: "wsl", directory: "~", name: "作業" });
-  const waitId = await source.open({ shell: "wsl", directory: "~", name: "確認" });
+  const doneId = await openTab(source, { shell: "wsl", directory: "~", name: "作業" });
+  const waitId = await openTab(source, { shell: "wsl", directory: "~", name: "確認" });
   source.openNotices();
   source.sessions.get(doneId)!.event({ state: "done", msg: "Task output" });
   source.sessions.get(waitId)!.event({ state: "blocked", kind: "question", msg: "External question" });

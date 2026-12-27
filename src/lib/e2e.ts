@@ -53,7 +53,7 @@ function api(ws: Workspace) {
         ...link, directory: tab?.history?.at(link.range.start.y).directory,
       }));
     },
-    open: (launch: Launch) => ws.open(launch),
+    open: async (launch: Launch) => ws.open(launch, await ws.checkPlace(launch), ws.current),
     repeat: () => ws.repeat(),
     activate: (id: number) => ws.activate(id),
     select: (id: number) => ws.select(id),

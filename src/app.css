@@ -304,7 +304,24 @@ dialog {
 }
 dialog::backdrop { background: #04080d88; }
 dialog p { margin: 0; }
-#confirm-note p { margin-top: 10px; }
+/* Keep the top in place while the list of folders changes its height. */
+.new-tab { width: min(540px, 94vw); margin-top: max(14px, calc((100vh - 620px) / 2)); }
+.new-tab form { display: flex; flex-direction: column; max-height: calc(100vh - 76px); }
+.new-tab h2 { margin-bottom: 14px; }
+.new-tab .fields { min-height: 0; overflow-y: auto; }
+.new-tab fieldset { grid-template-columns: minmax(0, 1fr); }
+.new-tab .found { margin: 4px 0 2px; }
+.new-tab :is(.found, .where, .parent) { color: var(--secondary); font-size: 12px; }
+#places { max-height: min(154px, 22vh); overflow-y: auto; }
+#places button { display: flex; justify-content: start; width: 100%; gap: 8px; }
+#places button[aria-selected="true"] { background: var(--line); border-color: var(--secondary); }
+#places .name { flex: 0 1 auto; max-width: 45%; }
+#places .parent { flex: 1; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+#places .where { flex: none; }
+.new-tab summary { cursor: pointer; width: fit-content; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
+.new-tab .opens { margin-top: 14px; }
+:is(#confirm-note, #trust-text) p { margin-top: 10px; }
 .place { font-weight: 600; }
 dialog pre {
   margin: 12px 0 0;
