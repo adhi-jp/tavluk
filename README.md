@@ -194,6 +194,8 @@ Trust applies only to what Tavluk does by itself. Your shell, its prompt and the
 
 ## Keys and mouse
 
+This guide gives the default keys. You can [change most of them](#change-the-keys).
+
 ### Keys that work everywhere
 
 These keys do not work while a confirmation or a dialog is open, or while you are renaming something.
@@ -219,6 +221,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | `Ctrl+Shift+C` | Copy. It never interrupts. On a link, it [copies the link target](#copy-a-link-target) |
 | `Ctrl+V` | Paste text. If there is no text in the clipboard, send `Ctrl+V` to the program |
 | `Ctrl+Shift+V` | Paste text only |
+| `Shift+Insert` | Paste text only, like `Ctrl+Shift+V` |
 | Right-click | Copy if there is a selection. Otherwise paste text |
 | `Alt+V` / `Ctrl+Alt+V` | Send the key to the program as it is. Use this to [paste images into agents](#paste-images-into-agents) |
 | `Shift+Enter` | Send a line break (LF). Use this to start a new line in the input box of an agent |
@@ -272,6 +275,56 @@ The pane has three views, and the buttons at its top switch between them. **Sear
 | `Ctrl+wheel` on an image | Zoom in or out |
 | Drag an image | Move an image that is larger than the pane |
 | **Fit** and **Actual size** | Switch the size of the image |
+
+### Change the keys
+
+Write your keys under `[keys]` in the [settings file](#settings). When you save it, they also take effect in tabs that are already open.
+
+```toml
+[keys]
+new_tab = "Ctrl+Shift+N"
+search = ["Ctrl+Shift+F", "F3"]
+duplicate_tab = ""
+```
+
+A list gives an action several keys, and `""` removes its key. What you write replaces the default. An action that you do not write keeps its default.
+
+| Name | Default | Action |
+|---|---|---|
+| `new_tab` | `Ctrl+Shift+T` | Open the dialog for a new tab |
+| `duplicate_tab` | `Ctrl+Shift+D` | Duplicate the tab |
+| `close_tab` | `Ctrl+Shift+W` | Close the tab |
+| `next_tab` | `Ctrl+Tab` | Next tab |
+| `previous_tab` | `Ctrl+Shift+Tab` | Previous tab |
+| `tab_1` to `tab_9` | `Ctrl+Shift+1` to `Ctrl+Shift+9` | The 1st to 9th tab from the top |
+| `next_attention` | `Ctrl+Shift+A` | The next tab that needs attention |
+| `open_image` | `Ctrl+Shift+O` | Open an image |
+| `search` | `Ctrl+Shift+F` | Search all tabs |
+| `larger_text` | `Ctrl++` and `Ctrl+=` | Larger text |
+| `smaller_text` | `Ctrl+-` | Smaller text |
+| `reset_text` | `Ctrl+0` | Text size of the settings |
+| `copy` | `Ctrl+Shift+C` | Copy the selection or a link target (terminal only) |
+| `paste` | `Ctrl+V` | Paste text. Without text in the clipboard, send `Ctrl+V` to the program (terminal only) |
+| `paste_text` | `Ctrl+Shift+V` | Paste text only (terminal only) |
+| `line_break` | `Shift+Enter` | Send a line break (terminal only) |
+| `rename` | `F2` | Rename (only on a row of the sidebar) |
+| `delete` | `Delete` | Close the tab or delete the group (only on a row of the sidebar) |
+
+How to write a key
+
+- Join `Ctrl`, `Alt`, `Shift` and the key with `+`. Upper and lower case and the order of `Ctrl`, `Alt` and `Shift` do not matter.
+- The key is a letter, a digit, a sign or one of these: `F1` to `F24`, `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right`. `Esc` and combinations with the Windows key or `AltGr` cannot be used.
+- A key needs `Ctrl` or `Alt`. `F1` to `F24` also work alone or with `Shift`, and `Enter`, `Up` and the others in the list, except `Space`, also work with only `Shift`. For `rename` and `delete`, you can also use `Delete`, `Backspace` and `Insert` alone.
+- With `Shift`, a key in the row of digits counts as its digit, whatever sign it types: `Ctrl+Shift+1`. Only `+` and `=` count as signs.
+- Write any other sign without `Shift`, even if you need `Shift` to type it: `Ctrl++`, `Ctrl+?`.
+
+What to expect
+
+- A key that you give to Tavluk no longer reaches the program in the terminal. A key that you remove goes to the program. The keys of `rename` and `delete` always go to the program while you are in the terminal.
+- `Ctrl+C` is fixed. It copies if there is a selection and otherwise goes to the program. You cannot give it to an action.
+- If you write the default key of another action, that action loses the key.
+- If you write the same key for two actions, the one that is higher in the table gets it. If a key is written incorrectly or cannot be used, the action keeps its default, as long as no other action has that key. In both cases, a message appears at the bottom of the screen.
+- Keys that are not in the table, such as the arrow keys in the sidebar, cannot be changed.
 
 ## Search
 
@@ -679,6 +732,7 @@ If you delete the whole line of an item such as tab messages or automatic update
 | `agents.messages` | `off` | The range of [messages between agents](#messages-between-agents). `off`, `group` (same group), `all` (all tabs). When you turn it on, it works in tabs that you open after that |
 | `agents.auto_send` | `true` | Whether [an agent sends tab messages on its own](#when-an-agent-sends-on-its-own) if necessary, even when not asked. This uses usage allowance or costs money in the other tab. It takes effect in tabs that you open after that |
 | `update.auto` | `true` | Whether to check for [updates](#updates) and install them automatically |
+| `keys.<action>` | See [Change the keys](#change-the-keys) | The key of an action, or a list of keys. `""` removes the key |
 
 `[new_tab]` sets the initial shell and folder of the **New tab** dialog.
 

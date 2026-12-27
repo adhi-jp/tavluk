@@ -12,6 +12,9 @@ import { DirectoryHistory, reported } from "./directory";
 import { bindLinks, type LinkHint } from "./links";
 import { messages, type Locale } from "./language";
 import type { Font } from "./settings";
+import { createKeymap, type Keymap } from "./keys";
+
+const standardKeys = createKeymap({});
 
 export type Notification = {
   state: boolean; label: string; text?: string; agentText?: string; answer?: string;
@@ -23,6 +26,7 @@ export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
   focused: boolean;
   readonly locale?: Locale;
+  readonly keymap: Keymap;
   looking(id: number): boolean;
   notify(tab: Tab, notice: Notification): void;
   askPaste(tab: Tab, text: string, runs: boolean): Promise<boolean>;
@@ -45,7 +49,10 @@ export class Tab implements Receiver {
   history?: DirectoryHistory;
   target = $state("");
   private linkHint = $state<LinkHint>();
-  targetHint = $derived(this.linkHint ? this.words[this.linkHint] : "");
+  targetHint = $derived.by(() => {
+    const hint = this.linkHint && this.words[this.linkHint];
+    return typeof hint === "function" ? hint(this.keymap.keys.copy[0]) : hint ?? "";
+  });
   private unbindLinks?: () => void;
   running = $state<boolean>();
   stale = $state(true);
@@ -53,6 +60,7 @@ export class Tab implements Receiver {
   error = $state("");
   get locale() { return this.actions?.locale ?? "ja"; }
   get words() { return messages[this.locale]; }
+  get keymap() { return this.actions?.keymap ?? standardKeys; }
   label = $derived(this.exited ? this.words.exited(this.code) : label(this, this.locale));
   busy = $derived(!this.exited && (this.running !== false || this.state === "working" ||
     this.state === "blocked" || this.state === "idle"));
@@ -114,7 +122,8 @@ export class Tab implements Receiver {
 
   mount(host: HTMLElement, font?: Font) {
     const screen = new Display(host, this.input, size => this.resize(size), this.report,
-      async (text, runs) => !this.closing && !this.exited && !!await this.actions?.askPaste(this, text, runs), font);
+      async (text, runs) => !this.closing && !this.exited && !!await this.actions?.askPaste(this, text, runs),
+      () => this.keymap, font);
     this.display = screen;
     const trackDirectory = () => {
       this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
@@ -125,7 +134,7 @@ export class Tab implements Receiver {
       this.linkHint = hint;
     }, (candidates, row, osc) => {
       if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc);
-    }, this.report);
+    }, this.report, () => this.keymap);
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {

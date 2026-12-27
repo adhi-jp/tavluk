@@ -86,7 +86,8 @@
     <div class="empty">
       <Icon name="terminal" size={30}/>
       {#if ws.ready}
-        <button onclick={() => ws.newTab()}>{ws.words.newTab} <kbd>Ctrl + Shift + T</kbd></button>
+        {@const key = ws.keymap.keys.new_tab[0]}
+        <button onclick={() => ws.newTab()}>{ws.words.newTab} {#if key}<kbd>{key}</kbd>{/if}</button>
       {:else}
         <p>{ws.words.connecting}</p>
       {/if}

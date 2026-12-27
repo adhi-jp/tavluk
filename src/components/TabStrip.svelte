@@ -4,6 +4,7 @@
   import { moveGroup, moveTab, rename as renameItem, shellName, type Group, type Entry } from "../lib/model";
   import GitLine from "./GitLine.svelte";
   import { label, priority } from "../lib/attention";
+  import { keyName, sidebarAction } from "../lib/keys";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
   import { ipc, type Shell } from "../lib/ipc";
   import type { LanguagePreference } from "../lib/language";
@@ -43,7 +44,7 @@
       t ? { get label() { return ws.words.duplicateTab; }, disabled: t.kind === "notices", run: () => ws.duplicate(t) }
         : { get label() { return ws.words.newTab; }, run: () => ws.newTab(g) },
       { get label() { return ws.words.newGroup; }, run: () => ws.newGroup() },
-      { get label() { return ws.words.renameShortcut; }, run: () => beginRename(g, t) },
+      { get label() { return ws.withKey(ws.words.rename, "rename"); }, run: () => beginRename(g, t) },
       { get label() { return ws.words.moveUp; }, disabled: !i, run: () => move(i - 1) },
       { get label() { return ws.words.moveDown; }, disabled: i === (t ? g.tabs : groups).length - 1, run: () => move(i + 2) },
     ];
@@ -127,7 +128,10 @@
     if (ws.editing || e.isComposing || e.target !== e.currentTarget) return;
     const rows = Array.from(tree.querySelectorAll<HTMLElement>('[role="treeitem"]'));
     const i = rows.indexOf(e.currentTarget as HTMLElement);
-    switch (e.key) {
+    const action = sidebarAction(ws.keymap, keyName(e));
+    if (action === "rename") beginRename(g, t);
+    else if (action === "delete") { if (t) ws.close(t); else ws.deleteGroup(g); }
+    else switch (e.key) {
       case "ArrowDown": rows[i + 1]?.focus(); break;
       case "ArrowUp": rows[i - 1]?.focus(); break;
       case "Home": rows[0]?.focus(); break;
@@ -141,8 +145,6 @@
         if (t) ws.select(t.id);
         else g.collapsed = !g.collapsed;
         break;
-      case "Delete": if (t) ws.close(t); else ws.deleteGroup(g); break;
-      case "F2": beginRename(g, t); break;
       case "F10": if (!e.shiftKey) return; context(e, g, t); break;
       case "ContextMenu": context(e, g, t); break;
       default: return;
@@ -204,7 +206,7 @@
 <nav aria-label={ws.words.terminal} inert={ws.quitting} style:width={ws.layout.sidebarWidth + "px"}>
   <header>
     <div class="split">
-      <button class="new" disabled={!ws.ready} title={ws.words.newTab + " (Ctrl+Shift+T)"} onclick={() => ws.newTab()}>
+      <button class="new" disabled={!ws.ready} title={ws.withKey(ws.words.newTab, "new_tab")} onclick={() => ws.newTab()}>
         <Icon name="plus"/> {ws.words.newTab}
       </button>
       <button aria-label={ws.words.openProfile} title={ws.words.openProfile} aria-haspopup="menu" disabled={!ws.ready}
@@ -284,7 +286,7 @@
   <Update {ws}/>
 
   <footer>
-    <button class="jump" aria-label={jumpLabel} title={jumpLabel + " (Ctrl+Shift+A)"}
+    <button class="jump" aria-label={jumpLabel} title={ws.withKey(jumpLabel, "next_attention")}
       data-state={nextTab?.state} disabled={!next} onclick={() => ws.attention()}>
       <Icon name="attention"/>
       {#if next}
@@ -297,9 +299,9 @@
       <Icon name="bell" size={18}/>
       {#if ws.notices.unread}<span class="count">{ws.notices.unread}</span>{/if}
     </button>
-    <button title={ws.words.searchTabs + " (Ctrl+Shift+F)"} aria-label={ws.words.searchTabs} disabled={!ws.ready}
+    <button title={ws.withKey(ws.words.searchTabs, "search")} aria-label={ws.words.searchTabs} disabled={!ws.ready}
       onclick={() => ws.show("search")}><Icon name="search" size={18}/></button>
-    <button title={ws.words.openImage + " (Ctrl+Shift+O)"} aria-label={ws.words.openImage} disabled={!ws.active || !ws.sessions.get(ws.active.id)}
+    <button title={ws.withKey(ws.words.openImage, "open_image")} aria-label={ws.words.openImage} disabled={!ws.active || !ws.sessions.get(ws.active.id)}
       onclick={() => ws.chooseImage()}><Icon name="image" size={18}/></button>
     <button title={ws.words.openSettings} aria-label={ws.words.openSettings} onclick={() => ipc.edit().catch(ws.report)}>
       <Icon name="settings" size={18}/>

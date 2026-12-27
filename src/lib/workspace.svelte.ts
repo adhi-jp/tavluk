@@ -14,7 +14,7 @@ import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
   type Entry, type Group, type Launch, type Layout, type Profile } from "./model";
 import { environment, placeOf, type Place } from "./places";
-import { workspaceKey } from "./keys";
+import { createKeymap, globalAction, keyName, type Action, type KeyProblem } from "./keys";
 import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
 
 type Confirmation = { message: string; action: string; accept: () => void; cancel?: () => void; detail?: string;
@@ -34,8 +34,9 @@ export class Workspace implements Actions {
   layout = $state<Layout>(initial(this.locale));
   settings = $state<Settings>({
     app: { font_families: [] }, terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, profiles: [], enabled: true, agent_text: true,
-    auto_update: true, ai: null, errors: [],
+    auto_update: true, ai: null, keys: {}, errors: [],
   });
+  keymap = $derived(createKeymap(this.settings.keys));
   size = $state<number>();
   font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
   sessions = new Sessions(this);
@@ -221,8 +222,19 @@ export class Workspace implements Actions {
     this.writingState = { failed: false };
     if (settings.terminal.font_size !== this.settings.terminal.font_size) this.size = undefined;
     if (!settings.enabled) for (const id of this.notified.keys()) this.dismiss(id);
-    this.replaceMessages(this.settings.errors, settings.errors);
-    this.settings = settings;
+    const errors = [...settings.errors, ...createKeymap(settings.keys).problems.map(problem => this.keyProblem(problem))];
+    this.replaceMessages(this.settings.errors, errors);
+    this.settings = { ...settings, errors };
+  }
+
+  private keyProblem(problem: KeyProblem) {
+    if (problem.kind === "double") return this.words.doubleKey(problem.first, problem.action, problem.key);
+    return problem.kind === "wrong" ? this.words.wrongKey(problem.action) : this.words.unknownKey(problem.action);
+  }
+
+  withKey(text: string, action: Action) {
+    const key = this.keymap.keys[action][0];
+    return key ? `${text} (${key})` : text;
   }
 
   async setLanguage(preference: LanguagePreference) {
@@ -849,24 +861,25 @@ export class Workspace implements Actions {
       this.closeView();
       return;
     }
-    const key = workspaceKey(e);
-    if (key === undefined || !this.ready || this.quitting || this.confirm || this.creating ||
+    const action = globalAction(this.keymap, keyName(e));
+    if (!action || !this.ready || this.quitting || this.confirm || this.creating ||
         this.editing || this.openingImage || document.querySelector("dialog[open]")) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat && (key === "new" || key === "duplicate" || key === "close")) return;
-    if (key === "new") this.newTab();
-    else if (key === "duplicate") this.duplicate();
-    else if (key === "image") this.chooseImage();
-    else if (key === "search") this.show("search");
-    else if (key === "close") { if (this.active) this.close(this.active); }
-    else if (key === "attention") this.attention();
-    else if (key === "reset") this.size = undefined;
-    else if (key === "larger" || key === "smaller") {
-      this.size = Math.max(6, Math.min(96, this.font.font_size + (key === "larger" ? 1 : -1)));
+    if (e.repeat && (action === "new_tab" || action === "duplicate_tab" || action === "close_tab")) return;
+    if (action === "new_tab") this.newTab();
+    else if (action === "duplicate_tab") this.duplicate();
+    else if (action === "open_image") this.chooseImage();
+    else if (action === "search") this.show("search");
+    else if (action === "close_tab") { if (this.active) this.close(this.active); }
+    else if (action === "next_attention") this.attention();
+    else if (action === "reset_text") this.size = undefined;
+    else if (action === "larger_text" || action === "smaller_text") {
+      this.size = Math.max(6, Math.min(96, this.font.font_size + (action === "larger_text" ? 1 : -1)));
     } else if (this.active) {
-      const i = this.tabs.indexOf(this.active);
-      const index = typeof key === "number" ? key : (i + (key === "next" ? 1 : -1) + this.tabs.length) % this.tabs.length;
+      const step = action === "next_tab" ? 1 : action === "previous_tab" ? -1 : 0;
+      const index = step ? (this.tabs.indexOf(this.active) + step + this.tabs.length) % this.tabs.length
+        : Number(action.slice("tab_".length)) - 1;
       const tab = this.tabs[index];
       if (tab) this.select(tab.id);
     }

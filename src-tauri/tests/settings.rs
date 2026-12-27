@@ -311,6 +311,34 @@ fn the_page_and_the_terminal_have_fonts_of_their_own() {
 }
 
 #[test]
+fn keys_are_texts_or_lists_of_texts_and_reach_the_page_as_written() {
+    assert!(template().contains("\n[keys]\n# new_tab = \"Ctrl+Shift+T\"   # "));
+    assert!(parse(&template()).keys.is_empty());
+    let settings = parse(
+        r#"[keys]
+new_tab = "Ctrl+T"
+search = ""
+copy = ["F8", "nonsense"]
+paste = []
+unknown = "x"
+"#,
+    );
+    assert!(settings.errors.is_empty());
+    assert_eq!(
+        serde_json::to_value(settings).unwrap()["keys"],
+        json!({"new_tab": ["Ctrl+T"], "search": [], "copy": ["F8", "nonsense"], "paste": [], "unknown": ["x"]})
+    );
+    for value in ["1", "true", "['F8', '']", "['F8', 1]", "{ a = 'F8' }"] {
+        let settings = parse(&format!("[keys]\nnew_tab = {value}\ncopy = 'F8'"));
+        assert_eq!(settings.errors.len(), 1, "{value}");
+        assert!(settings.errors[0].contains(" keys.new_tab "));
+        assert_eq!(settings.keys.len(), 1);
+    }
+    let settings = parse("keys = 1");
+    assert!(settings.keys.is_empty() && settings.errors[0].contains(" keys "));
+}
+
+#[test]
 fn creation_is_exclusive_and_live_reload_leaves_user_text_intact() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let mut watcher = Watcher::new(tmp.path());

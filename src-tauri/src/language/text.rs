@@ -266,6 +266,10 @@ catalog! {
             "「新しいタブ」の横のメニューに加える。必須は name だけ",
             "Add to the menu beside New tab. Only name is required"
         ),
+        SettingsKeys => (
+            "空文字にすると割り当てなし。書き方は利用手順を参照",
+            "An empty text removes the key. See the user guide for the format"
+        ),
         SettingsUpdate => (
             "更新を自動でダウンロードし、次の起動時に適用",
             "Download updates automatically and apply them the next time Tavluk starts"

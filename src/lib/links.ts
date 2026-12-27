@@ -1,6 +1,6 @@
 import type { IBufferRange, ILinkHandler, ILinkProvider, Terminal } from "@xterm/xterm";
 import { ipc } from "./ipc";
-import { shortcut } from "./keys";
+import { keyName, type Keymap } from "./keys";
 
 const maxLength = 16384;
 const absolute = /^(?:[a-z]:[\\/]|[\\/]|~[\\/])/i;
@@ -206,12 +206,12 @@ export type LinkHint = "copiedLink" | "copyLinkHint" | "copySelectionHint";
 
 export function bindLinks(terminal: Terminal, show: (target: string, hint?: LinkHint) => void,
                           open: (candidates: string[], row: number, osc: boolean) => void,
-                          report: (error: unknown) => void) {
+                          report: (error: unknown) => void, keymap: () => Keymap) {
   type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange };
   let hovered: Hit | undefined;
   let viewportY: number;
   let pressed: Hit | undefined;
-  // Ctrl+Shift+C keeps copying selected text, except a part of an OSC 8 link:
+  // The key for copying keeps copying selected text, except a part of an OSC 8 link:
   // only there do the selected cells and the target certainly belong together.
   const copiesTarget = ({ osc, range }: Hit) => {
     if (!terminal.hasSelection()) return true;
@@ -272,7 +272,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   };
   const key = (event: KeyboardEvent) => {
     const hit = hovered;
-    if (!hit || shortcut(event, false) !== "copy" || !copiesTarget(hit)) return;
+    if (!hit || keymap().owner(keyName(event)) !== "copy" || !copiesTarget(hit)) return;
     event.stopImmediatePropagation();
     event.preventDefault();
     // A held key must not replace the selection that its first press copied.

@@ -314,7 +314,7 @@ test("duplicating does nothing without a tab or on the notification list", () =>
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
-  const settings = { app: { font_families: [] }, terminal: defaults, new_tab: ws.settings.new_tab, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: ["syntax"] };
+  const settings = { app: { font_families: [] }, terminal: defaults, new_tab: ws.settings.new_tab, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, keys: {}, errors: ["syntax"] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: ws.language, layout: null, settings, warning: "layout", update: null, retained: { tab: 0, group: 0 },
@@ -349,6 +349,97 @@ test("settings messages clear on repair and dismissed errors wait for recovery o
     await check();
     expect(ws.messages).toEqual(["layout"]);
   } finally { ws.stop(); }
+});
+
+test("problems of written keys join the messages about the settings and go away with them", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  ws.language = { preference: "ja", locale: "ja" };
+  const settings = { ...ws.settings, keys: { new_tab: ["T"], search: ["F9"], paste: ["f9"], nothing: ["F8"] }, errors: ["syntax"] };
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, layout: null, settings, update: null, retained: { tab: 0, group: 0 },
+  });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "save").mockResolvedValue();
+  const read = vi.spyOn(ipc, "settings").mockResolvedValue(null);
+  const check = () => vi.advanceTimersByTimeAsync(1000);
+  const wrong = "tavluk.toml の keys.new_tab の書き方が違うか、使えないキーです。既定のキーが空いていれば、それを使います。";
+  const double = "tavluk.toml の keys.search と keys.paste が同じキーです（F9）。keys.paste には割り当てません。";
+  const unknown = "tavluk.toml の keys.nothing という操作はありません。";
+  try {
+    await ws.attach();
+    expect(ws.messages).toEqual(["syntax", wrong, double, unknown]);
+    ws.messages = ws.messages.filter(message => message !== double);
+    read.mockResolvedValueOnce({ ...settings, errors: [] });
+    await check();
+    expect(ws.messages).toEqual([wrong, unknown]);
+    read.mockResolvedValueOnce({ ...settings, keys: { new_tab: ["Alt+T"] }, errors: [] });
+    await check();
+    expect(ws.messages).toEqual([]);
+    expect(ws.withKey("A", "new_tab")).toBe("A (Alt+T)");
+  } finally { ws.stop(); }
+});
+
+test("a new tab opens with the key of the settings, and the old key stays with the program", () => {
+  const ws = new Workspace();
+  ws.ready = true;
+  const press = (key: string, more = {}) => {
+    const event = { key, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...more };
+    ws.key(event as unknown as KeyboardEvent);
+    expect(event.stopPropagation).toHaveBeenCalledTimes(event.preventDefault.mock.calls.length);
+    return event.preventDefault.mock.calls.length > 0;
+  };
+  ws.settings.keys = { new_tab: ["Alt+N"], close_tab: [] };
+  expect(press("T", { ctrlKey: true, shiftKey: true })).toBe(false);
+  expect(press("W", { ctrlKey: true, shiftKey: true })).toBe(false);
+  // These belong to the terminal and to the rows of the sidebar.
+  for (const key of ["F2", "Delete"]) expect(press(key)).toBe(false);
+  expect(press("v", { ctrlKey: true })).toBe(false);
+  expect(ws.creating).toBeUndefined();
+  expect(press("n", { altKey: true, repeat: true })).toBe(true);
+  expect(ws.creating).toBeUndefined();
+  expect(press("n", { altKey: true })).toBe(true);
+  expect(ws.creating).toBeDefined();
+});
+
+test("keys for the tabs go round and by position", () => {
+  const ws = new Workspace();
+  ws.ready = true;
+  ws.settings.keys = { next_tab: ["F6"], previous_tab: ["F7"], tab_2: ["Alt+2"] };
+  const ids = [ws.repeat()!, ws.repeat()!, ws.repeat()!];
+  const press = (key: string, altKey = false) => {
+    ws.key({ key, altKey, preventDefault() {}, stopPropagation() {} } as unknown as KeyboardEvent);
+    return ids.indexOf(ws.layout.active!);
+  };
+  expect([press("F6"), press("F6"), press("F7"), press("F7"), press("2", true)]).toEqual([0, 1, 0, 2, 1]);
+});
+
+test("the titles of the sidebar show the first key of the settings, or none", () => {
+  const ws = new Workspace();
+  ws.language = { preference: "en", locale: "en" };
+  ws.ready = true;
+  const titles = () => [...render(TabStrip, { props: { ws } }).body.matchAll(/title="([^"]*)"/g)].map(match => match[1]);
+  expect(titles()).toEqual(expect.arrayContaining([
+    "New tab (Ctrl+Shift+T)", "Next to review (Ctrl+Shift+A)", "Search all tabs (Ctrl+Shift+F)", "Open image (Ctrl+Shift+O)",
+  ]));
+  ws.settings.keys = { new_tab: ["Alt+N", "F9"], search: [], rename: ["F4"] };
+  expect(titles()).toEqual(expect.arrayContaining(["New tab (Alt+N)", "Search all tabs"]));
+  expect(ws.withKey("Rename", "rename")).toBe("Rename (F4)");
+});
+
+test("the hint of a link names the key that copies", () => {
+  const ws = new Workspace();
+  ws.language = { preference: "en", locale: "en" };
+  ws.repeat();
+  const tab = ws.sessions.tabs[0]!;
+  expect(tab.targetHint).toBe("");
+  Reflect.set(tab, "linkHint", "copyLinkHint");
+  expect(tab.targetHint).toBe("Ctrl+click to open · Ctrl+Shift+C to copy the target");
+  ws.settings.keys = { copy: ["F8"] };
+  expect(tab.targetHint).toBe("Ctrl+click to open · F8 to copy the target");
+  ws.settings.keys = { copy: [] };
+  expect(tab.targetHint).toBe("Ctrl+click to open");
 });
 
 test("the sidebar restores an update, replaces it on an event and follows the setting", async () => {
@@ -416,7 +507,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout, update: null, retained: { tab: 0, group: 0 }, settings: {
-    app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, errors: [],
+    app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, keys: {}, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.mocked(ipc.checkFolder).mockRejectedValue("bad path");

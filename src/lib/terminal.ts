@@ -5,7 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { ipc, type Size } from "./ipc";
 import type { InputQueue } from "./input";
 import { defaults, terminalOptions, type Font } from "./settings";
-import { shortcut } from "./keys";
+import { keyName, terminalAction, type Keymap } from "./keys";
 
 export const options: ITerminalOptions = {
   allowProposedApi: true,
@@ -36,7 +36,7 @@ type InputSource = {
 export type AskPaste = (text: string, runs: boolean) => Promise<boolean>;
 
 export function bindInput(terminal: Terminal, input: InputQueue, error: (reason: unknown) => void,
-                          ask: AskPaste, host: EventTarget) {
+                          ask: AskPaste, host: EventTarget, keymap: () => Keymap) {
   let user = false;
   let capture: string | undefined;
   const source = terminal as unknown as InputSource;
@@ -79,23 +79,25 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
   };
   terminal.attachCustomKeyEventHandler(event => {
     if (event.type !== "keydown") return true;
-    const action = shortcut(event, terminal.hasSelection());
-    if (action === "pass") {
-      // Windows treats Ctrl+Alt as AltGr and xterm would discard this chord.
-      if (!event.isComposing && event.keyCode !== 229 && event.altKey && event.ctrlKey &&
-          !event.shiftKey && !event.metaKey && event.key.toLowerCase() === "v") {
-        event.preventDefault();
-        input.push("\x1b\x16");
-        return false;
-      }
-      return true;
-    }
-    event.preventDefault();
-    if (action === "lf") input.push("\n");
+    const name = keyName(event);
+    const action = terminalAction(keymap(), name, terminal.hasSelection());
+    // Windows treats Ctrl+Alt as AltGr and xterm would discard this chord.
+    const image = !action && name === "Ctrl+Alt+V";
+    // Without an action the program gets this key, but the browser would paste.
+    if (action || image || name === "Ctrl+Shift+V") event.preventDefault();
+    if (action === "line_break") input.push("\n");
     if (action === "copy" && terminal.hasSelection()) copy(terminal.getSelection());
-    if (action === "paste") paste(event.shiftKey ? "" : "\x16", false);
-    return false;
+    if (action === "paste") paste("\x16", false);
+    if (action === "paste_text") paste("", false);
+    if (image) input.push("\x1b\x16");
+    return !action && !image;
   });
+  // Shift+Insert, for example. xterm would send the text without a question.
+  host.addEventListener("paste", event => {
+    event.stopPropagation();
+    event.preventDefault();
+    paste("", false);
+  }, true);
 
   // The program can change its mouse mode or the selection before the release.
   let click: { selected?: string } | undefined;
@@ -131,10 +133,11 @@ export class Display {
   private visible = false;
 
   constructor(private readonly host: HTMLElement, input: InputQueue,
-              resize: (size: Size) => void, error: (reason: unknown) => void, ask: AskPaste, font = defaults) {
+              resize: (size: Size) => void, error: (reason: unknown) => void, ask: AskPaste,
+              keymap: () => Keymap, font = defaults) {
     this.terminal.options = terminalOptions(font);
     this.terminal.loadAddon(this.fit);
-    bindInput(this.terminal, input, error, ask, host);
+    bindInput(this.terminal, input, error, ask, host, keymap);
     this.terminal.open(host);
     if (getComputedStyle(host).visibility === "visible") this.loadRenderer();
     this.measure();

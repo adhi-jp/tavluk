@@ -5,6 +5,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
+    collections::BTreeMap,
     fs,
     io::{ErrorKind, Write},
     path::{Path, PathBuf},
@@ -55,6 +56,7 @@ pub struct Settings {
     pub terminal: Terminal,
     pub new_tab: Profile,
     pub profiles: Vec<Preset>,
+    pub keys: BTreeMap<String, Vec<String>>,
     pub enabled: bool,
     pub agent_text: bool,
     #[serde(skip)]
@@ -114,6 +116,7 @@ impl Default for Settings {
                 directory: "~".into(),
             },
             profiles: with_built_in(vec![]),
+            keys: BTreeMap::new(),
             enabled: true,
             agent_text: true,
             messages: Setting::Off,
@@ -152,6 +155,9 @@ fn template_for(locale: Locale) -> String {
 # shell = "wsl:Ubuntu"
 # directory = '~/dev/web'
 
+[keys]
+# new_tab = "Ctrl+Shift+T"   # {keys}
+
 [update]
 # auto = true   # {update}
 
@@ -177,6 +183,7 @@ fn template_for(locale: Locale) -> String {
         shell = shell::default_shell(),
         directory = label(Text::SettingsDirectory),
         profiles = label(Text::SettingsProfiles),
+        keys = label(Text::SettingsKeys),
         update = label(Text::SettingsUpdate),
         messages = label(Text::SettingsMessages),
         auto_send = label(Text::SettingsAutoSend),
@@ -284,6 +291,19 @@ fn font_families(value: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+/// The keys of an action. What they may be is up to the page.
+fn key_texts(value: &Value) -> Option<Vec<String>> {
+    match value {
+        Value::String(s) if s.is_empty() => Some(vec![]),
+        Value::String(s) => Some(vec![s.clone()]),
+        Value::Array(list) => list
+            .iter()
+            .map(|key| key.as_str().filter(|s| !s.is_empty()).map(String::from))
+            .collect(),
+        _ => None,
+    }
+}
+
 fn fits_shell(directory: &str, shell: &str) -> bool {
     let wsl = shell.starts_with("wsl");
     directory == "~"
@@ -386,7 +406,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         let Some(values) = values.as_table().filter(|_| {
             matches!(
                 section.as_str(),
-                "app" | "terminal" | "new_tab" | "notifications" | "update" | "agents"
+                "app" | "terminal" | "new_tab" | "keys" | "notifications" | "update" | "agents"
             )
         }) else {
             result.errors.push(invalid(section));
@@ -394,6 +414,13 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         };
         for (name, v) in values {
             let key = format!("{section}.{name}");
+            if section == "keys" {
+                match key_texts(v) {
+                    Some(list) => _ = result.keys.insert(name.clone(), list),
+                    None => result.errors.push(invalid(&key)),
+                }
+                continue;
+            }
             let number = v.as_float().or_else(|| v.as_integer().map(|n| n as f64));
             match (key.as_str(), v) {
                 ("terminal.scrollback", Value::Integer(n @ 0..=1_000_000)) => {

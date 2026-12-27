@@ -3,6 +3,7 @@ import type { IBufferRange, ILink } from "@xterm/xterm";
 import { bindLinks, cellLinks, classifyTarget, findLinks, linkProvider } from "../../src/lib/links";
 import { createTerminal } from "../../src/lib/terminal";
 import { ipc } from "../../src/lib/ipc";
+import { createKeymap } from "../../src/lib/keys";
 
 const hints = {
   link: "copyLinkHint",
@@ -18,14 +19,15 @@ function mouse(type: string, ctrlKey = true, button = 0) {
     : new MouseEvent(type, options);
 }
 
-function key(options: { shiftKey?: boolean; repeat?: boolean; isComposing?: boolean }) {
+function key(options: { key?: string; shiftKey?: boolean; repeat?: boolean; isComposing?: boolean }) {
   return Object.assign(new Event("keydown", { bubbles: true, cancelable: true }), {
     key: options.shiftKey === false ? "c" : "C", ctrlKey: true, shiftKey: true,
     altKey: false, metaKey: false, isComposing: false, keyCode: 67, repeat: false,
   }, options);
 }
 
-function bound() {
+function bound(written: Record<string, string[]> = {}) {
+  let keymap = createKeymap(written);
   const terminal = createTerminal();
   const element = globalThis.document?.createElement("div") ?? new EventTarget();
   let render!: () => void;
@@ -45,7 +47,7 @@ function bound() {
   const focus = vi.spyOn(terminal, "focus").mockImplementation(() => {});
   const register = vi.spyOn(terminal, "registerLinkProvider");
   const show = vi.fn(), open = vi.fn(), report = vi.fn();
-  const dispose = bindLinks(terminal, show, open, report);
+  const dispose = bindLinks(terminal, show, open, report, () => keymap);
   const handler = terminal.options.linkHandler!;
   const provider = register.mock.calls[0]![0];
   const send = (type: string, ctrl = true, button = 0) => element.dispatchEvent(mouse(type, ctrl, button));
@@ -59,6 +61,7 @@ function bound() {
   // False means that the key was consumed before xterm could see it.
   const press = (options: Parameters<typeof key>[0] = {}) => element.dispatchEvent(key(options));
   return { terminal, focus, show, open, report, copy, handler, provider, send, select, press, hover, range, render,
+    keys(next: Record<string, string[]>) { keymap = createKeymap(next); },
     dispose, close() { dispose(); terminal.dispose(); } };
 }
 
@@ -198,6 +201,23 @@ test("Ctrl+C over a link never copies the target", () => {
     select([4, 4], [6, 4]);
     expect(press({ shiftKey: false })).toBe(true);
     expect(copy).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+test("a link target is copied with the present key of the settings, never with Ctrl+C", () => {
+  const { copy, press, hover, keys, close } = bound({ copy: ["Ctrl+Shift+Y"] });
+  try {
+    hover("a.png");
+    expect(press()).toBe(true);
+    expect(press({ shiftKey: false })).toBe(true);
+    expect(copy).not.toHaveBeenCalled();
+    expect(press({ key: "Y" })).toBe(false);
+    expect(copy).toHaveBeenCalledExactlyOnceWith("a.png");
+    keys({ copy: [] });
+    for (const options of [{}, { key: "Y" }, { shiftKey: false }]) expect(press(options)).toBe(true);
+    keys({});
+    expect(press()).toBe(false);
+    expect(copy).toHaveBeenCalledTimes(2);
   } finally { close(); }
 });
 

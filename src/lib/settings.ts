@@ -4,7 +4,7 @@ export type Font = { scrollback: number; font_size: number; line_height: number;
 export type Preset = Partial<Profile> & { name: string; command?: string };
 export type Settings = {
   app: { font_families: string[] }; terminal: Font; new_tab: Profile; profiles: Preset[]; enabled: boolean; agent_text: boolean; auto_update: boolean;
-  ai: { url: string; entered: boolean } | null; errors: string[];
+  ai: { url: string; entered: boolean } | null; keys: Record<string, string[]>; errors: string[];
 };
 export const defaults: Font = {
   scrollback: 1000, font_size: 15, line_height: 1,
