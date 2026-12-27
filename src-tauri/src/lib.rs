@@ -3,6 +3,7 @@ pub mod ai;
 mod commands;
 mod files;
 pub mod folders;
+pub mod fonts;
 pub mod git;
 mod holders;
 pub mod images;
@@ -18,6 +19,7 @@ pub mod paths;
 mod preview;
 pub mod pty;
 pub mod settings;
+pub mod settings_edit;
 pub mod shell;
 pub mod status;
 pub mod update;
@@ -261,6 +263,9 @@ pub fn run() {
             commands::keep_notices,
             commands::letters,
             commands::refresh_settings,
+            commands::settings_form,
+            commands::save_settings,
+            commands::installed_fonts,
             commands::open_settings,
             commands::pick_directory,
             commands::validate_profile,
@@ -277,8 +282,6 @@ pub fn run() {
             commands::pick_image,
             commands::open_web,
             commands::open_folder,
-            commands::save_ai_key,
-            commands::has_ai_key,
             commands::write_notice,
             commands::notify_tab,
             commands::tab_selected,

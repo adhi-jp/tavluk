@@ -38,11 +38,11 @@ export type Action = keyof typeof defaultKeys;
 type TerminalAction = "copy" | "paste" | "paste_text" | "line_break";
 type SidebarAction = "rename" | "delete";
 type GlobalAction = Exclude<Action, TerminalAction | SidebarAction>;
-const actions = Object.keys(defaultKeys) as Action[];
+export const actions = Object.keys(defaultKeys) as Action[];
 
-const inTerminal = (action: Action): action is TerminalAction =>
+export const inTerminal = (action: Action): action is TerminalAction =>
   ["copy", "paste", "paste_text", "line_break"].includes(action);
-const inSidebar = (action: Action): action is SidebarAction => action === "rename" || action === "delete";
+export const inSidebar = (action: Action): action is SidebarAction => action === "rename" || action === "delete";
 
 const names = new Map([
   "Enter", "Tab", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",

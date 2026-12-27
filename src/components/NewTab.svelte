@@ -6,6 +6,7 @@
   import type { Preset } from "../lib/settings";
   import type { Workspace } from "../lib/workspace.svelte";
   import Icon from "./Icon.svelte";
+  import ShellOptions from "./ShellOptions.svelte";
 
   let { ws, request }: { ws: Workspace; request: NonNullable<Workspace["creating"]> } = $props();
   let dialog: HTMLDialogElement;
@@ -44,7 +45,6 @@
     environment(m.shell) === environment(place.shell)));
   const shown = $derived(place?.shell ?? shell);
   const windows = $derived(!shown.startsWith("wsl"));
-  const distros = $derived(ws.distributions ?? []);
   const command = $derived(typeof program === "object" ? program.command : program === "other" ? other.trim() : undefined);
   const missing = $derived.by(() => {
     if (!place) {
@@ -199,15 +199,7 @@
         <fieldset disabled={working}>
           <label>{ws.words.state.shell}
             <select value={shown} onchange={e => changeShell(e.currentTarget.value as Shell)}>
-              <option value="pwsh">PowerShell (pwsh)</option>
-              <option value="powershell">Windows PowerShell</option>
-              <option value="wsl">{ws.words.wslDefault}</option>
-              {#if shown.startsWith("wsl:") && !distros.includes(shown.slice(4))}
-                <option value={shown}>{shellName(shown)}</option>
-              {/if}
-              {#each distros as distro (distro)}
-                <option value={"wsl:" + distro}>{ws.words.wslDistribution(distro)}</option>
-              {/each}
+              <ShellOptions {ws} shell={shown}/>
             </select>
           </label>
           <div>

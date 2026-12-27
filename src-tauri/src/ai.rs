@@ -99,11 +99,7 @@ impl Service {
             return Err(Text::AiEndpointChanged.get().into());
         }
         let Some(key) = key else {
-            return match fs::remove_file(&self.path) {
-                Ok(()) => Ok(()),
-                Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-                Err(_) => Err(Text::AiKeyDelete.get().into()),
-            };
+            return self.delete();
         };
         let key = key.trim();
         if key.is_empty() || key.contains(char::is_control) {
@@ -111,6 +107,14 @@ impl Service {
         }
         let encrypted = crypt(key.as_bytes(), url, true).ok_or(Text::AiKeyEncrypt.get())?;
         files::replace(&self.path, &encrypted).map_err(|_| Text::AiKeySave.get().into())
+    }
+
+    pub fn delete(&self) -> Result<(), String> {
+        match fs::remove_file(&self.path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(Text::AiKeyDelete.get().into()),
+        }
     }
 
     fn stored(&self, url: &str) -> Option<Arc<str>> {
@@ -121,6 +125,10 @@ impl Service {
 
     pub fn has_key(&self) -> bool {
         self.path.is_file()
+    }
+
+    pub fn has_key_for(&self, url: &str) -> bool {
+        self.stored(url).is_some()
     }
 
     fn cached_key(&self, url: &str, command: &[String]) -> Option<Arc<str>> {

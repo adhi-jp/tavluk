@@ -3729,6 +3729,7 @@ dependencies = [
  "tauri-winrt-notification",
  "tempfile",
  "toml",
+ "toml_edit",
  "webview2-com",
  "windows",
 ]
@@ -3905,6 +3906,7 @@ dependencies = [
  "indexmap 2.15.0",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

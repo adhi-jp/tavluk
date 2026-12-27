@@ -16,6 +16,7 @@ function api(ws: Workspace) {
       });
     },
     get active() { return ws.layout.active; },
+    get font() { return ws.font; },
     get notices() {
       return ws.notices.list.map(n => ({ id: n.id, tab: n.tab, label: noticeLabel(n, ws.locale), text: n.text, unread: n.unread }));
     },

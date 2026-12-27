@@ -9,6 +9,7 @@
     external: "M13 4h7v7M20 4 9 15M10 5H4v15h15v-6",
     plus: "M12 5v14M5 12h14",
     down: "m6 9 6 6 6-6",
+    up: "m6 15 6-6 6 6",
     right: "m9 6 6 6-6 6",
     close: "m6 6 12 12M18 6 6 18",
     group: "M3 19V5h7l2 3h9v11H3Zm9-8v5m-2.5-2.5h5",

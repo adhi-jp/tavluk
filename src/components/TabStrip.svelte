@@ -6,7 +6,7 @@
   import { label, priority } from "../lib/attention";
   import { keyName, sidebarAction } from "../lib/keys";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
-  import { ipc, type Shell } from "../lib/ipc";
+  import type { Shell } from "../lib/ipc";
   import type { LanguagePreference } from "../lib/language";
   import Icon from "./Icon.svelte";
   import Update from "./Update.svelte";
@@ -91,7 +91,7 @@
       home("powershell", "Windows PowerShell"),
       ...distros ?? [ws.distributionsFailed ? home("wsl", ws.words.wslDefault)
         : { label: ws.words.wslLoading, id: "loading", disabled: true, run() {} }],
-      { label: ws.words.editProfiles, id: "edit", line: true, run: () => ipc.edit().catch(ws.report) },
+      { label: ws.words.editProfiles, id: "edit", line: true, run: () => ws.openSettings("profiles") },
     ];
   }
 
@@ -303,7 +303,7 @@
       onclick={() => ws.show("search")}><Icon name="search" size={18}/></button>
     <button title={ws.withKey(ws.words.openImage, "open_image")} aria-label={ws.words.openImage} disabled={!ws.active || !ws.sessions.get(ws.active.id)}
       onclick={() => ws.chooseImage()}><Icon name="image" size={18}/></button>
-    <button title={ws.words.openSettings} aria-label={ws.words.openSettings} onclick={() => ipc.edit().catch(ws.report)}>
+    <button title={ws.words.openSettings} aria-label={ws.words.openSettings} onclick={() => ws.openSettings()}>
       <Icon name="settings" size={18}/>
     </button>
   </footer>

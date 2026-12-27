@@ -194,7 +194,7 @@ fn template_for(locale: Locale) -> String {
     )
 }
 
-fn invalid(key: &str) -> String {
+pub(crate) fn invalid(key: &str) -> String {
     text::settings_invalid(Locale::current(), key)
 }
 
@@ -246,6 +246,23 @@ fn key_source(table: &toml::Table, errors: &mut Vec<String>) -> Option<KeySource
     key
 }
 
+pub(crate) fn ai_url(value: &Value) -> Option<String> {
+    let url = value.as_str().filter(|s| valid_url(s))?;
+    Some(url.trim_end_matches('/').into())
+}
+
+pub(crate) fn ai_model(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control))
+        .map(String::from)
+}
+
+pub(crate) fn ai_timeout(value: &Value) -> Option<u64> {
+    let seconds = value.as_integer().filter(|n| (1..=120).contains(n))?;
+    Some(seconds as u64)
+}
+
 fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
     let mut url = None;
     let mut model = None;
@@ -253,13 +270,9 @@ fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
     let mut options = toml::Table::new();
     for (name, value) in table {
         match (name.as_str(), value) {
-            ("url", Value::String(s)) if valid_url(s) => url = Some(s.trim_end_matches('/').into()),
-            ("model", Value::String(s))
-                if !s.trim().is_empty() && !s.contains(char::is_control) =>
-            {
-                model = Some(s.clone());
-            }
-            ("timeout", Value::Integer(n @ 1..=120)) => timeout = *n as u64,
+            ("url", v) if ai_url(v).is_some() => url = ai_url(v),
+            ("model", v) if ai_model(v).is_some() => model = ai_model(v),
+            ("timeout", v) if ai_timeout(v).is_some() => timeout = ai_timeout(v).unwrap(),
             ("options", Value::Table(t)) => options = t.clone(),
             ("api_key_env" | "api_key_command", _) => (),
             _ => errors.push(invalid(&format!("notifications.ai.{name}"))),
@@ -292,7 +305,7 @@ fn font_families(value: &Value) -> Option<Vec<String>> {
 }
 
 /// The keys of an action. What they may be is up to the page.
-fn key_texts(value: &Value) -> Option<Vec<String>> {
+pub(crate) fn key_texts(value: &Value) -> Option<Vec<String>> {
     match value {
         Value::String(s) if s.is_empty() => Some(vec![]),
         Value::String(s) => Some(vec![s.clone()]),
@@ -332,7 +345,7 @@ fn with_built_in(mut own: Vec<Preset>) -> Vec<Preset> {
     all
 }
 
-fn parse_preset(
+pub(crate) fn parse_preset(
     key: &str,
     value: &Value,
     new_tab: &Profile,
@@ -571,6 +584,19 @@ impl Watcher {
 
     pub fn settings(&self) -> Settings {
         self.settings.clone()
+    }
+
+    /// What the settings are with this text in the file.
+    pub(crate) fn preview(&self, text: &str) -> Settings {
+        parse_with_previous(text, self.stamp.map(|_| &self.settings), false).0
+    }
+
+    /// Takes over a file that this program wrote as a whole, so there is no
+    /// half-written state to wait for.
+    pub(crate) fn adopt(&mut self, settings: Settings, file: &fs::Metadata) {
+        self.stamp = file.modified().ok().map(|modified| (modified, file.len()));
+        self.retry_at = None;
+        self.settings = settings;
     }
 
     pub fn refresh(&mut self) -> Result<Option<Settings>, String> {

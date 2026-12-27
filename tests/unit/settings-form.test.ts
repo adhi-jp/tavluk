@@ -1,0 +1,544 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { ipc } from "../../src/lib/ipc";
+import { defaultKeys } from "../../src/lib/keys";
+import type { Form, Outcome } from "../../src/lib/settings";
+import { SettingsForm } from "../../src/lib/settings-form.svelte";
+import { Workspace } from "../../src/lib/workspace.svelte";
+import { deferred } from "./deferred";
+import { settingsForm } from "./settings-file";
+
+beforeEach(() => {
+  vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
+  vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({ preference, locale: preference === "en" ? "en" : "ja" }));
+});
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+async function open(file: Form = settingsForm()) {
+  const ws = new Workspace();
+  ws.ready = true;
+  vi.spyOn(ipc, "settingsForm").mockResolvedValue(file);
+  const save = vi.spyOn(ipc, "saveSettings");
+  const answer = (outcome: Partial<Outcome> = {}) =>
+    save.mockResolvedValueOnce({ form: file, saved: { ...ws.settings }, changed: [], invalid: [], ...outcome });
+  const close = vi.fn();
+  const form = new SettingsForm(ws, "general", close);
+  await form.read();
+  const sent = () => save.mock.lastCall![0];
+  return { ws, form, save, answer, close, sent, stamps: file.stamps };
+}
+
+const press = (form: SettingsForm, key: string, more: Partial<KeyboardEvent> = {}) => {
+  const preventDefault = vi.fn();
+  const event = {
+    key, code: key, repeat: false, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, isComposing: false, keyCode: 0,
+    preventDefault, stopImmediatePropagation: vi.fn(), ...more,
+  };
+  form.keydown(event as unknown as KeyboardEvent);
+  return preventDefault.mock.calls.length > 0;
+};
+
+test("only what differs from the file is sent, and the settings act at once", async () => {
+  const t = await open(settingsForm({ values: { "terminal.font_families": ["A", "B"] } }));
+  t.form.set("terminal.font_size", "20");
+  t.form.set("terminal.line_height", "1.25");
+  t.form.set("terminal.scrollback", "5");
+  t.form.set("terminal.scrollback", "1000");
+  t.form.set("update.auto", false);
+  t.form.set("notifications.enabled", false);
+  t.form.set("notifications.enabled", true);
+  t.form.set("terminal.font_families", null);
+  t.form.set("app.font_families", null);
+  t.answer({ saved: { ...t.ws.settings, terminal: { ...t.ws.settings.terminal, font_size: 20 } } });
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledExactlyOnceWith({
+    values: { "terminal.font_families": null, "terminal.font_size": 20, "terminal.line_height": 1.25, "update.auto": false }, stamps: t.stamps,
+  });
+  expect(t.ws.font.font_size).toBe(20);
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("a font that is typed but not added yet is saved, and closing asks about it", async () => {
+  const t = await open();
+  t.form.typedFonts["app.font_families"] = " Meiryo ";
+  t.form.typedFonts["terminal.font_families"] = "consolas";
+  t.form.dismiss();
+  expect(t.form.question).toBe("discard");
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "app.font_families": ["Segoe UI", "sans-serif", "Meiryo"] });
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("a save without a change writes nothing and closes", async () => {
+  const t = await open();
+  await t.form.save();
+  expect(t.save).not.toHaveBeenCalled();
+  expect(ipc.setLanguage).not.toHaveBeenCalled();
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["terminal.font_size", ["", "5", "97", "15.5"], ["6", "96"]],
+  ["terminal.line_height", ["", "0.9", "3.1"], ["1.25", "3"]],
+  ["terminal.scrollback", ["", "-1", "1000001", "0.5"], ["0", "1000000"]],
+  ["notifications.ai.timeout", ["", "0", "121"], ["1", "120"]],
+] as const)("%s is checked before anything is sent", async (key, wrong, right) => {
+  const t = await open();
+  for (const value of wrong) {
+    t.form.section = "keys";
+    t.form.set(key, value);
+    await t.form.save();
+    expect(t.form.wrong[key], value).toContain("この値は使えません。");
+    expect(t.form.section).toBe(key.startsWith("terminal") ? "terminal" : "notifications");
+  }
+  expect(t.save).not.toHaveBeenCalled();
+  for (const value of right) {
+    t.form.set(key, value);
+    expect(t.form.wrong).toEqual({});
+    t.answer();
+    await t.form.save();
+    expect(t.sent().values).toEqual({ [key]: Number(value) });
+  }
+});
+
+test("after a change in the file, mine stays, the rest is new, and the next save has the new stamps", async () => {
+  const t = await open();
+  t.form.set("terminal.font_size", "30");
+  const form = settingsForm({ values: { "terminal.font_size": 11, "terminal.scrollback": 7 }, stamps: { "terminal.font_size": "2" } });
+  t.answer({ saved: undefined, form, changed: ["terminal.font_size"] });
+  await t.form.save();
+  expect(t.close).not.toHaveBeenCalled();
+  expect(t.form.message).toBe("設定ファイルの次の項目が、この画面を開いた後に変わりました: 文字の大きさ。もう一度保存すると、この画面の値に置き換えます。");
+  expect([t.form.value("terminal.font_size"), t.form.value("terminal.scrollback")]).toEqual(["30", 7]);
+  t.answer();
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: { "terminal.font_size": 30 }, stamps: { "terminal.font_size": "2" } });
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("a refused value is marked in its section, also one that was not sent", async () => {
+  const t = await open();
+  t.form.set("new_tab.shell", "wsl");
+  t.answer({ saved: undefined, invalid: ["new_tab.directory"] });
+  await t.form.save();
+  expect(t.form.section).toBe("newTab");
+  expect(t.form.wrong).toEqual({ "new_tab.directory": "この値は使えません。" });
+  expect(t.form.value("new_tab.shell")).toBe("wsl");
+  t.form.set("new_tab.shell", "pwsh");
+  expect(t.form.wrong).toEqual({});
+  expect(t.close).not.toHaveBeenCalled();
+});
+
+test("a write error leaves everything as it is", async () => {
+  const t = await open();
+  t.form.set("terminal.font_size", "20");
+  t.save.mockRejectedValueOnce("disk full");
+  await t.form.save();
+  expect(t.form.message).toBe("disk full");
+  expect(t.form.value("terminal.font_size")).toBe("20");
+  expect(t.close).not.toHaveBeenCalled();
+});
+
+test("a save succeeded without new settings if nothing was refused", async () => {
+  const t = await open(settingsForm({ values: { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" } }));
+  const apply = vi.spyOn(t.ws, "settingsSaved");
+  t.form.set("terminal.font_size", "20");
+  t.answer({ saved: undefined });
+  await t.form.save();
+  expect(t.close).toHaveBeenCalledTimes(1);
+  expect(apply).not.toHaveBeenCalled();
+  t.form.key = "secret";
+  t.answer({ saved: undefined });
+  await t.form.save();
+  expect(t.close).toHaveBeenCalledTimes(2);
+  expect(t.form.key).toBe("");
+  expect(apply).toHaveBeenCalledExactlyOnceWith(undefined);
+});
+
+test("a key goes with the stamp of its address and stays in the field if the address is another one now", async () => {
+  const t = await open(settingsForm({ values: { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" } }));
+  t.form.key = "secret";
+  const form = settingsForm({
+    values: { "notifications.ai.url": "https://b.example/v1", "notifications.ai.model": "m" }, stamps: { "notifications.ai": "2" },
+  });
+  t.answer({ saved: undefined, form, changed: ["notifications.ai"] });
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: {}, aiKey: "secret", stamps: expect.objectContaining({ "notifications.ai": "1" }) });
+  expect(t.form.message).toContain("接続先、モデル");
+  expect([t.form.key, t.form.value("notifications.ai.url")]).toEqual(["secret", "https://b.example/v1"]);
+  expect(t.close).not.toHaveBeenCalled();
+  await t.form.save();
+  expect([t.form.question, t.form.address]).toEqual(["typedKey", "https://b.example/v1"]);
+  expect(t.save).toHaveBeenCalledOnce();
+  t.answer({ saved: undefined, form });
+  await t.form.save(true);
+  expect(t.sent()).toEqual({ values: {}, aiKey: "secret", stamps: form.stamps });
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("a typed key goes without a question if the clash left the address as it was", async () => {
+  const values = { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" };
+  const t = await open(settingsForm({ values }));
+  t.form.key = "secret";
+  const form = settingsForm({ values: { ...values, "notifications.ai.model": "other" }, stamps: { "notifications.ai": "2" } });
+  t.answer({ saved: undefined, form, changed: ["notifications.ai"] });
+  await t.form.save();
+  t.answer({ saved: undefined, form });
+  await t.form.save();
+  expect(t.sent().aiKey).toBe("secret");
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("a typed key is given up, with a word, if the file names a source meanwhile", async () => {
+  const values = { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" };
+  const t = await open(settingsForm({ values }));
+  t.form.key = "secret";
+  t.form.set("terminal.font_size", "20");
+  const form = settingsForm({ values, stamps: { "notifications.ai": "2" }, keySource: "file" });
+  t.answer({ saved: undefined, form, changed: ["notifications.ai"] });
+  await t.form.save();
+  expect(t.form.message).toContain("変わりました");
+  expect(t.form.message).toContain("api_key_env か api_key_command から読みます");
+  expect(t.form.key).toBe("");
+  t.answer({ form });
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: { "terminal.font_size": 20 }, stamps: form.stamps });
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("a value that was put back does not replace a later one of the file", async () => {
+  const t = await open();
+  t.form.set("terminal.font_size", "16");
+  t.form.set("terminal.font_size", "15");
+  t.form.setKeys("search", ["F3"]);
+  t.form.setKeys("search", [...defaultKeys.search]);
+  t.form.set("terminal.scrollback", "2000");
+  const form = settingsForm({ values: { "terminal.font_size": 18, "terminal.scrollback": 500 }, keys: { search: ["F4"] }, stamps: { keys: "2" } });
+  t.answer({ saved: undefined, form, changed: ["terminal.scrollback"] });
+  await t.form.save();
+  expect([t.form.value("terminal.font_size"), t.form.keysOf("search").names]).toEqual([18, ["F4"]]);
+  t.answer({ form });
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "terminal.scrollback": 2000 });
+});
+
+test("closing the window asks while the settings screen holds changes", async () => {
+  const t = await open();
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  t.ws.openSettings();
+  t.ws.configuring!.unsaved = () => t.form.unsaved;
+  t.form.set("terminal.font_size", "20");
+  await t.ws.requestExit(destroy);
+  expect(t.ws.confirm?.message).toContain("設定の変更は保存されていません");
+  expect(destroy).not.toHaveBeenCalled();
+  t.ws.confirm!.cancel?.();
+  t.ws.confirm = undefined;
+  t.form.set("terminal.font_size", "15");
+  await t.ws.requestExit(destroy);
+  await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
+});
+
+test("if only the key fails, the rest is saved and the key alone is sent again", async () => {
+  const t = await open();
+  t.form.set("notifications.ai.url", " https://a.example/v1 ");
+  t.form.set("notifications.ai.model", "m");
+  t.form.key = "secret";
+  const form = settingsForm({ values: { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" }, stamps: { a: "2" } });
+  const saved = { ...t.ws.settings, agent_text: false };
+  t.answer({ form, saved, keyError: "cannot store" });
+  await t.form.save();
+  expect(t.sent()).toMatchObject({ values: { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" }, aiKey: "secret" });
+  expect(t.ws.settings.agent_text).toBe(false);
+  expect(t.form.message).toBe("cannot store");
+  expect(t.close).not.toHaveBeenCalled();
+  t.answer({ form, saved: undefined });
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: {}, aiKey: "secret", stamps: { a: "2" } });
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("deleting the key can be taken back, and an emptied address and model are removed", async () => {
+  const t = await open(settingsForm({ values: { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" }, hasKey: true }));
+  t.form.forgetKey = true;
+  t.form.forgetKey = false;
+  t.form.dismiss();
+  expect(t.close).toHaveBeenCalledOnce();
+  t.form.forgetKey = true;
+  t.form.set("notifications.ai.url", "");
+  t.form.set("notifications.ai.model", " ");
+  t.answer();
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: { "notifications.ai.url": null, "notifications.ai.model": null }, aiKey: "", stamps: t.stamps });
+});
+
+test("a key from the file goes to a new address only after a question", async () => {
+  const t = await open(settingsForm({
+    values: { "notifications.ai.url": "https://a.example/v1", "notifications.ai.model": "m" }, keySource: "file",
+  }));
+  t.form.set("notifications.ai.url", "https://b.example/v1");
+  await t.form.save();
+  expect(t.form.question).toBe("keyTarget");
+  expect(t.form.newAddress).toBe("https://b.example/v1");
+  expect(t.save).not.toHaveBeenCalled();
+  t.form.dismiss();
+  expect(t.form.question).toBeUndefined();
+  await t.form.save();
+  t.answer();
+  await t.form.save(true);
+  expect(t.sent().values).toEqual({ "notifications.ai.url": "https://b.example/v1" });
+  t.form.set("notifications.ai.url", "");
+  t.form.set("notifications.ai.model", "");
+  t.answer();
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledTimes(2);
+});
+
+test("the language is saved by itself, after the settings, and its error keeps the screen", async () => {
+  const t = await open();
+  t.form.language = "en";
+  await t.form.save();
+  expect(t.save).not.toHaveBeenCalled();
+  expect(t.ws.locale).toBe("en");
+  expect(t.close).toHaveBeenCalledOnce();
+
+  t.form.language = "ja";
+  t.form.set("terminal.font_size", "20");
+  t.answer({ form: settingsForm({ values: { "terminal.font_size": 20 } }) });
+  vi.mocked(ipc.setLanguage).mockRejectedValueOnce(new Error("no room"));
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledOnce();
+  expect([t.form.message, t.form.language, t.ws.messages]).toEqual(["no room", "ja", []]);
+  expect(t.close).toHaveBeenCalledOnce();
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledOnce();
+  expect(t.ws.locale).toBe("ja");
+  expect(t.close).toHaveBeenCalledTimes(2);
+});
+
+test("the language is not touched if the settings were refused", async () => {
+  const t = await open();
+  t.form.language = "en";
+  t.form.set("terminal.font_size", "20");
+  t.answer({ saved: undefined, changed: ["terminal.font_size"] });
+  await t.form.save();
+  expect(ipc.setLanguage).not.toHaveBeenCalled();
+});
+
+test("nothing is sent twice or closed while a save runs, and a late answer still applies", async () => {
+  const t = await open();
+  const answer = deferred<Outcome>();
+  t.save.mockReturnValueOnce(answer.promise);
+  t.form.set("terminal.font_size", "20");
+  const saving = t.form.save();
+  await t.form.save();
+  t.form.dismiss();
+  press(t.form, "Escape");
+  expect(t.save).toHaveBeenCalledOnce();
+  expect(t.close).not.toHaveBeenCalled();
+  answer.resolve({ form: settingsForm(), saved: { ...t.ws.settings, agent_text: false }, changed: [], invalid: [] });
+  await saving;
+  expect(t.ws.settings.agent_text).toBe(false);
+});
+
+test("a file with an error is read again and then accepts changes", async () => {
+  const t = await open(settingsForm({ error: "line 7" }));
+  expect(t.form.error).toBe("line 7");
+  t.form.language = "en";
+  await t.form.save();
+  expect(t.save).not.toHaveBeenCalled();
+  expect(t.close).toHaveBeenCalledOnce();
+  vi.mocked(ipc.settingsForm).mockResolvedValue(settingsForm());
+  await t.form.read();
+  expect(t.form.error).toBe("");
+});
+
+test("Esc closes at once without a change and asks with one, and a second Esc goes back", async () => {
+  const t = await open();
+  t.form.set("terminal.font_size", "20");
+  expect(press(t.form, "Escape")).toBe(true);
+  expect(t.form.question).toBe("discard");
+  press(t.form, "Escape");
+  expect(t.form.question).toBeUndefined();
+  expect(t.close).not.toHaveBeenCalled();
+  t.form.set("terminal.font_size", "15");
+  press(t.form, "Escape", { isComposing: true });
+  expect(t.close).not.toHaveBeenCalled();
+  press(t.form, "Escape");
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+const own = [
+  { from: 0, name: "Web", command: "pnpm run dev", shell: "wsl:Ubuntu", directory: "~/dev" },
+  { from: 2, name: "codex", command: "codex --search" },
+  { from: 3, name: "Notes", directory: "/notes" },
+];
+const names = (form: SettingsForm) => form.profiles.map(row => row.name);
+
+test("the built-in profiles come first, one of the user takes their place, and the others are moved in the order of the file", async () => {
+  const t = await open(settingsForm({ profiles: own }));
+  expect(names(t.form)).toEqual(["Claude Code", "codex", "Web", "Notes"]);
+  expect(t.form.profiles.map(row => [!!row.builtIn, t.form.isOwn(row)])).toEqual([[true, false], [true, true], [false, true], [false, true]]);
+  const web = t.form.profiles[2]!;
+  expect(t.form.neighbour(web, -1)).toBeUndefined();
+  t.form.moveProfile(web, 1);
+  expect(names(t.form)).toEqual(["Claude Code", "codex", "Notes", "Web"]);
+  t.answer();
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: {}, stamps: t.stamps, profiles: [own[2], own[1], own[0]] });
+});
+
+test("moving a profile there and back changes nothing", async () => {
+  const t = await open(settingsForm({ profiles: own }));
+  t.form.moveProfile(t.form.profiles[2]!, 1);
+  t.form.moveProfile(t.form.profiles[3]!, -1);
+  await t.form.save();
+  expect(t.save).not.toHaveBeenCalled();
+});
+
+test("a built-in profile is written only once it differs, and its default comes back without it", async () => {
+  const t = await open(settingsForm({ profiles: own }));
+  const [claude, codex] = t.form.profiles;
+  t.form.setProfile(claude!, "command", "claude --continue");
+  t.form.setProfile(claude!, "command", "claude");
+  await t.form.save();
+  expect(t.save).not.toHaveBeenCalled();
+  t.form.setProfile(claude!, "command", "claude --continue");
+  t.form.restoreProfile(codex!);
+  t.answer();
+  await t.form.save();
+  expect(t.sent().profiles).toEqual([own[0], own[2], { name: "Claude Code", command: "claude --continue" }]);
+});
+
+test("a new profile needs a name, may have one that exists, and leaves out what is empty", async () => {
+  const t = await open(settingsForm({ profiles: own }));
+  t.form.addProfile();
+  const row = t.form.profiles.at(-1)!;
+  expect(t.form.editing).toBe(row.id);
+  t.form.editing = undefined;
+  t.form.section = "keys";
+  await t.form.save();
+  expect(t.form.wrong).toEqual({ [`profiles.${row.id}.name`]: "名前を入力してください。" });
+  expect([t.form.section, t.form.editing]).toEqual(["profiles", row.id]);
+  expect(t.save).not.toHaveBeenCalled();
+  t.form.setProfile(row, "name", " Web ");
+  t.form.setProfile(row, "shell", "pwsh");
+  t.answer();
+  await t.form.save();
+  expect(t.sent().profiles).toEqual([...own, { name: "Web", shell: "pwsh" }]);
+});
+
+test("a refused profile is found by its place in the list that was sent", async () => {
+  const t = await open(settingsForm({ profiles: own }));
+  const notes = t.form.profiles[3]!;
+  t.form.removeProfile(t.form.profiles[2]!);
+  t.form.setProfile(notes, "shell", "wsl");
+  t.answer({ saved: undefined, form: settingsForm({ profiles: own }), invalid: ["profiles.1.directory"] });
+  await t.form.save();
+  expect(t.form.wrong).toEqual({ [`profiles.${notes.id}.directory`]: "この値は使えません。" });
+  expect(t.form.editing).toBe(notes.id);
+  t.form.setProfile(notes, "shell", "");
+  expect(t.form.wrong).toEqual({});
+});
+
+test("after a change of the list in the file, each profile has its new place", async () => {
+  const t = await open(settingsForm({ profiles: own }));
+  t.form.setProfile(t.form.profiles[3]!, "directory", "/other");
+  const profiles = [{ from: 0, name: "Added" }, { from: 1, name: "Notes", directory: "/changed" }, { ...own[0]!, from: 2 }];
+  t.answer({ saved: undefined, form: settingsForm({ profiles }), changed: ["profiles"] });
+  await t.form.save();
+  expect(t.form.message).toContain("プロファイル。");
+  expect(t.form.message).toContain("プロファイルは一覧ごと置き換えるので、ファイルで加えた変更は消えます。");
+  t.answer();
+  await t.form.save();
+  expect(t.sent().profiles).toEqual([{ ...own[0], from: 2 }, { name: "codex", command: "codex --search" }, { from: 1, name: "Notes", directory: "/other" }]);
+});
+
+test("a recorded key is added, a wrong one waits on, and Esc ends only the recording", async () => {
+  const t = await open();
+  t.form.record("new_tab");
+  expect(press(t.form, "Control", { ctrlKey: true })).toBe(true);
+  expect(t.form.recording).toBe("new_tab");
+  press(t.form, "a");
+  expect([t.form.recording, t.form.unusable]).toEqual(["new_tab", true]);
+  press(t.form, "c", { ctrlKey: true });
+  expect(t.form.recording).toBe("new_tab");
+  press(t.form, "Escape");
+  expect(t.form.recording).toBeUndefined();
+  expect(t.close).not.toHaveBeenCalled();
+  expect(press(t.form, "Escape", { repeat: true })).toBe(true);
+  expect(t.close).not.toHaveBeenCalled();
+  t.form.record("new_tab");
+  expect(press(t.form, "Tab")).toBe(false);
+  expect(t.form.recording).toBeUndefined();
+  t.form.record("new_tab");
+  expect(press(t.form, "Tab", { shiftKey: true })).toBe(false);
+  expect(t.form.recording).toBeUndefined();
+  t.form.record("new_tab");
+  expect(t.form.unusable).toBe(false);
+  expect(press(t.form, "F5")).toBe(true);
+  expect(press(t.form, "F5", { repeat: true })).toBe(true);
+  expect(press(t.form, "F5")).toBe(false);
+  expect(t.form.keysOf("new_tab").names).toEqual(["Ctrl+Shift+T", "F5"]);
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "keys.new_tab": ["Ctrl+Shift+T", "F5"] });
+});
+
+test("keys are removed, given back their default and unchanged after a way there and back", async () => {
+  const t = await open(settingsForm({ keys: { search: ["ctrl+shift+f", "f3"], copy: [] } }));
+  expect(t.form.keysOf("search")).toMatchObject({ names: ["Ctrl+Shift+F", "F3"], isSet: true });
+  expect(t.form.keysOf("copy")).toMatchObject({ names: [], isSet: true, taken: [] });
+  expect(t.form.keysOf("rename")).toMatchObject({ names: ["F2"], isSet: false });
+  t.form.removeKey("search", "F3");
+  t.form.addKey("search", "F3");
+  t.form.addKey("rename", "F4");
+  t.form.removeKey("rename", "F4");
+  expect(t.form.keysOf("rename").isSet).toBe(false);
+  await t.form.save();
+  expect(t.save).not.toHaveBeenCalled();
+  t.form.setKeys("copy", null);
+  t.form.removeKey("rename", "F2");
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "keys.copy": null, "keys.rename": [] });
+});
+
+test("two actions with the same key both say so and are not saved", async () => {
+  const t = await open();
+  t.form.addKey("new_tab", "F9");
+  t.form.addKey("search", "F9");
+  expect(t.form.keysOf("new_tab").doubles).toEqual(["「すべてのタブを検索」と同じキーです。"]);
+  expect(t.form.keysOf("search").doubles).toEqual(["「新しいタブのダイアログを開く」と同じキーです。"]);
+  await t.form.save();
+  expect(t.save).not.toHaveBeenCalled();
+  expect(t.form.section).toBe("keys");
+  t.form.removeKey("search", "F9");
+  expect(t.form.keysOf("new_tab").doubles).toEqual([]);
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "keys.new_tab": ["Ctrl+Shift+T", "F9"] });
+});
+
+test("a double of the file stops no other change until one of the two is touched", async () => {
+  const t = await open(settingsForm({ keys: { new_tab: ["F9"], search: ["F9"] } }));
+  expect(t.form.keysOf("search").doubles).toEqual([]);
+  t.form.addKey("paste", "F8");
+  t.answer({ form: settingsForm({ keys: { new_tab: ["F9"], search: ["F9"], paste: ["Ctrl+V", "F8"] } }) });
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "keys.paste": ["Ctrl+V", "F8"] });
+  t.form.addKey("search", "F10");
+  expect(t.form.keysOf("new_tab").doubles).toHaveLength(1);
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledOnce();
+});
+
+test("a default that another action has now is shown as taken and is no double", async () => {
+  const t = await open();
+  t.form.addKey("rename", defaultKeys.new_tab[0]!);
+  expect(t.form.keysOf("new_tab")).toEqual({
+    names: [], isSet: false, doubles: [], taken: ["既定の Ctrl+Shift+T は「名前を変更」で使っています。"],
+  });
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "keys.rename": ["F2", "Ctrl+Shift+T"] });
+});

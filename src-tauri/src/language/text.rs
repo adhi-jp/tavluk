@@ -180,6 +180,10 @@ catalog! {
             "AI のキーを保存できません。保存先の権限を確認してください。",
             "Could not save the AI key. Check write permissions for the destination."
         ),
+        AiKeyFromFile => (
+            "tavluk.toml にキーの取得方法が指定されています。入力するには api_key_env と api_key_command を削除してください。",
+            "tavluk.toml says where the key comes from. Remove api_key_env and api_key_command to enter a key."
+        ),
         AiCheckUrl => ("notifications.ai.url を確認してください。", "Check notifications.ai.url."),
         AiNeedsHttps => (
             "AI のキーを送るには接続先を HTTPS に変更してください。",
@@ -415,6 +419,10 @@ formatted! {
     settings_create_failed(error: impl Display) => (
         "tavluk.toml を作成できません。保存先の権限を確認してください。({})",
         "Could not create tavluk.toml. Check write permissions for the destination. ({})"
+    ),
+    settings_save_failed(error: impl Display) => (
+        "tavluk.toml を保存できません。ほかのプログラムが使用中でないか、書き込めるかを確認してください。({})",
+        "Could not save tavluk.toml. Check that no other program uses it and that you may write to it. ({})"
     ),
     settings_read_failed(error: impl Display) => (
         "tavluk.toml を読めません。ファイルと権限を確認してください。({})",

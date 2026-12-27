@@ -4,7 +4,7 @@ English | [日本語](docs/README.ja.md)
 
 Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. The pane on the right searches the text of all tabs, and shows the changed files of the Git repository and images that appear in the terminal.
 
-Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar. Tavluk remembers your choice. Names that you typed do not change.
+Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar or under **General** in the [settings](#settings). Tavluk remembers your choice. Names that you typed do not change.
 
 Requirements
 
@@ -33,7 +33,7 @@ Tavluk is installed for the current user only. It updates itself to new versions
 | **∨** to the right of **New tab** | A menu opens. Choose a [profile](#open-a-profile) such as **Claude Code**, or a shell in its home folder |
 | **Duplicate tab** in the menu of a tab, or `Ctrl+Shift+D` for the selected tab | A tab with the same shell opens directly below, in the current folder of that tab (if that folder cannot be used or is on the network, in its start folder). The tab name and startup command are not copied. The notification list cannot be duplicated |
 
-The dialog starts with the shell and folder of `[new_tab]` in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. The line above the buttons says what will open, or what is missing.
+The dialog starts with the shell and folder that are set under **New tab** in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. The line above the buttons says what will open, or what is missing.
 
 | Item | Content |
 |---|---|
@@ -46,7 +46,7 @@ The suggestions are the folders of your tabs, followed by up to 100 recently ope
 
 #### Open a profile
 
-The menu under **∨** lists your [profiles](#profiles), then PowerShell, Windows PowerShell and each WSL distribution. The shells open in the home folder. **Edit profiles** opens the settings file.
+The menu under **∨** lists your [profiles](#profiles), then PowerShell, Windows PowerShell and each WSL distribution. The shells open in the home folder. **Edit profiles** opens the settings at **Profiles**.
 
 A profile with a folder opens in that folder. A profile without one, such as the built-in **Claude Code** and **Codex**, opens in the current folder of the selected tab, with the shell of the profile or else of that tab. If the selected tab has not been started, its start folder is used.
 
@@ -278,7 +278,15 @@ The pane has three views, and the buttons at its top switch between them. **Sear
 
 ### Change the keys
 
-Write your keys under `[keys]` in the [settings file](#settings). When you save it, they also take effect in tabs that are already open.
+Open the settings with the button at the bottom right of the sidebar and choose **Keys**. After you save, the keys also take effect in tabs that are already open.
+
+- **Add key**: Press it, and then press the key that you want. `Esc` cancels. An action can have several keys.
+- **×** beside a key removes it.
+- **Restore default** appears for an action whose keys are written in the settings file.
+
+If you give the same key to two actions, both say **Same key as “…”**, and you can save only after you remove one of them.
+
+You can also write the keys under `[keys]` in the [settings file](#settings-file).
 
 ```toml
 [keys]
@@ -310,7 +318,7 @@ A list gives an action several keys, and `""` removes its key. What you write re
 | `rename` | `F2` | Rename (only on a row of the sidebar) |
 | `delete` | `Delete` | Close the tab or delete the group (only on a row of the sidebar) |
 
-How to write a key
+How to write a key in the file
 
 - Join `Ctrl`, `Alt`, `Shift` and the key with `+`. Upper and lower case and the order of `Ctrl`, `Alt` and `Shift` do not matter.
 - The key is a letter, a digit, a sign or one of these: `F1` to `F24`, `Enter`, `Tab`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right`. `Esc` and combinations with the Windows key or `AltGr` cannot be used.
@@ -322,8 +330,8 @@ What to expect
 
 - A key that you give to Tavluk no longer reaches the program in the terminal. A key that you remove goes to the program. The keys of `rename` and `delete` always go to the program while you are in the terminal.
 - `Ctrl+C` is fixed. It copies if there is a selection and otherwise goes to the program. You cannot give it to an action.
-- If you write the default key of another action, that action loses the key.
-- If you write the same key for two actions, the one that is higher in the table gets it. If a key is written incorrectly or cannot be used, the action keeps its default, as long as no other action has that key. In both cases, a message appears at the bottom of the screen.
+- If you use the default key of another action, that action loses the key.
+- If you write the same key for two actions in the file, the one that is higher in the table gets it. If a key is written incorrectly or cannot be used, the action keeps its default, as long as no other action has that key. In both cases, a message appears at the bottom of the screen.
 - Keys that are not in the table, such as the arrow keys in the sidebar, cannot be changed.
 
 ## Search
@@ -431,7 +439,7 @@ Press a Windows notification to go to its tab. There is one notification per tab
 
 A notification contains only the tab name, the state, the [content of answers and questions](#content-of-answers-and-questions), and messages that the agent sent to you. If a state notification has no text and the tab has an unread message to you, that message is shown on the third line.
 
-To stop the notifications, set `enabled = false` in `[notifications]` in the settings. The [notification list](#notification-list) still records them while they are stopped. If you turn off the notifications of Tavluk in the Windows settings, the warning **Could not show notifications** appears when Tavluk first tries to show a notification (once per start).
+To stop the notifications, clear **Show Windows notifications** under **Notifications** in the [settings](#settings) (`enabled = false` in `[notifications]` in the file). The [notification list](#notification-list) still records them while they are stopped. If you turn off the notifications of Tavluk in the Windows settings, the warning **Could not show notifications** appears when Tavluk first tries to show a notification (once per start).
 
 ### Content of answers and questions
 
@@ -446,7 +454,7 @@ From answers, Tavluk removes Markdown symbols such as those for headings, bold, 
 
 Codex shortens an answer to one line of up to 200 characters and a question to one line of up to 30 characters before it passes them on, so the rest and the line breaks are not shown. Depending on your Windows settings, the content of notifications is also shown on the lock screen.
 
-To leave the content out, set `agent_text = false` in `[notifications]` in the settings. For Codex, this takes effect in tabs that you open after that. [Messages to you](#send-notifications-from-an-agent) that an agent or a program sends still appear in notifications with this setting. To stop all Windows notifications, set `enabled = false`.
+To leave the content out, clear **Include the content of answers and questions** under **Notifications** in the [settings](#settings) (`agent_text = false` in `[notifications]` in the file). For Codex, this takes effect in tabs that you open after that. [Messages to you](#send-notifications-from-an-agent) that an agent or a program sends still appear in notifications with this setting. To stop all Windows notifications, clear **Show Windows notifications**.
 
 Tavluk does not change `CLAUDE.md`, `AGENTS.md` or the configuration files of the agents. Instead, it does the following, only inside its tabs.
 
@@ -459,17 +467,10 @@ Tavluk normally adds `--no-daemon` with either this option or the option for [me
 
 You can also have an AI of your choice write a short text, only for **Done** notifications. You can use spare API credits or an AI that runs on your own computer. This is off by default.
 
-1. Write the address and the model in the settings.
+1. Open the settings with the button at the bottom right of the sidebar, and choose **Notifications**.
+2. Under **Let an AI write the notification text**, fill in **Endpoint** and **Model**. You can specify any service that works with the Chat Completions format of OpenAI.
 
-   ```toml
-   [notifications.ai]
-   url = "http://127.0.0.1:11434/v1"
-   model = "name of the model"
-   ```
-
-   You can specify any service that works with the Chat Completions format of OpenAI.
-
-   | Service | `url` | Key |
+   | Service | **Endpoint** | Key |
    |---|---|---|
    | Ollama | `http://127.0.0.1:11434/v1` | Not needed |
    | LM Studio | `http://127.0.0.1:1234/v1` | Not needed |
@@ -478,28 +479,41 @@ You can also have an AI of your choice write a short text, only for **Done** not
    | Gemini API | `https://generativelanguage.googleapis.com/v1beta/openai` | Needed |
    | OpenRouter | `https://openrouter.ai/api/v1` | Needed |
 
-2. If a key is needed, provide it in one of the following ways. You cannot write the key itself in `tavluk.toml`.
+3. If a key is needed, paste it into **Key**. Then press **Save**.
 
-   - **Register it in Tavluk:** Press **AI key** in the [notification list](#notification-list), paste the key and save it. It is encrypted with a Windows function and stored in `%APPDATA%\app.adhi.tavluk\ai-key.bin`. It cannot be decrypted on another PC or by another user. Programs that run as the same user can decrypt it.
-   - **Use an environment variable:** Write the name of the variable in the settings. After you change the variable, restart Tavluk.
+To turn it off, empty both **Endpoint** and **Model**.
 
-     ```toml
-     api_key_env = "TAVLUK_AI_KEY"
-     ```
+The key is not written to the settings file. It is encrypted with a Windows function and stored in `%APPDATA%\app.adhi.tavluk\ai-key.bin`. It cannot be decrypted on another PC or by another user. Programs that run as the same user can decrypt it. The screen never shows it again, only **Registered**. While the AI is on, **AI key** in the [notification list](#notification-list) also leads to this field. To delete the key, select **Delete the registered key** and save.
 
-     Environment variables are also passed on to the agents in the tabs. With a name such as `OPENAI_API_KEY`, an agent may use that key too, so choose a name that is used only for this purpose.
+The registered key is used only for the address for which it was registered. If you change **Endpoint** and the new address needs a key, enter the key again.
 
-   - **Get it from an external command:** Write a command that prints the key to standard output, such as the CLI of a password manager, split into the program and its arguments.
+In the [settings file](#settings-file), the address and the model look like this.
 
-     ```toml
-     api_key_command = ["op", "read", "op://Private/OpenAI/credential"]
-     ```
+```toml
+[notifications.ai]
+url = "http://127.0.0.1:11434/v1"
+model = "name of the model"
+```
 
-     Write a command inside WSL like `["wsl.exe", "pass", "show", "openai"]`, and write a `.cmd` program with its extension. No shell is used, so `|` and `$variable` do not work. A sign-in that you made in a terminal is not carried over, so the command must work without keyboard input when Tavluk starts it. The command runs in your Windows home folder. It must print only the key, on one line, and end with exit code 0. The key that is received is not kept in a file, and it is reused until you exit Tavluk. If the service rejects the key, the command is run again the next time an answer ends. If authentication takes long, increase `timeout`.
+Instead of registering a key, you can write in the file where Tavluk gets it. You cannot write the key itself in the file.
 
-   You can write only one of `api_key_env` and `api_key_command`. While one of them is written, the registered key is not used. To delete the registered key, press **Delete** in **AI key** before you write one of them.
+- **Use an environment variable:** Write the name of the variable. After you change the variable, restart Tavluk.
 
-   The registered key is used only for the `url` for which it was registered. If you change `url`, register the key again, or change `api_key_env` or `api_key_command` to the one for the new address.
+  ```toml
+  api_key_env = "TAVLUK_AI_KEY"
+  ```
+
+  Environment variables are also passed on to the agents in the tabs. With a name such as `OPENAI_API_KEY`, an agent may use that key too, so choose a name that is used only for this purpose.
+
+- **Get it from an external command:** Write a command that prints the key to standard output, such as the CLI of a password manager, split into the program and its arguments.
+
+  ```toml
+  api_key_command = ["op", "read", "op://Private/OpenAI/credential"]
+  ```
+
+  Write a command inside WSL like `["wsl.exe", "pass", "show", "openai"]`, and write a `.cmd` program with its extension. No shell is used, so `|` and `$variable` do not work. A sign-in that you made in a terminal is not carried over, so the command must work without keyboard input when Tavluk starts it. The command runs in your Windows home folder. It must print only the key, on one line, and end with exit code 0. The key that is received is not kept in a file, and it is reused until you exit Tavluk. If the service rejects the key, the command is run again the next time an answer ends. If authentication takes long, increase `timeout`.
+
+You can write only one of `api_key_env` and `api_key_command`. While one of them is written, the registered key is not used, and the screen has no field for a key. If you then change **Endpoint** on the screen, Tavluk asks before it saves, because the key from the file goes to the new address.
 
 A notification that the AI wrote is labeled **Done (AI)**. **Its content can be wrong.** In the [notification list](#notification-list), the tidied original appears immediately, and it is replaced when the text of the AI is ready. Press **Show original** to read the original instead of the summary. If Tavluk is in front when the text is ready, the completion is not shown in Windows.
 
@@ -511,9 +525,9 @@ An untitled message to you that coincides with a completion report without text 
 | What is sent | The first 4000 characters of the answer (200 characters for Codex) and a fixed instruction. The tab name, the folder, and the content of questions and approvals are not added. If they are written in this part of the answer, they are sent with it |
 | Encryption | With `https`, the connection is encrypted. If you connect to an AI on another PC with `http`, the content of answers is sent without encryption. Use this only on a network that you trust |
 | Waiting time | 10 seconds by default. If the text is not ready in time or the call fails, the tidied original is shown. The reason for a failure is shown once in the window |
-| Where the key is sent | Only to the `url` in the settings. It must be `https` or on this PC (`127.0.0.1`, `localhost`) |
+| Where the key is sent | Only to the address in the settings. It must be `https` or on this PC (`127.0.0.1`, `localhost`) |
 
-An AI on your own computer can take time to load the model, and the first call may not be ready in time. Increase `timeout`, or keep the model loaded with the settings of the server. A model that thinks before it answers is slower by the time that it thinks. With Ollama and some others, you can turn this off by adding the following to the same `[notifications.ai]`.
+An AI on your own computer can take time to load the model, and the first call may not be ready in time. Increase **Seconds to wait** (`timeout` in the file), or keep the model loaded with the settings of the server. A model that thinks before it answers is slower by the time that it thinks. With Ollama and some others, you can turn this off by adding the following to the same `[notifications.ai]` in the file.
 
 ```toml
 timeout = 20
@@ -570,12 +584,7 @@ If a notification without a title and a state report without text arrive in the 
 
 Claude Code and Codex that run in different tabs can send each other messages and receive replies. This guide calls such a message between agents a "tab message". Tab messages also work between two Claude Code agents or two Codex agents, and between Windows and WSL. They are off by default.
 
-1. In the settings, write the range in which tab messages can be exchanged. If the settings file already has `[agents]`, you only need to delete the leading `# ` from the `# messages` line below it.
-
-   ```toml
-   [agents]
-   messages = "group"   # Between tabs in the same group. With "all", all tabs
-   ```
+1. Under **Agents** in the [settings](#settings), choose the range in which tab messages can be exchanged for **Messages between agents**: **Same group** or **All tabs**. In the settings file, this is `messages = "group"` or `messages = "all"` in `[agents]`.
 
 2. Reopen the tabs that will use tab messages, and start the agent as usual by typing `claude` or `codex`. Codex reads tab messages automatically only after it has finished its first request.
 3. Ask one of the agents in everyday words.
@@ -598,15 +607,9 @@ The agents are told to choose the one agent that seems to know most and to ask i
 
 They are told not to send tab messages for things that they can find out themselves, to ask for opinions, or to hand over work. In its answer, the agent tells you what it asked and what it learned.
 
-To have tab messages sent only when you ask, write the following and reopen the tabs. Questions that arrive are still answered automatically with this setting.
+To have tab messages sent only when you ask, clear **Let agents send messages on their own if necessary** under **Agents** in the [settings](#settings) (`auto_send = false` in `[agents]` in the file) and reopen the tabs. Questions that arrive are still answered automatically with this setting.
 
-```toml
-[agents]
-messages = "group"
-auto_send = false
-```
-
-Both the conditions for sending on its own and `auto_send = false` are instructions to the agent. The agent decides whether to send, so it does not always follow the instructions. To stop tab messages with certainty, set `messages = "off"`. Claude Code has its own feature for exchanges between Claude Code agents, and the settings of Tavluk do not stop that feature.
+Both the conditions for sending on its own and this setting are instructions to the agent. The agent decides whether to send, so it does not always follow the instructions. To stop tab messages with certainty, set **Messages between agents** to **Off**. Claude Code has its own feature for exchanges between Claude Code agents, and the settings of Tavluk do not stop that feature.
 
 ### When a tab message arrives
 
@@ -668,7 +671,7 @@ Tab messages do not appear in Windows notifications. When work that a tab messag
 - One tab message can have up to 4000 characters. For longer content, send the location of a file. If you split the text, each part counts as a separate message.
 - Only the conversation that is on the screen can exchange tab messages. Subagents, `claude -p` and `codex exec` are excluded.
 
-When you set `messages = "off"`, tab messages stop within 1 second, and unclaimed ones become **Undelivered**. A handoff already in progress can still complete. To use tab messages again, turn them back on and open new tabs.
+When you set **Messages between agents** to **Off** (`messages = "off"` in the file), tab messages stop within 1 second, and unclaimed ones become **Undelivered**. A handoff already in progress can still complete. To use tab messages again, turn them back on and open new tabs.
 
 In Claude Code tabs, the environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes Claude Code load the plugin for tab messages.
 
@@ -705,11 +708,21 @@ If the power went off during an update and Tavluk or its tabs no longer open, ex
 
 To go back to an earlier version, run the installer of that version. The version that you left is not installed automatically again, but a still newer version is installed when it is released. If you installed a version by hand, start it once before you go back. If you go back without ever starting it, there is no record of it, and the same version may be installed automatically again.
 
-To stop automatic updates, set `auto = false` in `[update]` in the settings. Tavluk then neither checks for updates nor installs them. It still records the installed version at startup. This way, if you go back from a version that you installed by hand, that version is not installed automatically again. When you set it back to `true`, the checks resume when the settings are read again or at the next start.
+To stop automatic updates, clear **Check for updates and install them automatically** under **General** in the [settings](#settings) (`auto = false` in `[update]` in the file). Tavluk then neither checks for updates nor installs them. It still records the installed version at startup. This way, if you go back from a version that you installed by hand, that version is not installed automatically again. When you turn it on again, the checks resume.
 
 ## Settings
 
-The settings file is `%APPDATA%\app.adhi.tavluk\tavluk.toml`. You can open it with the settings button at the bottom right of the sidebar. When you save it, the changes take effect in about 1 second. No restart is needed.
+Open the settings with the button at the bottom right of the sidebar. Choose a section on the left, change what you want, and press **Save**. No restart is needed. Items that take effect only in tabs that you open afterwards say so. **Cancel** and `Esc` close the screen. If you changed something, Tavluk asks first, also when you close the window.
+
+The screen writes to the [settings file](#settings-file). What you wrote there by hand stays, comments included. Only comments inside a value that you change and comments that belong to an item or a profile that you remove go with it. You can also edit the file yourself. **Open the settings file** opens it.
+
+- `options`, `api_key_env` and `api_key_command` for [the AI that writes the notification text](#let-an-ai-write-the-notification-text) are only in the file.
+- If an item that you changed on the screen was also changed in the file after you opened the screen, nothing is saved at first, and a message names the item. Press **Save** again to replace it with the value on the screen. Profiles are replaced as a whole list.
+- If the file has an error in the format, you can change only the language on the screen until you correct the file.
+
+### Settings file
+
+The settings file is `%APPDATA%\app.adhi.tavluk\tavluk.toml`. When you save it, the changes take effect in about 1 second.
 
 If you delete the whole line of an item such as tab messages or automatic updates, it can take a little longer to take effect. To stop them immediately, write `messages = "off"` for tab messages or `auto = false` for automatic updates, and save.
 
@@ -773,7 +786,11 @@ If there is a mistake, the reason appears at the bottom of the screen. It disapp
 
 ### Profiles
 
-A profile is something that you often start, such as an agent or a development server. **Claude Code** (`claude`) and **Codex** (`codex`) are built in. To add your own, write one `[[profiles]]` block for each in the settings. They appear in the [menu beside **New tab**](#open-a-profile).
+A profile is something that you often start, such as an agent or a development server. **Claude Code** (`claude`) and **Codex** (`codex`) are built in. All profiles appear in the [menu beside **New tab**](#open-a-profile).
+
+To add your own, choose **Profiles** in the [settings](#settings) and press **Add**. **Edit**, **Move up**, **Move down** and **Delete** change the list. The built-in ones always come first. You can edit them too, and **Restore default** brings back the original.
+
+In the settings file, each profile is one `[[profiles]]` block.
 
 | Key | Content |
 |---|---|
@@ -786,7 +803,7 @@ Under **Run** in the **New tab** dialog, you choose only the command of a profil
 
 ### Other files
 
-Your language choice is saved in `language.json` in the same folder. The layout of groups and tabs is saved automatically in `layout.json`, and your answers about trust and the recently opened folders in `folders.json`, also in the same folder. You do not need to edit them by hand. If `folders.json` cannot be read, Tavluk shows a warning, keeps the file under another name, and turns Git off until you trust the repositories again.
+Your language choice is saved in `language.json` in the folder of the settings file. The layout of groups and tabs is saved automatically in `layout.json`, and your answers about trust and the recently opened folders in `folders.json`, also in the same folder. You do not need to edit them by hand. If `folders.json` cannot be read, Tavluk shows a warning, keeps the file under another name, and turns Git off until you trust the repositories again.
 
 ## Closing tabs and the app
 
@@ -812,7 +829,7 @@ Sessions are not saved. To continue a conversation, reopen the tab and use the r
 | `tavluk-notify.exe` is not found when the WSL shell is not bash, or when you started `wsl` inside a PowerShell tab | Run it as `"$TAVLUK_BIN/tavluk-notify.exe"` |
 | The completion notification of Claude Code does not show the content of the answer | Update Claude Code to 2.1.280 or later. If you set `CLAUDE_CODE_PLUGIN_DIRS` in `.bashrc` or a similar file, keep the original value and add to it (`export CLAUDE_CODE_PLUGIN_DIRS="$CLAUDE_CODE_PLUGIN_DIRS:<your folder>"`) |
 | The notification of Codex does not show the content of the answer | Start it by typing `codex` in a PowerShell or bash tab. Codex started from a script or from a WSL shell other than bash does not get the option |
-| **Could not generate notification text** appears | Read the reason that follows it, and check `url` and `model` in the settings, the key, and whether the AI on your own computer is running. If the text was not ready in time, increase `timeout` |
+| **Could not generate notification text** appears | Read the reason that follows it, and check **Endpoint**, **Model** and **Key** under **Notifications** in the settings, and whether the AI on your own computer is running. If the text was not ready in time, increase **Seconds to wait** |
 | The other agent for a tab message is not found. Even if an agent is running, other tabs cannot see it unless it has loaded the tool for tab messages | In a tab that you opened after turning the setting on, start the agent by typing `claude` or `codex`. With `group`, put the tabs in the same group. Codex started from a script or from a WSL shell other than bash cannot use tab messages |
 | When the hooks of Claude Code are disabled (`disableAllHooks`), it does not start automatically when a tab message arrives. A confirmation may also appear when it uses the tool for tab messages | Enable the hooks, or open the tab and enter `Check the Tavluk tab messages` |
 | Codex does not start because of an error about `-c` or `--no-daemon`, which Tavluk adds | Update Codex to 0.156.0 or later. If the error appears with a newer version, set `agent_text = false` and `messages = "off"` in the settings, and reopen the tab |

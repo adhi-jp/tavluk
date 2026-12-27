@@ -14,6 +14,7 @@
   import StartPane from "./components/StartPane.svelte";
   import Notices from "./components/Notices.svelte";
   import NewTab from "./components/NewTab.svelte";
+  import Settings from "./components/Settings.svelte";
   import Confirm from "./components/Confirm.svelte";
   import Icon from "./components/Icon.svelte";
 
@@ -123,4 +124,5 @@
 {#if ws.view}<Pane {ws}/>{/if}
 {#if ws.openingImage}<OpenImage {ws} tab={ws.openingImage}/>{/if}
 {#if ws.creating}<NewTab {ws} request={ws.creating}/>{/if}
+{#if ws.configuring}<Settings {ws} request={ws.configuring}/>{/if}
 {#if ws.confirm}<Confirm {ws}/>{/if}

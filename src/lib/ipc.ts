@@ -2,7 +2,7 @@ import type { Language, LanguagePreference } from "./language";
 import type { Layout, Profile } from "./model";
 import type { Letter } from "./letters.svelte";
 import type { Notice } from "./notices.svelte";
-import type { Settings } from "./settings";
+import type { Change as SettingsChange, Form, InstalledFont, Outcome, Settings } from "./settings";
 import { invoke } from "@tauri-apps/api/core";
 
 export type Shell = "pwsh" | "powershell" | "wsl" | `wsl:${string}`;
@@ -59,6 +59,9 @@ export const ipc = {
     invoke<void>("save_layout", { epoch, layout, flush }),
   settings: () => invoke<Settings | null>("refresh_settings"),
   edit: () => invoke<void>("open_settings"),
+  settingsForm: () => invoke<Form>("settings_form"),
+  saveSettings: (change: SettingsChange) => invoke<Outcome>("save_settings", { change }),
+  installedFonts: () => invoke<InstalledFont[]>("installed_fonts"),
   distributions: () => invoke<string[]>("distributions"),
   pick: () => invoke<string | null>("pick_directory"),
   validate: (profile: Profile, inherited?: string) => invoke<string>("validate_profile", { profile, inherited }),
@@ -68,8 +71,6 @@ export const ipc = {
   recentFolders: () => invoke<Profile[]>("recent_folders"),
   letters: (known: number[]) => invoke<{ on: boolean; list: LetterRow[] }>("letters", { known }),
   keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
-  hasAiKey: () => invoke<boolean>("has_ai_key"),
-  saveAiKey: (url: string, key: string | null) => invoke<void>("save_ai_key", { url, key }),
   writeNotice: (answer: string) => invoke<string | null>("write_notice", { answer }),
   notice: (id: number, notice: Toast | null) =>
     invoke<void>("notify_tab", { id, notice }),

@@ -10,6 +10,7 @@ import { Search } from "./search.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
 import { label, next } from "./attention";
 import { defaults, type Preset, type Settings } from "./settings";
+import type { Section } from "./settings-form.svelte";
 import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
   type Entry, type Group, type Launch, type Layout, type Profile } from "./model";
@@ -21,6 +22,8 @@ type Confirmation = { message: string; action: string; accept: () => void; cance
   place?: string; note?: string };
 // What the dialog starts with. checked: it begins with the question about trust.
 type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string };
+// field: the field of the key for the AI gets the focus.
+type Configuring = { section: Section; field?: "key"; unsaved?: () => boolean };
 type Tool = "search" | "git";
 export type View = Tool | "image";
 type Alert = { id: string; text: string };
@@ -54,6 +57,7 @@ export class Workspace implements Actions {
   messages = $state<string[]>([]);
   confirm = $state.raw<Confirmation>();
   creating = $state.raw<NewTab>();
+  configuring = $state.raw<Configuring>();
   private openingProfile = false;
   distributions = $state.raw<string[]>();
   distributionsFailed = $state(false);
@@ -237,7 +241,17 @@ export class Workspace implements Actions {
     return key ? `${text} (${key})` : text;
   }
 
-  async setLanguage(preference: LanguagePreference) {
+  openSettings(section: Section = "general", field?: "key") {
+    this.configuring ??= { section, field };
+  }
+
+  // Without settings, only the key for the AI is a new one.
+  settingsSaved(settings?: Settings) {
+    if (settings) this.apply(settings);
+    else this.writingState = { failed: false };
+  }
+
+  async setLanguage(preference: LanguagePreference, failed: (error: unknown) => void = this.report) {
     if (!this.ready || this.savingLanguage || this.quitting || this.stopped ||
         preference === this.language.preference) return;
     this.savingLanguage = true;
@@ -245,7 +259,7 @@ export class Workspace implements Actions {
       this.language = await ipc.setLanguage(preference);
       translateNames(this.layout, this.locale);
     } catch (error) {
-      this.report(error);
+      failed(error);
     } finally {
       this.savingLanguage = false;
     }
@@ -409,11 +423,6 @@ export class Workspace implements Actions {
     } else if (!quiet) this.showNotice(tab, added);
   }
 
-  async saveAiKey(url: string, key: string | null) {
-    await ipc.saveAiKey(url, key);
-    this.writingState = { failed: false };
-  }
-
   private async writeNotice(entry: Notice, answer: string, quiet: boolean) {
     this.writing.add(entry.tab);
     const state = this.writingState;
@@ -558,7 +567,7 @@ export class Workspace implements Actions {
   }
 
   private canFocus() {
-    return !this.editing && !this.creating && !this.confirm && !this.openingImage && !document.querySelector("dialog[open]");
+    return !this.editing && !this.creating && !this.configuring && !this.confirm && !this.openingImage && !document.querySelector("dialog[open]");
   }
 
   attention() {
@@ -845,9 +854,10 @@ export class Workspace implements Actions {
     if (this.confirm) return;
     const open = this.sessions.tabs.filter(tab => !tab.exited);
     const count = open.filter(tab => tab.busy || !tabs.includes(tab) || work.has(tab.key.id)).length;
-    if (count || (update && open.length)) {
+    const unsaved = !!this.configuring?.unsaved?.();
+    if (count || unsaved || (update && open.length)) {
       this.confirm = this.confirmation(
-        words => (count ? words.runningTabs(count) : "") + (update ? words.confirmUpdate : words.confirmExit),
+        words => (unsaved ? words.settingsLost : "") + (count ? words.runningTabs(count) : "") + (update ? words.confirmUpdate : words.confirmExit),
         words => update ? words.closeAndUpdate : words.closeAll, accept,
       );
     } else void accept();

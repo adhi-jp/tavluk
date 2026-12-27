@@ -6,6 +6,23 @@ export type Settings = {
   app: { font_families: string[] }; terminal: Font; new_tab: Profile; profiles: Preset[]; enabled: boolean; agent_text: boolean; auto_update: boolean;
   ai: { url: string; entered: boolean } | null; keys: Record<string, string[]>; errors: string[];
 };
+
+export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `new_tab.${keyof Profile}` | "update.auto" |
+  `agents.${"messages" | "auto_send"}` | `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout"}`;
+export type SettingValue = string | number | boolean | string[] | null;
+// from: the place in the list of the file.
+export type OwnProfile = { from?: number; name: string; command?: string; shell?: string; directory?: string };
+export type Form = {
+  error?: string; values: Record<SettingKey, SettingValue>; defaults: Record<SettingKey, SettingValue>; set: SettingKey[];
+  keys: Record<string, string[]>; stamps: Record<string, string>; profiles: OwnProfile[]; keySource: "entered" | "file"; hasKey: boolean; keyFits: boolean;
+};
+export type Change = {
+  values: Record<string, SettingValue>; profiles?: OwnProfile[]; stamps: Record<string, string>; aiKey?: string;
+};
+export type Outcome = { form: Form; saved?: Settings; changed: string[]; invalid: string[]; keyError?: string };
+// local: the name in the display language of Windows.
+export type InstalledFont = { name: string; local?: string; mono: boolean };
+
 export const defaults: Font = {
   scrollback: 1000, font_size: 15, line_height: 1,
   font_families: ["Cascadia Mono", "Consolas", "BIZ UDGothic", "MS Gothic", "Segoe UI Emoji", "monospace"],

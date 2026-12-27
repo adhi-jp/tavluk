@@ -166,10 +166,12 @@ pub async fn paste_text() -> Result<Option<String>, String> {
 
 use crate::{
     Desktop,
+    fonts::Font,
     language::{Language, Locale, Preference},
     layout::Layout,
     messages::{Messages, Page, RetainedIds},
-    settings::Settings,
+    settings::{Settings, Watcher},
+    settings_edit::{Change, Form, Outcome},
 };
 use tauri::{AppHandle, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -304,22 +306,44 @@ pub async fn save_layout(
     .await
 }
 
+/// Works on the settings and resumes the checks for updates if they are on again.
+fn with_settings<T>(
+    data: &Desktop,
+    task: impl FnOnce(&mut Watcher) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut watcher = data.settings.lock().unwrap();
+    let was_enabled = watcher.auto_update();
+    let result = task(&mut watcher)?;
+    if !was_enabled
+        && watcher.auto_update()
+        && let Some(service) = &data.update
+    {
+        service.resume_checks();
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub async fn refresh_settings(data: Data<'_>) -> Result<Option<Settings>, String> {
     let data = data.inner().clone();
-    blocking(move || {
-        let mut watcher = data.settings.lock().unwrap();
-        let was_enabled = watcher.auto_update();
-        let updated = watcher.refresh()?;
-        if !was_enabled
-            && watcher.auto_update()
-            && let Some(service) = &data.update
-        {
-            service.resume_checks();
-        }
-        Ok(updated)
-    })
-    .await
+    blocking(move || with_settings(&data, Watcher::refresh)).await
+}
+
+#[tauri::command]
+pub async fn settings_form(data: Data<'_>) -> Result<Form, String> {
+    let data = data.inner().clone();
+    blocking(move || Ok(data.settings.lock().unwrap().form(&data.ai))).await
+}
+
+#[tauri::command]
+pub async fn save_settings(data: Data<'_>, change: Change) -> Result<Outcome, String> {
+    let data = data.inner().clone();
+    blocking(move || with_settings(&data, |watcher| watcher.save(&data.ai, &change))).await
+}
+
+#[tauri::command]
+pub async fn installed_fonts() -> Result<Vec<Font>, String> {
+    blocking(|| crate::fonts::installed_fonts().map_err(|e| e.message())).await
 }
 
 #[tauri::command]
@@ -503,21 +527,6 @@ pub async fn open_web(url: String) -> Result<(), String> {
 #[derive(serde::Deserialize)]
 pub struct Notice {
     pub lines: Vec<String>,
-}
-
-#[tauri::command]
-pub async fn save_ai_key(data: Data<'_>, url: String, key: Option<String>) -> Result<(), String> {
-    let data = data.inner().clone();
-    blocking(move || {
-        let settings = data.settings.lock().unwrap().settings();
-        data.ai.save(&settings, &url, key.as_deref())
-    })
-    .await
-}
-
-#[tauri::command]
-pub fn has_ai_key(data: Data<'_>) -> bool {
-    data.ai.has_key()
 }
 
 #[tauri::command]

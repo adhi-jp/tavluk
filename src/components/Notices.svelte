@@ -1,14 +1,11 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { ipc } from "../lib/ipc";
   import type { Workspace } from "../lib/workspace.svelte";
-  import AiKey from "./AiKey.svelte";
   import Icon from "./Icon.svelte";
   import Letter from "./Letter.svelte";
   import NoticeEntry from "./NoticeEntry.svelte";
 
   let { ws }: { ws: Workspace } = $props();
-  let editing = $state<{ url: string; stored: boolean }>();
   let unreadOnly = $state(false);
   const switchable = $derived(ws.letters.on || ws.letters.list.length > 0);
   const letters = $derived(switchable && ws.letters.selected);
@@ -28,20 +25,13 @@
     await tick();
     document.getElementById(title)?.focus();
   }
-
-  async function editKey() {
-    const ai = ws.settings.ai;
-    if (!ai?.entered) return;
-    const stored = await ipc.hasAiKey();
-    if (ws.settings.ai?.entered && ws.settings.ai.url === ai.url) editing = { url: ai.url, stored };
-  }
 </script>
 
 <section id="notices" aria-labelledby="notices-title" tabindex="-1">
   <header>
     <h2 id="notices-title"><Icon name="bell" size={20}/>{ws.words.notices}</h2>
     {#if ws.settings.ai?.entered}
-      <button onclick={() => editKey().catch(ws.report)}>{ws.words.aiKey}</button>
+      <button onclick={() => ws.openSettings("notifications", "key")}>{ws.words.aiKey}</button>
     {/if}
   </header>
 
@@ -109,6 +99,3 @@
     {/if}
   </section>
 </section>
-{#if editing}
-  <AiKey {ws} url={editing.url} stored={editing.stored} close={() => editing = undefined}/>
-{/if}

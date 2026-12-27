@@ -2,13 +2,15 @@ import { noticeLabel } from "../../src/lib/notices.svelte";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { render } from "svelte/server";
 import { tick } from "svelte";
-import AiKey from "../../src/components/AiKey.svelte";
 import Notices from "../../src/components/Notices.svelte";
+import SettingsFields from "../../src/components/SettingsFields.svelte";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc } from "../../src/lib/ipc";
 import { expose } from "../../src/lib/e2e";
 import { initial, moveTab, rename } from "../../src/lib/model";
+import { SettingsForm } from "../../src/lib/settings-form.svelte";
+import { settingsForm } from "./settings-file";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
@@ -20,7 +22,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(
 
 const ai = { url: "https://example.invalid/v1", entered: true };
 
-test("only an entered AI key has a button and its dialog offers deletion only for a stored key", () => {
+test("only an entered AI key has a button and its field offers deletion only for a stored key", async () => {
   const ws = new Workspace();
   const list = () => render(Notices, { props: { ws } }).body;
   expect(list()).not.toContain("AI のキー");
@@ -28,14 +30,17 @@ test("only an entered AI key has a button and its dialog offers deletion only fo
   expect(list()).not.toContain("AI のキー");
   ws.settings.ai = ai;
   expect(list()).toMatch(/<button[^>]*>AI のキー<\/button>/);
-  for (const stored of [false, true]) {
-    const { body } = render(AiKey, { props: { ws, url: ai.url, stored, close: vi.fn() } });
-    expect(body).toContain("<dialog");
+  for (const [stored, fits] of [[false, false], [true, true], [true, false]] as const) {
+    vi.spyOn(ipc, "settingsForm").mockResolvedValue(settingsForm({ values: { "notifications.ai.url": ai.url }, hasKey: stored, keyFits: fits }));
+    const form = new SettingsForm(ws, "notifications", vi.fn());
+    await form.read();
+    const { body } = render(SettingsFields, { props: { ws, form } });
     expect(body).toContain(ai.url);
-    expect(body).toContain('type="password"');
-    expect(body).toContain('autocomplete="off"');
-    expect(body).toContain("保存");
-    expect(body).toContain("キャンセル");
+    const key = /<input[^>]*id="ai-key"[^>]*>/.exec(body)![0];
+    expect(key).toContain('type="password"');
+    expect(key).toContain('autocomplete="off"');
+    expect(key).toContain(fits ? "登録済み" : "なし");
+    expect(body.includes("登録したときの接続先にだけ使います")).toBe(stored && !fits);
     expect(body.includes("削除")).toBe(stored);
   }
 });
@@ -209,6 +214,17 @@ async function attachedWithAi() {
   return ws;
 }
 
+async function saveKey(ws: Workspace) {
+  const file = settingsForm({ values: { "notifications.ai.url": ai.url, "notifications.ai.model": "m" } });
+  vi.spyOn(ipc, "settingsForm").mockResolvedValue(file);
+  const save = vi.spyOn(ipc, "saveSettings").mockResolvedValue({ form: { ...file, hasKey: true }, changed: [], invalid: [] });
+  const form = new SettingsForm(ws, "notifications", vi.fn());
+  await form.read();
+  form.key = "new";
+  await form.save();
+  expect(save).toHaveBeenCalledExactlyOnceWith({ values: {}, stamps: file.stamps, aiKey: "new" });
+}
+
 test("failure falls back to the original and warns once until success, a settings change or a new key", async () => {
   const ws = await attachedWithAi();
   const write = vi.spyOn(ipc, "writeNotice").mockRejectedValue("モデルを確認してください。");
@@ -231,8 +247,7 @@ test("failure falls back to the original and warns once until success, a setting
     await finish();
     expect(ws.messages).toHaveLength(1);
     ws.messages = [];
-    vi.spyOn(ipc, "saveAiKey").mockResolvedValue();
-    await ws.saveAiKey(ai.url, "new");
+    await saveKey(ws);
     await finish();
     expect(ws.messages).toHaveLength(1);
     expect(write).toHaveBeenCalledTimes(6);
@@ -252,8 +267,7 @@ test.each(["settings", "key"])("an old failure after a change of %s leaves the n
       vi.mocked(ipc.settings).mockResolvedValueOnce({ ...ws.settings, ai: { ...ai, url: ai.url + "/other" } });
       await vi.advanceTimersByTimeAsync(1000);
     } else {
-      vi.spyOn(ipc, "saveAiKey").mockResolvedValue();
-      await ws.saveAiKey(ai.url, "new");
+      await saveKey(ws);
     }
     reject("古いエラー");
     await tick();
