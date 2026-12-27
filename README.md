@@ -161,6 +161,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | `Ctrl+Shift+C` | Copy. It never interrupts. On a link, it [copies the link target](#copy-a-link-target) |
 | `Ctrl+V` | Paste text. If there is no text in the clipboard, send `Ctrl+V` to the program |
 | `Ctrl+Shift+V` | Paste text only |
+| Right-click | Copy if there is a selection. Otherwise paste text |
 | `Alt+V` / `Ctrl+Alt+V` | Send the key to the program as it is. Use this to [paste images into agents](#paste-images-into-agents) |
 | `Shift+Enter` | Send a line break (LF). Use this to start a new line in the input box of an agent |
 | `Ctrl+click` | Open a link or an image |
@@ -168,8 +169,9 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | Menu key (`≣`) | Menu of the selected tab. With **Focus sidebar** you can move keyboard control to the sidebar |
 
 - When you copy the selected text, the selection is cleared. Press `Ctrl+C` again to interrupt the program.
-- There is no confirmation when you paste several lines. Programs that support bracketed paste, such as Claude Code and Codex, receive them as one paste. In a shell that does not support it, a command runs at every line break.
-- Tavluk has no action for a right-click in the terminal.
+- Programs that turn on bracketed paste, such as Claude Code and Codex, receive several lines as one paste. While it is off, a shell runs a command at every line break. Tavluk therefore asks before it pastes text with a line break while bracketed paste is off.
+- When you paste text with a line break by right-click, Tavluk always asks.
+- A program that uses the mouse gets the right-click. Hold `Shift` while you right-click to copy or paste with Tavluk instead. If there is a selection, a right-click copies it even without `Shift`.
 
 #### Paste images into agents
 

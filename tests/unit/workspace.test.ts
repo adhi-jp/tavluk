@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, test, vi, expect } from "vitest";
 import { Window } from "@tauri-apps/api/window";
+import { Terminal } from "@xterm/xterm";
 import { render } from "svelte/server";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
@@ -661,4 +662,91 @@ test("removing a nonempty group waits for confirmation and does not end its sess
   expect(ws.layout.groups).toHaveLength(1);
   expect(ws.active?.id).toBe(tab.key.id);
   expect(ws.sessions.get(tab.key.id)).toBe(tab);
+});
+
+function pasteTabs() {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("getComputedStyle", () => ({ visibility: "hidden" }));
+  vi.spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  const read = vi.spyOn(ipc, "paste").mockResolvedValue("one\ntwo\n");
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
+  const ws = new Workspace();
+  const make = () => {
+    const tab = ws.sessions.get(ws.repeat()!)!;
+    const host = new EventTarget();
+    const { terminal } = tab.mount(host as HTMLElement);
+    const focus = vi.fn();
+    // The headless test has no DOM. paste clears this field after sending the text.
+    Object.assign(Reflect.get(terminal, "_core"), { textarea: { value: "", focus } });
+    const rightClick = async () => {
+      for (const type of ["mousedown", "contextmenu"]) {
+        host.dispatchEvent(Object.assign(new Event(type), { button: 2, shiftKey: false }));
+      }
+      await new Promise(resolve => setTimeout(resolve));
+    };
+    return { tab, focus, rightClick };
+  };
+  return { ws, read, send, first: make(), second: make(),
+    close() { for (const tab of ws.sessions.tabs) { tab.stop(); tab.display?.dispose(); } } };
+}
+
+test("an accepted paste goes to the tab of the click and a cancelled one nowhere", async () => {
+  const { ws, send, first, close } = pasteTabs();
+  try {
+    ws.select(first.tab.key.id);
+    await first.rightClick();
+    expect(ws.confirm?.message).toBe("2 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。");
+    expect(ws.confirm?.action).toBe("貼り付け");
+    expect(ws.confirm?.detail).toBe("one\ntwo");
+    const { cancel } = ws.confirm!;
+    ws.confirm = undefined;
+    cancel!();
+    await new Promise(resolve => setTimeout(resolve));
+    expect(send).not.toHaveBeenCalled();
+
+    await first.rightClick();
+    const { accept } = ws.confirm!;
+    ws.confirm = undefined;
+    first.focus.mockClear();
+    accept();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(
+      ws.sessions.epoch, first.tab.key, "one\rtwo\r", false, 0));
+    await vi.waitFor(() => expect(first.focus).toHaveBeenCalled());
+  } finally { close(); }
+});
+
+test.each(["another tab", "a dialog", "a question", "a name", "quitting", "exited"])(
+  "a paste that needs a question is dropped during: %s", async reason => {
+  const { ws, read, send, first, second, close } = pasteTabs();
+  try {
+    ws.select(first.tab.key.id);
+    const question = { message: "終了しますか？", action: "終了", accept() {} };
+    if (reason === "another tab") ws.select(second.tab.key.id);
+    else if (reason === "a dialog") ws.creating = ws.current;
+    else if (reason === "a question") ws.confirm = question;
+    else if (reason === "a name") ws.editing = ws.active;
+    else if (reason === "quitting") ws.quitting = true;
+    else first.tab.exit(0);
+    await first.rightClick();
+    expect(read).toHaveBeenCalledOnce();
+    expect(ws.confirm).toBe(reason === "a question" ? question : undefined);
+    expect(send).not.toHaveBeenCalled();
+    // Nothing is lost without a word, except in a tab that has ended.
+    expect(ws.alerts.some(alert => alert.text.includes("もう一度貼り付けて"))).toBe(!["quitting", "exited"].includes(reason));
+  } finally { close(); }
+});
+
+test.each([
+  ["a\r\n", true, "改行で終わる 1 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。", "a"],
+  ["a\r\nb\rc\nd\n\n", false, "5 行を貼り付けますか？", "a\nb\nc\nd\n"],
+  ["1\n2\n3\n4\n5\n6", false, "6 行を貼り付けますか？", "1\n2\n3\n4\n5\n…"],
+])("the paste question for %j counts lines and shows the first five", (text, runs, message, detail) => {
+  const { ws, first, close } = pasteTabs();
+  try {
+    ws.select(first.tab.key.id);
+    void ws.askPaste(first.tab, text, runs);
+    expect(ws.confirm?.message).toBe(message);
+    expect(ws.confirm?.detail).toBe(detail);
+  } finally { close(); }
 });

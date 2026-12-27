@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { InputQueue } from "../../src/lib/input";
+import { deferred } from "./deferred";
 
 const key = { id: 7, generation: 2 };
 
@@ -69,9 +70,70 @@ test("blocked paste retries in order while another tab interrupts", async () => 
 test("closing cancels pending clipboard data and queued keys", async () => {
   const send = vi.fn();
   const q = new InputQueue(4, key, send, vi.fn());
-  q.push(Promise.resolve("contents"));
+  q.paste(async () => "contents");
   q.push("z");
   q.stop();
-  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve));
   expect(send).not.toHaveBeenCalled();
+});
+
+function sending() {
+  const send = vi.fn().mockResolvedValue(true);
+  return { send, sent: () => send.mock.calls.map(call => [call[2], call[3]]) };
+}
+
+test("keys wait for the answer to a paste while replies of the terminal pass", async () => {
+  const { send, sent } = sending();
+  const queue = new InputQueue(1, key, send, vi.fn());
+  const answer = deferred<string | undefined>();
+  queue.paste(() => answer.promise);
+  queue.push("\r");
+  queue.push("one", true);
+  await vi.waitFor(() => expect(sent()).toEqual([["one", true]]));
+  queue.push("two", true);
+  await vi.waitFor(() => expect(sent()).toEqual([["one", true], ["two", true]]));
+  answer.resolve("text");
+  await vi.waitFor(() => expect(sent().slice(2)).toEqual([["text", false], ["\r", false]]));
+});
+
+test.each(["refused", "unreadable"])("a %s paste takes the keys and pastes behind it along, but no reply", async reason => {
+  const { send, sent } = sending();
+  const report = vi.fn();
+  const queue = new InputQueue(1, key, send, report);
+  const answer = deferred<string | undefined>();
+  const second = vi.fn().mockResolvedValue("second");
+  queue.push("before");
+  queue.paste(() => answer.promise);
+  queue.push("\r");
+  queue.paste(second);
+  if (reason === "refused") answer.resolve(undefined);
+  else answer.reject("clipboard");
+  await new Promise(resolve => setTimeout(resolve));
+  queue.push("reply", true);
+  queue.push("after");
+  await vi.waitFor(() => expect(sent()).toEqual([["before", false], ["reply", true], ["after", false]]));
+  expect(second).not.toHaveBeenCalled();
+  expect(report.mock.calls).toEqual(reason === "refused" ? [] : [["clipboard"]]);
+});
+
+test("a paste is decided when its turn comes, not while earlier input or the first prompt is awaited", async () => {
+  const { send, sent } = sending();
+  const accepted = deferred<boolean>();
+  send.mockReturnValueOnce(accepted.promise);
+  const queue = new InputQueue(1, key, send, vi.fn());
+  const paste = vi.fn().mockResolvedValue("text");
+  queue.push("earlier");
+  queue.paste(paste);
+  await new Promise(resolve => setTimeout(resolve));
+  expect(paste).not.toHaveBeenCalled();
+  accepted.resolve(true);
+  await vi.waitFor(() => expect(sent()).toEqual([["earlier", false], ["text", false]]));
+
+  queue.waitForPrompt();
+  queue.paste(paste);
+  queue.push("x");
+  await new Promise(resolve => setTimeout(resolve));
+  expect(paste).toHaveBeenCalledOnce();
+  queue.release("claude");
+  await vi.waitFor(() => expect(sent().slice(2)).toEqual([["claude\r", false], ["text", false], ["x", false]]));
 });

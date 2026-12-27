@@ -25,6 +25,7 @@ export interface Actions {
   readonly locale?: Locale;
   looking(id: number): boolean;
   notify(tab: Tab, notice: Notification): void;
+  askPaste(tab: Tab, text: string, runs: boolean): Promise<boolean>;
   stateChanged(tab: Tab): void;
   failed(tab: Tab, error: unknown, droppedInput: boolean): void;
 }
@@ -112,7 +113,8 @@ export class Tab implements Receiver {
   }
 
   mount(host: HTMLElement, font?: Font) {
-    const screen = new Display(host, this.input, size => this.resize(size), this.report, font);
+    const screen = new Display(host, this.input, size => this.resize(size), this.report,
+      async (text, runs) => !this.closing && !this.exited && !!await this.actions?.askPaste(this, text, runs), font);
     this.display = screen;
     const trackDirectory = () => {
       this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);

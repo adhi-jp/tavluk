@@ -33,7 +33,10 @@ type InputSource = {
   _core: { coreService: { onUserInput(listener: () => void): IDisposable } };
 };
 
-export function bindInput(terminal: Terminal, input: InputQueue, error: (reason: unknown) => void) {
+export type AskPaste = (text: string, runs: boolean) => Promise<boolean>;
+
+export function bindInput(terminal: Terminal, input: InputQueue, error: (reason: unknown) => void,
+                          ask: AskPaste, host: EventTarget) {
   let user = false;
   let capture: string | undefined;
   const source = terminal as unknown as InputSource;
@@ -45,6 +48,35 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     else input.push(data, reply);
   });
   terminal.onBinary(data => input.push(Array.from(data, c => c.charCodeAt(0))));
+  const copy = (text: string) => {
+    void ipc.copy(text).catch(error);
+    // The next Ctrl+C must interrupt the program instead of copying again.
+    terminal.clearSelection();
+  };
+  const paste = (withoutText: string, askAlways: boolean) => {
+    const read = ipc.paste();
+    // The queue reports a failure when the turn of this paste comes.
+    read.catch(() => {});
+    input.paste(async () => {
+      const text = await read;
+      if (!text) return withoutText;
+      const runs = () => !terminal.modes.bracketedPasteMode;
+      if (/[\r\n]/.test(text)) {
+        const warned = runs();
+        if ((warned || askAlways) && !await ask(text, warned)) return undefined;
+        // The program can turn bracketed paste off while the question is open.
+        if (!warned && runs() && !await ask(text, true)) return undefined;
+      }
+      // Let xterm do newline conversion, escaping and bracketed paste framing.
+      capture = "";
+      try {
+        terminal.paste(text);
+        return capture;
+      } finally {
+        capture = undefined;
+      }
+    });
+  };
   terminal.attachCustomKeyEventHandler(event => {
     if (event.type !== "keydown") return true;
     const action = shortcut(event, terminal.hasSelection());
@@ -60,26 +92,34 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     }
     event.preventDefault();
     if (action === "lf") input.push("\n");
-    if (action === "copy" && terminal.hasSelection()) {
-      void ipc.copy(terminal.getSelection()).catch(error);
-      // The next Ctrl+C must interrupt the program instead of copying again.
-      terminal.clearSelection();
-    }
-    if (action === "paste") {
-      input.push(ipc.paste().then(text => {
-        if (!text) return event.shiftKey ? "" : "\x16";
-        // Let xterm do newline conversion, escaping and bracketed paste framing.
-        capture = "";
-        try {
-          terminal.paste(text);
-          return capture;
-        } finally {
-          capture = undefined;
-        }
-      }).catch(reason => { error(reason); return ""; }));
-    }
+    if (action === "copy" && terminal.hasSelection()) copy(terminal.getSelection());
+    if (action === "paste") paste(event.shiftKey ? "" : "\x16", false);
     return false;
   });
+
+  // The program can change its mouse mode or the selection before the release.
+  let click: { selected?: string } | undefined;
+  host.addEventListener("mousedown", e => {
+    const event = e as MouseEvent;
+    if (event.button !== 2) return;
+    const selected = terminal.hasSelection() ? terminal.getSelection() : undefined;
+    const owned = event.shiftKey || selected !== undefined || terminal.modes.mouseTrackingMode === "none";
+    click = owned ? { selected } : undefined;
+    if (!owned) return;
+    event.stopPropagation();
+    event.preventDefault();
+  }, true);
+  host.addEventListener("contextmenu", e => {
+    // The menu key sends button 0.
+    if ((e as MouseEvent).button !== 2 || !click) return;
+    const { selected } = click;
+    click = undefined;
+    e.stopPropagation();
+    e.preventDefault();
+    if (selected === undefined) paste("", true);
+    else copy(selected);
+    terminal.focus();
+  }, true);
 }
 
 export class Display {
@@ -91,10 +131,10 @@ export class Display {
   private visible = false;
 
   constructor(private readonly host: HTMLElement, input: InputQueue,
-              resize: (size: Size) => void, error: (reason: unknown) => void, font = defaults) {
+              resize: (size: Size) => void, error: (reason: unknown) => void, ask: AskPaste, font = defaults) {
     this.terminal.options = terminalOptions(font);
     this.terminal.loadAddon(this.fit);
-    bindInput(this.terminal, input, error);
+    bindInput(this.terminal, input, error, ask, host);
     this.terminal.open(host);
     if (getComputedStyle(host).visibility === "visible") this.loadRenderer();
     this.measure();

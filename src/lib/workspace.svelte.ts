@@ -15,7 +15,7 @@ import { containing, entries, initial, neighbour, remove, removeGroup, select, s
 import { workspaceKey } from "./keys";
 import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
 
-type Confirmation = { message: string; action: string; accept: () => void };
+type Confirmation = { message: string; action: string; accept: () => void; cancel?: () => void; detail?: string };
 type Alert = { id: string; text: string };
 const lettersAlertId = "letters";
 
@@ -470,6 +470,30 @@ export class Workspace implements Actions {
       get action() { return action(ws.words); },
       accept,
     };
+  }
+
+  async askPaste(tab: Tab, text: string, runs: boolean) {
+    if (this.quitting) return false;
+    // A shell that is still starting can delay the paste until the user does something else.
+    if (this.active?.id !== tab.key.id || !this.canFocus()) {
+      this.report(this.words.pasteDropped);
+      return false;
+    }
+    const lines = text.split(/\r\n|\n|\r/);
+    if (!lines.at(-1)) lines.pop();
+    return new Promise<boolean>(answer => {
+      const question = this.confirmation(
+        words => words.confirmPaste(lines.length) + (runs ? words.pasteMayRun : ""),
+        words => words.paste,
+        () => {
+          answer(true);
+          void tick().then(() => this.focus());
+        },
+      );
+      question.cancel = () => answer(false);
+      question.detail = lines.slice(0, 5).join("\n") + (lines.length > 5 ? "\n…" : "");
+      this.confirm = question;
+    });
   }
 
   deleteGroup(group: Group) {

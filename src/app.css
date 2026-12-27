@@ -295,6 +295,16 @@ dialog {
 }
 dialog::backdrop { background: #04080d88; }
 dialog p { margin: 0; }
+dialog pre {
+  margin: 12px 0 0;
+  padding: 8px 10px;
+  overflow: clip;
+  text-overflow: ellipsis;
+  font: 12px/1.5 "Cascadia Mono", Consolas, "BIZ UDGothic", monospace;
+  background: var(--background);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
 fieldset { padding: 0; border: 0; margin: 0; display: grid; gap: 12px; min-width: 0; }
 label { display: grid; gap: 4px; }
 input, select {

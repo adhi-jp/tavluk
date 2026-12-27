@@ -5,10 +5,13 @@ const RETRY_MS = 8;
 const CHUNK = 64 * 1024;
 const encoder = new TextEncoder();
 type Send = (epoch: number, key: Key, data: string | number[], reply: boolean, remaining?: number) => Promise<boolean>;
-type Item = { data: string | number[] | Promise<string>; reply: boolean };
+// Gives the text to send, or undefined to send nothing.
+type Paste = () => Promise<string | undefined>;
+type Item = { data: string | number[]; reply: boolean; paste?: Paste };
 
 export class InputQueue {
   private items: Item[] = [];
+  private deciding?: Item;
   private held?: Item[];
 
   waitForPrompt() {
@@ -19,7 +22,8 @@ export class InputQueue {
     const held = this.held;
     this.held = undefined;
     if (command) this.push(command + "\r");
-    for (const item of held ?? []) this.push(item.data);
+    this.items.push(...held ?? []);
+    this.wake();
   }
   private sending = false;
   private stopped = false;
@@ -34,7 +38,7 @@ export class InputQueue {
 
   start() {
     this.ready = true;
-    if (!this.sending && this.items.length) void this.drain();
+    this.wake();
   }
 
   push(data: Item["data"], reply = false) {
@@ -42,12 +46,19 @@ export class InputQueue {
     // The shell may ask for a cursor report before it prints its first prompt.
     const queue = !reply && this.held ? this.held : this.items;
     const last = queue.at(-1);
-    if (last && last.reply === reply && typeof last.data === "string" && typeof data === "string") {
+    if (last && !last.paste && last.reply === reply && typeof last.data === "string" && typeof data === "string") {
       last.data += data;
     } else {
       queue.push({ data, reply });
     }
-    if (this.ready && !this.sending) void this.drain();
+    this.wake();
+  }
+
+  // Decided when its turn comes: until then the program can change how it takes a paste.
+  paste(paste: Paste) {
+    if (this.stopped) return;
+    (this.held ?? this.items).push({ data: "", reply: false, paste });
+    this.wake();
   }
 
   stop() {
@@ -58,13 +69,42 @@ export class InputQueue {
     return dropped;
   }
 
+  private wake() {
+    if (this.ready && !this.sending) void this.drain();
+  }
+
+  private next() {
+    const first = this.items[0];
+    if (!first?.paste) return this.items.shift();
+    if (this.deciding !== first) void this.decide(first, first.paste);
+    // Keys wait behind the paste. The program can need a reply of the terminal before it goes on.
+    const reply = this.items.findIndex(item => item.reply);
+    return reply < 0 ? undefined : this.items.splice(reply, 1)[0];
+  }
+
+  private async decide(item: Item, paste: Paste) {
+    this.deciding = item;
+    let text: string | undefined;
+    try {
+      text = await paste();
+    } catch (error) {
+      if (!this.stopped) this.report(error);
+    }
+    if (text === undefined) {
+      // An Enter meant for the paste must not run what already stands in the command line.
+      this.items = this.items.filter(item => item.reply);
+    } else {
+      item.data = text;
+      item.paste = undefined;
+    }
+    this.wake();
+  }
+
   private async drain() {
     this.sending = true;
-    while (!this.stopped && this.items.length) {
-      const item = this.items.shift()!;
+    for (let item; !this.stopped && (item = this.next());) {
       try {
-        // Reserve the paste's position while the clipboard read is in flight.
-        const data = item.data instanceof Promise ? await item.data : item.data;
+        const { data } = item;
         if (typeof data === "string" && data.length > CHUNK && !item.reply) {
           let remaining = encoder.encode(data).length;
           for (let offset = 0; !this.stopped && offset < data.length;) {

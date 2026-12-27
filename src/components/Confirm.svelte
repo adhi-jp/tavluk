@@ -7,14 +7,17 @@
   onMount(() => dialog.showModal());
 
   function cancel() {
+    const refuse = ws.confirm?.cancel;
     dialog.close();
     ws.confirm = undefined;
+    refuse?.();
     ws.focusAfterCancel();
   }
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="confirm-text" oncancel={cancel}>
   <p id="confirm-text">{ws.confirm?.message}</p>
+  {#if ws.confirm?.detail}<pre>{ws.confirm.detail}</pre>{/if}
   <div class="buttons">
     <button onclick={cancel}>{ws.words.cancel}</button>
     <button class="primary" onclick={() => {

@@ -2,8 +2,9 @@ import { expect, test, vi } from "vitest";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { bindInput, createTerminal, Display } from "../../src/lib/terminal";
+import { bindInput, createTerminal, Display, type AskPaste } from "../../src/lib/terminal";
 import { InputQueue } from "../../src/lib/input";
+import { deferred } from "./deferred";
 import { defaults } from "../../src/lib/settings";
 import { ipc } from "../../src/lib/ipc";
 
@@ -15,7 +16,7 @@ test("live settings can only raise scrollback, while new terminals use the curre
     vi.spyOn(Terminal.prototype, "open").mockImplementation(() => {});
     const make = (scrollback: number) => {
       const input = new InputQueue(1, { id: displays.length + 1, generation: 1 }, vi.fn(), vi.fn());
-      const display = new Display({} as HTMLElement, input, vi.fn(), vi.fn(), { ...defaults, scrollback });
+      const display = new Display(new EventTarget() as HTMLElement, input, vi.fn(), vi.fn(), vi.fn(), { ...defaults, scrollback });
       displays.push(display);
       return display;
     };
@@ -35,7 +36,7 @@ test("live settings can only raise scrollback, while new terminals use the curre
 });
 
 test("show measures with the selected renderer and never sends the temporary width", () => {
-  const host = { clientWidth: 1300, clientHeight: 700 } as HTMLElement;
+  const host = Object.assign(new EventTarget(), { clientWidth: 1300, clientHeight: 700 }) as HTMLElement;
   const resize = vi.fn();
   let gpu = false;
   let screen: Display | undefined;
@@ -48,7 +49,7 @@ test("show measures with the selected renderer and never sends the temporary wid
       cols: gpu ? 145 : 132, rows: 30,
     }));
     const input = new InputQueue(1, { id: 1, generation: 1 }, vi.fn(), vi.fn());
-    screen = new Display(host, input, resize, vi.fn());
+    screen = new Display(host, input, resize, vi.fn(), vi.fn());
     expect(screen.terminal.cols).toBe(145);
     screen.show(true);
     screen.show(false);
@@ -73,7 +74,7 @@ test("terminal parses graphemes and answers DA1 without a renderer", async () =>
   try {
     const key = { id: 9, generation: 2 };
     const send = vi.fn().mockResolvedValue(true);
-    bindInput(term, new InputQueue(2, key, send, vi.fn()), vi.fn());
+    bindInput(term, new InputQueue(2, key, send, vi.fn()), vi.fn(), vi.fn(), new EventTarget());
     expect(term.unicode.activeVersion).toBe("15-graphemes");
     expect(term.options.windowsPty).toMatchObject({ backend: "conpty", buildNumber: 21376 });
     expect(term.options.rescaleOverlappingGlyphs).toBe(true);
@@ -91,7 +92,7 @@ test("terminal parses graphemes and answers DA1 without a renderer", async () =>
   }
 });
 
-test("Ctrl+V uses xterm newline conversion and the current bracketed paste mode", async () => {
+test("a paste uses xterm newline conversion and the current bracketed paste mode", async () => {
   const term = createTerminal();
   const key = { id: 9, generation: 2 };
   const send = vi.fn().mockResolvedValue(true);
@@ -101,7 +102,7 @@ test("Ctrl+V uses xterm newline conversion and the current bracketed paste mode"
     Object.assign(Reflect.get(term, "_core"), { textarea: { value: "" } });
     const handler = vi.spyOn(term, "attachCustomKeyEventHandler");
     vi.spyOn(ipc, "paste").mockResolvedValue("one\r\ntwo\nthree");
-    bindInput(term, new InputQueue(2, key, send, report), report);
+    bindInput(term, new InputQueue(2, key, send, report), report, async () => true, new EventTarget());
     const paste = () => handler.mock.calls[0]![0]({
       type: "keydown", key: "v", ctrlKey: true, preventDefault() {},
     } as KeyboardEvent);
@@ -125,7 +126,7 @@ test("copying ends the selection so that the next Ctrl+C reaches the program", a
   try {
     const copy = vi.spyOn(ipc, "copy").mockResolvedValue();
     const attach = vi.spyOn(term, "attachCustomKeyEventHandler");
-    bindInput(term, new InputQueue(1, { id: 1, generation: 1 }, vi.fn(), vi.fn()), vi.fn());
+    bindInput(term, new InputQueue(1, { id: 1, generation: 1 }, vi.fn(), vi.fn()), vi.fn(), vi.fn(), new EventTarget());
     const press = attach.mock.calls[0]![0];
     const key = { type: "keydown", key: "c", ctrlKey: true, preventDefault: vi.fn() } as unknown as KeyboardEvent;
     // Only an opened terminal has a selection of its own.
@@ -141,4 +142,202 @@ test("copying ends the selection so that the next Ctrl+C reaches the program", a
     term.dispose();
     vi.restoreAllMocks();
   }
+});
+
+function pasting(clipboard: string) {
+  const terminal = createTerminal();
+  const focus = vi.fn();
+  // The headless test has no DOM. paste clears this field after sending the text.
+  Object.assign(Reflect.get(terminal, "_core"), { textarea: { value: "", focus } });
+  const attach = vi.spyOn(terminal, "attachCustomKeyEventHandler");
+  let selected = "";
+  vi.spyOn(terminal, "hasSelection").mockImplementation(() => !!selected);
+  vi.spyOn(terminal, "getSelection").mockImplementation(() => selected);
+  vi.spyOn(terminal, "clearSelection").mockImplementation(() => { selected = ""; });
+  const read = vi.spyOn(ipc, "paste").mockResolvedValue(clipboard);
+  const copy = vi.spyOn(ipc, "copy").mockResolvedValue();
+  const send = vi.fn().mockResolvedValue(true);
+  const answer = deferred<boolean>();
+  const ask = vi.fn<AskPaste>().mockReturnValue(answer.promise);
+  const host = new EventTarget();
+  // Listeners of xterm sit below the host and must not see a click that belongs to Tavluk.
+  const mouse = (type: string, button: number, shiftKey = false) => {
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button, shiftKey });
+    const stop = vi.spyOn(event, "stopPropagation");
+    host.dispatchEvent(event);
+    return stop.mock.calls.length === 0;
+  };
+  bindInput(terminal, new InputQueue(1, { id: 1, generation: 1 }, send, vi.fn()), vi.fn(), ask, host);
+  return {
+    terminal, focus, read, copy, send, ask, answer, mouse,
+    sent: () => send.mock.calls.map(call => call[2]),
+    select(text: string) { selected = text; },
+    write: (text: string) => new Promise<void>(resolve => terminal.write(text, resolve)),
+    press: () => attach.mock.calls[0]![0]({
+      type: "keydown", key: "v", ctrlKey: true, preventDefault() {},
+    } as KeyboardEvent),
+    // True for each half that reaches the program.
+    rightClick: (shiftKey = false) => [mouse("mousedown", 2, shiftKey), mouse("contextmenu", 2, shiftKey)],
+    async settled() {
+      await vi.waitFor(() => expect(read).toHaveBeenCalled());
+      await new Promise(resolve => setTimeout(resolve));
+    },
+    close() { terminal.dispose(); vi.restoreAllMocks(); },
+  };
+}
+
+test.each([
+  ["a\nb", false, true], ["a\n", false, true], ["a\rb", false, true], ["a", false, false],
+  ["a\nb", true, false], ["a\n", true, false],
+])("Ctrl+V of %j with bracketed paste %s asks: %s", async (text, bracketed, asks) => {
+  const t = pasting(text);
+  try {
+    if (bracketed) await t.write("\x1b[?2004h");
+    t.press();
+    await t.settled();
+    if (asks) {
+      expect(t.ask).toHaveBeenCalledExactlyOnceWith(text, true);
+      expect(t.send).not.toHaveBeenCalled();
+    } else {
+      expect(t.ask).not.toHaveBeenCalled();
+      const plain = text.replace("\n", "\r");
+      expect(t.sent()).toEqual([bracketed ? `\x1b[200~${plain}\x1b[201~` : plain]);
+    }
+  } finally { t.close(); }
+});
+
+test.each([
+  ["a\r\nb", false, true], ["a\nb", true, true], ["a\n", true, true], ["a", false, false], ["a", true, false],
+])("a right click with %j and bracketed paste %s asks: %s", async (text, bracketed, asks) => {
+  const t = pasting(text);
+  try {
+    if (bracketed) await t.write("\x1b[?2004h");
+    expect(t.rightClick()).toEqual([false, false]);
+    expect(t.focus).toHaveBeenCalled();
+    await t.settled();
+    if (asks) {
+      expect(t.ask).toHaveBeenCalledExactlyOnceWith(text, !bracketed);
+      expect(t.send).not.toHaveBeenCalled();
+    } else {
+      expect(t.ask).not.toHaveBeenCalled();
+      expect(t.sent()).toEqual([bracketed ? `\x1b[200~${text}\x1b[201~` : text]);
+    }
+  } finally { t.close(); }
+});
+
+test("without text in the clipboard only Ctrl+V reaches the program", async () => {
+  const t = pasting("");
+  try {
+    t.rightClick();
+    await t.settled();
+    expect(t.send).not.toHaveBeenCalled();
+    t.press();
+    await vi.waitFor(() => expect(t.sent()).toEqual(["\x16"]));
+  } finally { t.close(); }
+});
+
+test("a right click on a selection copies it, clears it and pastes nothing", () => {
+  const t = pasting("clipboard");
+  try {
+    t.select("chosen");
+    t.rightClick();
+    expect(t.copy).toHaveBeenCalledExactlyOnceWith("chosen");
+    expect(t.terminal.hasSelection()).toBe(false);
+    expect(t.read).not.toHaveBeenCalled();
+    expect(t.focus).toHaveBeenCalled();
+    // Output can remove the selection while the button is down.
+    t.select("again");
+    t.mouse("mousedown", 2);
+    t.select("");
+    t.mouse("contextmenu", 2);
+    expect(t.copy).toHaveBeenLastCalledWith("again");
+    expect(t.read).not.toHaveBeenCalled();
+  } finally { t.close(); }
+});
+
+test("a program that uses the mouse keeps the right click unless Shift or a selection claims it", async () => {
+  const t = pasting("text");
+  try {
+    await t.write("\x1b[?1000h");
+    expect(t.rightClick()).toEqual([true, true]);
+    // The owner at the press keeps the click when the mode changes before the release.
+    expect(t.mouse("mousedown", 2)).toBe(true);
+    await t.write("\x1b[?1000l");
+    expect(t.mouse("contextmenu", 2)).toBe(true);
+    expect(t.read).not.toHaveBeenCalled();
+    expect(t.mouse("mousedown", 2)).toBe(false);
+    await t.write("\x1b[?1000h");
+    expect(t.mouse("contextmenu", 2)).toBe(false);
+    expect(t.read).toHaveBeenCalledTimes(1);
+    expect(t.rightClick(true)).toEqual([false, false]);
+    expect(t.read).toHaveBeenCalledTimes(2);
+    t.select("chosen");
+    expect(t.rightClick()).toEqual([false, false]);
+    expect(t.copy).toHaveBeenCalledExactlyOnceWith("chosen");
+    expect(t.read).toHaveBeenCalledTimes(2);
+  } finally { t.close(); }
+});
+
+test("the menu key does not paste, also after a press that was released elsewhere", () => {
+  const t = pasting("text");
+  try {
+    expect(t.mouse("contextmenu", 0)).toBe(true);
+    t.mouse("mousedown", 2);
+    expect(t.mouse("contextmenu", 0)).toBe(true);
+    expect(t.read).not.toHaveBeenCalled();
+    expect(t.copy).not.toHaveBeenCalled();
+  } finally { t.close(); }
+});
+
+test.each([true, false])("keys behind an open question follow the answer %s, replies do not wait", async accept => {
+  const t = pasting("a\nb");
+  try {
+    t.press();
+    // Pressed while the clipboard is still being read.
+    t.terminal.input("\r", true);
+    await vi.waitFor(() => expect(t.ask).toHaveBeenCalled());
+    await t.write("\x1b[c");
+    const sent = () => t.send.mock.calls.map(call => [call[2], call[3]]);
+    await vi.waitFor(() => expect(sent()).toEqual([["\x1b[?1;2c", true]]));
+    t.answer.resolve(accept);
+    await new Promise(resolve => setTimeout(resolve));
+    t.terminal.input("x", true);
+    await vi.waitFor(() => expect(sent().slice(1).map(([data]) => data).join("")).toBe(accept ? "a\rb\rx" : "x"));
+    expect(sent().slice(1).every(([, reply]) => !reply)).toBe(true);
+  } finally { t.close(); }
+});
+
+test("a question without a warning is asked again if bracketed paste ends meanwhile", async () => {
+  const t = pasting("a\nb");
+  try {
+    await t.write("\x1b[?2004h");
+    t.rightClick();
+    await vi.waitFor(() => expect(t.ask).toHaveBeenCalledExactlyOnceWith("a\nb", false));
+    await t.write("\x1b[?2004l");
+    const second = deferred<boolean>();
+    t.ask.mockReturnValueOnce(second.promise);
+    t.answer.resolve(true);
+    await vi.waitFor(() => expect(t.ask).toHaveBeenLastCalledWith("a\nb", true));
+    expect(t.send).not.toHaveBeenCalled();
+    second.resolve(true);
+    await vi.waitFor(() => expect(t.sent()).toEqual(["a\rb"]));
+    expect(t.ask).toHaveBeenCalledTimes(2);
+  } finally { t.close(); }
+});
+
+test("a paste behind stuck input uses the paste mode of its turn", async () => {
+  const t = pasting("a\nb");
+  try {
+    await t.write("\x1b[?2004h");
+    const stuck = deferred<boolean>();
+    t.send.mockReturnValueOnce(stuck.promise);
+    t.terminal.input("x", true);
+    t.press();
+    await t.settled();
+    await t.write("\x1b[?2004l");
+    expect(t.ask).not.toHaveBeenCalled();
+    stuck.resolve(true);
+    await vi.waitFor(() => expect(t.ask).toHaveBeenCalledExactlyOnceWith("a\nb", true));
+    expect(t.sent()).toEqual(["x"]);
+  } finally { t.close(); }
 });

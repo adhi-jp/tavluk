@@ -59,7 +59,7 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - Rust answers `OSC 7501;?` before it publishes the output that held the query. Claude Code stays silent if another reply comes first.
 - Acknowledge every output byte, from xterm's write callback. The reader pauses at 512 KiB unacknowledged, so a missed one freezes the tab.
 - Hidden tabs keep their terminal: it must answer queries. Do not unmount it.
-- Input belongs to the tab and generation of the key press, also when a paste is still being read. Never look up the active tab later.
+- Input belongs to the tab and generation of the key press, also when a paste is still being read. Never look up the active tab later. A paste is decided at its turn in the queue. Keys behind it wait for the answer and are dropped with a refused paste; replies of the terminal pass it.
 - Processes are created suspended, assigned to the tab's job, then resumed. The job allows breakaway and does not kill on handle close. Closing ends its members except programs with a visible window and their children. Never search for processes by name.
 - Nothing starts by itself after a restart. A reload of the page attaches to running sessions and starts none.
 - `codex` typed in a tab gets `-c tui.notification_method=osc9` with `agent_text` on, and `-c mcp_servers.tavluk=…` with messages on, except for `exec`, `e` and `review`. Either puts `--no-daemon` first, so that Codex keeps the environment of its tab, except with `queue`, `remote-control`, `--remote*` or `--no-daemon`. In PowerShell the options are written into the typed line: a function loses `--`, splits `a,b` and passes no piped input.
