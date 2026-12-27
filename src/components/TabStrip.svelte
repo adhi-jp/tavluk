@@ -40,7 +40,8 @@
       else moveGroup(ws.layout, g, gap);
     };
     const list: Action[] = [
-      { get label() { return ws.words.newTab; }, run: () => ws.repeat(g, t) },
+      t ? { get label() { return ws.words.duplicateTab; }, disabled: t.kind === "notices", run: () => ws.duplicate(t) }
+        : { get label() { return ws.words.newTab; }, run: () => ws.repeat(g) },
       { get label() { return ws.words.openWithOptions + "…"; }, run: () => ws.creating = g },
       { get label() { return ws.words.newGroup; }, run: () => ws.newGroup() },
       { get label() { return ws.words.renameShortcut; }, run: () => beginRename(g, t) },

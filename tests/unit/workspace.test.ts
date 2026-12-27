@@ -80,6 +80,60 @@ test("held new and close shortcuts are consumed without repeating", () => {
   expect(preventDefault).toHaveBeenCalledTimes(4);
 });
 
+test("Ctrl+Shift+D copies the shell and current folder, not the name or command, directly below the tab", async () => {
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const ws = new Workspace();
+  ws.ready = true;
+  await ws.open({ shell: "wsl:Ubuntu", directory: "/start", command: "claude", name: "agent" });
+  const source = ws.active!;
+  const last = ws.repeat()!;
+  ws.select(source.id);
+  ws.sessions.get(source.id)!.event({ cwd: "/work" });
+  const press = (repeat: boolean) => ws.key({
+    key: "D", ctrlKey: true, shiftKey: true, repeat, preventDefault() {}, stopPropagation() {},
+  } as KeyboardEvent);
+  press(false);
+  const copy = ws.active!;
+  expect(ws.tabs.map(t => t.id)).toEqual([source.id, copy.id, last]);
+  press(true);
+  expect(ws.tabs).toHaveLength(3);
+  expect(copy).toMatchObject({ shell: "wsl:Ubuntu", name: "Ubuntu" });
+  expect(ws.sessions.get(copy.id)!.repeatDirectory).toBe("/work");
+  expect(copy.command).toBeUndefined();
+  expect(ws.sessions.get(copy.id)).toBeDefined();
+  expect(start).not.toHaveBeenCalled();
+});
+
+test("a duplicate stays in the group of its tab, while a new tab still goes to the end", () => {
+  const ws = new Workspace();
+  const first = ws.repeat()!;
+  const source = ws.active!;
+  const last = ws.repeat()!;
+  ws.newGroup();
+  ws.editing = undefined;
+  ws.repeat(ws.layout.groups[1]);
+  const copy = ws.duplicate(source)!;
+  expect(ws.layout.groups[0]!.tabs.map(t => t.id)).toEqual([first, copy, last]);
+  const added = ws.repeat(ws.layout.groups[0]!, source)!;
+  expect(ws.layout.groups[0]!.tabs.map(t => t.id)).toEqual([first, copy, last, added]);
+});
+
+test("duplicating does nothing without a tab or on the notification list", () => {
+  const ws = new Workspace();
+  ws.ready = true;
+  const preventDefault = vi.fn();
+  const press = () => ws.key({
+    key: "D", ctrlKey: true, shiftKey: true, preventDefault: () => preventDefault(), stopPropagation() {},
+  } as KeyboardEvent);
+  press();
+  expect(ws.tabs).toHaveLength(0);
+  ws.openNotices();
+  press();
+  expect(ws.duplicate(ws.active)).toBeUndefined();
+  expect(ws.tabs).toHaveLength(1);
+  expect(preventDefault).toHaveBeenCalledTimes(2);
+});
+
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();

@@ -31,6 +31,7 @@ Tavluk is installed for the current user only. It updates itself to new versions
 |---|---|
 | **New tab** or `Ctrl+Shift+T` | The same shell as the selected tab, in its current folder (if that folder cannot be used or is on the network, in the start folder of that tab). When there is no tab, or when the [notification list](#notification-list) is shown, `[new_tab]` in the settings applies |
 | **∨** to the right of it: **Open with options** | You specify the following items |
+| **Duplicate tab** in the menu of a tab, or `Ctrl+Shift+D` for the selected tab | The same shell and folder as with **New tab**, directly below that tab. The tab name and startup command are not copied. The notification list cannot be duplicated |
 
 | Item | Content |
 |---|---|
@@ -143,6 +144,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | Key | Action |
 |---|---|
 | `Ctrl+Shift+T` | New tab |
+| `Ctrl+Shift+D` | Duplicate the tab |
 | `Ctrl+Shift+W` | Close the tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous tab |
 | `Ctrl+Shift+1` to `9` | The 1st to 9th tab from the top |
@@ -646,7 +648,7 @@ Sessions are not saved. To continue a conversation, reopen the tab and use the r
 | An OSC 9 text that is only a number or starts with `<number>;`, and an OSC of more than 4096 bytes, do not become a notification | Send it with `tavluk-notify.exe` |
 | **Command skipped** appears. The prompt could not be detected within 5 seconds | If necessary, enter the command by hand. If this happens often, shorten the loading of your profile or the processing in `PROMPT_COMMAND` of bash |
 | When you move to `\\wsl.localhost\…` in a PowerShell tab, the folder stays at **Last known** and does not change, and Git also keeps the state of the previous folder | Open WSL repositories in a WSL tab |
-| A tab whose shell has exited cannot be started again | Choose **New tab** in the menu of the tab to open a tab with the same shell and folder |
+| A tab whose shell has exited cannot be started again | Choose **Duplicate tab** in the menu of the tab to open a tab with the same shell and folder |
 | The shell, the start folder and the startup command cannot be changed later | Create the tab again with **Open with options** |
 | In WSL, images cannot be opened from folders with names that Windows reserves, such as `aux` or `con`, or from folders whose name ends with a space or `.` | Rename the folder or copy the image to another place |
 | Images are not displayed inside the terminal (including the image preview of the agent itself) | Open them in the image pane on the right |

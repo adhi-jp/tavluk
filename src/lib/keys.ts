@@ -29,6 +29,7 @@ export function workspaceKey(e: Key) {
   if (!e.shiftKey) return;
   if (k === "a") return "attention";
   if (k === "t") return "new";
+  if (k === "d") return "duplicate";
   if (k === "o") return "image";
   if (k === "w") return "close";
   const digit = e.code?.match(/^Digit([1-9])$/)?.[1] ?? k;

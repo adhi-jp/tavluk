@@ -494,14 +494,14 @@ export class Workspace implements Actions {
     return id;
   }
 
-  private create(launch: Launch, group: Group, validated: boolean, inherited?: string) {
+  private create(launch: Launch, group: Group, validated: boolean, inherited?: string, at = group.tabs.length) {
     if (this.quitting || this.confirm) return;
     const entry = { ...launch, id: this.nextId++, name: launch.name?.trim() || shellName(launch.shell) };
-    group.tabs.push(entry);
+    group.tabs.splice(at, 0, entry);
     this.select(entry.id);
     this.saver?.changed(this.layout);
     // Keep the layout's reactive entry so the validated directory is saved.
-    this.sessions.start(group.tabs.at(-1)!, undefined, validated, inherited);
+    this.sessions.start(group.tabs[at]!, undefined, validated, inherited);
     return entry.id;
   }
 
@@ -515,11 +515,17 @@ export class Workspace implements Actions {
     this.select(id);
   }
 
-  repeat(group = this.current, source = this.active) {
+  repeat(group = this.current, source = this.active, at?: number) {
     if (source?.kind === "notices") source = undefined;
     const { shell, directory } = source ?? this.settings.new_tab;
     const cwd = source && this.sessions.get(source.id)?.repeatDirectory;
-    return this.create({ shell, directory }, group, false, cwd === directory ? undefined : cwd);
+    return this.create({ shell, directory }, group, false, cwd === directory ? undefined : cwd, at);
+  }
+
+  duplicate(source = this.active) {
+    if (!source || source.kind === "notices") return;
+    const group = containing(this.layout, source.id);
+    if (group) return this.repeat(group, source, group.tabs.indexOf(source) + 1);
   }
 
   start(entry: Entry, selectTab = true) {
@@ -644,8 +650,9 @@ export class Workspace implements Actions {
         this.editing || this.openingImage || document.querySelector("dialog[open]")) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.repeat && (key === "new" || key === "close")) return;
+    if (e.repeat && (key === "new" || key === "duplicate" || key === "close")) return;
     if (key === "new") this.repeat();
+    else if (key === "duplicate") this.duplicate();
     else if (key === "image") this.chooseImage();
     else if (key === "close") { if (this.active) this.close(this.active); }
     else if (key === "attention") this.attention();
