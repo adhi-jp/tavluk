@@ -512,9 +512,9 @@ export class Workspace implements Actions {
   }
 
   async open(launch: Launch, group = this.current) {
-    await ipc.validate({ shell: launch.shell, directory: launch.directory });
+    const directory = await ipc.validate({ shell: launch.shell, directory: launch.directory });
     if (!this.layout.groups.includes(group)) throw new Error(this.words.groupRemoved);
-    const id = this.create(launch, group, true);
+    const id = this.create({ ...launch, directory }, group, true);
     if (id === undefined) throw new Error(this.words.retryOpen);
     return id;
   }

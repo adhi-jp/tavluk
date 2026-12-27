@@ -36,7 +36,7 @@ Windows の表示言語が日本語なら日本語、それ以外なら英語で
 | 項目 | 内容 |
 |---|---|
 | シェル | PowerShell (pwsh)、Windows PowerShell、WSL（既定）、または WSL の各ディストリビューション |
-| 開始フォルダー | `~`（ホーム）、Windows の絶対パス、WSL では `/` から始まるパス |
+| 開始フォルダー | `~`（ホーム）、`~/dev` のようなホームからのパス、Windows の絶対パス、WSL では `/` から始まるパス |
 | タブ名 | 空欄ならシェルの名前 |
 | 起動時のコマンド | 例: `claude`、`codex`。シェルの最初のプロンプトで入力されます。コマンドが終わってもシェルは残ります |
 | グループ | タブを入れるグループ |
@@ -578,7 +578,7 @@ Claude Code のタブでは、環境変数 `CLAUDE_CODE_PLUGIN_DIRS` で伝言�
 | `terminal.line_height` | `1.0` | 行の高さの倍率。1.0 ～ 3.0 |
 | `terminal.font_families` | 下の例を参照 | フォントの優先順。前のフォントにない文字は、後ろのフォントで補います |
 | `new_tab.shell` | `pwsh`。なければ `powershell` | `pwsh`、`powershell`、`wsl`、`wsl:ディストリビューション名` |
-| `new_tab.directory` | `~` | `~`、Windows の絶対パス、WSL では `/` から始まるパス |
+| `new_tab.directory` | `~` | `~`、`~/dev` のようなホームからのパス、Windows の絶対パス、WSL では `/` から始まるパス |
 | `notifications.enabled` | `true` | Windows の通知を出すか |
 | `notifications.agent_text` | `true` | [返答や質問の内容](#返答や質問の内容)を通知に入れるか。`false` の間に開いたタブは、`true` に戻した後に開き直します |
 | `notifications.ai.url`、`notifications.ai.model` | なし | [通知文を AI に書かせる](#通知文を-ai-に書かせる)ときの接続先とモデル。両方を書くとオンになります |

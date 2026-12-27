@@ -223,8 +223,8 @@ catalog! {
         ),
         ChooseShell => ("シェルを選び直してください。", "Choose a shell again."),
         ShellFolderMissing => (
-            "開始フォルダーが見つかりません。絶対パスか ~ を指定してください。",
-            "Could not find the starting folder. Enter an absolute path or ~."
+            "開始フォルダーが見つかりません。絶対パスか、~/dev のようなホームからのパスを入力してください。",
+            "Could not find the starting folder. Enter an absolute path or a path from your home folder, such as ~/dev."
         ),
         ShellHomeMissing => ("ホームフォルダーが見つかりません", "Could not find the home folder."),
         NeedWslDistribution => (
@@ -243,8 +243,8 @@ catalog! {
             "Tavluk settings. Remove the leading # and save to apply a setting."
         ),
         SettingsDirectory => (
-            "ホーム、Windows の絶対パス、または WSL の / から始まるパス",
-            "Home folder, an absolute Windows path, or a WSL path starting with /"
+            "ホーム、~/dev のようなホームからのパス、Windows の絶対パス、または WSL の / から始まるパス",
+            "Home folder, a path from it such as ~/dev, an absolute Windows path, or a WSL path starting with /"
         ),
         SettingsUpdate => (
             "更新を自動でダウンロードし、次の起動時に適用",

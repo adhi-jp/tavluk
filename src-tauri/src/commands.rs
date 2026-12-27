@@ -357,8 +357,7 @@ pub async fn validate_profile(
             };
             return profile.repeat_directory(files, &dir);
         }
-        profile.validate()?;
-        Ok(profile.directory)
+        profile.validate()
     })
     .await
 }

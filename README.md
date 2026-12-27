@@ -36,7 +36,7 @@ Tavluk is installed for the current user only. It updates itself to new versions
 | Item | Content |
 |---|---|
 | **Shell** | PowerShell (pwsh), Windows PowerShell, **WSL (default)**, or one of the WSL distributions |
-| **Starting folder** | `~` (home), an absolute Windows path, or for WSL a path that starts with `/` |
+| **Starting folder** | `~` (home), a path from home such as `~/dev`, an absolute Windows path, or for WSL a path that starts with `/` |
 | **Tab name** | If empty, the name of the shell |
 | **Startup command** | For example `claude` or `codex`. It is entered at the first prompt of the shell. The shell stays open after the command ends |
 | **Group** | The group that the tab goes into |
@@ -578,7 +578,7 @@ If you delete the whole line of an item such as tab messages or automatic update
 | `terminal.line_height` | `1.0` | Line height as a multiple. 1.0 to 3.0 |
 | `terminal.font_families` | See the example below | Fonts in order of priority. Characters that a font does not have are taken from the fonts after it |
 | `new_tab.shell` | `pwsh`. If it is not there, `powershell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>` |
-| `new_tab.directory` | `~` | `~`, an absolute Windows path, or for WSL a path that starts with `/` |
+| `new_tab.directory` | `~` | `~`, a path from home such as `~/dev`, an absolute Windows path, or for WSL a path that starts with `/` |
 | `notifications.enabled` | `true` | Whether to show Windows notifications |
 | `notifications.agent_text` | `true` | Whether to include the [content of answers and questions](#content-of-answers-and-questions) in notifications. After you set it back to `true`, reopen the tabs that you opened while it was `false` |
 | `notifications.ai.url`, `notifications.ai.model` | None | The address and the model used to [let an AI write the notification text](#let-an-ai-write-the-notification-text). Writing both turns it on |

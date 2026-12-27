@@ -376,6 +376,13 @@ pub fn parse_shell(value: &str) -> Option<(Shell, Option<&str>)> {
     })
 }
 
+/// The part of a start folder after `~/`, or on Windows also `~\`.
+pub(crate) fn below_home(directory: &str, wsl: bool) -> Option<&str> {
+    let rest = directory.strip_prefix('~')?;
+    rest.strip_prefix('/')
+        .or_else(|| rest.strip_prefix('\\').filter(|_| !wsl))
+}
+
 fn wsl() -> Command {
     let mut cmd = Command::new(system32().join("wsl.exe"));
     cmd.creation_flags(0x08000000)
@@ -476,6 +483,40 @@ fn the_default_distribution_is_marked_independently_of_order_and_language() {
     assert_eq!(default_name("* --bad Running 2"), None);
 }
 
+fn start_directory(output: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8(output).ok()?;
+    let path = text.strip_suffix('\n')?;
+    (path.starts_with('/') && !path.contains(char::is_control)).then(|| path.into())
+}
+
+#[test]
+fn the_folder_printed_by_wsl_is_one_plain_absolute_path() {
+    let read = |bytes: &[u8]| start_directory(bytes.into());
+    assert_eq!(read("/home/猫 x\n".as_bytes()).unwrap(), "/home/猫 x");
+    for bad in [
+        b"" as &[u8],
+        b"/home/a",
+        b"\n",
+        b"home\n",
+        b"note\n/home/a\n",
+        b"/home/a\nb\n",
+        b"/home/\x1b[0m\n",
+        b"/home/\xff\n",
+    ] {
+        assert_eq!(read(bad), None);
+    }
+}
+
+fn home_path(rest: &str) -> Option<String> {
+    // Joining as text keeps a drive or server in `rest` from replacing the home folder.
+    let path = format!(r"{}\{rest}", env::home_dir()?.to_str()?);
+    std::path::absolute(path)
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()
+}
+
 #[test]
 fn repeated_wsl_directories_obey_the_distribution_and_drive_checks() {
     let files = LocalFiles {
@@ -516,15 +557,15 @@ impl Profile {
                 shell: self.shell.clone(),
                 directory,
             };
-            if candidate.validate().is_ok() {
-                return Ok(candidate.directory);
+            if let Ok(directory) = candidate.validate() {
+                return Ok(directory);
             }
         }
-        self.validate()?;
-        Ok(self.directory)
+        self.validate()
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    /// Returns the folder to start in. Only a path below the home folder changes: it becomes absolute.
+    pub fn validate(&self) -> Result<String, String> {
         let (shell, distro) = parse_shell(&self.shell).ok_or(Text::ChooseShell.get())?;
         let dir = &self.directory;
         let bad = Text::ShellFolderMissing.get();
@@ -532,7 +573,8 @@ impl Profile {
             return Err(bad.into());
         }
         if matches!(shell, Shell::Wsl) {
-            if dir != "~" && !dir.starts_with('/') {
+            let below = below_home(dir, true).map(|rest| format!("./{rest}"));
+            if dir != "~" && !dir.starts_with('/') && below.is_none() {
                 return Err(bad.into());
             }
             let mut cmd = wsl();
@@ -546,21 +588,33 @@ impl Profile {
                 "--exec",
                 "/bin/sh",
                 "-c",
-                r#"cd -- "$1""#,
+                r#"cd -- "$1" && pwd"#,
                 "sh",
-                if dir == "~" { "." } else { dir },
+                match &below {
+                    Some(path) => path,
+                    None if dir == "~" => ".",
+                    None => dir,
+                },
             ]);
-            probe(cmd)?;
+            let output = probe(cmd)?;
+            if below.is_some() {
+                return start_directory(output).ok_or_else(|| bad.into());
+            }
         } else {
-            let path = Path::new(dir);
+            let used = match below_home(dir, false) {
+                Some(rest) => home_path(rest).ok_or(bad)?,
+                None => dir.clone(),
+            };
+            let path = Path::new(&used);
             if dir != "~" && !(path.is_absolute() && path.is_dir()) {
                 return Err(bad.into());
             }
             if matches!(shell, Shell::Pwsh) && pwsh().is_none() {
                 return Err(Text::PwshMissing.get().into());
             }
+            return Ok(used);
         }
-        Ok(())
+        Ok(dir.clone())
     }
 
     pub fn launch(&self, resources: &Path, id: u32) -> Result<(Shell, Launch), String> {

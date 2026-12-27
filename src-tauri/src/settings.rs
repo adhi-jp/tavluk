@@ -328,6 +328,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
     let p = &mut result.new_tab;
     let wsl = p.shell.starts_with("wsl");
     if p.directory != "~"
+        && shell::below_home(&p.directory, wsl).is_none()
         && !(if wsl {
             p.directory.starts_with('/')
         } else {

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, process::Command};
 use tavluk_lib::paths::LocalFiles;
 use tavluk_lib::shell::{Profile, Shell, parse_shell};
 
@@ -111,7 +111,14 @@ fn relative_start_directories_are_rejected_before_probing() {
     for (shell, directory) in [
         ("powershell", "."),
         ("powershell", r"C:work"),
+        ("powershell", "./dev"),
+        ("powershell", "dev/app"),
+        ("powershell", "~user/app"),
         ("wsl", "work"),
+        ("wsl", "./dev"),
+        ("wsl", "dev/app"),
+        ("wsl", "~user/app"),
+        ("wsl", r"~\dev"),
         ("wsl", r"C:\work"),
     ] {
         let profile = Profile {
@@ -146,6 +153,69 @@ fn wsl_checks_a_real_directory_before_launch() {
     profile.validate().unwrap();
     profile.directory = "/dev/null".into();
     assert!(profile.validate().is_err());
+}
+
+#[test]
+fn wsl_checks_a_real_directory_before_launch_below_home() {
+    fn wsl(args: &[&str]) -> String {
+        let out = Command::new("wsl.exe")
+            .args(["--cd", "~", "--exec"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim_end().into()
+    }
+    struct Folder(String);
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            // rmdir removes only empty folders.
+            for path in [format!("{}/-猫 x", self.0), self.0.clone()] {
+                let _ = Command::new("wsl.exe")
+                    .args(["--cd", "~", "--exec", "rmdir", "--", &path])
+                    .status();
+            }
+        }
+    }
+    let home = wsl(&["pwd"]);
+    let folder = Folder(wsl(&["mktemp", "-d", "./.tavluk-test-XXXXXX"]));
+    let name = folder.0.strip_prefix("./").unwrap();
+    wsl(&["mkdir", "--", &format!("{}/-猫 x", folder.0)]);
+    let mut profile = Profile {
+        shell: "wsl".into(),
+        directory: format!("~/{name}/-猫 x"),
+    };
+    let directory = profile.validate().unwrap();
+    assert_eq!(directory, format!("{home}/{name}/-猫 x"));
+    profile.directory = directory.clone();
+    assert_eq!(profile.validate().unwrap(), directory);
+    profile.directory = format!("~/{name}/missing");
+    assert!(profile.validate().is_err());
+}
+
+#[test]
+fn windows_start_directories_below_home_become_absolute() {
+    let home = std::env::home_dir().unwrap();
+    let tmp = tempfile::tempdir_in(&home).unwrap();
+    std::fs::create_dir(tmp.path().join("app")).unwrap();
+    let name = tmp.path().file_name().unwrap().to_str().unwrap();
+    let validate = |directory: String| {
+        Profile {
+            shell: "powershell".into(),
+            directory,
+        }
+        .validate()
+    };
+    let expected = tmp.path().join("app");
+    for directory in [format!(r"~\{name}\app"), format!("~/{name}/app")] {
+        assert_eq!(validate(directory).unwrap(), expected.to_str().unwrap());
+    }
+    assert_eq!(validate("~".into()).unwrap(), "~");
+    let dir = env!("CARGO_MANIFEST_DIR");
+    assert_eq!(validate(dir.into()).unwrap(), dir);
+    for directory in [format!(r"~\{name}\missing"), format!(r"~\{dir}")] {
+        assert!(validate(directory).is_err());
+    }
 }
 
 #[test]

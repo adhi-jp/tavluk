@@ -9,6 +9,12 @@ import { Saver } from "../../src/lib/layout";
 import { initial } from "../../src/lib/model";
 import { defaults } from "../../src/lib/settings";
 
+function stubDisplay() {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("getComputedStyle", () => ({ visibility: "hidden" }));
+  vi.spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+}
+
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
   vi.spyOn(ipc, "letters").mockResolvedValue({ on: false, list: [] });
@@ -252,6 +258,27 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
     expect(ws.tabs).toHaveLength(1);
     expect(ws.sessions.tabs).toHaveLength(0);
   } finally { ws.stop(); }
+});
+
+test("the dialog starts and saves the folder that a path from home stands for", async () => {
+  const ws = new Workspace();
+  ws.saver = new Saver(1, ws.report);
+  const save = vi.spyOn(ipc, "save").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.mocked(ipc.validate).mockResolvedValueOnce("/home/me/dev/app");
+  stubDisplay();
+  const id = await ws.open({ shell: "wsl", directory: "~/dev/app" });
+  const display = ws.sessions.get(id)!.mount(new EventTarget() as HTMLElement);
+  try {
+    expect(ipc.validate).toHaveBeenCalledExactlyOnceWith({ shell: "wsl", directory: "~/dev/app" });
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    expect(start.mock.calls[0]![2]).toEqual({ shell: "wsl", directory: "/home/me/dev/app" });
+    await vi.waitFor(() => expect(save).toHaveBeenCalled());
+    expect(save.mock.calls[0]![1]!.groups[0]!.tabs[0]!.directory).toBe("/home/me/dev/app");
+  } finally {
+    display.dispose();
+    ws.saver.stop();
+  }
 });
 
 test.each(["quitting", "confirm"])("dialog open asks for a retry when %s starts during validation", async reason => {
@@ -665,9 +692,7 @@ test("removing a nonempty group waits for confirmation and does not end its sess
 });
 
 function pasteTabs() {
-  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
-  vi.stubGlobal("getComputedStyle", () => ({ visibility: "hidden" }));
-  vi.spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+  stubDisplay();
   vi.spyOn(ipc, "start").mockResolvedValue();
   const read = vi.spyOn(ipc, "paste").mockResolvedValue("one\ntwo\n");
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);

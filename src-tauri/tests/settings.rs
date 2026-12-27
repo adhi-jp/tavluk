@@ -432,7 +432,27 @@ fn directory_form_is_checked_before_existence() {
     assert!(s.errors.is_empty());
     assert_eq!(s.new_tab.directory, missing);
     assert!(s.new_tab.validate().is_err());
-    let relative = parse("[new_tab]\ndirectory = 'relative'");
-    assert_eq!(relative.new_tab.directory, "~");
-    assert!(relative.errors[0].contains("new_tab.directory"));
+    for (shell, directory) in [
+        ("wsl", "~/dev/app"),
+        ("powershell", "~/dev/app"),
+        ("powershell", r"~\dev\app"),
+    ] {
+        let s = parse(&format!(
+            "[new_tab]\nshell = '{shell}'\ndirectory = '{directory}'"
+        ));
+        assert!(s.errors.is_empty());
+        assert_eq!(s.new_tab.directory, directory);
+    }
+    for (shell, directory) in [
+        ("powershell", "relative"),
+        ("powershell", "~user/app"),
+        ("wsl", "./dev"),
+        ("wsl", r"~\dev"),
+    ] {
+        let s = parse(&format!(
+            "[new_tab]\nshell = '{shell}'\ndirectory = '{directory}'"
+        ));
+        assert_eq!(s.new_tab.directory, "~");
+        assert!(s.errors[0].contains("new_tab.directory"));
+    }
 }
