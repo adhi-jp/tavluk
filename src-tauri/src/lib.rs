@@ -271,6 +271,7 @@ pub fn run() {
             commands::view_image,
             commands::pick_image,
             commands::open_web,
+            commands::open_folder,
             commands::save_ai_key,
             commands::has_ai_key,
             commands::write_notice,

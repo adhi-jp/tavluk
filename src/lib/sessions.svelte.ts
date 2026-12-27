@@ -61,7 +61,7 @@ export class Tab implements Receiver {
   readonly input: InputQueue;
   readonly restored: boolean;
   private readonly modes: string;
-  private started = false;
+  started = false;
   private closing = false;
   private opening?: Promise<void>;
   private resizing = Promise.resolve();

@@ -127,6 +127,8 @@ tavluk · feature/a ↑2 ↓1 S3 M2 ?4 !1
 
 `S`, `M`, `?` and `!` are not shown when the number is 0. Outside a repository, only the folder name is shown.
 
+To open this folder in Windows, right-click the tab and choose **Open in File Explorer**. This also works for a tab whose shell has exited. For a tab that has not been started, press **Start** first. Shared folders (`\\server\…`), network drives, drives created with `subst`, and links that lead to them cannot be opened from here. If you trust the location, open it directly in File Explorer.
+
 The Git state is updated when the prompt returns, when the folder or the state of the agent changes, and when you show the tab. The tab that is shown is also updated every 10 seconds while Tavluk is in front. To update immediately, press **↻** on the tab (it appears when you place the pointer on the tab). Tabs in a collapsed group are not updated until you show them or expand the group.
 
 `↑` and `↓` compare with the upstream information in your local repository. Tavluk does not run `git fetch`, so changes on the remote do not appear until you fetch yourself.

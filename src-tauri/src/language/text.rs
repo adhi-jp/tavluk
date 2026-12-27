@@ -95,6 +95,14 @@ catalog! {
         InvalidWslPath => ("WSL のパスが不正です", "The WSL path is invalid."),
         GitInterrupted => ("Git の処理が中断されました", "The Git operation was interrupted."),
         LocalFolder => ("ローカルのフォルダーを指定してください。", "Choose a local folder."),
+        FolderMissing => (
+            "フォルダーが見つかりません。移動や削除をしていないか確認してください。",
+            "Could not find the folder. Check whether it was moved or deleted."
+        ),
+        FolderRefused => (
+            "このフォルダーはここから開けません。信頼できる場所なら、エクスプローラーで直接開いてください。",
+            "Tavluk cannot open this folder. If you trust the location, open it directly in File Explorer."
+        ),
         SupportedImage => (
             "このファイルは開けません。PNG、JPEG、WebP、GIF を指定してください。",
             "Could not open this file. Choose a PNG, JPEG, WebP, or GIF image."

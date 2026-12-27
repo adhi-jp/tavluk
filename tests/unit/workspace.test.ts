@@ -41,6 +41,21 @@ test("link destinations are dispatched once with the directory of the printed li
   expect(image).toHaveBeenCalledTimes(2);
 });
 
+test("a running or exited tab opens its last folder in File Explorer and reports a refusal", async () => {
+  const ws = new Workspace();
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  const open = vi.spyOn(ipc, "openFolder").mockResolvedValue();
+  tab.event({ cwd: "C:\\work" });
+  ws.openFolder(tab);
+  expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ key: tab.key, directory: "C:\\work" }));
+  tab.exit(0);
+  open.mockRejectedValueOnce("refused");
+  ws.openFolder(tab);
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ key: tab.key, directory: "C:\\work" }));
+  await vi.waitFor(() => expect(ws.messages).toEqual(["refused"]));
+});
+
 test.each([
   ["wsl", "/saved", "file://host/tmp/a%0Ab"],
   ["wsl:Ubuntu", "/saved", "C:\\work"],

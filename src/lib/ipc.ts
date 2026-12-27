@@ -38,6 +38,7 @@ export const ipc = {
   viewImage: (id: string) => invoke<void>("view_image", { id }),
   pickImage: () => invoke<string | null>("pick_image"),
   openWeb: (url: string) => invoke<void>("open_web", { url }),
+  openFolder: (location: Location) => invoke<void>("open_folder", { location }),
   acknowledgeClose: (id: number) => invoke<boolean>("acknowledge_close", { id }),
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
   desktop: () => invoke<{

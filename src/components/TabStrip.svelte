@@ -50,6 +50,9 @@
     ];
     if (t) {
       const tab = ws.sessions.get(t.id);
+      if (!t.kind) list.unshift({ get label() { return ws.words.openFolder; }, disabled: !tab?.started, run: () => {
+        if (tab) ws.openFolder(tab);
+      } });
       if (tab) list.unshift({ get label() { return ws.words.refreshGit; }, disabled: tab.exited, run: () => {
         tab.git.request(true);
         ws.focus();

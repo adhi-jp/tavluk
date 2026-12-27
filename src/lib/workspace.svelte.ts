@@ -102,6 +102,11 @@ export class Workspace implements Actions {
     }
   }
 
+  openFolder(tab: Tab) {
+    void ipc.openFolder(tab.git.location()).catch(this.report);
+    this.focus();
+  }
+
   chooseImage() {
     if (this.active?.kind === "notices") return;
     if (this.active) this.openingImage = this.sessions.get(this.active.id);

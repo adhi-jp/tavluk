@@ -148,6 +148,60 @@ impl Projects {
             .map_err(|_| Text::CannotList.get().into())
     }
 
+    pub fn explore(&self, sessions: &Sessions, location: Location) -> Result<(), String> {
+        let env = sessions.environment(location.epoch, location.key, false)?;
+        crate::open::explorer(&self.folder(&env, &location.directory)?)
+    }
+
+    fn folder(&self, env: &Environment, directory: &str) -> Result<PathBuf, String> {
+        let files = match env {
+            // A Windows directory or a link in it must not start WSL.
+            Environment::Windows => &LocalFiles {
+                local_drive: self.files().local_drive,
+                ..LocalFiles::new(vec![])
+            },
+            Environment::Wsl(_) => self.files(),
+        };
+        let path = self.windows_directory(files, env, directory)?;
+        match files.checked_open(&path, false, true) {
+            Ok((file, path)) if file.metadata().is_ok_and(|m| m.is_dir()) => {
+                // With a trailing separator, the name cannot stand for a program beside the folder.
+                Ok(path.join(""))
+            }
+            Ok(_) => Err(Text::FolderMissing.get().into()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Err(Text::FolderMissing.get().into())
+            }
+            Err(_) => Err(Text::FolderRefused.get().into()),
+        }
+    }
+
+    fn windows_directory(
+        &self,
+        files: &LocalFiles,
+        env: &Environment,
+        directory: &str,
+    ) -> Result<PathBuf, String> {
+        let refused = || Text::FolderRefused.get().to_owned();
+        let directory = self.directory(env, directory).map_err(|_| refused())?;
+        let context = Context {
+            environment: env,
+            directory: &directory,
+            hostname: None,
+            home: None,
+            root: None,
+        };
+        context
+            .windows_path(&directory, &directory)
+            .and_then(|path| files.normalize(&path))
+            .map_err(|_| refused())
+    }
+
     fn root(&self, env: &Environment, dir: &str, known: Option<String>) -> Option<String> {
         let root = known.or_else(|| {
             self.git(env)
@@ -296,6 +350,93 @@ mod tests {
                 .directory(&Environment::Wsl("Other".into()), "/home")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn explorer_gets_only_existing_local_folders_with_a_trailing_separator() {
+        use std::{
+            os::windows::{fs::symlink_dir, process::CommandExt},
+            process::Command,
+        };
+        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+        let tmp = tempfile::tempdir_in("target").unwrap();
+        let base = std::env::current_dir().unwrap().join(tmp.path());
+        let run = base.join("run");
+        fs::create_dir(&run).unwrap();
+        fs::write(base.join("run.exe"), []).unwrap();
+        let run = run.to_str().unwrap();
+        let shown = format!(r"{run}\");
+        let projects = projects();
+        let folder = |env: &Environment, path: &str| {
+            projects
+                .folder(env, path)
+                .map(|path| path.into_os_string().into_string().unwrap())
+        };
+        let windows = Environment::Windows;
+        let wsl = Environment::Wsl("D".into());
+        assert_eq!(folder(&windows, run).unwrap(), shown);
+        assert_eq!(folder(&windows, "C:/").unwrap(), r"C:\");
+        let mounted = format!("/mnt/c/{}", run[3..].replace('\\', "/"));
+        assert_eq!(folder(&wsl, &mounted).unwrap(), shown);
+        for path in [format!("{run}.exe"), format!(r"{run}\missing")] {
+            assert_eq!(
+                folder(&windows, &path).unwrap_err(),
+                Text::FolderMissing.get()
+            );
+        }
+        let refused = Text::FolderRefused.get();
+        for path in [r"\\server.invalid\share", r"\\wsl.localhost\D\home"] {
+            assert_eq!(folder(&windows, path).unwrap_err(), refused);
+            assert_eq!(folder(&wsl, path).unwrap_err(), refused);
+        }
+        let network = Projects::default();
+        network.files.get_or_init(|| LocalFiles {
+            local_drive: |_| false,
+            ..LocalFiles::new(vec!["D".into()])
+        });
+        assert_eq!(network.folder(&windows, run).unwrap_err(), refused);
+        assert_eq!(network.folder(&wsl, &mounted).unwrap_err(), refused);
+        let link = |name: &str| folder(&windows, base.join(name).to_str().unwrap());
+        let command = |args: &[&str]| {
+            let output = Command::new("cmd.exe")
+                .creation_flags(CREATE_NO_WINDOW.0)
+                .args(["/d", "/c"])
+                .args(args)
+                .current_dir(&base)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8_lossy(&output.stdout).trim().to_owned()
+        };
+        command(&["mklink", "/j", "local", run]);
+        assert_eq!(link("local").unwrap(), shown);
+        let volume = command(&["mountvol", "C:", "/L"]);
+        command(&["mklink", "/j", "volume", &volume]);
+        assert_eq!(link("volume").unwrap_err(), refused);
+        for (name, target) in [
+            ("server", r"\\server.invalid\share"),
+            ("wsl", r"\\wsl.localhost\D\home"),
+        ] {
+            if let Err(e) = symlink_dir(target, base.join(name)) {
+                assert_eq!(e.raw_os_error(), Some(1314), "{e}");
+                eprintln!("Skipped directory symbolic links: {e}");
+                return;
+            }
+            assert_eq!(link(name).unwrap_err(), refused);
+        }
+    }
+
+    #[test]
+    fn a_wsl_folder_becomes_its_share_in_windows() {
+        let projects = projects();
+        let path = projects
+            .windows_directory(
+                projects.files(),
+                &Environment::Wsl("D".into()),
+                "/home/猫 x/app",
+            )
+            .unwrap();
+        assert_eq!(path.to_str().unwrap(), r"\\wsl.localhost\D\home\猫 x\app");
     }
 
     #[test]

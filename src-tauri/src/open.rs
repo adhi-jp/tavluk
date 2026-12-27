@@ -6,10 +6,14 @@ use windows::{
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
         UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
     },
-    core::{HSTRING, w},
+    core::{HSTRING, PCWSTR, w},
 };
 
 pub(crate) fn execute(target: &OsStr) -> Result<(), String> {
+    run(w!("open"), target)
+}
+
+fn run(verb: PCWSTR, target: &OsStr) -> Result<(), String> {
     let target = HSTRING::from(target);
     // Shell extensions can use COM. Both S_OK and S_FALSE require a matching
     // uninitialize on this worker, but an existing different apartment does not.
@@ -18,7 +22,7 @@ pub(crate) fn execute(target: &OsStr) -> Result<(), String> {
         if init.is_err() && init != RPC_E_CHANGED_MODE {
             return Err(Text::OpenRetry.get().into());
         }
-        let result = ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL);
+        let result = ShellExecuteW(None, verb, &target, None, None, SW_SHOWNORMAL);
         if init.is_ok() {
             CoUninitialize();
         }
@@ -54,6 +58,11 @@ pub(crate) fn browser(text: &str) -> Result<(), String> {
 
 pub(crate) fn viewer(path: &Path) -> Result<(), String> {
     execute(path.as_os_str())
+}
+
+/// Shows a folder from `Projects::folder`. Unlike "open", "explore" never starts a program.
+pub(crate) fn explorer(folder: &Path) -> Result<(), String> {
+    run(w!("explore"), folder.as_os_str()).map_err(|_| Text::OpenRetry.get().into())
 }
 
 #[cfg(test)]

@@ -444,6 +444,17 @@ pub async fn pick_image(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
+pub async fn open_folder(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    location: Location,
+) -> Result<(), String> {
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    blocking(move || projects.explore(&app, location)).await
+}
+
+#[tauri::command]
 pub async fn open_web(url: String) -> Result<(), String> {
     blocking(move || crate::open::browser(&url)).await
 }
