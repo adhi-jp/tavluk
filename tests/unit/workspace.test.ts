@@ -100,6 +100,42 @@ test("showing Git of a tab selects it and reads its state again, but not after a
   expect(git).toHaveBeenCalledOnce();
 });
 
+test("search comes to the front without reading Git, also from behind an image", async () => {
+  const { ws, tabs: [tab], flush } = gitTabs(1);
+  const git = vi.spyOn(ipc, "git").mockResolvedValue({ kind: "noRepository", reason: "" });
+  await flush();
+  git.mockClear();
+  ws.ready = true;
+  const event = { key: "F", ctrlKey: true, shiftKey: true, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+  ws.key(event as unknown as KeyboardEvent);
+  expect(event.preventDefault).toHaveBeenCalledOnce();
+  expect(ws.view).toBe("search");
+  await flush();
+  expect(git).not.toHaveBeenCalled();
+
+  vi.spyOn(ipc, "openImage").mockResolvedValue({ path: "a.png", info: { id: "1", width: 1, height: 1, size: 1, modified: 0 } });
+  await ws.openImage(tab!.git.location(), ["a.png"]);
+  expect(ws.view).toBe("image");
+  ws.search.set({ scope: "tab" });
+  const again = vi.spyOn(ws.search, "again");
+  // The line of a result stays in view beside its tab.
+  ws.selectResult(tab!.key.id);
+  expect(ws.view).toBe("search");
+  expect(ws.search.scope).toBe("tab");
+  expect(again).not.toHaveBeenCalled();
+  ws.show("image");
+  ws.show("search");
+  expect(ws.view).toBe("search");
+  expect(ws.search.scope).toBe("all");
+  expect(again).toHaveBeenCalledOnce();
+  ws.show("git");
+  await flush();
+  expect(git).toHaveBeenCalledOnce();
+  ws.show("search");
+  ws.closeView();
+  expect(ws.view).toBe("image");
+});
+
 test("a decision about trust sends the place of the question and asks again in every tab", async () => {
   const { ws, tabs: [a, b], flush } = gitTabs(2);
   const git = vi.spyOn(ipc, "git").mockResolvedValueOnce({ kind: "untrusted", root: "/app" })

@@ -297,6 +297,8 @@
       <Icon name="bell" size={18}/>
       {#if ws.notices.unread}<span class="count">{ws.notices.unread}</span>{/if}
     </button>
+    <button title={ws.words.searchTabs + " (Ctrl+Shift+F)"} aria-label={ws.words.searchTabs} disabled={!ws.ready}
+      onclick={() => ws.show("search")}><Icon name="search" size={18}/></button>
     <button title={ws.words.openImage + " (Ctrl+Shift+O)"} aria-label={ws.words.openImage} disabled={!ws.active || !ws.sessions.get(ws.active.id)}
       onclick={() => ws.chooseImage()}><Icon name="image" size={18}/></button>
     <button title={ws.words.openSettings} aria-label={ws.words.openSettings} onclick={() => ipc.edit().catch(ws.report)}>

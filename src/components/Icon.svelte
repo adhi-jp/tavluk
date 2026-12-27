@@ -12,6 +12,7 @@
     right: "m9 6 6 6-6 6",
     close: "m6 6 12 12M18 6 6 18",
     group: "M3 19V5h7l2 3h9v11H3Zm9-8v5m-2.5-2.5h5",
+    search: "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6",
     folder: "M3 19V5h7l2 3h9v11H3ZM3 11h18",
     settings: "M4 7h5m4 0h7M4 17h9m4 0h3M9 4v6h4V4zM13 14v6h4v-6z",
     attention: "M13 6H4m7 6H4m9 6H4M16 8l4 4-4 4",

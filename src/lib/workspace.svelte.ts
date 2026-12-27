@@ -6,6 +6,7 @@ import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
 import { classifyTarget } from "./links";
 import { Previews } from "./preview.svelte";
+import { Search } from "./search.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
 import { label, next } from "./attention";
 import { defaults, type Preset, type Settings } from "./settings";
@@ -20,7 +21,7 @@ type Confirmation = { message: string; action: string; accept: () => void; cance
   place?: string; note?: string };
 // What the dialog starts with. checked: it begins with the question about trust.
 type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string };
-type Tool = "git";
+type Tool = "search" | "git";
 export type View = Tool | "image";
 type Alert = { id: string; text: string };
 const lettersAlertId = "letters";
@@ -91,6 +92,7 @@ export class Workspace implements Actions {
     }
     return alerts;
   });
+  search = new Search(this);
   previews = new Previews(this.report);
   picture = $derived(this.previews.shown(this.layout.active));
   private tool = $state<Tool>();
@@ -178,7 +180,23 @@ export class Workspace implements Actions {
     }
     this.tool = view;
     this.front.clear();
+    if (view === "search") {
+      this.search.open();
+      void tick().then(() => {
+        const input = document.querySelector<HTMLInputElement>("#search-text");
+        input?.focus();
+        input?.select();
+      });
+      return;
+    }
+    this.search.close();
     if (this.active) this.sessions.get(this.active.id)?.git.request();
+  }
+
+  // The results stay in view, also if an image belongs to the tab.
+  selectResult(id: number) {
+    this.select(id, false);
+    if (this.picture) this.front.delete(this.picture.tab);
   }
 
   showGit(entry: Entry) {
@@ -187,8 +205,10 @@ export class Workspace implements Actions {
   }
 
   closeView() {
-    if (this.view !== "image") this.tool = undefined;
-    else if (this.picture) this.previews.close(this.picture);
+    if (this.view !== "image") {
+      this.tool = undefined;
+      this.search.close();
+    } else if (this.picture) this.previews.close(this.picture);
     void tick().then(() => this.focus());
   }
 
@@ -288,6 +308,7 @@ export class Workspace implements Actions {
     clearInterval(this.interval);
     clearInterval(this.gitInterval);
     this.letters.stop();
+    this.search.close();
     this.previews.stop();
     this.saver?.stop();
     this.sessions.stop();
@@ -457,6 +478,7 @@ export class Workspace implements Actions {
 
   private showTab(id: number, focus: boolean) {
     select(this.layout, id);
+    this.search.selectionChanged();
     this.seen();
     this.afterSelection(id, focus, true);
   }
@@ -581,6 +603,7 @@ export class Workspace implements Actions {
     if (!to) return;
     const accept = () => {
       removeGroup(this.layout, group);
+      if (this.search.scope === `group:${group.id}`) this.search.set({ scope: "all" });
       void tick().then(() => this.focus());
     };
     if (group.tabs.length) this.confirm = this.confirmation(
@@ -741,6 +764,7 @@ export class Workspace implements Actions {
       if (entry.kind === "notices") this.letters.resetView();
       const previous = this.layout.active;
       remove(this.layout, entry.id);
+      this.search.selectionChanged();
       this.seen();
       if (tab) void this.sessions.close(tab).catch(e => this.report(this.words.terminalCloseFailed + " " + e));
       if (this.layout.active !== previous) this.afterSelection(this.layout.active, true, false);
@@ -834,6 +858,7 @@ export class Workspace implements Actions {
     if (key === "new") this.newTab();
     else if (key === "duplicate") this.duplicate();
     else if (key === "image") this.chooseImage();
+    else if (key === "search") this.show("search");
     else if (key === "close") { if (this.active) this.close(this.active); }
     else if (key === "attention") this.attention();
     else if (key === "reset") this.size = undefined;

@@ -66,14 +66,14 @@ header { border-bottom: 1px solid var(--line); }
 .new { flex: 1; justify-content: start; padding-left: 10px; white-space: nowrap; }
 .split button + button { border-left-color: var(--line); border-radius: 0 5px 5px 0; }
 footer { color: var(--secondary); padding-block: 6px; border-top: 1px solid var(--line); }
-nav footer { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); gap: 2px; container-type: inline-size; }
+nav footer { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); gap: 2px; container-type: inline-size; }
 nav footer button { flex-shrink: 0; padding-inline: 4px; gap: 3px; }
 nav footer .jump { min-height: 41px; justify-content: start; gap: 6px; padding-inline: 5px; text-align: start; }
 .jump-target { display: grid; min-width: 0; line-height: 1.25; }
 .jump-target bdi, .jump-empty { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .jump-target bdi { color: var(--text); font-weight: 600; }
 .jump-target .state { grid-column: 1; font-size: 11px; }
-@container (width < 220px) {
+@container (width < 250px) {
   nav footer .jump { grid-column: 1 / -1; }
   nav footer .jump + button { grid-column: 2; }
 }
@@ -440,6 +440,37 @@ input, select {
   padding: 4px 8px;
   font-size: 12px;
 }
+.search { display: flex; flex-wrap: wrap; flex-shrink: 0; gap: 4px; padding: 8px; }
+.search input { flex: 1 1 130px; }
+.search .scope { display: flex; flex: 1 1 136px; gap: 4px; }
+.search select { flex: 1; padding: 4px 6px; }
+.search button { font-size: 12px; border-color: var(--line); }
+.switches { display: flex; flex-shrink: 0; gap: 3px; }
+.search-notes { flex-shrink: 0; padding: 0 12px; font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
+.search-notes p { margin: 0 0 6px; }
+.results { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 16px; border-top: 1px solid var(--line); }
+.results h3 { display: flex; align-items: center; gap: 6px; margin: 12px 6px 3px; font-size: 12px; font-weight: 600; }
+.results h3 .name { flex: 0 1 auto; }
+.results p { margin: 3px 6px; color: var(--secondary); font-size: 12px; }
+.result {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 3px 6px;
+  text-align: start;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 26px;
+}
+.result span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 "Cascadia Mono", Consolas, "BIZ UDGothic", monospace;
+}
+.result[aria-current="true"] { background: var(--raised); border-color: var(--secondary); }
+.result mark { color: var(--background); background: var(--accent); }
 .branch { display: flex; gap: 8px; padding: 0 12px 7px; font-size: 12px; white-space: nowrap; }
 .branch bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .branch span { flex-shrink: 0; color: var(--secondary); font-variant-numeric: tabular-nums; }

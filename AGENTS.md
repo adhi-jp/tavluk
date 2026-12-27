@@ -31,7 +31,7 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - `vite build --mode e2e` exposes `window.__tavluk` for driving the page. Never put that build into an installer.
 
 ## Pinned versions
-- `@xterm/*` is one beta set. Change all packages together, never to a range. The code uses the private `_core.coreService.onUserInput`; check it, and have a person type Japanese into both agents after every update.
+- `@xterm/*` is one beta set. Change all packages together, never to a range. The code uses the private `_core.coreService.onUserInput`; check it, and have a person type Japanese into both agents after every update. Look then also at a search match in a full-screen program: the typings promise decorations only for the normal screen.
 - ConPTY: version and SHA-256 in `fetch-conpty.ps1` change together. Never fall back to the ConPTY in Windows: Claude Code then stops reporting its state without any error.
 - `tauri` and `tauri-build` are exact in `Cargo.toml`; both lockfiles are committed.
 - `src-tauri/windows/installer.nsh` relies on names in the installer template of `@tauri-apps/cli`. After changing that package, update a separately named build from one version to the next, on a PC with Defender: Windows Sandbox has none, and it reads each new file.
@@ -60,7 +60,9 @@ Use pnpm, and install only with `pnpm install --frozen-lockfile`.
 - The notification list is an ordinary layout entry with `kind: "notices"` and no process: ask `sessions.canStart` before starting anything. Its content stays in memory and is never written to disk.
 - Rust answers `OSC 7501;?` before it publishes the output that held the query. Claude Code stays silent if another reply comes first.
 - Acknowledge every output byte, from xterm's write callback. The reader pauses at 512 KiB unacknowledged, so a missed one freezes the tab.
-- Hidden tabs keep their terminal: it must answer queries. Do not unmount it.
+- Hidden tabs keep their terminal: it must answer queries, and the search reads it. Do not unmount it.
+- A search pattern runs only in `search-worker.ts`, which is ended after 3 seconds: in the page a regular expression can stop the input and output of every tab. A result holds the lines of its tab, never a row or marker of xterm: both point elsewhere once a hidden tab gets its width. A match is coloured, never selected: a selection changes what `Ctrl+C` and the right click do.
+- The right pane shows one view at a time: search, Git, or the image of the tab, which covers the others when it is opened. The list of changed files comes from the same `git status` call as the numbers, at most 500 per kind. It only displays: a file name is untrusted text.
 - Input belongs to the tab and generation of the key press, also when a paste is still being read. Never look up the active tab later. A paste is decided at its turn in the queue. Keys behind it wait for the answer and are dropped with a refused paste; replies of the terminal pass it.
 - Processes are created suspended, assigned to the tab's job, then resumed. The job allows breakaway and does not kill on handle close. Closing ends its members except programs with a visible window and their children. Never search for processes by name.
 - Nothing starts by itself after a restart. A reload of the page attaches to running sessions and starts none.

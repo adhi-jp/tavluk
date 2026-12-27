@@ -2,7 +2,7 @@
 
 English | [日本語](docs/README.ja.md)
 
-Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. The pane on the right shows the changed files of the Git repository, and images that appear in the terminal.
+Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. The pane on the right searches the text of all tabs, and shows the changed files of the Git repository and images that appear in the terminal.
 
 Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar. Tavluk remembers your choice. Names that you typed do not change.
 
@@ -13,7 +13,7 @@ Requirements
 - WSL (optional). bash is the recommended shell
 - Git (optional). Windows tabs use the `git` of Windows, and WSL tabs use the `git` of the distribution
 
-Contents: [Installation](#installation) / [First steps](#first-steps) / [Reading the sidebar](#reading-the-sidebar) / [Keys and mouse](#keys-and-mouse) / [Links and images](#links-and-images) / [Notifications](#notifications) / [Messages between agents](#messages-between-agents) / [Updates](#updates) / [Settings](#settings) / [Closing tabs and the app](#closing-tabs-and-the-app) / [Limits and remedies](#limits-and-remedies) / [Uninstalling](#uninstalling) / [Licenses](#licenses)
+Contents: [Installation](#installation) / [First steps](#first-steps) / [Reading the sidebar](#reading-the-sidebar) / [Keys and mouse](#keys-and-mouse) / [Search](#search) / [Links and images](#links-and-images) / [Notifications](#notifications) / [Messages between agents](#messages-between-agents) / [Updates](#updates) / [Settings](#settings) / [Closing tabs and the app](#closing-tabs-and-the-app) / [Limits and remedies](#limits-and-remedies) / [Uninstalling](#uninstalling) / [Licenses](#licenses)
 
 ## Installation
 
@@ -207,6 +207,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | `Ctrl+Shift+1` to `9` | The 1st to 9th tab from the top |
 | `Ctrl+Shift+A` | The next tab that needs attention |
 | `Ctrl+Shift+O` | Open an image |
+| `Ctrl+Shift+F` | [Search](#search) all tabs |
 | `Ctrl++` (`Ctrl+=`) / `Ctrl+-` / `Ctrl+0` | Larger text / smaller text / back to the size in the settings. The change is not saved |
 
 ### Terminal
@@ -262,7 +263,7 @@ If you opened a menu or a confirmation from a row of the sidebar and close it wi
 
 ### Right pane
 
-The pane has two views, and the buttons at its top switch between them. **Git** shows the [changed files](#list-of-changed-files) of the selected tab. **Image** appears while there is an [image](#image-pane) to show. An image that you open comes to the front. When you close one view, the other appears if it is still open. After Tavluk restarts, the pane is closed.
+The pane has three views, and the buttons at its top switch between them. **Search** [searches the tabs](#search). **Git** shows the [changed files](#list-of-changed-files) of the selected tab. **Image** appears while there is an [image](#image-pane) to show. An image that you open comes to the front. When you close the image, the view behind it appears again, and when you close **Search** or **Git**, the image of the tab if there is one. After Tavluk restarts, the pane is closed.
 
 | Operation | Action |
 |---|---|
@@ -271,6 +272,35 @@ The pane has two views, and the buttons at its top switch between them. **Git** 
 | `Ctrl+wheel` on an image | Zoom in or out |
 | Drag an image | Move an image that is larger than the pane |
 | **Fit** and **Actual size** | Switch the size of the image |
+
+## Search
+
+Press `Ctrl+Shift+F` or the magnifying glass at the bottom of the sidebar to search the text of all tabs. The search starts shortly after you stop typing. `Ctrl+F` still goes to the program in the terminal.
+
+Tavluk searches what you can see in a tab when you scroll back, also in collapsed groups and in tabs whose shell has exited. It does not search tabs that have not been started, the notification list, or lines that are no longer in the history (`terminal.scrollback` in the [settings](#settings)). A line that is wrapped on the screen counts as one line.
+
+| Control | Action |
+|---|---|
+| **Aa** (**Match case**) | Tell uppercase from lowercase |
+| **ab** (**Whole word**) | Find the text only where no other letter, digit or `_` is attached to it. Japanese has no spaces between words, so `エラー` is then not found in `ここにエラーがあります` |
+| **.\*** (**Regular expression**) | Read the text as a JavaScript regular expression. It applies to one line at a time |
+| **All tabs**, **This tab**, **Group “…”** | Limit the search. **This tab** follows the selected tab. Each time you open the search or press `Ctrl+Shift+F`, it starts with **All tabs** |
+| **↻** (**Search again**) | Search again, for example after new output. The list does not change by itself |
+
+The tabs are listed in the order of the sidebar, and the newest line of each tab comes first. Choose a line to go to its tab. The match is colored there, and the color goes away when the text changes or when you close the search.
+
+| Key | Action |
+|---|---|
+| `Enter` / `Shift+Enter` in the text field | Go to the next / previous line of the list |
+| `↓` in the text field | Move to the list |
+| `↑` `↓` `Home` `End` in the list | Move between lines. `↑` on the first line returns to the text field |
+| `Enter` on a line | Go to the line in its tab |
+| `Esc` | Close the search. The text and the switches stay for the next time |
+
+- The list shows up to 2,000 lines, shared equally by the searched tabs. The number beside the name of a tab counts all lines, and **Newest 100 of 1,234 lines** appears if some are not listed. To see more, limit the search.
+- A search that takes longer than 3 seconds is stopped. The terminals keep working meanwhile.
+- **This line is gone** appears if the line has left the history or was overwritten since the search.
+- While a tab shows a full-screen program, only its present screen is searched. To search everything that an agent wrote, let it write to the normal screen: start Codex with `codex --no-alt-screen`, and enter `/tui default` in Claude Code.
 
 ## Links and images
 

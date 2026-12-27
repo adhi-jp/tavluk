@@ -3,13 +3,18 @@
   import Changes from "./Changes.svelte";
   import Icon from "./Icon.svelte";
   import Preview from "./Preview.svelte";
+  import Search from "./Search.svelte";
 
   let { ws }: { ws: Workspace } = $props();
   const views = $derived<{ id: View; name: string }[]>([
+    { id: "search", name: ws.words.search },
     { id: "git", name: ws.words.git },
     ...(ws.picture ? [{ id: "image" as const, name: ws.words.image }] : []),
   ]);
-  const close = $derived(ws.view === "image" ? ws.words.closePreview : ws.words.closeGit);
+  const close = $derived(ws.view === "image" ? ws.words.closePreview
+    : ws.view === "search" ? ws.words.closeSearch : ws.words.closeGit);
+  const label = $derived(ws.view === "image" ? ws.words.imagePreview
+    : ws.view === "search" ? ws.words.search : ws.words.git);
   let viewport = $state(window.innerWidth);
   let limit = $derived(Math.max(220, Math.min(8192, viewport - Math.min(ws.layout.sidebarWidth, viewport - 400) - 180)));
   let width = $derived(Math.min(limit, ws.layout.previewWidth));
@@ -21,7 +26,7 @@
 </script>
 
 <svelte:window bind:innerWidth={viewport}/>
-<aside class="side" id="side" aria-label={ws.view === "image" ? ws.words.imagePreview : ws.words.git} tabindex="-1"
+<aside class="side" id="side" aria-label={label} tabindex="-1"
   style:width={width + "px"} inert={ws.quitting}>
   <div class="grip" role="slider" tabindex="0" aria-label={ws.words.paneWidth}
     aria-valuemin="220" aria-valuemax={limit} aria-valuenow={width}
@@ -56,6 +61,8 @@
     {#key ws.picture.info.id}
       <Preview {ws} picture={ws.picture}/>
     {/key}
+  {:else if ws.view === "search"}
+    <Search {ws}/>
   {:else}
     <Changes {ws}/>
   {/if}
