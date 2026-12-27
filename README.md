@@ -124,8 +124,9 @@ tavluk · feature/a ↑2 ↓1 S3 M2 ?4 !1
 | **Last known** | The current folder cannot be determined or the shell has exited, and the last known folder is shown |
 | **Stale Git info** | The update failed, and the previous result is shown |
 | **Git unavailable** | The state cannot be read, and there is no previous result |
+| **Git off** | You have not [trusted this repository](#trust-a-repository), so Tavluk does not run Git in it |
 
-`S`, `M`, `?` and `!` are not shown when the number is 0. Outside a repository, only the folder name is shown.
+`S`, `M`, `?` and `!` are not shown when the number is 0. Outside a repository, only the folder name is shown. A submodule with uncommitted edits is not counted as a changed file. It is counted when it is at another commit than the one recorded.
 
 To open this folder in Windows, right-click the tab and choose **Open in File Explorer**. This also works for a tab whose shell has exited. For a tab that has not been started, press **Start** first. Shared folders (`\\server\…`), network drives, drives created with `subst`, and links that lead to them cannot be opened from here. If you trust the location, open it directly in File Explorer.
 
@@ -133,9 +134,18 @@ The Git state is updated when the prompt returns, when the folder or the state o
 
 `↑` and `↓` compare with the upstream information in your local repository. Tavluk does not run `git fetch`, so changes on the remote do not appear until you fetch yourself.
 
-Do not enter a folder from an unknown source, such as an unpacked archive, in a tab: Tavluk runs `git status` there automatically, and the settings of a repository in it can make Git start a program or contact an outside server.
-
 To see the reason for **Stale Git info** or **Git unavailable**, place the pointer on it. If the update does not finish within 15 seconds, it is canceled. It is not tried again until you show the tab again, press **↻**, or move to another folder.
+
+#### Trust a repository
+
+Tavluk runs Git by itself only in repositories that you trust, because the settings of a repository can make Git start a program or contact an outside server. In all others, the tab shows **Git off**.
+
+- To trust a repository, press **Git off**, or right-click the tab and choose **Trust folder…**. Check the folder that the question shows, and press **Trust**.
+- To withdraw it, right-click a tab in that repository and choose **Stop trusting folder**. Git is then off at once in all tabs of the repository.
+- Each repository, worktree and submodule counts by itself. If you trust a repository, a submodule or another repository inside it stays off until you trust that one too.
+- After an update from version 0.2.0 or earlier, Git is off in every repository until you trust it once.
+
+Trust applies only to what Tavluk does by itself. Your shell, its prompt and the agents can still run Git and other programs in a folder with **Git off**. In a folder from an unknown source, such as an unpacked archive, check the content before you run anything.
 
 ## Keys and mouse
 
@@ -619,7 +629,7 @@ If there is a mistake, the reason appears at the bottom of the screen. It disapp
 | Value out of range or of the wrong type, or unknown key | The default value is used only for that key. If `url`, `model`, `api_key_env` or `api_key_command` in `[notifications.ai]` is wrong, the AI is not used, and the notification shows the tidied original |
 | The file cannot be read at startup (for example because it is not UTF-8) | It is kept under the name `tavluk.toml.<number>.broken`, and a new file is created |
 
-Your language choice is saved in `language.json` in the same folder. The layout of groups and tabs is saved automatically in `layout.json` in the same folder. You do not need to edit it by hand.
+Your language choice is saved in `language.json` in the same folder. The layout of groups and tabs is saved automatically in `layout.json`, and the folders that you trust in `folders.json`, also in the same folder. You do not need to edit them by hand. If `folders.json` cannot be read, Tavluk shows a warning, keeps the file under another name, and turns Git off until you trust the repositories again.
 
 ## Closing tabs and the app
 
@@ -668,7 +678,7 @@ If the following remain, you can delete them by hand.
 
 | Location | Content |
 |---|---|
-| `%APPDATA%\app.adhi.tavluk` | Settings, tab layout, the registered AI key, and files that were set aside. Keep it if you will install Tavluk again |
+| `%APPDATA%\app.adhi.tavluk` | Settings, tab layout, trusted folders, the registered AI key, and files that were set aside. Keep it if you will install Tavluk again |
 | `%LOCALAPPDATA%\app.adhi.tavluk` | WebView2 data and downloaded updates |
 | `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\app.adhi.tavluk` in the registry | The name and icon used for notifications |
 

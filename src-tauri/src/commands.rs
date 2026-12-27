@@ -202,15 +202,16 @@ pub struct Startup {
 }
 
 #[tauri::command]
-pub fn desktop(data: Data<'_>, messages: MessageState<'_>) -> Startup {
+pub fn desktop(data: Data<'_>, projects: ProjectState<'_>, messages: MessageState<'_>) -> Startup {
     let (layout, language, warning) = {
         let store = data.layout.lock().unwrap();
         let language = data.language.lock().unwrap();
-        let warning = match (&language.warning, &store.warning) {
-            (Some(language), Some(layout)) => Some(format!("{language}\n{layout}")),
-            (Some(warning), None) | (None, Some(warning)) => Some(warning.clone()),
-            (None, None) => None,
-        };
+        let warnings: Vec<_> = [&language.warning, &store.warning, &projects.folders.warning]
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
         (store.current.clone(), language.current, warning)
     };
     let retained = messages
@@ -376,6 +377,19 @@ pub async fn git_status(
     let app = app.inner().clone();
     let projects = projects.inner().clone();
     blocking(move || projects.status(&app, location)).await
+}
+
+#[tauri::command]
+pub async fn trust_folder(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    location: Location,
+    root: String,
+    trusted: bool,
+) -> Result<(), String> {
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    blocking(move || projects.trust(&app, location, root, trusted)).await
 }
 
 #[tauri::command]

@@ -15,9 +15,15 @@
   }
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="confirm-text" oncancel={cancel}>
+<dialog bind:this={dialog} aria-labelledby="confirm-text" aria-describedby="confirm-note" oncancel={cancel}>
   <p id="confirm-text">{ws.confirm?.message}</p>
   {#if ws.confirm?.detail}<pre>{ws.confirm.detail}</pre>{/if}
+  {#if ws.confirm?.place}
+    <div id="confirm-note">
+      <p class="place"><bdi>{ws.confirm.place}</bdi></p>
+      <p>{ws.confirm.note}</p>
+    </div>
+  {/if}
   <div class="buttons">
     <button onclick={cancel}>{ws.words.cancel}</button>
     <button class="primary" onclick={() => {

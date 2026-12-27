@@ -2,6 +2,7 @@ use language::Text;
 pub mod ai;
 mod commands;
 mod files;
+pub mod folders;
 pub mod git;
 mod holders;
 pub mod images;
@@ -158,7 +159,6 @@ pub fn run() {
     }
     builder
         .plugin(tauri_plugin_dialog::init())
-        .manage(Arc::new(preview::Projects::default()))
         .register_asynchronous_uri_scheme_protocol("tavluk-image", |ctx, request, responder| {
             let projects = ctx
                 .app_handle()
@@ -186,6 +186,7 @@ pub fn run() {
             };
             let language = language::Store::load(&dir, system);
             language.current.locale.apply();
+            app.manage(Arc::new(preview::Projects::new(folders::Store::load(&dir))));
             let mut desktop =
                 Desktop::new(&dir, data.is_some(), &app.config().identifier, language);
             if updates {
@@ -265,6 +266,7 @@ pub fn run() {
             commands::validate_profile,
             commands::distributions,
             commands::git_status,
+            commands::trust_folder,
             commands::recent_images,
             commands::open_image,
             commands::close_image,

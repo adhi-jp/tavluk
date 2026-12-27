@@ -4,10 +4,11 @@ import { Terminal } from "@xterm/xterm";
 import { render } from "svelte/server";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
-import { ipc } from "../../src/lib/ipc";
+import { ipc, type GitReport, type Repository } from "../../src/lib/ipc";
 import { Saver } from "../../src/lib/layout";
 import { initial } from "../../src/lib/model";
 import { defaults } from "../../src/lib/settings";
+import { deferred } from "./deferred";
 
 function stubDisplay() {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -54,6 +55,91 @@ test("a running or exited tab opens its last folder in File Explorer and reports
   expect(open).toHaveBeenCalledTimes(2);
   expect(open).toHaveBeenLastCalledWith(expect.objectContaining({ key: tab.key, directory: "C:\\work" }));
   await vi.waitFor(() => expect(ws.messages).toEqual(["refused"]));
+});
+
+const repository: Repository = {
+  kind: "repository", root: "/app", branch: "main", detached: false, upstream: null, ahead: null, behind: null,
+  staged: 0, unstaged: 0, untracked: 0, conflicted: 0,
+};
+
+function gitTabs(count: number) {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  ws.settings.new_tab = { shell: "wsl:Ubuntu", directory: "/app" };
+  const tabs = Array.from({ length: count }, () => ws.sessions.get(ws.repeat()!)!);
+  for (const { git } of tabs) {
+    git.show(true, false);
+    git.start();
+  }
+  return { ws, tabs, flush: () => vi.advanceTimersByTimeAsync(100) };
+}
+
+test("a decision about trust sends the place of the question and asks again in every tab", async () => {
+  const { ws, tabs: [a, b], flush } = gitTabs(2);
+  const git = vi.spyOn(ipc, "git").mockResolvedValueOnce({ kind: "untrusted", root: "/app" })
+    .mockResolvedValue({ kind: "timeout", reason: "timeout" });
+  const trust = vi.spyOn(ipc, "trustFolder").mockResolvedValue();
+  await flush();
+  expect(b!.git.reason).toBe("timeout");
+  a!.event({ cwd: "/app" });
+  const location = a!.git.location();
+  ws.askTrust(a!);
+  expect(ws.confirm).toMatchObject({ message: "このフォルダーを信頼しますか？", action: "信頼する", place: "/app" });
+  // Cancelling runs nothing of the question.
+  ws.confirm = undefined;
+  await flush();
+  expect(trust).not.toHaveBeenCalled();
+
+  ws.askTrust(a!);
+  const { accept } = ws.confirm!;
+  ws.confirm = undefined;
+  a!.event({ cwd: "/elsewhere" });
+  await flush();
+  git.mockClear().mockResolvedValue(repository);
+  accept();
+  await flush();
+  expect(trust).toHaveBeenCalledExactlyOnceWith(location, "/app", true);
+  expect(git).toHaveBeenCalledTimes(2);
+  expect(a!.git.repo).toEqual(repository);
+  expect(b!.git.repo).toEqual(repository);
+  expect(b!.git.reason).toBe("");
+});
+
+test("an answer from before the approval cannot bring back Git off", async () => {
+  const { ws, tabs: [tab], flush } = gitTabs(1);
+  const late = deferred<GitReport>();
+  const git = vi.spyOn(ipc, "git").mockResolvedValueOnce({ kind: "untrusted", root: "/app" });
+  vi.spyOn(ipc, "trustFolder").mockResolvedValue();
+  await flush();
+  ws.askTrust(tab!);
+  git.mockReturnValueOnce(late.promise).mockReturnValue(new Promise(() => {}));
+  tab!.git.request();
+  await flush();
+  ws.confirm!.accept();
+  await flush();
+  tab!.git.untrusted = undefined;
+  late.resolve({ kind: "untrusted", root: "/app" });
+  await flush();
+  expect(tab!.git.untrusted).toBeUndefined();
+  expect(git).toHaveBeenCalledTimes(3);
+});
+
+test("withdrawing trust hides the state at once and reports a decision that was not stored", async () => {
+  const { ws, tabs: [a, b, other], flush } = gitTabs(3);
+  const git = vi.spyOn(ipc, "git").mockImplementation(async ({ key }) =>
+    key.id === other!.key.id ? { ...repository, root: "/other" } : repository);
+  await flush();
+  const answer = deferred<void>();
+  const trust = vi.spyOn(ipc, "trustFolder").mockReturnValue(answer.promise);
+  ws.stopTrusting(a!);
+  expect(ws.confirm).toBeUndefined();
+  expect(trust).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: a!.key, directory: "/app" }), "/app", false);
+  expect([a, b, other].map(tab => tab!.git.repo?.root)).toEqual([undefined, undefined, "/other"]);
+  git.mockResolvedValue({ kind: "untrusted", root: "/app" });
+  answer.reject("not stored");
+  await flush();
+  expect(ws.messages).toEqual(["not stored"]);
+  expect([a, b].map(tab => tab!.git.untrusted)).toEqual(["/app", "/app"]);
 });
 
 test.each([

@@ -214,6 +214,10 @@ catalog! {
             "元の layout.json を退避できないため配置を保存できません。保存先を確認してください。",
             "Could not back up layout.json before saving the layout. Check the destination."
         ),
+        FoldersPreserveFailed => (
+            "元の folders.json を退避できないため、フォルダーの記録を保存できません。Tavluk を終了すると、前の選択に戻ります。保存先を確認してください。",
+            "Could not back up folders.json before saving your folder choices. After you quit Tavluk, the earlier ones apply again. Check the destination."
+        ),
         ReopenImage => (
             "画像を開き直し、拡張子を確認してください。",
             "Reopen the image and check its file extension."
@@ -379,6 +383,10 @@ formatted! {
     layout_save_failed(error: impl Display) => (
         "配置を保存できません。空き容量と書き込み権限を確認してください。({})",
         "Could not save the layout. Check free space and write permissions. ({})"
+    ),
+    folders_save_failed(error: impl Display) => (
+        "フォルダーの記録を保存できません。Tavluk を終了すると、前の選択に戻ります。空き容量と書き込み権限を確認してください。({})",
+        "Could not save your folder choices. After you quit Tavluk, the earlier ones apply again. Check free space and write permissions. ({})"
     ),
     settings_invalid(key: &str) => (
         "tavluk.toml の {} が無効です。設定例に合わせて修正してください。既定値を使います。",

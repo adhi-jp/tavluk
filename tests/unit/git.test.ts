@@ -4,6 +4,7 @@ import GitLine from "../../src/components/GitLine.svelte";
 import { Tab } from "../../src/lib/sessions.svelte";
 import { Git, description, upstream } from "../../src/lib/git.svelte";
 import { ipc, type GitReport, type Repository } from "../../src/lib/ipc";
+import { deferred } from "./deferred";
 
 const repo: Repository = {
   kind: "repository", root: "/a", branch: "main", detached: false, upstream: "origin/main",
@@ -185,6 +186,81 @@ test("failures preserve status and a timeout waits for return or manual refresh"
   await flush();
   expect(git.repo).toBeUndefined();
   expect(git.reason).toBe("");
+});
+
+test("a repository without trust replaces an earlier state until the folder, a repository or no repository clears it", async () => {
+  const git = make();
+  const untrusted: GitReport = { kind: "untrusted", root: "/a" };
+  git.show(true, false);
+  git.start();
+  await flush();
+  expect(git.repo).toEqual(repo);
+  const refuse = async () => {
+    vi.mocked(ipc.git).mockResolvedValueOnce(untrusted);
+    git.request();
+    await flush();
+    expect(git.untrusted).toBe("/a");
+    expect(git.repo).toBeUndefined();
+    expect(git.reason).toBe("");
+    expect(git.location().root).toBeUndefined();
+  };
+  await refuse();
+  git.request();
+  await flush();
+  expect(git.untrusted).toBeUndefined();
+  expect(git.repo).toEqual(repo);
+  await refuse();
+  vi.mocked(ipc.git).mockResolvedValueOnce({ kind: "noRepository", reason: "" });
+  git.request();
+  await flush();
+  expect(git.untrusted).toBeUndefined();
+  await refuse();
+  git.change({ directory: "/b" });
+  expect(git.untrusted).toBeUndefined();
+});
+
+test("a report without trust that arrives after leaving the folder is dropped", async () => {
+  const git = make();
+  const late = deferred<GitReport>();
+  vi.mocked(ipc.git).mockReturnValueOnce(late.promise).mockResolvedValue({ kind: "noRepository", reason: "" });
+  git.show(true, false);
+  git.start();
+  await flush();
+  git.change({ directory: "/b" });
+  late.resolve({ kind: "untrusted", root: "/a" });
+  await flush();
+  expect(git.untrusted).toBeUndefined();
+});
+
+test("a decision drops the answer to an earlier question and hides only the revoked root", async () => {
+  const git = make();
+  git.show(true, false);
+  git.start();
+  await flush();
+  git.forget("/other");
+  git.forget();
+  expect(git.repo).toEqual(repo);
+  const late = deferred<GitReport>();
+  vi.mocked(ipc.git).mockReturnValueOnce(late.promise);
+  git.request();
+  await flush();
+  git.forget("/a");
+  expect(git.repo).toBeUndefined();
+  late.resolve(repo);
+  await flush();
+  expect(git.repo).toBeUndefined();
+});
+
+test("Git line offers a decision only while the tab runs", () => {
+  const entry = { id: 1, name: "A", shell: "wsl" as const, directory: "/a" };
+  const tab = new Tab(1, { id: 1, generation: 1 }, entry.shell, undefined, entry);
+  const line = (locale: "ja" | "en" = "ja") => render(GitLine, { props: { tab, entry, locale } }).body;
+  expect(line()).not.toContain("Git 停止中");
+  tab.git.untrusted = "/a";
+  expect(line()).toMatch(/<button tabindex="-1" title="[^"]*\n\/a">Git 停止中<\/button>/);
+  expect(line("en")).toContain(">Git off</button>");
+  tab.exit(0);
+  expect(line()).not.toContain("Git 停止中");
 });
 
 test("distinguish missing upstream, unknown difference and level", () => {

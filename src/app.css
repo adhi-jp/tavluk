@@ -179,6 +179,15 @@ nav .language select {
 }
 .directory bdi { min-width: 2em; overflow: hidden; text-overflow: ellipsis; }
 .directory span { flex-shrink: 0; }
+.directory button {
+  flex-shrink: 0;
+  min-height: 0;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text);
+  border-color: var(--line);
+}
 .directory .conflict { color: var(--error); }
 .note { color: var(--error); }
 .unread { width: 6px; height: 6px; background: var(--text); border-radius: 50%; }
@@ -295,6 +304,8 @@ dialog {
 }
 dialog::backdrop { background: #04080d88; }
 dialog p { margin: 0; }
+#confirm-note p { margin-top: 10px; }
+.place { font-weight: 600; }
 dialog pre {
   margin: 12px 0 0;
   padding: 8px 10px;

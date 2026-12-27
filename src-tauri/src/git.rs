@@ -1,25 +1,35 @@
+use crate::folders::Store;
 use crate::language::Text;
 use crate::paths::{Environment, LocalFiles};
 use serde::Serialize;
 use std::{
     collections::{HashMap, hash_map::Entry},
+    ffi::OsString,
+    fs::{File, OpenOptions},
     io::{self, Read},
     mem::size_of,
     os::windows::{
+        ffi::OsStringExt,
+        fs::{MetadataExt, OpenOptionsExt},
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::{ChildExt, CommandExt},
     },
+    path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
-    sync::{Mutex, mpsc},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
 use windows::Win32::{
     Foundation::HANDLE,
+    Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, GetFinalPathNameByHandleW,
+    },
     System::{JobObjects::*, Threading::*},
 };
 
-const LIMIT: Duration = Duration::from_secs(15);
+pub const LIMIT: Duration = Duration::from_secs(15);
 const MAX_OUTPUT: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -41,6 +51,7 @@ pub struct Status {
 pub enum Report {
     Repository(Box<Status>),
     NoRepository { reason: String },
+    Untrusted { root: String },
     Failed { reason: String },
     Timeout { reason: String },
 }
@@ -48,6 +59,12 @@ pub enum Report {
 fn failed(reason: impl ToString) -> Report {
     Report::Failed {
         reason: reason.to_string(),
+    }
+}
+
+pub(crate) fn no_repository() -> Report {
+    Report::NoRepository {
+        reason: Text::GitOutsideWorktree.get().into(),
     }
 }
 
@@ -237,29 +254,55 @@ pub(crate) fn wsl(distro: &str, directory: &str, duration: Duration) -> Command 
     command
 }
 
-fn git(
-    environment: &Environment,
-    directory: &str,
-    args: &[&str],
-    deadline: Instant,
-) -> Result<Vec<u8>, Report> {
+fn remaining(deadline: Instant) -> Result<Duration, Report> {
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(timeout());
     }
+    Ok(remaining)
+}
+
+fn unsuccessful(output: Output) -> Report {
+    if output.stderr.is_empty() {
+        failed(format!("Git: {}", output.status))
+    } else {
+        failed(output.stderr)
+    }
+}
+
+// Starts a command only if the current folder is still this root and not the target of a link.
+// The dot keeps a line feed at the end of a name, which $() would remove.
+const AT_ROOT: &str = r#"
+[ "$(pwd -P; echo .)" = "$1
+." ] || exit 0
+shift
+exec "$@"
+"#;
+
+fn git_status(
+    files: &LocalFiles,
+    environment: &Environment,
+    root: &str,
+    deadline: Instant,
+) -> Result<Vec<u8>, Report> {
+    let remaining = remaining(deadline)?;
+    let held;
     // A removed worktree may now be an ordinary directory in another repository.
-    let status = args.first() == Some(&"status");
     let mut command = match environment {
         Environment::Windows => {
+            held = hold(files, root).map_err(failed)?;
+            if held.is_none() {
+                return Err(no_repository());
+            }
             let mut command = Command::new("git.exe");
-            if status && let Some(parent) = std::path::Path::new(directory).parent() {
+            if let Some(parent) = Path::new(root).parent() {
                 command.env("GIT_CEILING_DIRECTORIES", parent);
             }
-            command.args(["-C", directory]);
+            command.args(["-C", root]);
             command
         }
         Environment::Wsl(distro) => {
-            let mut command = wsl(distro, directory, remaining);
+            let mut command = wsl(distro, root, remaining);
             command.args([
                 "env",
                 "LC_ALL=C",
@@ -267,14 +310,22 @@ fn git(
                 "GIT_TERMINAL_PROMPT=0",
                 "GIT_NO_LAZY_FETCH=1",
             ]);
-            if status && let Some((parent, _)) = directory.trim_end_matches('/').rsplit_once('/') {
+            if let Some((parent, _)) = root.trim_end_matches('/').rsplit_once('/') {
                 let parent = if parent.is_empty() { "/" } else { parent };
                 command.arg(format!("GIT_CEILING_DIRECTORIES={parent}"));
             }
-            command.arg("git");
+            command.args(["sh", "-c", AT_ROOT, "sh", root, "git"]);
             command
         }
     };
+    // The list of folders where the search ends cannot hold a name with its separator.
+    let separator = match environment {
+        Environment::Windows => ';',
+        Environment::Wsl(_) => ':',
+    };
+    if root.contains(separator) {
+        command.arg("--git-dir=.git");
+    }
     command
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -282,7 +333,10 @@ fn git(
         .env("LC_ALL", "C")
         .args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
         .args(["-c", "safe.bareRepository=explicit"])
-        .args(args);
+        .args(["status", "--porcelain=v2", "--branch", "-z"])
+        .args(["--ahead-behind", "--untracked-files=normal"])
+        // Git would otherwise run in each submodule, which the user has not approved.
+        .arg("--ignore-submodules=dirty");
     let output = run(&mut command, deadline).map_err(|e| failed(format!("Git: {e}")))?;
     if output.timed_out {
         Err(timeout())
@@ -291,16 +345,15 @@ fn git(
             || output.stderr.contains("cannot use bare repository")
             || output.stderr.contains("must be run in a work tree")
         {
-            Err(Report::NoRepository {
-                reason: Text::GitOutsideWorktree.get().into(),
-            })
-        } else if output.stderr.is_empty() {
-            Err(failed(format!("Git: {}", output.status)))
+            Err(no_repository())
         } else {
-            Err(failed(output.stderr))
+            Err(unsuccessful(output))
         }
     } else if output.incomplete {
         Err(failed(Text::GitOutputTooLarge.get()))
+    } else if output.stdout.is_empty() {
+        // Git always names the branch: it was not started.
+        Err(no_repository())
     } else {
         Ok(output.stdout)
     }
@@ -314,17 +367,94 @@ enum Dispatch {
     Done(Report),
 }
 
+/// A folder without links in its path, and the root of the repository around it.
+#[derive(Debug, PartialEq)]
+pub struct Place {
+    pub directory: String,
+    pub root: Option<String>,
+}
+
+// The spelling on the disk. Windows can keep two folders apart by case alone.
+fn real_name(file: &File) -> io::Result<PathBuf> {
+    let mut buffer = vec![0; 32768];
+    let handle = HANDLE(file.as_raw_handle());
+    let length = unsafe { GetFinalPathNameByHandleW(handle, &mut buffer, Default::default()) };
+    let name = buffer.get(..length as usize).filter(|s| !s.is_empty());
+    let name = OsString::from_wide(name.ok_or_else(io::Error::last_os_error)?);
+    let name = name.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+    let name = name.ok_or(io::ErrorKind::InvalidData)?;
+    Ok(match name.strip_prefix(r"UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None => name.into(),
+    })
+}
+
+fn resolve(files: &LocalFiles, path: &str) -> io::Result<(File, PathBuf)> {
+    let (file, path) = files.checked_open(&files.normalize(path)?, false, true)?;
+    // Some drives in memory cannot tell the name. The same spelling is still the same folder.
+    let name = real_name(&file).unwrap_or(path);
+    Ok((file, name))
+}
+
+// Opens the root so that neither it nor a folder above it can be replaced while the file is
+// open. Returns nothing if another folder has taken its place.
+fn hold(files: &LocalFiles, root: &str) -> io::Result<Option<File>> {
+    let unchanged = || Ok::<_, io::Error>(resolve(files, root)?.1 == Path::new(root));
+    // The first look keeps the open below from following a link to a server.
+    if !unchanged()? {
+        return Ok(None);
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+        .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE).0)
+        .open(root)?;
+    Ok(unchanged()?.then_some(file))
+}
+
+// A link named .git counts without a look at its target, which can be on a server.
+// Git skips a .git folder without HEAD, so the search goes on above it.
+fn is_root(directory: &Path) -> io::Result<bool> {
+    let entry = |path: &Path| match path.symlink_metadata() {
+        Ok(meta) => Ok(Some(meta)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e),
+    };
+    let git = directory.join(".git");
+    Ok(match entry(&git)? {
+        Some(meta)
+            if meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0 =>
+        {
+            entry(&git.join("HEAD"))?.is_some()
+        }
+        found => found.is_some(),
+    })
+}
+
+// The same search inside a distribution. Prints the folder and the root, if there is one.
+const FIND_ROOT: &str = r#"
+cd -- "$1" && d=$(pwd -P && echo .) || exit 1
+d=${d%??}
+r=${d%/}
+until [ -L "$r/.git" ] || [ -f "$r/.git" ] || [ -L "$r/.git/HEAD" ] || [ -e "$r/.git/HEAD" ]; do
+    [ "$r" ] || { printf '%s\0' "$d"; exit; }
+    r=${r%/*}
+done
+printf '%s\0' "$d" "${r:-/}"
+"#;
+
 pub struct Service {
     files: LocalFiles,
+    folders: Arc<Store>,
     active: Mutex<HashMap<Key, Waiters>>,
 }
 
 fn directory(files: &LocalFiles, env: &Environment, path: &str) -> Result<String, Report> {
     match env {
         Environment::Windows => {
-            let path = files.normalize(path).map_err(failed)?;
-            files.open(&path, false, true).map_err(failed)?;
-            Ok(path.to_string_lossy().into())
+            // Trust in a folder does not extend to the target of a link that replaced it.
+            let (_, name) = resolve(files, path).map_err(failed)?;
+            Ok(name.to_string_lossy().into())
         }
         Environment::Wsl(distro) if files.wsl_directory(distro, path) => Ok(path.into()),
         Environment::Wsl(_) => Err(failed(Text::InvalidWslPath.get())),
@@ -332,70 +462,91 @@ fn directory(files: &LocalFiles, env: &Environment, path: &str) -> Result<String
 }
 
 impl Service {
-    pub fn new(files: LocalFiles) -> Self {
+    pub fn new(files: LocalFiles, folders: Arc<Store>) -> Self {
         Self {
             files,
+            folders,
             active: Mutex::default(),
         }
     }
 
-    pub fn query(&self, env: &Environment, dir: &str) -> Report {
-        let deadline = Instant::now() + LIMIT;
-        match self.discover(env, dir, deadline) {
-            Ok(root) => self.submit(env, &root, deadline),
-            Err(report) => report,
+    /// Finds the repository around a folder without starting Git.
+    pub fn locate(&self, env: &Environment, dir: &str, deadline: Instant) -> Result<Place, Report> {
+        match env {
+            Environment::Windows => self.locate_windows(dir).map_err(failed),
+            Environment::Wsl(distro) => self.locate_wsl(distro, dir, deadline),
         }
     }
 
-    pub(crate) fn discover(
-        &self,
-        env: &Environment,
-        dir: &str,
-        deadline: Instant,
-    ) -> Result<String, Report> {
-        directory(&self.files, env, dir)
-            .and_then(|dir| git(env, &dir, &["rev-parse", "--show-toplevel"], deadline))
-            .and_then(|bytes| String::from_utf8(bytes).map_err(failed))
-            .map(|root| root.trim_end_matches(['\r', '\n']).to_owned())
+    fn locate_windows(&self, dir: &str) -> io::Result<Place> {
+        let (file, directory) = resolve(&self.files, dir)?;
+        if !file.metadata()?.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        let mut root = None;
+        for parent in directory.ancestors() {
+            if is_root(parent)? {
+                root = Some(text(parent));
+                break;
+            }
+        }
+        Ok(Place {
+            directory: text(&directory),
+            root,
+        })
     }
 
-    // Once the caller knows the worktree, refresh needs only one invocation.
-    pub fn refresh(&self, env: &Environment, root: &str) -> Report {
-        self.submit(env, root, Instant::now() + LIMIT)
+    fn locate_wsl(&self, distro: &str, dir: &str, deadline: Instant) -> Result<Place, Report> {
+        let invalid = || failed(Text::InvalidWslPath.get());
+        if !self.files.wsl_directory(distro, dir) {
+            return Err(invalid());
+        }
+        let mut command = wsl(distro, "/", remaining(deadline)?);
+        command.args(["env", "LC_ALL=C", "sh", "-c", FIND_ROOT, "sh", dir]);
+        let output = run(&mut command, deadline).map_err(failed)?;
+        if output.timed_out {
+            return Err(timeout());
+        }
+        if !output.status.success() {
+            return Err(unsuccessful(output));
+        }
+        let mut found = std::str::from_utf8(&output.stdout)
+            .ok()
+            .and_then(|s| s.strip_suffix('\0'))
+            .ok_or_else(invalid)?
+            .split('\0')
+            .map(str::to_owned);
+        let place = Place {
+            directory: found.next().unwrap(),
+            root: found.next(),
+        };
+        if std::iter::once(&place.directory)
+            .chain(&place.root)
+            .any(|path| !self.files.wsl_directory(distro, path))
+        {
+            return Err(invalid());
+        }
+        Ok(place)
     }
 
-    fn submit(&self, env: &Environment, root: &str, deadline: Instant) -> Report {
+    /// Runs Git at this root, but only if the user trusts exactly this folder.
+    pub fn status(&self, env: &Environment, root: &str, deadline: Instant) -> Report {
         let root = match directory(&self.files, env, root) {
             Ok(root) => root,
             Err(report) => return report,
         };
-        let key = (
-            env.clone(),
-            if matches!(env, Environment::Windows) {
-                root.to_lowercase()
-            } else {
-                root.clone()
-            },
-        );
-        self.coalesce(key, |first| {
+        self.coalesce((env.clone(), root.clone()), |first| {
             let deadline = if first {
                 deadline
             } else {
                 Instant::now() + LIMIT
             };
-            match git(
-                env,
-                &root,
-                &[
-                    "status",
-                    "--porcelain=v2",
-                    "--branch",
-                    "-z",
-                    "--ahead-behind",
-                    "--untracked-files=normal",
-                ],
-                deadline,
-            ) {
+            // The user can withdraw the trust while a request waits.
+            if self.folders.decision(env, &root) != Some(true) {
+                return Report::Untrusted { root: root.clone() };
+            }
+            match git_status(&self.files, env, &root, deadline) {
                 Ok(bytes) => parse(root.clone(), &bytes),
                 Err(report) => report,
             }
@@ -455,6 +606,7 @@ impl Service {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::folders::Decision;
 
     #[test]
     fn renamed_paths_are_opaque_and_missing_upstream_has_no_counts() {
@@ -488,18 +640,109 @@ mod tests {
         assert_eq!(command.get_args().last().unwrap(), "16.000s");
     }
 
+    fn service() -> Service {
+        let folders = Store::load(Path::new("target"));
+        Service::new(LocalFiles::new(vec![]), Arc::new(folders))
+    }
+
     #[test]
     fn interrupted_query_releases_worktree() {
-        let service = Service::new(LocalFiles::new(vec![]));
+        let service = service();
         let key = (Environment::Windows, "work".into());
         assert!(std::panic::catch_unwind(|| service.coalesce(key.clone(), |_| panic!())).is_err());
         assert!(service.active.lock().unwrap().is_empty());
         assert_eq!(service.coalesce(key, |_| failed("next")), failed("next"));
     }
 
+    // Asks for the state of a trusted root while the same root is busy, and lets something
+    // happen before the request gets its turn.
+    fn after_waiting(service: &Service, root: &str, happens: impl FnOnce() + Send) -> Report {
+        let key = (Environment::Windows, root.to_owned());
+        let happens = Mutex::new(Some(happens));
+        let (tx, rx) = mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                service.coalesce(key.clone(), |_| {
+                    tx.send(()).unwrap();
+                    let end = Instant::now() + Duration::from_secs(5);
+                    while service.active.lock().unwrap()[&key].is_empty() {
+                        assert!(Instant::now() < end);
+                        thread::yield_now();
+                    }
+                    happens.lock().unwrap().take().unwrap()();
+                    failed("first")
+                })
+            });
+            rx.recv().unwrap();
+            service.status(&Environment::Windows, root, Instant::now() + LIMIT)
+        })
+    }
+
+    #[test]
+    fn a_root_cannot_be_replaced_while_git_reads_it() {
+        let tmp = tempfile::tempdir_in("target").unwrap();
+        let base = std::env::current_dir().unwrap().join(tmp.path());
+        let [root, other, moved] = ["root", "other", "moved"].map(|name| base.join(name));
+        for path in [&root, &other] {
+            let mut git = Command::new("git.exe");
+            git.args(["init", "-b", "main"]).arg(path);
+            assert!(git.output().unwrap().status.success());
+        }
+        let files = LocalFiles::new(vec![]);
+        let text = root.to_str().unwrap();
+        let held = hold(&files, text).unwrap();
+        assert!(held.is_some());
+        std::fs::rename(&root, &moved).unwrap_err();
+        std::fs::rename(&base, base.with_extension("moved")).unwrap_err();
+        drop(held);
+
+        let folders = Arc::new(Store::load(tmp.path()));
+        folders
+            .decide(Decision {
+                environment: Environment::Windows,
+                path: text.into(),
+                trusted: true,
+            })
+            .unwrap();
+        let service = Service::new(files, folders);
+        let report = after_waiting(&service, text, || {});
+        assert!(matches!(report, Report::Repository(_)), "{report:?}");
+        let report = after_waiting(&service, text, || {
+            std::fs::rename(&root, &moved).unwrap();
+            let mut link = Command::new("cmd.exe");
+            link.args(["/d", "/c", "mklink", "/j"])
+                .args([&root, &other]);
+            assert!(link.output().unwrap().status.success());
+        });
+        assert_eq!(report, no_repository());
+    }
+
+    #[test]
+    fn a_waiting_request_starts_no_git_once_the_trust_is_withdrawn() {
+        let tmp = tempfile::tempdir_in("target").unwrap();
+        let root = std::env::current_dir().unwrap().join(tmp.path());
+        let root = root.to_str().unwrap();
+        let folders = Arc::new(Store::load(tmp.path()));
+        let trust = |trusted| {
+            let decision = Decision {
+                environment: Environment::Windows,
+                path: root.into(),
+                trusted,
+            };
+            folders.decide(decision).unwrap();
+        };
+        let service = Service::new(LocalFiles::new(vec![]), folders.clone());
+        let status = || service.status(&Environment::Windows, root, Instant::now() + LIMIT);
+        trust(true);
+        // Only Git itself reports this for a root that is trusted.
+        assert_eq!(status(), no_repository());
+        let report = after_waiting(&service, root, || trust(false));
+        assert_eq!(report, Report::Untrusted { root: root.into() });
+    }
+
     #[test]
     fn concurrent_requests_share_one_following_run() {
-        let service = Service::new(LocalFiles::new(vec![]));
+        let service = service();
         let key = (Environment::Windows, "work".into());
         let (tx, rx) = mpsc::channel();
         thread::scope(|scope| {

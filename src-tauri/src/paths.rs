@@ -1,6 +1,6 @@
 use crate::git;
 use crate::language::Text;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -18,7 +18,7 @@ use windows::{
     core::PCWSTR,
 };
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Environment {
     Windows,

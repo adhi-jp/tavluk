@@ -4,10 +4,13 @@
   import { messages, type Locale } from "../lib/language";
   import { description, upstream } from "../lib/git.svelte";
 
-  let { tab, entry, locale = "ja" }: { tab?: Tab; entry: Entry; locale?: Locale } = $props();
+  let { tab, entry, locale = "ja", trust }: {
+    tab?: Tab; entry: Entry; locale?: Locale; trust?: () => void;
+  } = $props();
   const words = $derived(messages[locale]);
   let repo = $derived(tab?.git.repo);
   let reason = $derived(tab?.git.reason);
+  let untrusted = $derived(tab && !tab.exited && tab.git.untrusted);
   let path = $derived(tab?.cwd || entry.directory);
   let stale = $derived(tab && (tab.stale || tab.exited));
   let title = $derived([
@@ -20,7 +23,9 @@
 <span class="directory" {title}>
   <bdi>{folder(path)}</bdi>
   {#if stale}<span>{words.previous}</span>{/if}
-  {#if reason}<span>{repo ? words.staleGit : words.unavailableGit}</span>{/if}
+  {#if untrusted}
+    <button tabindex="-1" title={words.gitOffHint + "\n" + untrusted} onclick={trust}>{words.gitOff}</button>
+  {:else if reason}<span>{repo ? words.staleGit : words.unavailableGit}</span>{/if}
   {#if repo}
     <bdi>· {repo.branch}</bdi>
     <span>{upstream(repo, locale)}</span>

@@ -1,5 +1,5 @@
 use crate::language::{self, Locale, Text};
-use crate::paths::LocalFiles;
+use crate::paths::{Environment, LocalFiles};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -534,6 +534,14 @@ fn repeated_wsl_directories_obey_the_distribution_and_drive_checks() {
 }
 
 impl Profile {
+    /// Unknown for the default distribution, which has no name here.
+    pub(crate) fn environment(&self) -> Option<Environment> {
+        match parse_shell(&self.shell)? {
+            (Shell::Wsl, name) => name.map(|name| Environment::Wsl(name.into())),
+            _ => Some(Environment::Windows),
+        }
+    }
+
     fn inherited_directory(&self, files: &LocalFiles, dir: &str) -> Option<String> {
         match parse_shell(&self.shell)? {
             (Shell::Wsl, name) => {

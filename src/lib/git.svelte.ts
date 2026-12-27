@@ -22,6 +22,8 @@ export class Git {
   directory = $state.raw<Directory>({ directory: "~" });
   repo = $state.raw<Repository>();
   reason = $state("");
+  // The root of a repository in which Git does not run until the user trusts it.
+  untrusted = $state<string>();
   private revision = 0;
   private started = false;
   private shown = false;
@@ -66,6 +68,7 @@ export class Git {
     if (this.directory.directory !== next.directory) {
       this.revision++;
       this.repo = undefined;
+      this.untrusted = undefined;
       this.paused = false;
       this.reason = "";
       this.directory = next;
@@ -93,6 +96,14 @@ export class Git {
     this.schedule("discover");
   }
 
+  // An answer to a question from before a decision about trust no longer counts.
+  forget(revoked?: string) {
+    this.revision++;
+    if (!revoked || this.repo?.root !== revoked) return;
+    this.repo = undefined;
+    this.reason = "";
+  }
+
   private schedule(mode: "discover" | "refresh") {
     if (!this.eligible()) return;
     // A prompt, its state and the working directory usually arrive together.
@@ -116,8 +127,9 @@ export class Git {
     }
     this.querying = false;
     if (revision === this.revision) {
-      if (report.kind === "repository" || report.kind === "noRepository") {
+      if (report.kind === "repository" || report.kind === "noRepository" || report.kind === "untrusted") {
         this.repo = report.kind === "repository" ? report : undefined;
+        this.untrusted = report.kind === "untrusted" ? report.root : undefined;
         this.reason = "";
       } else {
         this.reason = report.reason;

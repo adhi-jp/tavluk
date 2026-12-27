@@ -3,10 +3,12 @@ use std::{
     os::windows::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tavluk_lib::{
-    git::{Report, Service, Status},
+    folders::{Decision, Store},
+    git::{LIMIT, Place, Report, Service, Status},
     images::{Images, recent},
     paths::{Context, Environment, LocalFiles},
 };
@@ -91,11 +93,291 @@ impl Drop for RepositoryDir {
     }
 }
 
-fn status(service: &Service, env: &Environment, dir: &str) -> Status {
-    match service.query(env, dir) {
+struct Git {
+    service: Service,
+    folders: Arc<Store>,
+    _data: tempfile::TempDir,
+}
+
+impl Git {
+    fn new(files: LocalFiles) -> Self {
+        let data = tempfile::tempdir_in("target").unwrap();
+        let folders = Arc::new(Store::load(data.path()));
+        Self {
+            service: Service::new(files, folders.clone()),
+            folders,
+            _data: data,
+        }
+    }
+
+    fn trust(&self, env: &Environment, path: &str, trusted: bool) {
+        let decision = Decision {
+            environment: env.clone(),
+            path: path.into(),
+            trusted,
+        };
+        self.folders.decide(decision).unwrap();
+    }
+
+    fn locate(&self, env: &Environment, dir: &str) -> Result<Place, Report> {
+        self.service.locate(env, dir, Instant::now() + LIMIT)
+    }
+
+    fn refresh(&self, env: &Environment, root: &str) -> Report {
+        self.service.status(env, root, Instant::now() + LIMIT)
+    }
+
+    fn query(&self, env: &Environment, dir: &str) -> Report {
+        self.refresh(env, &self.locate(env, dir).unwrap().root.unwrap())
+    }
+}
+
+fn status(git: &Git, env: &Environment, dir: &str) -> Status {
+    git.trust(env, &git.locate(env, dir).unwrap().root.unwrap(), true);
+    match git.query(env, dir) {
         Report::Repository(result) => *result,
         report => panic!("{report:?}"),
     }
+}
+
+// The filter leaves a file beside the one that it reads.
+fn add_filter(path: &Path) {
+    git(
+        path,
+        &["config", "filter.mark.clean", "cat > filter.called"],
+    );
+    fs::write(path.join(".gitattributes"), "*.txt filter=mark\n").unwrap();
+    edit(&path.join("猫.txt"));
+}
+
+// Git compares the content only if the size is the same and the time is not.
+fn edit(file: &Path) {
+    fs::write(file, "edit\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(file)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - Duration::from_secs(30))
+        .unwrap();
+}
+
+fn filtered(path: &Path) -> bool {
+    path.join("filter.called").exists()
+}
+
+fn junction(link: &Path, target: &Path) {
+    run(
+        Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/j"])
+            .args([link, target]),
+        true,
+    );
+}
+
+#[test]
+fn only_a_trusted_root_starts_git() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = RepositoryDir::new();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let outer = base.join("outer 絵");
+    let nested = outer.join("nested");
+    let worktree = base.join("worktree");
+    repo(&outer);
+    git(&outer, &["worktree", "add", "-b", "other", "../worktree"]);
+    repo(&nested);
+    let service = Git::new(files());
+    let env = Environment::Windows;
+    let untrusted = |root: &Path| Report::Untrusted {
+        root: root.to_str().unwrap().into(),
+    };
+    let check_untrusted = |root: &Path| {
+        let sub = root.join("sub");
+        assert_eq!(service.query(&env, sub.to_str().unwrap()), untrusted(root));
+        assert_eq!(
+            service.refresh(&env, root.to_str().unwrap()),
+            untrusted(root)
+        );
+        assert!(!filtered(root));
+    };
+    let trust = |root: &Path, trusted| service.trust(&env, root.to_str().unwrap(), trusted);
+    for root in [&outer, &nested, &worktree] {
+        add_filter(root);
+        fs::create_dir(root.join("sub")).unwrap();
+        check_untrusted(root);
+        trust(root, false);
+        check_untrusted(root);
+    }
+    let link = base.join("link");
+    junction(&link, &outer);
+    trust(&link, true);
+    assert_eq!(
+        service.refresh(&env, link.to_str().unwrap()),
+        untrusted(&outer)
+    );
+    assert!(!filtered(&outer));
+
+    for (root, below) in [
+        (&outer, &[&nested, &worktree][..]),
+        (&nested, &[&worktree]),
+        (&worktree, &[]),
+    ] {
+        trust(root, true);
+        let Report::Repository(state) = service.query(&env, root.join("sub").to_str().unwrap())
+        else {
+            panic!()
+        };
+        assert_eq!(Path::new(&state.root), root);
+        assert_eq!(state.unstaged, 1);
+        assert!(filtered(root));
+        for other in below {
+            check_untrusted(other);
+        }
+    }
+    trust(&outer, false);
+    fs::remove_file(outer.join("filter.called")).unwrap();
+    check_untrusted(&outer);
+}
+
+#[test]
+fn a_trusted_root_that_is_no_repository_any_more_starts_no_git_above_it() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = RepositoryDir::new();
+    // The separator keeps Git from reading the folder where its search has to end.
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let (outer, worktree) = (base.join("a;b"), base.join("c;d"));
+    repo(&outer);
+    git(&outer, &["worktree", "add", "-b", "other", "../c;d"]);
+    add_filter(&outer);
+    fs::create_dir(outer.join("plain")).unwrap();
+    fs::create_dir_all(outer.join("damaged/.git")).unwrap();
+    fs::write(outer.join("damaged/.git/HEAD"), "damaged").unwrap();
+    let service = Git::new(files());
+    let env = Environment::Windows;
+    for name in ["plain", "damaged"] {
+        let root = outer.join(name);
+        service.trust(&env, root.to_str().unwrap(), true);
+        let report = service.refresh(&env, root.to_str().unwrap());
+        assert!(matches!(report, Report::NoRepository { .. }), "{report:?}");
+        assert!(!filtered(&outer));
+    }
+    assert_eq!(status(&service, &env, outer.to_str().unwrap()).unstaged, 1);
+    assert!(filtered(&outer));
+    let state = status(&service, &env, worktree.to_str().unwrap());
+    assert_eq!((state.branch.as_str(), state.unstaged), ("other", 0));
+}
+
+#[test]
+fn a_trusted_repository_starts_no_git_in_its_submodules() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = RepositoryDir::new();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let (inner, outer) = (base.join("inner"), base.join("outer"));
+    repo(&inner);
+    repo(&outer);
+    let source = inner.to_str().unwrap();
+    git(
+        &outer,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            source,
+            "sub",
+        ],
+    );
+    git(&outer, &["commit", "-m", "submodule"]);
+    let sub = outer.join("sub");
+    git(&sub, &["config", "user.name", "Test"]);
+    git(&sub, &["config", "user.email", "test@example.invalid"]);
+    add_filter(&sub);
+    let service = Git::new(files());
+    let env = Environment::Windows;
+    let get = |dir: &Path| status(&service, &env, dir.to_str().unwrap());
+    let state = get(&outer);
+    assert!(!filtered(&sub));
+    assert_eq!((state.staged, state.unstaged, state.untracked), (0, 0, 0));
+    let root = sub.to_str().unwrap().to_owned();
+    assert_eq!(service.query(&env, &root), Report::Untrusted { root });
+    assert!(!filtered(&sub));
+    assert_eq!(get(&sub).unstaged, 1);
+    assert!(filtered(&sub));
+    git(&sub, &["commit", "-am", "new"]);
+    fs::remove_file(sub.join("filter.called")).unwrap();
+    edit(&sub.join("猫.txt"));
+    assert_eq!(get(&outer).unstaged, 1);
+    assert!(!filtered(&sub));
+}
+
+#[test]
+fn the_nearest_git_entry_is_the_root_and_a_link_is_not_followed() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let env = Environment::Windows;
+    let service = Git::new(files());
+    let locate = |dir: &Path| service.locate(&env, dir.to_str().unwrap());
+    let place = |directory: &Path, root: &Path| {
+        Ok(Place {
+            directory: directory.to_str().unwrap().into(),
+            root: Some(root.to_str().unwrap().into()),
+        })
+    };
+    // The checkout with this test can itself be a repository.
+    let above = locate(&base).unwrap().root;
+    let plain = base.join("plain");
+    fs::create_dir(&plain).unwrap();
+    assert_eq!(locate(&plain).unwrap().root, above);
+
+    let outer = base.join("outer 絵");
+    fs::create_dir_all(outer.join(".git")).unwrap();
+    assert_eq!(locate(&outer).unwrap().root, above);
+    fs::write(outer.join(".git/HEAD"), []).unwrap();
+    for name in ["empty", "file", "linked", "dangling"] {
+        fs::create_dir_all(outer.join(name).join("sub")).unwrap();
+    }
+    fs::create_dir(outer.join("empty/.git")).unwrap();
+    fs::write(outer.join("file/.git"), "gitdir: //server.invalid/share").unwrap();
+    junction(&outer.join("linked/.git"), &plain);
+    junction(&outer.join("dangling/.git"), &base.join("missing"));
+    junction(&base.join("link"), &outer.join("file"));
+    for (dir, root) in [
+        (outer.clone(), outer.clone()),
+        (outer.join(r"empty\sub"), outer.clone()),
+        (outer.join(r"file\sub"), outer.join("file")),
+        (outer.join(r"linked\sub"), outer.join("linked")),
+        (outer.join(r"dangling\sub"), outer.join("dangling")),
+    ] {
+        assert_eq!(locate(&dir), place(&dir, &root));
+    }
+    assert_eq!(
+        locate(&base.join("link").join("sub")),
+        place(&outer.join("file").join("sub"), &outer.join("file"))
+    );
+    // A decision counts for the name on the disk, not for the one that was typed.
+    assert_eq!(
+        locate(&base.join(r"OUTER 絵\File\SUB")),
+        place(&outer.join(r"file\sub"), &outer.join("file"))
+    );
+    for path in [base.join("missing"), outer.join("file/.git")] {
+        assert!(matches!(locate(&path), Err(Report::Failed { .. })));
+    }
+    let network = Git::new(LocalFiles {
+        local_drive: |_| false,
+        ..files()
+    });
+    assert!(matches!(
+        network.locate(&env, outer.to_str().unwrap()),
+        Err(Report::Failed { .. })
+    ));
 }
 
 #[test]
@@ -129,12 +411,12 @@ fn embedded_bare_repository_is_not_a_worktree() {
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(30))
         .unwrap();
-    let service = Service::new(files());
+    let service = Git::new(files());
     let dir = path.to_str().unwrap();
-    assert!(matches!(
-        service.query(&Environment::Windows, dir),
-        Report::NoRepository { .. }
-    ));
+    let around = status(&service, &Environment::Windows, dir);
+    assert_eq!(Path::new(&around.root), base);
+    assert_eq!(around.untracked, 1);
+    service.trust(&Environment::Windows, dir, true);
     assert!(matches!(
         service.refresh(&Environment::Windows, dir),
         Report::NoRepository { .. }
@@ -151,11 +433,16 @@ fn worktrees_divergence_conflict_rename_and_detached_head() {
     let base = std::env::current_dir().unwrap().join(tmp.path());
     let path = base.join("repo 絵");
     let second = base.join("other");
-    let service = Service::new(files());
+    let service = Git::new(files());
     let get = |dir: &Path| status(&service, &Environment::Windows, dir.to_str().unwrap());
     git(&base, &["init", "--bare", "bare"]);
+    let bare = base.join("bare");
+    let bare = bare.to_str().unwrap();
+    let above = |dir| service.locate(&Environment::Windows, dir).unwrap().root;
+    assert_eq!(above(bare), above(base.to_str().unwrap()));
+    service.trust(&Environment::Windows, bare, true);
     assert!(matches!(
-        service.query(&Environment::Windows, base.join("bare").to_str().unwrap()),
+        service.refresh(&Environment::Windows, bare),
         Report::NoRepository { .. }
     ));
     repo(&path);
@@ -238,7 +525,7 @@ fn stalled_git_and_its_helper_end() {
         .join("repo");
     repo(&path);
     git(&path, &["worktree", "add", "-b", "nested", "child"]);
-    let service = Service::new(files());
+    let service = Git::new(files());
     let child = path.join("child");
     let root = status(&service, &Environment::Windows, child.to_str().unwrap()).root;
     git(&path, &["worktree", "remove", "child"]);
@@ -377,7 +664,7 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     };
     let env = Environment::Wsl(distro.clone());
     let files = LocalFiles::new(vec![distro]);
-    let service = Service::new(files.clone());
+    let service = Git::new(files.clone());
     temp.shell(
         r#"
         git init -b main
@@ -392,9 +679,116 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         git mv 猫.txt '新 1.txt'
     "#,
     );
+    let untrusted = |root: &str| Report::Untrusted { root: root.into() };
+    assert_eq!(
+        service.query(&env, &format!("{path}/child")),
+        untrusted(&path)
+    );
     let s = status(&service, &env, &format!("{path}/child"));
     assert_eq!(s.root, path);
     assert_eq!((s.staged, s.untracked, s.upstream), (1, 3, None));
+    temp.shell(
+        r#"
+        mkdir -p 'サブ 1/a' empty/.git/x dangling head/.git
+        git init 'サブ 1/repo 猫'
+        mkdir 'サブ 1/repo 猫/b'
+        ln -s missing dangling/.git
+        ln -s missing head/.git/HEAD
+        ln -s 'サブ 1/repo 猫/b' to-nested
+        ln -s "$PWD/サブ 1/a" to-sub
+        ln -s /mnt/c/Windows to-drive
+    "#,
+    );
+    for (dir, directory, root) in [
+        ("", "", ""),
+        ("/サブ 1/a", "/サブ 1/a", ""),
+        ("/to-sub", "/サブ 1/a", ""),
+        ("/サブ 1/repo 猫/b", "/サブ 1/repo 猫/b", "/サブ 1/repo 猫"),
+        ("/to-nested", "/サブ 1/repo 猫/b", "/サブ 1/repo 猫"),
+        ("/empty/.git/x", "/empty/.git/x", ""),
+        ("/dangling", "/dangling", "/dangling"),
+        ("/head", "/head", "/head"),
+    ] {
+        assert_eq!(
+            service.locate(&env, &format!("{path}{dir}")),
+            Ok(Place {
+                directory: format!("{path}{directory}"),
+                root: Some(format!("{path}{root}")),
+            })
+        );
+    }
+    assert_eq!(service.locate(&env, "/").unwrap().directory, "/");
+    let share = |path: &str| {
+        format!(
+            r"\\wsl.localhost\{}{}",
+            temp.distro,
+            path.replace('/', "\\")
+        )
+    };
+    let (windows, root) = (Environment::Windows, share(&path));
+    assert_eq!(
+        service.locate(&windows, &share(&format!("{path}/child"))),
+        Ok(Place {
+            directory: share(&format!("{path}/child")),
+            root: Some(root.clone()),
+        })
+    );
+    service.trust(&windows, &root, true);
+    match service.refresh(&windows, &root) {
+        Report::Repository(state) => assert_eq!(state.root, root),
+        // Git for Windows can refuse the folder of a Linux user, but it has to find it.
+        Report::Failed { reason } => assert!(reason.contains("dubious ownership"), "{reason}"),
+        report => panic!("{report:?}"),
+    }
+    // A trusted root became a link to another repository, or an ordinary folder in one.
+    temp.shell(
+        r#"
+        git init a:b
+        cd a:b
+        echo base > x.txt
+        echo '*.txt filter=mark' > .gitattributes
+        git add .
+        git config filter.mark.clean 'cat > filter.called'
+        echo edit > x.txt
+        touch -d '-1 minute' x.txt
+        mkdir -p plain damaged/.git
+        ln -s . link
+        line='feed
+'
+        git init "$line"
+        ln -s "$line" feed
+    "#,
+    );
+    let other = format!("{path}/a:b");
+    let filtered = || temp.shell("[ -e a:b/filter.called ] && echo yes || echo no") == "yes";
+    for name in ["plain", "damaged", "link", "feed"] {
+        let root = format!("{other}/{name}");
+        service.trust(&env, &root, true);
+        let report = service.refresh(&env, &root);
+        assert!(matches!(report, Report::NoRepository { .. }), "{report:?}");
+        assert!(!filtered());
+    }
+    assert_eq!(status(&service, &env, &other).root, other);
+    assert!(filtered());
+    let drive = format!("{path}/to-drive");
+    assert_eq!(
+        service.locate(&env, &drive).unwrap().directory,
+        "/mnt/c/Windows"
+    );
+    let network = Git::new(LocalFiles {
+        local_drive: |_| false,
+        ..files.clone()
+    });
+    assert!(matches!(
+        network.locate(&env, &drive),
+        Err(Report::Failed { .. })
+    ));
+    for missing in ["/missing", "/新 1.txt"] {
+        assert!(matches!(
+            service.locate(&env, &format!("{path}{missing}")),
+            Err(Report::Failed { .. })
+        ));
+    }
     let ctx = Context {
         environment: &env,
         hostname: Some("host"),
@@ -488,6 +882,7 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         files.resolve("real/../picture.png", &nested).unwrap(),
         files.resolve("picture.png", &ctx).unwrap()
     );
+    service.trust(&env, &format!("{path}/child"), true);
     assert!(matches!(
         service.refresh(&env, &format!("{path}/child")),
         Report::NoRepository { .. }
@@ -540,7 +935,12 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         echo '*.txt filter=stall' > .gitattributes
         echo edits > 猫.txt
     "#);
-    let report = service.refresh(&env, &format!("{path}/other"));
+    let other = format!("{path}/other");
+    service.trust(&env, &other, false);
+    assert_eq!(service.refresh(&env, &other), untrusted(&other));
+    temp.shell("test ! -e other/helper.pid");
+    service.trust(&env, &other, true);
+    let report = service.refresh(&env, &other);
     assert!(matches!(report, Report::Timeout { .. }), "{report:?}");
     temp.shell(
         r#"

@@ -1,6 +1,7 @@
 use crate::language::{Locale, Text, text};
 use crate::{
-    git::{self, Report},
+    folders::{Decision, Store},
+    git::{self, Place, Report},
     images::{self, ImageInfo, Images},
     paths::{Context, Environment, LocalFiles, ResolveError},
     pty::{Sessions, transport::Key},
@@ -30,8 +31,8 @@ pub struct Preview {
     info: ImageInfo,
 }
 
-#[derive(Default)]
 pub struct Projects {
+    pub folders: Arc<Store>,
     files: OnceLock<LocalFiles>,
     windows: OnceLock<git::Service>,
     wsl: OnceLock<git::Service>,
@@ -40,21 +41,39 @@ pub struct Projects {
 }
 
 impl Projects {
+    pub fn new(folders: Store) -> Self {
+        Self {
+            folders: Arc::new(folders),
+            files: OnceLock::new(),
+            windows: OnceLock::new(),
+            wsl: OnceLock::new(),
+            homes: Mutex::default(),
+            images: OnceLock::new(),
+        }
+    }
+
     pub(crate) fn files(&self) -> &LocalFiles {
         self.files
             .get_or_init(|| LocalFiles::with_list(shell::distributions))
     }
 
-    fn git(&self, env: &Environment) -> &git::Service {
+    fn files_for(&self, env: &Environment) -> LocalFiles {
         match env {
-            // A Windows directory or a junction in it must not start WSL.
-            Environment::Windows => self
-                .windows
-                .get_or_init(|| git::Service::new(LocalFiles::new(vec![]))),
-            Environment::Wsl(_) => self
-                .wsl
-                .get_or_init(|| git::Service::new(self.files().clone())),
+            // A Windows directory or a link in it must not start WSL.
+            Environment::Windows => LocalFiles {
+                local_drive: self.files().local_drive,
+                ..LocalFiles::new(vec![])
+            },
+            Environment::Wsl(_) => self.files().clone(),
         }
+    }
+
+    fn git(&self, env: &Environment) -> &git::Service {
+        let service = match env {
+            Environment::Windows => &self.windows,
+            Environment::Wsl(_) => &self.wsl,
+        };
+        service.get_or_init(|| git::Service::new(self.files_for(env), self.folders.clone()))
     }
 
     fn home(&self, env: &Environment) -> Result<String, String> {
@@ -122,13 +141,39 @@ impl Projects {
 
     pub fn status(&self, sessions: &Sessions, location: Location) -> Result<Report, String> {
         let env = sessions.environment(location.epoch, location.key, true)?;
-        let dir = self.directory(&env, &location.directory)?;
-        let git = self.git(&env);
-        if let Some(root) = location.root {
-            Ok(git.refresh(&env, &self.directory(&env, &root)?))
-        } else {
-            Ok(git.query(&env, &dir))
-        }
+        self.status_in(&env, location)
+    }
+
+    fn status_in(&self, env: &Environment, location: Location) -> Result<Report, String> {
+        let dir = self.directory(env, &location.directory)?;
+        let git = self.git(env);
+        let deadline = Instant::now() + git::LIMIT;
+        let root = match location.root {
+            // Once the page knows the root, a refresh needs only one invocation.
+            Some(root) => self.directory(env, &root)?,
+            None => match git.locate(env, &dir, deadline) {
+                Ok(Place {
+                    root: Some(root), ..
+                }) => root,
+                Ok(_) => return Ok(git::no_repository()),
+                Err(report) => return Ok(report),
+            },
+        };
+        Ok(git.status(env, &root, deadline))
+    }
+
+    pub fn trust(
+        &self,
+        sessions: &Sessions,
+        location: Location,
+        root: String,
+        trusted: bool,
+    ) -> Result<(), String> {
+        self.folders.decide(Decision {
+            environment: sessions.environment(location.epoch, location.key, true)?,
+            path: root,
+            trusted,
+        })
     }
 
     pub fn recent(
@@ -136,15 +181,16 @@ impl Projects {
         sessions: &Sessions,
         location: Location,
     ) -> Result<images::Recent, String> {
-        let start = Instant::now();
         let env = sessions.environment(location.epoch, location.key, false)?;
-        let dir = self.directory(&env, &location.directory)?;
-        let root = self.root(&env, &dir, location.root);
-        let files = match env {
-            Environment::Windows => &LocalFiles::new(vec![]),
-            Environment::Wsl(_) => self.files(),
-        };
-        images::recent_since(files, &env, root.as_deref().unwrap_or(&dir), start)
+        self.recent_in(&env, location)
+    }
+
+    fn recent_in(&self, env: &Environment, location: Location) -> Result<images::Recent, String> {
+        let start = Instant::now();
+        let dir = self.directory(env, &location.directory)?;
+        let root = self.root(env, &dir, location.root);
+        let files = self.files_for(env);
+        images::recent_since(&files, env, root.as_deref().unwrap_or(&dir), start)
             .map_err(|_| Text::CannotList.get().into())
     }
 
@@ -154,15 +200,8 @@ impl Projects {
     }
 
     fn folder(&self, env: &Environment, directory: &str) -> Result<PathBuf, String> {
-        let files = match env {
-            // A Windows directory or a link in it must not start WSL.
-            Environment::Windows => &LocalFiles {
-                local_drive: self.files().local_drive,
-                ..LocalFiles::new(vec![])
-            },
-            Environment::Wsl(_) => self.files(),
-        };
-        let path = self.windows_directory(files, env, directory)?;
+        let files = self.files_for(env);
+        let path = self.windows_directory(&files, env, directory)?;
         match files.checked_open(&path, false, true) {
             Ok((file, path)) if file.metadata().is_ok_and(|m| m.is_dir()) => {
                 // With a trailing separator, the name cannot stand for a program beside the folder.
@@ -205,8 +244,9 @@ impl Projects {
     fn root(&self, env: &Environment, dir: &str, known: Option<String>) -> Option<String> {
         let root = known.or_else(|| {
             self.git(env)
-                .discover(env, dir, Instant::now() + Duration::from_secs(2))
-                .ok()
+                .locate(env, dir, Instant::now() + Duration::from_secs(2))
+                .ok()?
+                .root
         })?;
         self.directory(env, &root).ok()
     }
@@ -309,10 +349,20 @@ impl Projects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use std::{
+        fs,
+        os::windows::process::CommandExt,
+        path::Path,
+        process::{Command, Stdio},
+    };
+    use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+
+    fn empty() -> Projects {
+        Projects::new(Store::load(Path::new("target")))
+    }
 
     fn projects() -> Projects {
-        let service = Projects::default();
+        let service = empty();
         service.files.get_or_init(|| LocalFiles {
             local_drive: |letter| letter == 'C',
             ..LocalFiles::new(vec!["D".into()])
@@ -354,11 +404,7 @@ mod tests {
 
     #[test]
     fn explorer_gets_only_existing_local_folders_with_a_trailing_separator() {
-        use std::{
-            os::windows::{fs::symlink_dir, process::CommandExt},
-            process::Command,
-        };
-        use windows::Win32::System::Threading::CREATE_NO_WINDOW;
+        use std::os::windows::fs::symlink_dir;
         let tmp = tempfile::tempdir_in("target").unwrap();
         let base = std::env::current_dir().unwrap().join(tmp.path());
         let run = base.join("run");
@@ -389,7 +435,7 @@ mod tests {
             assert_eq!(folder(&windows, path).unwrap_err(), refused);
             assert_eq!(folder(&wsl, path).unwrap_err(), refused);
         }
-        let network = Projects::default();
+        let network = empty();
         network.files.get_or_init(|| LocalFiles {
             local_drive: |_| false,
             ..LocalFiles::new(vec!["D".into()])
@@ -437,6 +483,83 @@ mod tests {
             )
             .unwrap();
         assert_eq!(path.to_str().unwrap(), r"\\wsl.localhost\D\home\猫 x\app");
+    }
+
+    #[test]
+    fn images_are_found_without_git_and_the_state_needs_trust() {
+        const REPOSITORY: &str = "TAVLUK_TEST_REPOSITORY";
+        let Some(repo) = std::env::var_os(REPOSITORY).map(PathBuf::from) else {
+            let tmp = tempfile::tempdir_in("target").unwrap();
+            let base = std::env::current_dir().unwrap().join(tmp.path());
+            let repo = base.join("repo 絵");
+            fs::create_dir_all(repo.join("sub")).unwrap();
+            fs::write(repo.join("絵 1.png"), []).unwrap();
+            let run = |command: &mut Command| {
+                let output = command
+                    .creation_flags(CREATE_NO_WINDOW.0)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(output.status.success(), "{output:?}");
+                String::from_utf8_lossy(&output.stdout).into_owned()
+            };
+            run(Command::new("git.exe").arg("init").arg(&repo));
+            // Every Git that this second process starts writes to the trace file.
+            let output = run(Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("preview::tests::images_are_found_without_git_and_the_state_needs_trust")
+                .env("GIT_TRACE", base.join("trace"))
+                .env(REPOSITORY, repo));
+            assert!(output.contains("1 passed"), "{output}");
+            return;
+        };
+        let trace = PathBuf::from(std::env::var_os("GIT_TRACE").unwrap());
+        let projects = Projects::new(Store::load(repo.parent().unwrap()));
+        let env = Environment::Windows;
+        let root = repo.to_str().unwrap().to_owned();
+        let image = repo.join("絵 1.png");
+        let location = |directory: &str, root: Option<&String>| Location {
+            epoch: 1,
+            key: Key {
+                id: 1,
+                generation: 1,
+            },
+            directory: repo.join(directory).to_str().unwrap().into(),
+            root: root.cloned(),
+            hostname: None,
+        };
+        let state = |root| projects.status_in(&env, location("sub", root)).unwrap();
+        for decision in [None, Some(false), Some(true)] {
+            if let Some(trusted) = decision {
+                let decision = Decision {
+                    environment: env.clone(),
+                    path: root.clone(),
+                    trusted,
+                };
+                projects.folders.decide(decision).unwrap();
+            }
+            // A known root serves even if the working folder has disappeared.
+            for (directory, known) in [("sub", None), ("sub", Some(&root)), ("gone", Some(&root))] {
+                let recent = projects
+                    .recent_in(&env, location(directory, known))
+                    .unwrap();
+                assert_eq!(recent.images.len(), 1);
+                assert_eq!(recent.images[0].path, image);
+                let candidates = vec!["絵 1.png".into()];
+                let found = projects.resolve(&env, location(directory, known), candidates);
+                assert_eq!(found.unwrap(), image);
+            }
+            if decision != Some(true) {
+                for known in [None, Some(&root)] {
+                    assert_eq!(state(known), Report::Untrusted { root: root.clone() });
+                }
+            }
+            assert!(!trace.exists());
+        }
+        for known in [None, Some(&root)] {
+            assert!(matches!(state(known), Report::Repository(s) if s.root == root));
+        }
+        assert!(fs::read_to_string(trace).unwrap().contains("status"));
     }
 
     #[test]

@@ -15,7 +15,8 @@ import { containing, entries, initial, neighbour, remove, removeGroup, select, s
 import { workspaceKey } from "./keys";
 import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
 
-type Confirmation = { message: string; action: string; accept: () => void; cancel?: () => void; detail?: string };
+type Confirmation = { message: string; action: string; accept: () => void; cancel?: () => void; detail?: string;
+  place?: string; note?: string };
 type Alert = { id: string; text: string };
 const lettersAlertId = "letters";
 
@@ -105,6 +106,44 @@ export class Workspace implements Actions {
   openFolder(tab: Tab) {
     void ipc.openFolder(tab.git.location()).catch(this.report);
     this.focus();
+  }
+
+  askTrust(tab: Tab) {
+    const root = tab.git.untrusted;
+    if (!root || this.quitting || this.confirm) return;
+    const location = tab.git.location();
+    const ws = this;
+    this.confirm = {
+      get message() { return ws.words.confirmTrust; },
+      get action() { return ws.words.trust; },
+      get note() { return ws.words.trustGit; },
+      place: root,
+      accept: () => {
+        void this.setTrust(location, root, true);
+        void tick().then(() => this.focus());
+      },
+    };
+  }
+
+  stopTrusting(tab: Tab) {
+    const root = tab.git.repo?.root;
+    if (root) void this.setTrust(tab.git.location(), root, false);
+    this.focus();
+  }
+
+  private async setTrust(location: Location, root: string, trusted: boolean) {
+    if (!trusted) for (const { git } of this.sessions.tabs) git.forget(root);
+    try { await ipc.trustFolder(location, root, trusted); }
+    // The decision still holds until Tavluk ends if it could not be stored.
+    catch (error) { this.report(error); }
+    this.askGitAgain(trusted ? undefined : root);
+  }
+
+  private askGitAgain(revoked?: string) {
+    for (const { git } of this.sessions.tabs) {
+      git.forget(revoked);
+      git.request(true);
+    }
   }
 
   chooseImage() {

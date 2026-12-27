@@ -53,6 +53,11 @@
       if (!t.kind) list.unshift({ get label() { return ws.words.openFolder; }, disabled: !tab?.started, run: () => {
         if (tab) ws.openFolder(tab);
       } });
+      if (tab && !tab.exited && tab.git.untrusted) {
+        list.unshift({ get label() { return ws.words.trustFolder; }, run: () => ws.askTrust(tab) });
+      } else if (tab && !tab.exited && tab.git.repo) {
+        list.unshift({ get label() { return ws.words.stopTrusting; }, run: () => ws.stopTrusting(tab) });
+      }
       if (tab) list.unshift({ get label() { return ws.words.refreshGit; }, disabled: tab.exited, run: () => {
         tab.git.request(true);
         ws.focus();
@@ -245,7 +250,7 @@
               <button class="minor refresh" title={ws.words.refreshGit} aria-label={ws.words.refreshNamedGit(entry.name)}
                 tabindex="-1" onclick={() => { tab.git.request(true); ws.focus(); }}><Icon name="refresh" size={13}/></button>
             {/if}
-            {#if !entry.kind}<GitLine {tab} {entry} locale={ws.locale}/>{/if}
+            {#if !entry.kind}<GitLine {tab} {entry} locale={ws.locale} trust={() => { if (tab) ws.askTrust(tab); }}/>{/if}
             {#if tab?.restored}<span class="note">{ws.words.previousScreenLost}</span>{/if}
             {#if tab?.warning}<span class="note" title={tab.warning}>{tab.restored ? ws.words.checkCommand : ws.words.skippedCommand}</span>{/if}
           </div>

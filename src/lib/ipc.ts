@@ -22,7 +22,8 @@ export type Repository = {
   upstream: string | null; ahead: number | null; behind: number | null;
   staged: number; unstaged: number; untracked: number; conflicted: number;
 };
-export type GitReport = Repository | { kind: "noRepository" | "failed" | "timeout"; reason: string };
+export type GitReport = Repository | { kind: "untrusted"; root: string } |
+  { kind: "noRepository" | "failed" | "timeout"; reason: string };
 export type ImageInfo = { id: string; width: number; height: number; size: number; modified: number };
 export type PreviewImage = { path: string; info: ImageInfo };
 export type ImageChange = ({ kind: "updated" } & ImageInfo) | { kind: "waiting" | "gone"; id: string };
@@ -31,6 +32,8 @@ export type LetterRow = Omit<Letter, "text"> & { text?: string };
 
 export const ipc = {
   git: (location: Location) => invoke<GitReport>("git_status", { location }),
+  trustFolder: (location: Location, root: string, trusted: boolean) =>
+    invoke<void>("trust_folder", { location, root, trusted }),
   recent: (location: Location) => invoke<Recent>("recent_images", { location }),
   openImage: (location: Location, candidates: string[]) =>
     invoke<PreviewImage>("open_image", { location, candidates }),
