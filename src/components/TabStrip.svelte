@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import type { Workspace } from "../lib/workspace.svelte";
-  import { moveGroup, moveTab, type Group, type Entry } from "../lib/model";
+  import { moveGroup, moveTab, rename as renameItem, type Group, type Entry } from "../lib/model";
   import GitLine from "./GitLine.svelte";
   import { label, priority } from "../lib/attention";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
@@ -125,7 +125,7 @@
   }
   function finish(item: Item, value: string) {
     if (ws.editing !== item) return;
-    if (value.trim()) item.name = value.trim();
+    renameItem(item, value);
     ws.editing = undefined;
   }
 

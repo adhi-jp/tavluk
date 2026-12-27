@@ -4,6 +4,7 @@ import TabStrip from "../../src/components/TabStrip.svelte";
 import Notices from "../../src/components/Notices.svelte";
 import { ipc, type Existing } from "../../src/lib/ipc";
 import type { Language, Locale } from "../../src/lib/language";
+import { initial, rename, type Entry, type Layout } from "../../src/lib/model";
 import { modified } from "../../src/lib/preview.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 
@@ -26,7 +27,7 @@ function sidebar(ws: Workspace) {
   return render(TabStrip, { props: { ws } }).body;
 }
 
-test("the Windows startup locale and both language choices update controls and leave existing names and sessions intact", async () => {
+test("the Windows startup locale and both language choices update controls and leave typed names and sessions intact", async () => {
   const ws = new Workspace();
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: { preference: "system", locale: "en" }, layout: null, settings: ws.settings, update: null,
@@ -51,13 +52,14 @@ test("the Windows startup locale and both language choices update controls and l
     expect(sidebar(ws)).toContain('aria-label="設定を開く"');
     expect(sidebar(ws)).toContain("認証待ち");
     expect(sidebar(ws)).toContain("実装");
-    expect(ws.current.name).toBe("Main");
-    expect(ws.active?.name).toBe("Notifications");
+    expect(ws.current.name).toBe("メイン");
+    expect(ws.active?.name).toBe("通知");
     ws.newGroup();
     expect(ws.layout.groups.at(-1)?.name).toBe("グループ 2");
     ws.editing = undefined;
 
     await ws.setLanguage("en");
+    expect(ws.layout.groups.at(-1)?.name).toBe("Group 2");
     expect(sidebar(ws)).toContain("Sign-in needed");
     expect(ws.tabs.find(t => t.id === id)?.name).toBe("実装");
     expect(ws.sessions.get(id)).toBe(tab);
@@ -68,6 +70,74 @@ test("the Windows startup locale and both language choices update controls and l
     expect(ws.language).toEqual({ preference: "system", locale: "en" });
     expect(set.mock.calls).toEqual([["ja"], ["en"], ["system"]]);
   } finally { ws.stop(); }
+});
+
+function open(ws: Workspace, layout: Layout) {
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: { preference: "en", locale: "en" }, layout, settings: ws.settings, update: null,
+    retained: { tab: 0, group: 0 },
+  });
+  vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({
+    preference, locale: preference === "ja" ? "ja" : "en",
+  }));
+  return ws.attach();
+}
+
+const names = (ws: Workspace) => [...ws.layout.groups.map(g => g.name), ...ws.tabs.map(t => t.name)];
+const tab = (id: number, name: string, extra?: Partial<Entry>): Entry =>
+  ({ id, name, shell: "powershell", directory: "~", ...extra });
+
+test("names saved by version 0.1 follow the interface language", async () => {
+  const ws = new Workspace();
+  try {
+    await open(ws, { ...initial(), active: 1, groups: [
+      { id: 1, name: "メイン", collapsed: false, tabs: [tab(1, "通知", { kind: "notices" }), tab(2, "通知")] },
+      { id: 3, name: "グループ 3", collapsed: false, tabs: [] },
+    ] });
+    expect(names(ws)).toEqual(["Main", "Group 3", "Notifications", "通知"]);
+    await ws.setLanguage("ja");
+    expect(names(ws)).toEqual(["メイン", "グループ 3", "通知", "通知"]);
+  } finally { ws.stop(); }
+});
+
+test("a change of language renames only the names that Tavluk gave", async () => {
+  const ws = new Workspace();
+  try {
+    await open(ws, { ...initial(), active: 1, groups: [
+      { id: 1, name: "メイン", autoName: false, collapsed: false,
+        tabs: [tab(1, "通知", { kind: "notices", autoName: false })] },
+      { id: 2, name: "グループ 2", autoName: true, collapsed: false, tabs: [] },
+    ] });
+    expect(names(ws)).toEqual(["メイン", "Group 2", "通知"]);
+    await ws.setLanguage("ja");
+    expect(names(ws)).toEqual(["メイン", "グループ 2", "通知"]);
+  } finally { ws.stop(); }
+});
+
+test("confirming a suggested name keeps it following the language, a typed name stays", async () => {
+  const ws = new Workspace();
+  try {
+    await open(ws, initial("en"));
+    ws.newGroup();
+    const [main, added] = ws.layout.groups;
+    rename(added!, " Group 2 ");
+    rename(added!, "");
+    ws.openNotices();
+    await ws.setLanguage("ja");
+    expect(names(ws)).toEqual(["メイン", "グループ 2", "通知"]);
+    rename(main!, "Main");
+    rename(added!, "仕事");
+    rename(ws.active!, "Inbox");
+    await ws.setLanguage("en");
+    expect(names(ws)).toEqual(["Main", "仕事", "Inbox"]);
+    await ws.setLanguage("ja");
+    expect(names(ws)).toEqual(["Main", "仕事", "Inbox"]);
+  } finally { ws.stop(); }
+});
+
+test("the layout shown before the desktop answers uses the start-up language", () => {
+  vi.stubGlobal("window", { navigator: { language: "en-US" } });
+  expect(new Workspace().current.name).toBe("Main");
 });
 
 test("a failed save keeps the committed language, reports the failure and allows retry", async () => {

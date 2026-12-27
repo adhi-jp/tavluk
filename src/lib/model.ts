@@ -3,12 +3,13 @@ import { messages, type Locale } from "./language";
 
 export type Profile = { shell: Shell; directory: string };
 export type Launch = Profile & { command?: string; name?: string };
-export type Entry = Launch & { id: number; name: string; kind?: "notices" };
-export type Group = { id: number; name: string; collapsed: boolean; tabs: Entry[] };
+// autoName: Tavluk gave the name, so it follows the display language.
+export type Entry = Launch & { id: number; name: string; kind?: "notices"; autoName?: boolean };
+export type Group = { id: number; name: string; autoName?: boolean; collapsed: boolean; tabs: Entry[] };
 export type Layout = { version: 1; groups: Group[]; active: number | null; sidebarWidth: number; previewWidth: number };
 
 export function initial(locale: Locale = "ja"): Layout {
-  return { version: 1, groups: [{ id: 1, name: messages[locale].mainGroup, collapsed: false, tabs: [] }],
+  return { version: 1, groups: [{ id: 1, name: messages[locale].mainGroup, autoName: true, collapsed: false, tabs: [] }],
     active: null, sidebarWidth: 280, previewWidth: 420 };
 }
 
@@ -20,6 +21,26 @@ export function shellName(shell: Shell) {
 
 export function entries(layout: Layout) {
   return layout.groups.flatMap(g => g.tabs);
+}
+
+// The groups and the notification list, each with the name that Tavluk gives it.
+export function givenNames(layout: Layout, locale: Locale): [Group | Entry, string][] {
+  const words = messages[locale];
+  return [
+    ...layout.groups.map((g): [Group, string] => [g, g.id === 1 ? words.mainGroup : words.defaultGroup(g.id)]),
+    ...entries(layout).filter(t => t.kind === "notices").map((t): [Entry, string] => [t, words.defaultNoticesName]),
+  ];
+}
+
+export function translateNames(layout: Layout, locale: Locale) {
+  for (const [item, name] of givenNames(layout, locale)) if (item.autoName) item.name = name;
+}
+
+export function rename(item: Group | Entry, typed: string) {
+  const name = typed.trim();
+  if (!name || name === item.name) return;
+  item.name = name;
+  item.autoName = false;
 }
 
 export function containing(layout: Layout, id: number | null) {

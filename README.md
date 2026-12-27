@@ -4,7 +4,7 @@ English | [日本語](docs/README.ja.md)
 
 Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. Images that appear in the terminal can be viewed in the pane on the right.
 
-Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar. Tavluk remembers your choice. Saved tab and group names stay the same.
+Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar. Tavluk remembers your choice. Names that you typed do not change.
 
 Requirements
 

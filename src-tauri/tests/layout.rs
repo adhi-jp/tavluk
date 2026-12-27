@@ -54,6 +54,30 @@ fn replacement_preserves_order_commands_and_window() {
 }
 
 #[test]
+fn name_marks_are_optional_and_survive_a_restart() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let path = tmp.path().join("layout.json");
+    let mut value = serde_json::to_value(layout()).unwrap();
+    assert!(value["groups"][0].get("autoName").is_none());
+    assert!(value["groups"][0]["tabs"][0].get("autoName").is_none());
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    let mut store = Store::load(tmp.path());
+    assert!(store.current.is_some());
+
+    value["groups"][0]["autoName"] = json!(true);
+    value["groups"][0]["tabs"][0]["autoName"] = json!(false);
+    store
+        .update(serde_json::from_value(value).unwrap())
+        .unwrap();
+    store.flush(None).unwrap();
+    let current = Store::load(tmp.path()).current.unwrap();
+    let saved = serde_json::to_value(&current).unwrap();
+    assert_eq!(saved["groups"][0]["autoName"], true);
+    assert_eq!(saved["groups"][0]["tabs"][0]["autoName"], false);
+    assert!(saved["groups"][0]["tabs"][1].get("autoName").is_none());
+}
+
+#[test]
 fn corrupt_unsupported_or_inconsistent_files_are_preserved_and_reported() {
     let mut duplicate = layout();
     duplicate.groups[0].tabs[0].id = 2;

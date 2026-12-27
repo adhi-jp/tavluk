@@ -8,7 +8,7 @@ import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc } from "../../src/lib/ipc";
 import { expose } from "../../src/lib/e2e";
-import { initial, moveTab } from "../../src/lib/model";
+import { initial, moveTab, rename } from "../../src/lib/model";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
@@ -843,7 +843,7 @@ test("the bell selects the same renamed, moved list after a layout reload withou
   ws.openNotices();
   const list = ws.active!;
   expect(list).toMatchObject({ kind: "notices", name: "通知", shell: "powershell", directory: "~" });
-  list.name = "履歴";
+  rename(list, "履歴");
   ws.newGroup();
   ws.editing = undefined;
   const group = ws.layout.groups[1]!;

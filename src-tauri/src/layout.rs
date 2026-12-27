@@ -24,6 +24,8 @@ pub struct Tab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     pub name: String,
+    #[serde(default, rename = "autoName", skip_serializing_if = "Option::is_none")]
+    pub auto_name: Option<bool>,
     pub shell: String,
     pub directory: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -34,6 +36,8 @@ pub struct Tab {
 pub struct Group {
     pub id: u32,
     pub name: String,
+    #[serde(default, rename = "autoName", skip_serializing_if = "Option::is_none")]
+    pub auto_name: Option<bool>,
     pub collapsed: bool,
     pub tabs: Vec<Tab>,
 }

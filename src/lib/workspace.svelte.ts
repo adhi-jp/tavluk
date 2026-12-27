@@ -10,7 +10,7 @@ import { Sessions, type Actions, type Notification, type Tab } from "./sessions.
 import { label, next } from "./attention";
 import { defaults, type Settings } from "./settings";
 import { restore, Saver } from "./layout";
-import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName,
+import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
   type Entry, type Group, type Launch, type Layout } from "./model";
 import { workspaceKey } from "./keys";
 import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
@@ -24,7 +24,7 @@ export class Workspace implements Actions {
   savingLanguage = $state(false);
   get locale() { return this.language.locale; }
   get words() { return messages[this.locale]; }
-  layout = $state<Layout>(initial());
+  layout = $state<Layout>(initial(this.locale));
   settings = $state<Settings>({
     terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, enabled: true, agent_text: true,
     auto_update: true, ai: null, errors: [],
@@ -132,6 +132,7 @@ export class Workspace implements Actions {
     this.savingLanguage = true;
     try {
       this.language = await ipc.setLanguage(preference);
+      translateNames(this.layout, this.locale);
     } catch (error) {
       this.report(error);
     } finally {
@@ -458,7 +459,7 @@ export class Workspace implements Actions {
 
   newGroup() {
     const id = this.nextGroup++;
-    this.layout.groups.push({ id, name: this.words.defaultGroup(id), collapsed: false, tabs: [] });
+    this.layout.groups.push({ id, name: this.words.defaultGroup(id), autoName: true, collapsed: false, tabs: [] });
     this.editing = this.layout.groups.at(-1);
   }
 
@@ -535,7 +536,8 @@ export class Workspace implements Actions {
     const existing = this.tabs.find(t => t.kind === "notices");
     if (existing) return this.select(existing.id);
     const id = this.nextId++;
-    this.current.tabs.push({ id, kind: "notices", name: this.words.defaultNoticesName, shell: "powershell", directory: "~" });
+    this.current.tabs.push({ id, kind: "notices", name: this.words.defaultNoticesName, autoName: true,
+      shell: "powershell", directory: "~" });
     this.select(id);
   }
 

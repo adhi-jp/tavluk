@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { ipc } from "../../src/lib/ipc";
 import { restore, Saver } from "../../src/lib/layout";
-import { initial } from "../../src/lib/model";
+import { initial, translateNames, type Layout } from "../../src/lib/model";
 
 test("save failures report once until a successful flush or a different error", async () => {
   const save = vi.spyOn(ipc, "save").mockRejectedValue("disk full");
@@ -30,6 +30,17 @@ test("layout merges running ids after a page loss without changing saved launch 
   expect(data.groups[0]!.tabs).toHaveLength(2);
   expect(data.groups[0]!.tabs[0]?.command).toBe("ls");
   expect(data.active).toBe(2);
+});
+
+test("a name without a mark stays unless it is the Japanese default of its own entry", () => {
+  const group = (id: number, name: string) => ({ id, name, collapsed: false, tabs: [] });
+  const saved: Layout = { ...initial(), groups: [group(1, "Main"), group(2, "Group 2"), group(5, "グループ 3")] };
+  saved.groups[0]!.tabs = [{ id: 1, kind: "notices", name: "Notifications", shell: "powershell", directory: "~" }];
+  const layout = restore(saved, [], "ja");
+  const names = () => [...layout.groups.map(g => g.name), layout.groups[0]!.tabs[0]!.name];
+  expect(names()).toEqual(["Main", "Group 2", "グループ 3", "Notifications"]);
+  translateNames(layout, "en");
+  expect(names()).toEqual(["Main", "Group 2", "グループ 3", "Notifications"]);
 });
 
 test("a late save cannot replace a newer arrangement, including on exit", async () => {
