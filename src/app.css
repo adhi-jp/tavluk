@@ -38,7 +38,8 @@ button {
 }
 button:hover:enabled { color: var(--text); background: var(--line); }
 button:disabled { color: var(--secondary); cursor: default; }
-:focus-visible { outline: 2px solid var(--working); outline-offset: -2px; }
+/* A dialog that was opened with the mouse also has to show what Enter does. */
+:focus-visible, dialog .buttons button:focus { outline: 2px solid var(--working); outline-offset: -2px; }
 svg { flex-shrink: 0; }
 nav {
   flex-shrink: 0;
