@@ -28,10 +28,12 @@ impl PrivateModes {
                 }
                 ([], _) => continue,
                 (b"\x1b", b'c') => self.changed.clear(),
-                (b"\x1b", b'[') | (b"\x1b[", b'?') => {
+                (b"\x1b", b'[') | (b"\x1b[", b'?' | b'!') => {
                     self.pending.push(b);
                     continue;
                 }
+                // The soft reset of xterm leaves the mouse and the screen buffer as they are.
+                (b"\x1b[!", b'p') => self.changed.retain(|m| !matches!(m, 1 | 25 | 1004 | 2004)),
                 ([ESC, b'[', b'?', ..], b'0'..=b'9' | b';')
                     if self.pending.len() < MAX_SEQUENCE =>
                 {
@@ -45,9 +47,9 @@ impl PrivateModes {
                         };
                         match n {
                             // xterm has one active mouse tracking protocol.
-                            1000 | 1002 | 1003 => {
-                                self.changed.retain(|m| !matches!(m, 1000 | 1002 | 1003))
-                            }
+                            9 | 1000 | 1002 | 1003 => self
+                                .changed
+                                .retain(|m| !matches!(m, 9 | 1000 | 1002 | 1003)),
                             1 | 25 | 1004 | 1006 | 1049 | 2004 => {}
                             _ => continue,
                         }
@@ -357,6 +359,15 @@ mod tests {
             assert_eq!(restored.restore(), "");
             restored.feed(b"\x1b[?1002;2004h\x1bc");
             assert_eq!(restored.restore(), "");
+        }
+        let bytes = b"\x1b[?25l\x1b[?1;9;1004;1006;1049;2004h\x1b[!p";
+        for i in 0..=bytes.len() {
+            let mut modes = PrivateModes::default();
+            modes.feed(&bytes[..i]);
+            let mut restored = PrivateModes::default();
+            restored.feed(modes.restore().as_bytes());
+            restored.feed(&bytes[i..]);
+            assert_eq!(restored.restore(), "\x1b[?9h\x1b[?1006h\x1b[?1049h");
         }
     }
 
