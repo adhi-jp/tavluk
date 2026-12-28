@@ -1833,7 +1833,8 @@ fn shutdown_stops_the_wsl_wrapper_and_its_running_queue_command() {
         b"{\"payload\":{\"id\":\"main\",\"session_id\":\"main\"}}\n",
     )
     .unwrap();
-    // A copy of Bash named codex holds the session and runs this script for queue.
+    // Only a writer identifies a live session. Keep the existing metadata
+    // intact while the copy of Bash named codex runs this script for queue.
     fs::write(bin.join("queue"), "echo $$ > running\nexec sleep 30\n").unwrap();
     let a = tabs.open(1);
     let b = tabs.open(2);
@@ -1842,7 +1843,7 @@ set -eu
 cd "$TAVLUK_BIN"
 export CODEX_HOME=$PWD
 cp "$BASH" codex
-./codex -c 'exec 9<sessions/test/rollout-main.jsonl; bash codex-mcp.bash; exit $?'
+./codex -c 'exec 9>>sessions/test/rollout-main.jsonl; bash codex-mcp.bash; exit $?'
 pid=$(cat running)
 for ((i=0; i<80; i++)); do
     if ! kill -0 "$pid" 2>/dev/null || grep -q ') Z ' "/proc/$pid/stat" 2>/dev/null; then exit 0; fi

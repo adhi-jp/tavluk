@@ -103,6 +103,12 @@ define_messages! {
         notifications {
             ToastLineCount,
             ToastDisabled,
+            ToastQuestionChoose,
+            ToastQuestionInvalid,
+            ToastQuestionOpen,
+            ToastQuestionSendChoice,
+            ToastQuestionSubmitAnswer,
+            ToastQuestionType,
         }
         settings {
             SettingsHeader,
@@ -194,6 +200,9 @@ define_messages! {
         messages {
             fn read_messages(tab: &str);
             fn undelivered(tab: &str);
+        }
+        notifications {
+            fn toast_live_question(tab: u32);
         }
         settings {
             fn settings_open_failed(path: impl Display, error: impl Display);

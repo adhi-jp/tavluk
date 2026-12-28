@@ -102,7 +102,8 @@ jobs:
             --skip wsl_repeat_falls_back_for_a_nonlocal_mount_and_missing_directory `
             --skip wsl_codex_wakes_only_the_open_main_conversation_and_stops_with_the_link `
             --skip visible_window_breakaway_and_other_tab_survive `
-            --skip windows_toast_history_replacement_removal_and_cleanup
+            --skip windows_toast_history_replacement_removal_and_cleanup `
+            --skip windows_question_history_withdrawal_keeps_tab_notifications
       - name: Build and inspect the NSIS installer
         id: package
         working-directory: C:\tavluk

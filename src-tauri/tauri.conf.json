@@ -39,7 +39,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"],
-    "resources": ["resources/conpty/*", "resources/shell/*", "resources/claude", "resources/claude-messages", "resources/licenses/*"],
+    "resources": ["resources/conpty/*", "resources/shell/*", "resources/claude", "resources/claude-messages", "resources/claude-settings", "resources/claude-replies", "resources/claude-settings-wsl", "resources/claude-replies-wsl", "resources/licenses/*"],
     "windows": {
       "nsis": {
         "installMode": "currentUser",

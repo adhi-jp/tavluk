@@ -12,6 +12,7 @@ pub mod language;
 pub mod layout;
 mod message;
 pub mod messages;
+mod notice_history;
 pub mod notify;
 mod open;
 mod osc;
@@ -30,6 +31,7 @@ use pty::Sessions;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, TryLockError},
+    time::{Duration, Instant},
 };
 use tauri::{Emitter, Manager, WebviewWindowBuilder, webview::NewWindowResponse};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
@@ -40,7 +42,7 @@ struct Desktop {
     settings: Mutex<settings::Watcher>,
     ai: ai::Service,
     toasts: Mutex<notify::Notifications>,
-    notices: Mutex<serde_json::Value>,
+    notices: Mutex<notice_history::History>,
     update: Option<update::Service>,
 }
 
@@ -221,8 +223,223 @@ impl Desktop {
     }
 }
 
+#[derive(Clone, serde::Serialize)]
+struct QuestionReceived {
+    sequence: u64,
+    tab: u32,
+    sound: bool,
+}
+
+#[derive(Clone, Copy)]
+struct QuestionPolicy {
+    enabled: bool,
+    agent_text: bool,
+    sound: bool,
+}
+
+impl From<&settings::Settings> for QuestionPolicy {
+    fn from(settings: &settings::Settings) -> Self {
+        Self {
+            enabled: settings.enabled,
+            agent_text: settings.agent_text,
+            sound: settings.sounds.question,
+        }
+    }
+}
+
+impl QuestionPolicy {
+    fn restrict(self, current: Self) -> Self {
+        Self {
+            enabled: self.enabled && current.enabled,
+            agent_text: self.agent_text && current.agent_text,
+            sound: self.sound && current.sound,
+        }
+    }
+
+    fn opens_automatically(self) -> bool {
+        self.enabled && self.agent_text
+    }
+
+    fn withdraws(self, next: Self) -> bool {
+        self.enabled && !next.enabled || self.agent_text && !next.agent_text
+    }
+}
+
 fn window_focused(app: &tauri::AppHandle) -> Option<bool> {
     app.get_webview_window("main")?.is_focused().ok()
+}
+
+fn question_failed(app: &tauri::AppHandle, id: &str, delivered: QuestionPolicy, ticket: u64) {
+    let sessions = app.state::<Arc<Sessions>>();
+    let desktop = app.state::<Arc<Desktop>>();
+    let Ok(watcher) = desktop.settings.lock() else {
+        return;
+    };
+    let policy = delivered.restrict(QuestionPolicy::from(watcher.current()));
+    let messages = app.state::<Option<Arc<messages::Messages>>>();
+    if policy.enabled
+        && messages
+            .inner()
+            .as_ref()
+            .is_some_and(|service| service.waiting(id))
+        && sessions.transport.can_publish_notice(ticket)
+    {
+        let _ = app.emit("notification-failed", ());
+        if policy.opens_automatically() {
+            let _ = app.emit("open-question", id);
+        }
+    }
+}
+
+fn request_event(app: &tauri::AppHandle, event: messages::RequestEvent) {
+    use messages::{Answer, RequestEvent};
+    use notify::QuestionAction;
+    if let RequestEvent::Ambiguous(key) = event {
+        let _ = app.emit("ambiguous-requests", (key.id, key.generation));
+        return;
+    }
+    if matches!(event, RequestEvent::Reviews) {
+        let _ = app.emit("agent-reviews", ());
+        return;
+    }
+    let desktop = app.state::<Arc<Desktop>>();
+    let RequestEvent::Ask(card) = event else {
+        let _ = app.emit("live-questions", ());
+        if let RequestEvent::Withdraw(id) = event {
+            let _ = desktop
+                .toasts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove_question(&id);
+        }
+        return;
+    };
+    let sessions = app.state::<Arc<Sessions>>();
+    let transport = &sessions.transport;
+    let ticket = transport.notice_ticket();
+    let until = Instant::now() + Duration::from_millis(card.remaining_ms);
+    let admitted = desktop
+        .settings
+        .lock()
+        .map(|watcher| QuestionPolicy::from(watcher.current()))
+        .unwrap_or(QuestionPolicy {
+            enabled: false,
+            agent_text: false,
+            sound: false,
+        });
+    let may_publish = || ticket.is_some_and(|ticket| transport.can_publish_notice(ticket));
+    let focused_at_receipt = may_publish() && window_focused(app).unwrap_or(false);
+    let name = desktop
+        .layout
+        .lock()
+        .unwrap()
+        .current
+        .as_ref()
+        .and_then(|layout| {
+            layout
+                .groups
+                .iter()
+                .flat_map(|g| &g.tabs)
+                .find(|t| t.id == card.tab)
+        })
+        .map(|tab| tab.name.clone());
+    // Record before either surface can answer or dismiss this request.
+    let sequence = desktop
+        .notices
+        .lock()
+        .unwrap()
+        .record(&card, name, admitted.agent_text);
+
+    // A question admitted in the foreground stays in the app even on blur.
+    let publication = publisher_after_focus(
+        (!focused_at_receipt).then_some(&desktop.toasts),
+        &desktop.settings,
+        || admitted.enabled && may_publish(),
+        || window_focused(app),
+    );
+    let publisher_failed = publication.is_err();
+    let (foreground, toasts, watcher) = match publication {
+        Ok(Some((foreground, (toasts, watcher)))) => {
+            (foreground.unwrap_or(false), toasts, Some(watcher))
+        }
+        _ => (false, None, None),
+    };
+    let policy = watcher.as_ref().map_or(admitted, |watcher| {
+        admitted.restrict(QuestionPolicy::from(watcher.current()))
+    });
+    let _ = app.emit(
+        "live-questions",
+        QuestionReceived {
+            sequence,
+            tab: card.tab,
+            sound: foreground && policy.enabled && policy.sound && may_publish(),
+        },
+    );
+    let service = app.state::<Option<Arc<messages::Messages>>>();
+    let Some(service) = service.inner().as_ref() else {
+        return;
+    };
+    if !service.waiting(&card.id) || Instant::now() >= until {
+        return;
+    }
+    if foreground {
+        if policy.opens_automatically() && may_publish() {
+            let _ = app.emit("open-question", &card.id);
+        }
+        return;
+    }
+    let Some(ticket) = ticket else { return };
+    if publisher_failed {
+        drop(watcher);
+        question_failed(app, &card.id, policy, ticket);
+        return;
+    }
+    let Some(mut toasts) = toasts.filter(|_| policy.enabled) else {
+        return;
+    };
+    let show = app.clone();
+    let fail = app.clone();
+    let id = card.id.clone();
+    let failed = id.clone();
+    let weak = Arc::downgrade(service);
+    let result = toasts.show_question(
+        &card,
+        policy.agent_text,
+        until,
+        move |input| {
+            let Some(service) = weak.upgrade() else {
+                return;
+            };
+            if !service.waiting(&id) {
+                return;
+            }
+            let answer = match input {
+                QuestionAction::Open => None,
+                QuestionAction::Choice(index) => Some(Answer::Choice { index }),
+                QuestionAction::Text(text) => Some(Answer::Text { text }),
+            };
+            if answer.is_none_or(|answer| service.reply(&id, answer) != "accepted")
+                && service.waiting(&id)
+            {
+                window::show(&show);
+                let _ = show.emit("show-question", &id);
+            }
+        },
+        move || {
+            // Windows can report failure while the publisher owns both locks.
+            let fail = fail.clone();
+            let failed = failed.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                question_failed(&fail, &failed, policy, ticket)
+            });
+        },
+        may_publish,
+    );
+    drop(watcher);
+    drop(toasts);
+    if result.is_err() {
+        question_failed(app, &card.id, policy, ticket);
+    }
 }
 
 fn recovery(view: tauri::webview::PlatformWebview) -> windows::core::Result<()> {
@@ -257,6 +474,7 @@ pub fn run() {
         std::env::remove_var("TAVLUK_BIN");
         std::env::remove_var("TAVLUK_AGENT_TEXT");
         std::env::remove_var("TAVLUK_MESSAGES");
+        std::env::remove_var("TAVLUK_REQUESTS");
         for name in shell::SCROLL_ENV {
             std::env::remove_var(name);
         }
@@ -332,6 +550,8 @@ pub fn run() {
             .ok();
             let mut sessions = Sessions::new(app.path().resource_dir()?.join("resources"));
             if let Some(messages) = &messages {
+                let handle = app.handle().clone();
+                messages.start_requests(move |event| request_event(&handle, event));
                 sessions = sessions.with_messages(messages.clone());
             }
             app.manage(messages);
@@ -380,7 +600,12 @@ pub fn run() {
             commands::restart_to_update,
             commands::save_layout,
             commands::keep_notices,
+            commands::pending_questions,
             commands::letters,
+            commands::live_questions,
+            commands::reply_question,
+            commands::agent_reviews,
+            commands::review_agent_request,
             commands::refresh_settings,
             commands::settings_form,
             commands::save_settings,
@@ -437,7 +662,7 @@ pub fn run() {
 }
 
 #[cfg(test)]
-mod notification_tests {
+mod question_policy_tests {
     use super::*;
     use std::cell::Cell;
 
@@ -572,5 +797,36 @@ mod notification_tests {
             assert!(result.is_err());
             assert_eq!(samples.get(), 1);
         }
+    }
+
+    #[test]
+    fn asking_uses_the_stricter_settings_at_admission_and_delivery() {
+        let full = QuestionPolicy::from(&settings::Settings::default());
+        let hidden = QuestionPolicy {
+            agent_text: false,
+            ..full
+        };
+        let silent = QuestionPolicy {
+            enabled: false,
+            ..full
+        };
+
+        assert!(full.restrict(full).opens_automatically());
+        for (admitted, current) in [(full, hidden), (hidden, full)] {
+            let display = admitted.restrict(current);
+            assert!(display.enabled);
+            assert!(!display.agent_text);
+            assert!(!display.opens_automatically());
+        }
+        for (admitted, current) in [(full, silent), (silent, full)] {
+            let display = admitted.restrict(current);
+            assert!(!display.enabled);
+            assert!(display.agent_text);
+            assert!(!display.opens_automatically());
+        }
+        assert!(full.withdraws(hidden));
+        assert!(full.withdraws(silent));
+        assert!(!hidden.withdraws(full));
+        assert!(!silent.withdraws(full));
     }
 }

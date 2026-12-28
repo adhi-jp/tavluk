@@ -2,6 +2,7 @@ $env:Path = $PWD.Path
 $env:TAVLUK_TEST_LOG = "$PWD\probes"
 $env:TAVLUK_TEST_ARGUMENTS = "$PWD\arguments"
 $env:TAVLUK_AGENT_TEXT = $null
+$env:TAVLUK_REQUESTS = $null
 $env:TAVLUK_CODEX_SCROLL = $null
 $env:TAVLUK_TEST_VERSION = $null
 [IO.File]::WriteAllText($env:TAVLUK_TEST_LOG, '')

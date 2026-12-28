@@ -30,6 +30,12 @@ pub struct Launch {
     pub env: Vec<(String, OsString)>,
 }
 
+#[derive(Default)]
+pub struct AgentAccess {
+    pub messages: Option<String>,
+    pub requests: Option<String>,
+}
+
 pub(crate) const CLAUDE_SCROLL_SPEED: &str = "CLAUDE_CODE_SCROLL_SPEED";
 pub(crate) const SCROLL_ENV: [&str; 2] = ["TAVLUK_CLAUDE_SCROLL", "TAVLUK_CODEX_SCROLL"];
 
@@ -43,6 +49,8 @@ fn wslenv(inherited: &str) -> String {
         "TAVLUK_NOTIFY",
         "TAVLUK_AGENT_TEXT",
         "TAVLUK_MESSAGES",
+        "TAVLUK_REQUESTS",
+        "TAVLUK_WSL_SHELL",
         SCROLL_ENV[0],
         SCROLL_ENV[1],
         language::ENV,
@@ -117,7 +125,7 @@ impl Launch {
         address: String,
         bin: &Path,
         agent_text: bool,
-        messages: Option<String>,
+        AgentAccess { messages, requests }: AgentAccess,
         inherited_plugins: Option<OsString>,
     ) {
         self.env.push(("TAVLUK_NOTIFY".into(), address.into()));
@@ -128,13 +136,33 @@ impl Launch {
                 &mut self.env.push_mut(("WSLENV".into(), inherited.into())).1
             }
         };
+        let flags = requests
+            .as_deref()
+            .and_then(|address| address.rsplit_once(','));
+        let flags = flags.map(|(_, flags)| flags).unwrap_or_default();
+        let (settings, replies, codex_questions) = match flags {
+            "s" => (true, false, false),
+            "r" => (false, true, false),
+            "q" => (false, false, true),
+            "sr" => (true, true, false),
+            "sq" => (true, false, true),
+            "rq" => (false, true, true),
+            "srq" => (true, true, true),
+            _ => (false, false, false),
+        };
+        let has_requests = settings || replies || codex_questions;
+        let claude_plugins = agent_text || messages.is_some() || settings || replies;
         let mut owned = vec![
             "TAVLUK_NOTIFY",
             "TAVLUK_BIN",
             "TAVLUK_MESSAGES",
+            "TAVLUK_REQUESTS",
             "TAVLUK_AGENT_TEXT",
         ];
-        if agent_text || messages.is_some() {
+        if settings || replies {
+            owned.push("CLAUDE_CODE_SESSION_ID");
+        }
+        if claude_plugins {
             owned.extend(["CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_ENTRYPOINT"]);
         }
         *pass = wslenv_without(&pass.to_string_lossy(), &owned).into();
@@ -149,7 +177,13 @@ impl Launch {
         if messages.is_some() {
             pass.push(":TAVLUK_MESSAGES");
         }
-        if agent_text || messages.is_some() {
+        if has_requests {
+            pass.push(":TAVLUK_REQUESTS");
+        }
+        if settings || replies {
+            pass.push(":CLAUDE_CODE_SESSION_ID/w");
+        }
+        if claude_plugins {
             pass.push(":CLAUDE_CODE_PLUGIN_DIRS/l:CLAUDE_CODE_ENTRYPOINT/w");
             let mut plugins = match shell {
                 Shell::Wsl => OsString::new(),
@@ -170,7 +204,22 @@ impl Launch {
                 append(r"resources\claude-messages");
                 self.env.push(("TAVLUK_MESSAGES".into(), address.into()));
             }
+            if settings {
+                append(match shell {
+                    Shell::Wsl => r"resources\claude-settings-wsl",
+                    _ => r"resources\claude-settings",
+                });
+            }
+            if replies {
+                append(match shell {
+                    Shell::Wsl => r"resources\claude-replies-wsl",
+                    _ => r"resources\claude-replies",
+                });
+            }
             self.env.push(("CLAUDE_CODE_PLUGIN_DIRS".into(), plugins));
+        }
+        if let Some(address) = requests.filter(|_| has_requests) {
+            self.env.push(("TAVLUK_REQUESTS".into(), address.into()));
         }
         self.env.push(("TAVLUK_BIN".into(), bin.into()));
         if !matches!(shell, Shell::Wsl) {
@@ -239,7 +288,14 @@ fn notification_variables_cross_wsl_without_translating_the_address() {
                 .iter()
                 .any(|(k, _)| k == "TAVLUK_NOTIFY" || k == "TAVLUK_BIN")
         );
-        launch.notifications(shell, "3,1,pipe".into(), bin, false, None, None);
+        launch.notifications(
+            shell,
+            "3,1,pipe".into(),
+            bin,
+            false,
+            AgentAccess::default(),
+            None,
+        );
         let get = |key| {
             launch
                 .env
@@ -277,7 +333,10 @@ fn messages_cross_wsl_with_or_without_notification_text() {
                 "3,1,notify".into(),
                 bin,
                 agent_text,
-                Some("token,pipe".into()),
+                AgentAccess {
+                    messages: Some("token,pipe".into()),
+                    ..AgentAccess::default()
+                },
                 Some(r"C:\Mine".into()),
             );
             let get = |key| {
@@ -366,6 +425,101 @@ fn agent_scroll_sets_only_the_opted_in_environment_for_the_selected_shell() {
 }
 
 #[test]
+fn request_access_crosses_wsl_independently_of_messages_and_notification_text() {
+    let bin = Path::new(r"C:\Program Files\Tavluk");
+    let token = "0123456789abcdef0123456789abcdef";
+    for shell in [Shell::PowerShell, Shell::Wsl] {
+        for agent_text in [false, true] {
+            for messages in [None, Some("token,messages")] {
+                for (flags, settings, replies) in [
+                    (None, false, false),
+                    (Some("s"), true, false),
+                    (Some("r"), false, true),
+                    (Some("q"), false, false),
+                    (Some("sr"), true, true),
+                    (Some("sq"), true, false),
+                    (Some("rq"), false, true),
+                    (Some("srq"), true, true),
+                ] {
+                    let mut launch = shell.launch(Path::new("resources"), 3).unwrap();
+                    let pass = launch.env.iter_mut().find(|(k, _)| k == "WSLENV").unwrap();
+                    pass.1 = "A/p:tavluk_requests/p:claude_code_session_id/u:B".into();
+                    let pipe = r"\\.\pipe\Tavluk";
+                    let requests = flags.map(|flags| format!("{token},{pipe},{flags}"));
+                    launch.notifications(
+                        shell,
+                        "3,1,notify".into(),
+                        bin,
+                        agent_text,
+                        AgentAccess {
+                            messages: messages.map(str::to_owned),
+                            requests: requests.clone(),
+                        },
+                        Some(r"C:\Mine".into()),
+                    );
+                    let get = |key| {
+                        launch
+                            .env
+                            .iter()
+                            .find(|(k, _)| k == key)
+                            .and_then(|(_, v)| v.to_str())
+                    };
+                    assert_eq!(get("TAVLUK_REQUESTS"), requests.as_deref());
+                    assert_eq!(get("TAVLUK_MESSAGES"), messages);
+                    assert_eq!(get("TAVLUK_AGENT_TEXT"), agent_text.then_some("1"));
+                    let pass: Vec<_> = get("WSLENV").unwrap().split(':').collect();
+                    assert_eq!(pass.contains(&"TAVLUK_REQUESTS"), flags.is_some());
+                    assert!(!pass.contains(&"tavluk_requests/p"));
+                    assert_eq!(
+                        pass.iter()
+                            .filter(|entry| entry
+                                .split('/')
+                                .next()
+                                .unwrap()
+                                .eq_ignore_ascii_case("CLAUDE_CODE_SESSION_ID"))
+                            .copied()
+                            .collect::<Vec<_>>(),
+                        if settings || replies {
+                            ["CLAUDE_CODE_SESSION_ID/w"]
+                        } else {
+                            ["claude_code_session_id/u"]
+                        }
+                    );
+                    let mut plugins = Vec::new();
+                    if !matches!(shell, Shell::Wsl) {
+                        plugins.push(r"C:\Mine");
+                    }
+                    if agent_text {
+                        plugins.push(r"C:\Program Files\Tavluk\resources\claude");
+                    }
+                    if messages.is_some() {
+                        plugins.push(r"C:\Program Files\Tavluk\resources\claude-messages");
+                    }
+                    if settings {
+                        plugins.push(match shell {
+                            Shell::Wsl => r"C:\Program Files\Tavluk\resources\claude-settings-wsl",
+                            _ => r"C:\Program Files\Tavluk\resources\claude-settings",
+                        });
+                    }
+                    if replies {
+                        plugins.push(match shell {
+                            Shell::Wsl => r"C:\Program Files\Tavluk\resources\claude-replies-wsl",
+                            _ => r"C:\Program Files\Tavluk\resources\claude-replies",
+                        });
+                    }
+                    let has_plugins = agent_text || messages.is_some() || settings || replies;
+                    assert_eq!(
+                        get("CLAUDE_CODE_PLUGIN_DIRS").map(str::to_owned),
+                        has_plugins.then(|| plugins.join(";"))
+                    );
+                    assert_eq!(pass.contains(&"CLAUDE_CODE_ENTRYPOINT/w"), has_plugins);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn agent_text_environment_respects_the_shell_and_inherited_plugins() {
     let bin = Path::new(r"C:\Program Files\Tavluk");
     let resources = Path::new(r"\\?\C:\Program Files\Tavluk\resources");
@@ -391,7 +545,7 @@ fn agent_text_environment_respects_the_shell_and_inherited_plugins() {
                     "1,1,pipe".into(),
                     bin,
                     enabled,
-                    None,
+                    AgentAccess::default(),
                     plugins.map(OsString::from),
                 );
                 let get = |key| {
@@ -454,11 +608,15 @@ fn pwsh() -> Option<PathBuf> {
 }
 
 pub fn default_shell() -> &'static str {
-    if pwsh().is_some() {
-        "pwsh"
-    } else {
-        "powershell"
-    }
+    // Settings initialization chooses this before a request can read the file.
+    static DEFAULT: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+    DEFAULT.get_or_init(|| {
+        if pwsh().is_some() {
+            "pwsh"
+        } else {
+            "powershell"
+        }
+    })
 }
 
 /// Keep the complete -EncodedCommand below the Windows command-line limit.

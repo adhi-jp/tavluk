@@ -105,8 +105,9 @@ export const ipc = {
     invoke<void>("pty_start", { epoch, key, profile, ...size }),
   resize: (epoch: number, key: Key, size: Size) =>
     invoke<void>("pty_resize", { epoch, key, ...size }),
-  input: (epoch: number, key: Key, data: string | number[], reply: boolean, remaining = 0) =>
-    invoke<boolean>("pty_input", { epoch, key, data, reply, remaining }),
+  input: (epoch: number, key: Key, data: string | number[], reply: boolean, remaining = 0,
+          bracketedPaste?: boolean, explicitEnter?: boolean) =>
+    invoke<boolean>("pty_input", { epoch, key, data, reply, options: { remaining, bracketedPaste, explicitEnter } }),
   poll: (epoch: number, lastBatch: number, totals: Total[], resumeExitSequence?: number) =>
     invoke<ArrayBuffer>("pty_poll", { epoch, lastBatch, totals, resumeExitSequence }),
   ack: (epoch: number, totals: Total[]) => invoke<void>("pty_ack", { epoch, totals }),

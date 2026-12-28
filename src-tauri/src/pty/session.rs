@@ -6,7 +6,7 @@ use super::{
 use crate::language::{Locale, Text, text};
 use crate::{
     message::Message,
-    messages::Messages,
+    messages::{Messages, RequestInput},
     osc::{Event, Scanner},
     settings::Settings,
     shell::{Launch, Profile, Shell},
@@ -36,6 +36,93 @@ const READ_SIZE: usize = 64 * 1024;
 const GRACE: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(10);
 
+// Moving over the terminal on the way to a reply card must not revoke it.
+// Recognize only complete passive xterm reports. A click or any other input
+// in the same chunk can still cancel an outstanding decision.
+fn passive_reports(bytes: &[u8]) -> bool {
+    terminal_reports(bytes, false)
+}
+
+fn terminal_reports(mut bytes: &[u8], include_selection: bool) -> bool {
+    while !bytes.is_empty() {
+        if let Some(rest) = bytes
+            .strip_prefix(b"\x1b[I")
+            .or_else(|| bytes.strip_prefix(b"\x1b[O"))
+        {
+            bytes = rest;
+            continue;
+        }
+        let Some(mouse) = bytes.strip_prefix(b"\x1b[<") else {
+            return false;
+        };
+        let Some(end) = mouse
+            .iter()
+            .position(|&b| b == b'M' || (include_selection && b == b'm'))
+        else {
+            return false;
+        };
+        let (report, rest) = (&mouse[..end], &mouse[end + 1..]);
+        let mut fields = report.split(|&b| b == b';');
+        let mut number = || {
+            let digits = fields.next()?;
+            if digits.is_empty() || digits.len() > 6 || !digits.iter().all(u8::is_ascii_digit) {
+                return None;
+            }
+            std::str::from_utf8(digits).ok()?.parse::<u32>().ok()
+        };
+        let (Some(code), Some(x), Some(y)) = (number(), number(), number()) else {
+            return false;
+        };
+        // Ignore the Shift, Meta and Ctrl modifier bits. Drag, button
+        // presses and button-up reports are intentionally not passive.
+        let valid_code = if include_selection {
+            u8::try_from(code).is_ok()
+        } else {
+            matches!(code & !28, 35 | 64 | 65)
+        };
+        if !valid_code || x == 0 || y == 0 || fields.next().is_some() {
+            return false;
+        }
+        bytes = rest;
+    }
+    true
+}
+
+fn request_key(data: &[u8], bracketed_paste: bool) -> RequestInput {
+    if bracketed_paste {
+        return RequestInput::Paste;
+    }
+    match data {
+        // Arrow keys and bracketed pastes also start with ESC.
+        b"\x1b" | b"\x03" => RequestInput::Interrupt,
+        _ if data.contains(&b'\t') => RequestInput::MayQueue,
+        _ if data.iter().any(|b| matches!(b, 3 | 4 | 27 | b'/')) => RequestInput::MaySwitch,
+        _ => RequestInput::Key,
+    }
+}
+
+fn submitted_input(bytes: &[u8], bracketed_paste: bool) -> Option<(RequestInput, bool)> {
+    let newline = bytes.iter().position(|&b| matches!(b, b'\r' | b'\n'));
+    let has_return = newline.is_some_and(|i| bytes[i..].contains(&b'\r'));
+    let input = if bracketed_paste && (newline.is_some() || bytes.contains(&b'\t')) {
+        RequestInput::BracketedPaste
+    } else {
+        let newline = newline?;
+        if !has_return {
+            if bytes[newline + 1..].contains(&b'\n') {
+                RequestInput::RepeatedLineFeed
+            } else {
+                RequestInput::LineFeed
+            }
+        } else if newline + 1 == bytes.len() {
+            RequestInput::Enter
+        } else {
+            RequestInput::NonFinalEnter
+        }
+    };
+    Some((input, has_return))
+}
+
 #[derive(Default)]
 struct Pending {
     bytes: usize,
@@ -53,7 +140,7 @@ struct Input {
 
 impl Input {
     fn push(&self, bytes: Vec<u8>, reply: bool) -> Result<bool, String> {
-        self.chunk(bytes, reply, 0, || {})
+        self.chunk(bytes, reply, 0, false, |_| {})
     }
 
     fn chunk(
@@ -61,33 +148,44 @@ impl Input {
         bytes: Vec<u8>,
         reply: bool,
         remaining: usize,
-        enter: impl FnOnce(),
+        bracketed_paste: bool,
+        observe: impl FnOnce(Option<(RequestInput, bool)>),
     ) -> Result<bool, String> {
         let mut pending = self.pending.lock().unwrap();
         if pending.stopped {
+            if !reply {
+                observe(None);
+            }
             return Err(Text::TerminalExited.get().into());
         }
         // The page holds the unsent tail of a paste. Reserve its position before
         // accepting native replies so they can never land inside the paste.
         let total = pending.bytes + bytes.len();
-        if reply && total.saturating_add(pending.remaining) > INPUT_LIMIT {
-            // Reserve one support reply beyond the normal limit. It must precede
-            // xterm's replies, but must never split a paste or block its tail.
-            if bytes != REPLY
+        // Reserve one support reply beyond the normal limit. It must precede
+        // xterm's replies, but must never split a paste or block its tail.
+        if reply
+            && total.saturating_add(pending.remaining) > INPUT_LIMIT
+            && (bytes != REPLY
                 || total > INPUT_LIMIT + REPLY.len()
-                || (pending.remaining > 0 && !pending.deferred.is_empty())
-            {
-                return Ok(true);
-            }
-        } else if total > INPUT_LIMIT
-            && !(pending.remaining > 0
-                && pending.deferred.front().is_some_and(|b| b == REPLY)
-                && total <= INPUT_LIMIT + REPLY.len())
+                || (pending.remaining > 0 && !pending.deferred.is_empty()))
         {
-            return Ok(false);
+            return Ok(true);
         }
-        if !reply && bytes.contains(&b'\r') {
-            enter();
+        let accepted = reply
+            || total <= INPUT_LIMIT
+            || (pending.remaining > 0
+                && pending.deferred.front().is_some_and(|b| b == REPLY)
+                && total <= INPUT_LIMIT + REPLY.len());
+        if !reply {
+            let submitted = accepted
+                .then(|| submitted_input(&bytes, bracketed_paste))
+                .flatten();
+            // Decide before the writer can see these bytes, including keys
+            // the page must send again after the queue has drained.
+            observe(submitted);
+        }
+        if !accepted {
+            return Ok(false);
         }
         pending.bytes = total;
         if reply && pending.remaining > 0 {
@@ -192,7 +290,9 @@ impl Control {
                 |offset, e| {
                     if let Some(messages) = messages {
                         match &e {
-                            Event::Prompt('A' | 'D') => messages.prompt(self.key),
+                            Event::Prompt(mark @ ('A' | 'D')) => {
+                                messages.shell_prompt(self.key, *mark == 'A');
+                            }
                             Event::Cwd(folder) => messages.folder(self.key, folder.clone()),
                             _ => {}
                         }
@@ -474,25 +574,33 @@ impl Sessions {
         let (console, reader, writer) = Console::open(&self.resources, size.0, size.1)?;
         let mut mailbox = None;
         if let Some((address, bin)) = self.notification_env(key) {
-            let messages = self.messages.as_ref().and_then(|service| {
-                let address = service.open(key)?;
-                mailbox = Some(Mailbox {
-                    key,
-                    service: service.clone(),
-                });
-                Some(address)
-            });
+            let mut access = crate::shell::AgentAccess::default();
+            if let Some(service) = &self.messages {
+                access.messages = service.open(key);
+                access.requests = service.request_address(key);
+                if access.messages.is_some() || access.requests.is_some() {
+                    mailbox = Some(Mailbox {
+                        key,
+                        service: service.clone(),
+                    });
+                }
+            }
             launch.notifications(
                 shell,
                 address,
                 bin,
                 agent_text,
-                messages,
+                access,
                 std::env::var_os("CLAUDE_CODE_PLUGIN_DIRS"),
             );
         }
         let child =
             Child::spawn(&launch, console.handle).map_err(|e| format!("CreateProcessW: {e}"))?;
+        if let Some(mailbox) = &mailbox {
+            mailbox
+                .service
+                .request_shell(key, child.shell_id(), matches!(shell, Shell::Wsl));
+        }
         if let Err(e) = console.release() {
             drop(mailbox);
             drop(registry);
@@ -538,7 +646,7 @@ impl Sessions {
     }
 
     pub fn input(&self, epoch: u32, key: Key, data: Vec<u8>, reply: bool) -> Result<bool, String> {
-        self.input_chunk(epoch, key, data, reply, 0)
+        self.input_chunk(epoch, key, data, reply, 0, false)
     }
 
     pub fn input_chunk(
@@ -548,13 +656,28 @@ impl Sessions {
         data: Vec<u8>,
         reply: bool,
         remaining: usize,
+        bracketed_paste: bool,
     ) -> Result<bool, String> {
         let registry = self.registry.lock().unwrap();
-        self.control(&registry, epoch, key)?
+        let control = self.control(&registry, epoch, key)?;
+        let request = (!reply && !data.is_empty() && !passive_reports(&data))
+            .then(|| request_key(&data, bracketed_paste));
+        control
             .input
-            .chunk(data, reply, remaining, || {
+            .chunk(data, reply, remaining, bracketed_paste, |submitted| {
                 if let Some(messages) = &self.messages {
-                    messages.enter(key);
+                    let counted_return = submitted.is_some_and(|(_, cr)| cr);
+                    if counted_return {
+                        messages.enter(key);
+                    }
+                    // Reject approvals conservatively even if a switch is
+                    // going to be retried.
+                    if let Some(kind) = request {
+                        messages.request_input(key, kind);
+                    }
+                    if let Some((kind, _)) = submitted {
+                        messages.request_input(key, kind);
+                    }
                 }
             })
     }
@@ -732,15 +855,146 @@ mod tests {
     }
 
     #[test]
+    fn focus_hover_and_wheels_do_not_cancel_a_pending_reply_but_mixed_input_does() {
+        for input in [
+            b"\x1b[O\x1b[I".as_slice(),
+            b"\x1b[<35;12;12M",
+            b"\x1b[<64;11;4M\x1b[<65;2;3M",
+            b"\x1b[<51;1;2M",
+        ] {
+            assert!(passive_reports(input));
+            assert!(!passive_reports(&[input, b"\x1b"].concat()));
+            assert!(!passive_reports(&[b"\r".as_slice(), input].concat()));
+        }
+        for input in [
+            b"\x1b[<0;12;3M".as_slice(),
+            b"\x1b[<32;1;1M",
+            b"\x1b[<32;1;1m",
+            b"\x1b[<35;1;1",
+            b"\x1b[<35;0;1M",
+            b"\x1b[<35;1;1;3M",
+            b"\x1b[200~/new",
+            b"\x1b[A",
+        ] {
+            assert!(!passive_reports(input));
+        }
+    }
+
+    #[test]
+    fn only_a_dedicated_cancel_key_is_an_interrupt() {
+        for data in [b"\x1b", b"\x03"] {
+            assert!(request_key(data, false) == RequestInput::Interrupt);
+        }
+        for data in [b"\x1b[A".as_slice(), b"\x1b[200~", b"/resume", b"\x04"] {
+            assert!(request_key(data, false) == RequestInput::MaySwitch);
+        }
+        assert!(request_key(b"\r", false) == RequestInput::Key);
+    }
+
+    #[test]
+    fn tab_bytes_can_queue_a_prompt_even_in_mixed_input() {
+        for data in [b"\t".as_slice(), b"abc\t", b"\x1b\t", b"\t\r"] {
+            assert!(request_key(data, false) == RequestInput::MayQueue);
+            assert!(request_key(data, true) == RequestInput::Paste);
+        }
+    }
+
+    #[test]
+    fn all_confirmed_paste_chunks_use_the_same_request_input() {
+        for data in [
+            b"\x1b[200~\r".as_slice(),
+            b"x",
+            b"x",
+            b"\t/",
+            b"\x03",
+            b"\r\x1b[201~",
+        ] {
+            assert!(request_key(data, true) == RequestInput::Paste);
+        }
+        assert!(request_key(b"x", false) == RequestInput::Key);
+        assert!(request_key(b"\t/", false) == RequestInput::MayQueue);
+        assert!(request_key(b"/", false) == RequestInput::MaySwitch);
+    }
+
+    #[test]
     fn enter_is_counted_only_in_accepted_user_input() {
         let input = Input::default();
-        let mut count = 0;
-        let mut send = |bytes, reply| input.chunk(bytes, reply, 0, || count += 1).unwrap();
-        assert!(send(b"one\r\ntwo".to_vec(), false));
-        assert!(send(b"\r".to_vec(), true));
+        let mut enters = Vec::new();
+        let mut send = |bytes, reply| {
+            input
+                .chunk(bytes, reply, 0, false, |submit| enters.extend(submit))
+                .unwrap()
+        };
+        let multiline: String = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/unit-session/multi_line_user_input.json"
+        )))
+        .unwrap();
+        assert!(send(multiline.into_bytes(), false));
+        assert!(send(vec![b'x', b'\r', b'y', b'\r'], false));
+        assert!(send(vec![b'x', b'\r'], false));
+        assert!(send(b"\r\r".to_vec(), true));
         assert!(send(b"\n".to_vec(), false));
         assert!(!send(vec![b'\r'; INPUT_LIMIT], false));
-        assert_eq!(count, 1);
+        assert!(matches!(
+            enters.as_slice(),
+            [
+                (RequestInput::NonFinalEnter, true),
+                (RequestInput::NonFinalEnter, true),
+                (RequestInput::Enter, true),
+                (RequestInput::LineFeed, false),
+            ]
+        ));
+    }
+
+    #[test]
+    fn accepted_input_preserves_line_feeds_for_submission_tracking() {
+        let input = Input::default();
+        let mut submits = Vec::new();
+        for data in [b"\n".as_slice(), b"x/\t\n", b"x\ny\n", b"x/\t\n\r"] {
+            assert!(
+                input
+                    .chunk(data.to_vec(), false, 0, false, |submit| submits
+                        .extend(submit))
+                    .unwrap()
+            );
+        }
+        assert!(matches!(
+            submits.as_slice(),
+            [
+                (RequestInput::LineFeed, false),
+                (RequestInput::LineFeed, false),
+                (RequestInput::RepeatedLineFeed, false),
+                (RequestInput::NonFinalEnter, true),
+            ]
+        ));
+    }
+
+    #[test]
+    fn framed_paste_chunks_do_not_submit_requests_but_still_count_returns() {
+        let input = Input::default();
+        let mut submits = Vec::new();
+        let mut send = |bytes: &[u8], reply, remaining, paste| {
+            input
+                .chunk(bytes.to_vec(), reply, remaining, paste, |submit| {
+                    submits.extend(submit)
+                })
+                .unwrap()
+        };
+        assert!(send(b"\x1b[200~\r", false, 8, true));
+        assert!(send(b"\t", false, 7, true));
+        assert!(send(b"\r\x1b[201~", false, 0, true));
+        assert!(send(b"\x1b[200~\r\t\x1b[201~", true, 0, true));
+        assert!(send(b"\x1b[200~\r\t\x1b[201~", false, 0, false));
+        assert!(matches!(
+            submits.as_slice(),
+            [
+                (RequestInput::BracketedPaste, true),
+                (RequestInput::BracketedPaste, false),
+                (RequestInput::BracketedPaste, true),
+                (RequestInput::NonFinalEnter, true),
+            ]
+        ));
     }
 
     #[test]
@@ -749,11 +1003,11 @@ mod tests {
         let tail = 64 * 1024;
         assert!(
             input
-                .chunk(vec![1; INPUT_LIMIT - tail], false, tail, || {})
+                .chunk(vec![1; INPUT_LIMIT - tail], false, tail, false, |_| {})
                 .unwrap()
         );
         assert!(input.push(REPLY.to_vec(), true).unwrap());
-        assert!(input.chunk(vec![2; tail], false, 0, || {}).unwrap());
+        assert!(input.chunk(vec![2; tail], false, 0, false, |_| {}).unwrap());
         // The writer has now drained the first chunk.
         let mut pending = input.pending.lock().unwrap();
         let sent = pending.queue.pop_front().unwrap();
@@ -771,13 +1025,27 @@ mod tests {
         let input = Input::default();
         assert!(
             input
-                .chunk(vec![1], false, INPUT_LIMIT, || panic!())
+                .chunk(vec![1], false, INPUT_LIMIT, false, |submit| {
+                    assert!(submit.is_none())
+                })
                 .unwrap()
         );
         assert!(input.push(vec![2], true).unwrap());
-        assert!(input.chunk(vec![3], false, 1, || panic!()).unwrap());
+        assert!(
+            input
+                .chunk(vec![3], false, 1, false, |submit| {
+                    assert!(submit.is_none())
+                })
+                .unwrap()
+        );
         assert!(input.push(vec![4], true).unwrap());
-        assert!(input.chunk(vec![5], false, 0, || panic!()).unwrap());
+        assert!(
+            input
+                .chunk(vec![5], false, 0, false, |submit| {
+                    assert!(submit.is_none())
+                })
+                .unwrap()
+        );
         assert_eq!(
             input.pending.lock().unwrap().queue,
             [vec![1], vec![3], vec![5], vec![4]]

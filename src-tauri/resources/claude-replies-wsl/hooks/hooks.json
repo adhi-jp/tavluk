@@ -1,0 +1,67 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "^(startup|resume|clear|compact)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/../shell/requests.bash",
+              "replies-session"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/../shell/requests.bash",
+              "replies-end"
+            ],
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^AskUserQuestion$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/../shell/requests.bash",
+              "question-hold"
+            ],
+            "timeout": 132
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^AskUserQuestion$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/bash",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/../shell/requests.bash",
+              "question-done"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "tavluk_requests": {
+      "command": "/bin/bash",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/../shell/requests.bash",
+        "requests",
+        "claude"
+      ],
+      "alwaysLoad": true
+    }
+  }
+}

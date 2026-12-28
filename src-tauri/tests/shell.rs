@@ -276,6 +276,158 @@ fn wsl_repeat_falls_back_for_a_nonlocal_mount_and_missing_directory() {
 }
 
 #[test]
+fn wsl_bash_requests_only_register_with_the_turn_hook_on_verified_launches() {
+    let integration = include_str!("../resources/shell/integration.bash")
+        .replace("[[ -r /etc/profile ]] && . /etc/profile\n", "");
+    let bin = STRINGS.get("codex_request_bin");
+    let prompt = STRINGS.get("codex_request_prompt");
+    let output = Command::new("wsl.exe")
+        .args([
+            "--exec",
+            "/usr/bin/env",
+            "-i",
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            include_str!("fixtures/shell/codex_requests.bash"),
+            "test",
+            &integration,
+            bin,
+            prompt,
+            SHELL_DATA.get("requestAddress"),
+            SHELL_DATA.get("codexAlias"),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let calls: Vec<Vec<&str>> = stdout
+        .lines()
+        .map(|line| line.split_terminator('\0').collect())
+        .collect();
+    assert_eq!(calls[0], ["probe"]);
+    let config = calls[1][3];
+    let value: toml::Value = toml::from_str(config).unwrap();
+    let server = &value["mcp_servers"]["tavluk_requests"];
+    assert_eq!(server["command"].as_str(), Some("/bin/bash"));
+    let strings = |key: &str| {
+        server[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        strings("args"),
+        [
+            format!("{bin}/resources/shell/requests.bash").as_str(),
+            "requests",
+            "codex"
+        ]
+    );
+    assert_eq!(
+        strings("env_vars"),
+        [
+            "TAVLUK_REQUESTS",
+            "TAVLUK_LANGUAGE",
+            "CODEX_HOME",
+            "TAVLUK_BIN",
+            "TAVLUK_WSL_SHELL",
+            "WSLENV",
+            "WSL_INTEROP"
+        ]
+    );
+    assert_eq!(server["tool_timeout_sec"].as_integer(), Some(135));
+    let start = ["start", "--no-daemon", "-c", config, "-c", REQUEST_HOOK];
+    let profile = ["--profile", "test-profile-37"];
+    let mut expected = Vec::new();
+    for flags in ["s", "r", "q", "sr", "sq", "rq", "srq", "Q"] {
+        if matches!(flags, "r" | "Q") {
+            expected.push([&["start"][..], &profile].concat());
+        } else {
+            expected.extend([vec!["probe"], [start.as_slice(), &profile].concat()]);
+        }
+    }
+    for target in ["--last", "01234567-89ab-4def-8123-456789abcdef"] {
+        expected.extend([
+            vec!["probe"],
+            [start.as_slice(), &["resume", target]].concat(),
+        ]);
+    }
+    expected.extend([
+        vec!["start", "-i", "a.png,b.png", prompt],
+        vec!["start", "-c", "hooks.UserPromptSubmit=[]"],
+        vec![
+            "start",
+            "--config",
+            r#"mcp_servers.tavluk_requests.command="other""#,
+        ],
+        vec!["start", "--", "--no-daemon"],
+        vec!["start", "--no-daemon"],
+        vec!["start", "--remote=host"],
+        vec!["start", "queue"],
+        vec!["start", "remote-control"],
+        vec!["start", "exec"],
+        vec!["start", "e"],
+        vec!["start", "review"],
+        vec!["start", "--unknown"],
+    ]);
+    expected.extend(std::iter::repeat_n(vec!["start"], 4));
+    expected.extend([vec!["probe"], vec!["start"], vec!["probe"]]);
+    let combined = expected.len();
+    let message_config = calls[combined][3];
+    let request_config = calls[combined][7];
+    assert!(message_config.starts_with("mcp_servers.tavluk="));
+    assert!(request_config.starts_with("mcp_servers.tavluk_requests="));
+    let other_options = [
+        "start",
+        "--no-daemon",
+        "-c",
+        message_config,
+        "-c",
+        "tui.mouse_scroll_speed=3.0",
+    ];
+    expected.extend([
+        [
+            other_options.as_slice(),
+            &["-c", request_config, "-c", REQUEST_HOOK],
+        ]
+        .concat(),
+        vec!["probe"],
+        [
+            other_options.as_slice(),
+            &["-c", r#"mcp_servers.tavluk_requests.command="other""#],
+        ]
+        .concat(),
+        vec!["start"],
+        vec!["start"],
+    ]);
+    assert_eq!(calls, expected);
+}
+
+#[test]
+fn wsl_bash_requests_require_the_foreground_tab_cli() {
+    let output = Command::new("wsl.exe")
+        .args([
+            "--exec",
+            "/usr/bin/env",
+            "-i",
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            include_str!("fixtures/shell/wsl_request_owner.bash"),
+            "test",
+            include_str!("../resources/shell/requests.bash"),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
 fn powershell_launch_preserves_tokens_and_statement_boundaries() {
     let original = include_str!("../resources/shell/integration.ps1");
     let compact = tavluk_lib::shell::powershell_integration();
@@ -297,6 +449,26 @@ fn powershell_launch_preserves_tokens_and_statement_boundaries() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
+    }
+}
+
+const REQUEST_HOOK: &str = "hooks.UserPromptSubmit=[{hooks=[{type='mcp_tool',server='tavluk_requests',tool='confirm_tavluk_turn',input={session='${session_id}',turn='${turn_id}'},timeout=2}]}]";
+const PS_REQUEST_MCP: &str = "mcp_servers.tavluk_requests={command='tavluk-agent.exe',args=['requests','codex'],env_vars=['TAVLUK_REQUESTS','TAVLUK_LANGUAGE','CODEX_HOME'],tool_timeout_sec=135}";
+
+#[test]
+fn powershell_requests_only_register_with_the_turn_hook_on_verified_launches() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    compile_codex_fixture(dir.path());
+    for shell in [Shell::PowerShell, Shell::Pwsh] {
+        run_codex_fixture(
+            shell,
+            dir.path(),
+            include_str!("fixtures/shell/codex_requests.ps1"),
+            &[
+                ("TAVLUK_TEST_REQUEST_MCP", PS_REQUEST_MCP),
+                ("TAVLUK_TEST_REQUEST_HOOK", REQUEST_HOOK),
+            ],
+        );
     }
 }
 

@@ -45,7 +45,7 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     const reply = !user;
     user = false;
     if (capture !== undefined) capture += data;
-    else input.push(data, reply);
+    else input.push(data, reply, !reply && data === "\r");
   });
   terminal.onBinary(data => input.push(Array.from(data, c => c.charCodeAt(0))));
   const copy = (text: string) => {
@@ -59,7 +59,7 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     read.catch(() => {});
     input.paste(async () => {
       const text = await read;
-      if (!text) return withoutText;
+      if (!text) return { data: withoutText };
       const runs = () => !terminal.modes.bracketedPasteMode;
       if (/[\r\n]/.test(text)) {
         const warned = runs();
@@ -68,10 +68,11 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
         if (!warned && runs() && !await ask(text, true)) return undefined;
       }
       // Let xterm do newline conversion, escaping and bracketed paste framing.
+      const bracketed = terminal.modes.bracketedPasteMode && !terminal.options.ignoreBracketedPasteMode;
       capture = "";
       try {
         terminal.paste(text);
-        return capture;
+        return { data: capture, bracketed };
       } finally {
         capture = undefined;
       }

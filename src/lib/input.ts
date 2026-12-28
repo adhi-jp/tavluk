@@ -4,10 +4,12 @@ const RETRY_MS = 8;
 // Keep each IPC message small enough for other tabs to remain responsive.
 const CHUNK = 64 * 1024;
 const encoder = new TextEncoder();
-type Send = (epoch: number, key: Key, data: string | number[], reply: boolean, remaining?: number) => Promise<boolean>;
-// Gives the text to send, or undefined to send nothing.
-type Paste = () => Promise<string | undefined>;
-type Item = { data: string | number[]; reply: boolean; paste?: Paste };
+type Send = (epoch: number, key: Key, data: string | number[], reply: boolean, remaining?: number,
+             bracketedPaste?: boolean, explicitEnter?: true) => Promise<boolean>;
+// Gives xterm's output and its effective paste mode, or undefined to send nothing.
+type PastedText = { data: string; bracketed?: boolean };
+type Paste = () => Promise<PastedText | undefined>;
+type Item = { data: string | number[]; reply: boolean; paste?: Paste; bracketedPaste?: boolean; explicitEnter?: true };
 
 export class InputQueue {
   private items: Item[] = [];
@@ -41,15 +43,18 @@ export class InputQueue {
     this.wake();
   }
 
-  push(data: Item["data"], reply = false) {
+  push(data: Item["data"], reply = false, explicitEnter = false) {
     if (this.stopped) return;
     // The shell may ask for a cursor report before it prints its first prompt.
     const queue = !reply && this.held ? this.held : this.items;
     const last = queue.at(-1);
-    if (last && !last.paste && last.reply === reply && typeof last.data === "string" && typeof data === "string") {
+    const enter = !reply && data === "\r" && explicitEnter ? true : undefined;
+    if (last && !last.paste && last.bracketedPaste === undefined && last.reply === reply &&
+        typeof last.data === "string" && typeof data === "string") {
       last.data += data;
+      last.explicitEnter = enter;
     } else {
-      queue.push({ data, reply });
+      queue.push({ data, reply, explicitEnter: enter });
     }
     this.wake();
   }
@@ -84,17 +89,23 @@ export class InputQueue {
 
   private async decide(item: Item, paste: Paste) {
     this.deciding = item;
-    let text: string | undefined;
+    let result: PastedText | undefined;
     try {
-      text = await paste();
+      result = await paste();
     } catch (error) {
       if (!this.stopped) this.report(error);
     }
-    if (text === undefined) {
+    if (result === undefined) {
       // An Enter meant for the paste must not run what already stands in the command line.
       this.items = this.items.filter(item => item.reply);
     } else {
-      item.data = text;
+      const { data, bracketed } = result;
+      item.data = data;
+      const start = "\x1b[200~";
+      const end = "\x1b[201~";
+      // A decided paste remains separate from keystrokes, even without framing.
+      item.bracketedPaste = !!bracketed && data.startsWith(start) && data.endsWith(end) &&
+        !data.slice(start.length, -end.length).includes("\x1b");
       item.paste = undefined;
     }
     this.wake();
@@ -112,11 +123,11 @@ export class InputQueue {
             if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1]!)) end--;
             const part = data.slice(offset, end);
             remaining -= encoder.encode(part).length;
-            await this.transmit(part, false, remaining);
+            await this.transmit(part, false, remaining, item.bracketedPaste);
             offset = end;
           }
         } else if (data.length) {
-          await this.transmit(data, item.reply);
+          await this.transmit(data, item.reply, 0, item.bracketedPaste, item.explicitEnter);
         }
       } catch (error) {
         if (!this.stopped) this.report(error);
@@ -125,9 +136,13 @@ export class InputQueue {
     this.sending = false;
   }
 
-  private async transmit(data: string | number[], reply: boolean, remaining = 0) {
+  private async transmit(data: string | number[], reply: boolean, remaining: number,
+                         bracketedPaste?: boolean, explicitEnter?: true) {
     while (!this.stopped) {
-      if (await this.send(this.epoch, this.key, data, reply, remaining)) return;
+      const packet = [this.epoch, this.key, data, reply, remaining] as const;
+      const accepted = explicitEnter ? this.send(...packet, undefined, true) :
+        bracketedPaste ? this.send(...packet, true) : this.send(...packet);
+      if (await accepted) return;
       await new Promise(resolve => setTimeout(resolve, RETRY_MS));
     }
   }

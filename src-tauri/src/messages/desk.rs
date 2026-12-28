@@ -1696,7 +1696,7 @@ impl Desk {
         self.serial
     }
 
-    fn key(&self, token: &str) -> Result<Key, String> {
+    pub(super) fn key(&self, token: &str) -> Result<Key, String> {
         self.tabs
             .iter()
             .find(|(_, t)| t.token == token)
@@ -3292,7 +3292,13 @@ impl Desk {
         })
     }
 
-    pub fn go(&mut self, token: &str, id: u64, thread: &str, now: Instant) -> Result<bool, String> {
+    pub(super) fn go_with_owner(
+        &mut self,
+        token: &str,
+        id: u64,
+        thread: &str,
+        now: Instant,
+    ) -> Result<(bool, Option<String>), String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
         tab.expire_lookups(now);
@@ -3309,7 +3315,7 @@ impl Desk {
             None => check.as_ref().map(|c| c.parent),
         };
         let Some(parent) = parent else {
-            return Ok(false);
+            return Ok((false, None));
         };
         let busy = tab.busy();
         tab.agent.as_mut().unwrap().confirm(parent, thread, busy);
@@ -3319,16 +3325,17 @@ impl Desk {
         if let Some(c) = &check_only
             && (!c.can_start || !matches!(tab.way(None, now), Way::Call(t) if t == c.wake.target))
         {
-            return Ok(false);
+            return Ok((false, None));
         }
         tab.change_session(thread);
         // Answers to an earlier conversation do not arrive any more.
         self.refresh(now);
         // One call covers all messages still waiting, including arrivals during lookup.
-        let agent = self.tabs.get_mut(&key).unwrap().agent.as_mut().unwrap();
+        let tab = self.tabs.get_mut(&key).unwrap();
+        let agent = tab.agent.as_mut().unwrap();
         // Only late mail can turn a free check into an attempted start.
         if check_only.is_some() && !self.messages.iter().any(|m| m.waiting(agent.address)) {
-            return Ok(false);
+            return Ok((false, None));
         }
         let given = !agent.ambiguous_queue(parent, thread)
             && agent.mark_called(&mut self.messages, id, now);
@@ -3358,8 +3365,12 @@ impl Desk {
         } else {
             agent.attempt.as_mut().unwrap().stage = stage;
         }
+        let owner = match (given, parent) {
+            (true, CodexParent::Owner(index)) => tab.codex_owners.get(index).cloned(),
+            _ => None,
+        };
         self.refresh(now);
-        Ok(given)
+        Ok((given, owner))
     }
 
     pub fn woken(&mut self, token: &str, id: u64, ok: bool, now: Instant) -> Result<(), String> {

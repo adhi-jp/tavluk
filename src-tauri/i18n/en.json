@@ -99,7 +99,14 @@
   },
   "notifications": {
     "ToastDisabled": "Windows notifications are disabled.",
-    "ToastLineCount": "Use one to three lines for a notification."
+    "ToastLineCount": "Use one to three lines for a notification.",
+    "ToastQuestionChoose": "Choose an answer",
+    "ToastQuestionInvalid": "This question notification is unavailable.",
+    "ToastQuestionOpen": "Open in Tavluk",
+    "ToastQuestionSendChoice": "Send choice",
+    "ToastQuestionSubmitAnswer": "Send text",
+    "ToastQuestionType": "Type an answer",
+    "toast_live_question": "Tab {tab} question"
   },
   "notify_cli": {
     "ClosedTab": "The tab is closed.",
@@ -113,11 +120,11 @@
     "UseTab": "Run this command in a Tavluk tab."
   },
   "settings": {
+    "SettingsAgentContent": "Include answers, questions, and approval requests in notifications. Applies to new tabs.",
+    "SettingsAi": "Send the final answer of a finished turn to this endpoint to write the notification",
     "SettingsAgentAccess": "Allow agents in new tabs to request settings. Review the values before sharing them and approve each change separately.",
     "SettingsAgentReplies": "Offer replies to supported questions in new tabs. You can still answer in the terminal.",
     "SettingsCodexQuestions": "Reply to single-choice Codex questions from ask_tavluk in new tabs.",
-    "SettingsAgentContent": "Include answers, questions, and approval requests in notifications. Applies to new tabs.",
-    "SettingsAi": "Send the final answer of a finished turn to this endpoint to write the notification",
     "SettingsAutoSend": "Let agents send messages when they need to. With false, they send only when asked. Applies to new tabs.",
     "SettingsClaudeScrollSpeed": "Claude Code mouse wheel speed in new tabs (0, 2, 3, or 5). 0 uses the CLI setting.",
     "SettingsCodexScrollSpeed": "Mouse wheel speed in new tabs for supported Codex 0.180.0 launches (0, 2, 3, or 5). 0 uses the CLI setting.",

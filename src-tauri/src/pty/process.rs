@@ -220,9 +220,13 @@ impl Child {
         }
     }
 
-    pub fn has_work(&self) -> WinResult<bool> {
+    pub fn shell_id(&self) -> u32 {
         // The open handle keeps the shell's PID reserved even during exit.
-        let shell = unsafe { GetProcessId(raw(&self.root)) };
+        unsafe { GetProcessId(raw(&self.root)) }
+    }
+
+    pub fn has_work(&self) -> WinResult<bool> {
+        let shell = self.shell_id();
         Ok(self.targets()?.into_iter().any(|pid| pid != shell))
     }
 
@@ -360,7 +364,7 @@ fn finish_targets(
     )))
 }
 
-fn parents() -> WinResult<HashMap<u32, u32>> {
+pub(crate) fn parents() -> WinResult<HashMap<u32, u32>> {
     // Snapshot handles are closed with CloseHandle.
     let snapshot =
         unsafe { OwnedHandle::from_raw_handle(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)?.0) };

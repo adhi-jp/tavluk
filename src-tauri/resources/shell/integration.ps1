@@ -23,6 +23,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
     $global:TavlukReadLine = $function:PSConsoleHostReadLine
     function global:PSConsoleHostReadLine {
         $line = & $global:TavlukReadLine @args
+        $requests = $env:TAVLUK_REQUESTS -cmatch ',(?:s|q|sr|sq|rq|srq)\z'
         $scroll = $env:TAVLUK_CODEX_SCROLL
         if ($scroll -cnotmatch '\A[235]\z') { $scroll = $null }
         $simpleCodex = {
@@ -134,7 +135,8 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 $node -is [System.Management.Automation.Language.CommandAst] -and $node.GetCommandName() -eq 'codex'
             }, $true) | Sort-Object { $_.Extent.StartOffset } -Descending
             foreach ($command in $commands) {
-                $messages = $env:TAVLUK_MESSAGES
+                $integrations = $env:TAVLUK_MESSAGES -or $requests
+                $useRequests = $requests
                 $daemonExcepted = $ambiguousDaemon = $hasDaemonWord = $hasDaemonFlag = $false
                 $afterOptions = $stopParsing = $false
                 $hasQuote = $hasComplexQuote = $hasSpecial = $hasVerbWord = $unstableArguments = $false
@@ -145,15 +147,15 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                     if ($text -ceq '--') { $afterOptions = $true }
                     if ($text -cmatch '\A--%(?:\s|\z)') {
                         $stopParsing = $true
-                        $messages = $null
+                        $integrations = $null
                     }
                     $parameter = ''
                     $value = $arg
                     $commandParameter = $arg -is [System.Management.Automation.Language.CommandParameterAst]
                     if ($commandParameter) {
                         $value = $arg.Argument
-                        if ($batchFile -and $messages) {
-                            if ($arg.ParameterName -match $metacharacter) { $messages = $null }
+                        if ($batchFile -and $integrations) {
+                            if ($arg.ParameterName -match $metacharacter) { $integrations = $null }
                             $parameter = '-' + $arg.ParameterName
                             if ($null -ne $value) { $parameter += ':' }
                         }
@@ -167,7 +169,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                         if ($arrayWords -ccontains '--') { $afterOptions = $true }
                         $ambiguousDaemon = $ambiguousDaemon -or ($arrayWords -cmatch $daemonException)
                         if (($batchFile -and $arrayText -match $metacharacter) -or ($arrayWords -cmatch $noninteractive)) {
-                            $messages = $null
+                            $integrations = $null
                         }
                     }
                     $batchValues = @()
@@ -202,21 +204,22 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                             # Backslash pairs and escaped quotes leave native quote balance unchanged.
                             $unstableArguments = $unstableArguments -or $trailingSlash -or ($quoted -and
                                 (($literal -replace '\\\\|\\"|[^"]','').Length % 2 -ne 0))
-                            if (!$messages) { continue }
+                            if (!$integrations) { continue }
+                            if ($literal -cmatch '\Amcp_servers\.tavluk_requests[.=]') { $useRequests = $false }
                             $hasSpecial = $hasSpecial -or (!$direct -and $special)
                             $verbWord = ($words -replace '["\\]','') -cmatch $noninteractive
                             $hasVerbWord = $hasVerbWord -or $verbWord
                             $batchSpecial = $batchFile -and ($literal -match '[\r\n]' -or ($special -and $literal -notmatch '\s'))
                             if ($element -is $expandableAst -or $literal -cin '','--%' -or $unquoted -cmatch $noninteractive -or
                                 $literal.Contains("`0") -or $batchSpecial -or $trailingSlash -or ($array -and $verbWord)) {
-                                $messages = $null
+                                $integrations = $null
                             }
                         } elseif ($element -isnot [System.Management.Automation.Language.ConstantExpressionAst]) {
-                            $messages = $null
+                            $integrations = $null
                         }
-                        if ($messages -and $batchFile) { $batchValues += [string]$element.Value }
+                        if ($integrations -and $batchFile) { $batchValues += [string]$element.Value }
                     }
-                    if ($messages -and $batchFile) { $batchArguments += ' ' + $parameter + ($batchValues -join ',') }
+                    if ($integrations -and $batchFile) { $batchArguments += ' ' + $parameter + ($batchValues -join ',') }
                 }
                 if (($unstableArguments -and ($daemonExcepted -or $ambiguousDaemon -or $hasDaemonWord)) -or
                     (!$daemonExcepted -and ($ambiguousDaemon -or ($hasComplexQuote -and $hasDaemonFlag)))) {
@@ -225,19 +228,25 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 # Batch expansion can span decoded arguments, and quotes can expose their words.
                 if (($batchFile -and $batchArguments -match '%[^\s%][^%]*%') -or
                     ($hasQuote -and ($hasSpecial -or ($hasComplexQuote -and $hasVerbWord)))) {
-                    $messages = $null
+                    $integrations = $null
                 }
                 # On the shared server Codex would run with the environment of another tab.
                 $options = ''
-                if (!$daemonExcepted -and ($env:TAVLUK_AGENT_TEXT -or $messages)) { $options += ' --no-daemon' }
+                $noDaemon = !$daemonExcepted -and ($env:TAVLUK_AGENT_TEXT -or ($integrations -and $env:TAVLUK_MESSAGES))
+                if ($noDaemon) { $options += ' --no-daemon' }
                 if ($env:TAVLUK_AGENT_TEXT) { $options += ' -c tui.notification_method=osc9' }
-                if ($messages) {
+                if ($integrations -and $env:TAVLUK_MESSAGES) {
                     $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''TAVLUK_LANGUAGE'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}"'
                 }
-                if ($scroll -and $type -eq 'Application' -and $extension -eq '.exe') {
+                $useRequests = $integrations -and $useRequests -and !$daemonExcepted
+                if (($scroll -or $useRequests) -and $type -eq 'Application' -and $extension -eq '.exe') {
                     try {
                         if ((& $simpleCodex $ast $command) -and (& $knownCodex $resolved.Path)) {
                             if ($scroll) { $options += " -c tui.mouse_scroll_speed=$scroll.0" }
+                            if ($useRequests) {
+                                if (!$noDaemon) { $options = ' --no-daemon' + $options }
+                                $options += ' -c "mcp_servers.tavluk_requests={command=''tavluk-agent.exe'',args=[''requests'',''codex''],env_vars=[''TAVLUK_REQUESTS'',''TAVLUK_LANGUAGE'',''CODEX_HOME''],tool_timeout_sec=135}" -c ''hooks.UserPromptSubmit=[{hooks=[{type=''''mcp_tool'''',server=''''tavluk_requests'''',tool=''''confirm_tavluk_turn'''',input={session=''''${session_id}'''',turn=''''${turn_id}''''},timeout=2}]}]'''
+                            }
                         }
                     } catch {}
                 }
@@ -247,7 +256,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
         }
 
         # A function named codex would lose "--", split "a,b" and pass no piped input.
-        if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES -or $scroll) -and $line -like '*codex*') {
+        if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES -or $requests -or $scroll) -and $line -like '*codex*') {
             try { $line = & $editCodex $line } catch {}
         }
         if (-not [string]::IsNullOrWhiteSpace($line)) {

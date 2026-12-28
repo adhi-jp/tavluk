@@ -1,0 +1,13 @@
+{
+  "question": "Which finish?",
+  "options": [
+    {
+      "label": "Matte",
+      "description": "No shine"
+    },
+    {
+      "label": "Gloss",
+      "description": "Reflective"
+    }
+  ]
+}

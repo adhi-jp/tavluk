@@ -93,6 +93,13 @@ impl From<InputData> for Vec<u8> {
     }
 }
 
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InputOptions {
+    remaining: usize,
+    bracketed_paste: bool,
+}
+
 #[tauri::command]
 pub async fn pty_input(
     app: App<'_>,
@@ -100,16 +107,19 @@ pub async fn pty_input(
     key: Key,
     data: InputData,
     reply: bool,
-    remaining: Option<usize>,
+    options: Option<InputOptions>,
 ) -> Result<bool, String> {
     let app = app.inner().clone();
+    let options = options.unwrap_or_default();
+    let user_text = !reply && matches!(&data, InputData::Text(_));
     blocking(move || {
         app.input_chunk(
             epoch,
             key,
             data.into(),
             reply,
-            remaining.unwrap_or_default(),
+            options.remaining,
+            user_text && options.bracketed_paste,
         )
     })
     .await
@@ -201,7 +211,7 @@ use crate::{
     fonts::Font,
     language::{Language, Locale, LocalizedText, Preference},
     layout::Layout,
-    messages::{Messages, Page, RetainedIds},
+    messages::{Messages, Page, RetainedIds, ReviewOutcome},
     settings::{Settings, Watcher},
     settings_edit::{Change, Form, Outcome},
 };
@@ -210,6 +220,51 @@ use tauri_plugin_dialog::DialogExt;
 
 type Data<'a> = State<'a, Arc<Desktop>>;
 type MessageState<'a> = State<'a, Option<Arc<Messages>>>;
+
+#[tauri::command]
+pub(crate) fn live_questions(messages: MessageState<'_>) -> Vec<crate::messages::Card> {
+    messages
+        .inner()
+        .as_ref()
+        .map(|m| m.questions())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub(crate) fn reply_question(
+    messages: MessageState<'_>,
+    id: String,
+    answer: crate::messages::Answer,
+) -> &'static str {
+    messages
+        .inner()
+        .as_ref()
+        .map_or("stale", |m| m.reply(&id, answer))
+}
+
+#[tauri::command]
+pub(crate) fn agent_reviews(messages: MessageState<'_>) -> Vec<serde_json::Value> {
+    messages
+        .inner()
+        .as_ref()
+        .map(|m| m.reviews())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub(crate) async fn review_agent_request(
+    messages: MessageState<'_>,
+    id: String,
+    approve: bool,
+) -> Result<ReviewOutcome, String> {
+    let Some(service) = messages.inner().clone() else {
+        return Ok(ReviewOutcome::Stale);
+    };
+    let outcome = spawn_blocking(move || service.decide(&id, approve))
+        .await
+        .unwrap_or(ReviewOutcome::Unknown);
+    Ok(outcome)
+}
 
 #[tauri::command]
 pub fn acknowledge_close(
@@ -236,7 +291,8 @@ pub struct Startup {
     update: Option<crate::update::Card>,
     layout: Option<Layout>,
     warning: Option<LocalizedText>,
-    notices: serde_json::Value,
+    #[serde(flatten)]
+    history: crate::notice_history::History,
     retained: RetainedIds,
 }
 
@@ -259,17 +315,19 @@ pub fn desktop(data: Data<'_>, projects: ProjectState<'_>, messages: MessageStat
         });
         (store.current.clone(), language.current, warning)
     };
-    let retained = messages
+    let mut retained = messages
         .as_ref()
         .map(|messages| messages.retained_ids())
         .unwrap_or_default();
+    let history = data.notices.lock().unwrap().clone();
+    retained.tab = retained.tab.max(history.retained_tab);
     Startup {
         language,
         settings: data.settings.lock().unwrap().settings(),
         update: data.update.as_ref().and_then(|service| service.card()),
         layout,
         warning,
-        notices: data.notices.lock().unwrap().clone(),
+        history,
         retained,
     }
 }
@@ -305,15 +363,24 @@ pub fn letters(messages: MessageState<'_>, known: Option<Vec<u64>>) -> Page {
 }
 
 #[tauri::command]
+pub(crate) fn pending_questions(
+    data: Data<'_>,
+    after: u64,
+) -> Vec<crate::notice_history::Question> {
+    data.notices.lock().unwrap().after(after)
+}
+
+#[tauri::command]
 pub fn keep_notices(
     app: App<'_>,
     data: Data<'_>,
     epoch: u32,
     list: serde_json::Value,
+    through: u64,
 ) -> Result<(), String> {
     let mut notices = data.notices.lock().unwrap();
     app.transport.check(epoch)?;
-    *notices = list;
+    notices.keep(list, through);
     Ok(())
 }
 
@@ -355,11 +422,18 @@ pub async fn save_layout(
 
 /// Applies settings changes to running services.
 fn with_settings<T>(data: &Desktop, task: impl FnOnce(&mut Watcher) -> T) -> T {
+    let mut toasts = data.toasts.lock().unwrap();
     let mut watcher = data.settings.lock().unwrap();
     let was_enabled = watcher.auto_update();
+    let before = crate::QuestionPolicy::from(watcher.current());
     let result = task(&mut watcher);
+    let after = crate::QuestionPolicy::from(watcher.current());
     let resume = !was_enabled && watcher.auto_update();
     drop(watcher);
+    if before.withdraws(after) {
+        toasts.remove_questions();
+    }
+    drop(toasts);
     if resume && let Some(service) = &data.update {
         service.resume_checks();
     }

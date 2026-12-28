@@ -1,9 +1,9 @@
-use crate::{language::Text, status::State};
+use crate::{language::Text, messages::Card, status::State};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri_winrt_notification::{HSTRING, ToastNotification};
 use windows::{
@@ -13,6 +13,10 @@ use windows::{
     Win32::System::Registry::*,
     core::{IInspectable, Result as WinResult, h},
 };
+
+mod question;
+
+pub use question::QuestionAction;
 
 const CLASSES: &str = r"Software\Classes\AppUserModelId";
 type Activation = TypedEventHandler<ToastNotification, IInspectable>;
@@ -270,6 +274,7 @@ pub struct Notifications {
     id: String,
     temporary: bool,
     active: HashMap<(u32, ToastGroup), ActiveToast>,
+    questions: HashMap<String, question::QuestionToast>,
     error: Option<String>,
 }
 
@@ -296,6 +301,7 @@ impl Notifications {
             id,
             temporary,
             active: HashMap::new(),
+            questions: HashMap::new(),
             error: result.err(),
         }
     }
@@ -376,6 +382,74 @@ impl Notifications {
         result.map_err(|e| e.to_string())
     }
 
+    pub(crate) fn show_question(
+        &mut self,
+        card: &Card,
+        show_body: bool,
+        until: Instant,
+        activate: impl Fn(QuestionAction) + Send + 'static,
+        failed: impl Fn() + Send + 'static,
+        may_publish: impl Fn() -> bool,
+    ) -> Result<bool, String> {
+        if !may_publish() {
+            return Ok(false);
+        }
+        if !question::valid_id(&card.id) || self.questions.contains_key(&card.id) {
+            return Err(Text::ToastQuestionInvalid.get().into());
+        }
+        let notifier = self.notifier()?;
+        let active = question::QuestionToast::new(card, show_body, until, activate, failed)
+            .map_err(|e| e.to_string())?;
+        #[cfg(test)]
+        active
+            .toast
+            .SetSuppressPopup(true)
+            .map_err(|e| e.to_string())?;
+        if !may_publish() {
+            return Ok(false);
+        }
+        notifier.Show(&active.toast).map_err(|e| e.to_string())?;
+        self.questions.insert(card.id.clone(), active);
+        Ok(true)
+    }
+
+    pub fn remove_question(&mut self, id: &str) -> WinResult<()> {
+        if let Some(active) = self.questions.get(id) {
+            active.revoke();
+            if let Ok(notifier) = Manager::CreateToastNotifierWithId(&self.id.as_str().into()) {
+                let _ = notifier.Hide(&active.toast);
+            }
+            Manager::History()?.RemoveGroupedTagWithId(
+                &id.into(),
+                question::GROUP,
+                &self.id.as_str().into(),
+            )?;
+            self.questions.remove(id);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn remove_questions(&mut self) {
+        if self.questions.is_empty() {
+            return;
+        }
+        for active in self.questions.values() {
+            active.revoke();
+        }
+        let id = self.id.as_str().into();
+        if let Ok(notifier) = Manager::CreateToastNotifierWithId(&id) {
+            for active in self.questions.values() {
+                let _ = notifier.Hide(&active.toast);
+            }
+        }
+        if Manager::History()
+            .and_then(|history| history.RemoveGroupWithId(question::GROUP, &id))
+            .is_ok()
+        {
+            self.questions.clear();
+        }
+    }
+
     fn notifier(&self) -> Result<ToastNotifier, String> {
         if let Some(e) = &self.error {
             return Err(e.clone());
@@ -394,6 +468,7 @@ impl Notifications {
 
     pub fn clear(&mut self) {
         self.error = Some(Text::ShuttingDown.get().into());
+        self.questions.clear();
         if let Ok(history) = Manager::History() {
             let _ = history.ClearWithId(&self.id.as_str().into());
         }

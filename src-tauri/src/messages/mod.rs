@@ -1,4 +1,11 @@
+mod access;
 mod desk;
+mod questions;
+mod requests;
+
+pub(crate) use access::ReviewOutcome;
+pub(crate) use questions::{Answer, Card};
+pub(crate) use requests::{Event as RequestEvent, RequestInput};
 
 pub use desk::{Place, RetainedIds, Setting};
 
@@ -130,6 +137,7 @@ impl Room {
 }
 
 struct Service {
+    requests: requests::Requests,
     room: Mutex<Room>,
     ready: Condvar,
     stopping: AtomicBool,
@@ -257,10 +265,12 @@ impl Messages {
     }
 
     pub fn close(&self, key: Key) {
+        self.service.requests.close(key);
         self.service.change(|room, now| room.desk.close(&key, now));
     }
 
     pub fn report(&self, key: Key, state: State) {
+        self.service.requests.report(key, state);
         let t = unsafe { GetSystemTime() };
         let utc = [
             t.wYear,
@@ -276,6 +286,11 @@ impl Messages {
     }
 
     pub fn prompt(&self, key: Key) {
+        self.shell_prompt(key, false);
+    }
+
+    pub(crate) fn shell_prompt(&self, key: Key, at_prompt_start: bool) {
+        self.service.requests.prompt(key, at_prompt_start);
         self.service.change(|room, now| room.desk.prompt(&key, now));
     }
 
@@ -285,6 +300,48 @@ impl Messages {
 
     pub fn enter(&self, key: Key) {
         self.service.room.lock().unwrap().desk.enter(&key);
+    }
+
+    pub(crate) fn start_requests(&self, notify: impl Fn(RequestEvent) + Send + Sync + 'static) {
+        let _ = self.service.requests.notify.set(Box::new(notify));
+    }
+
+    pub(crate) fn request_address(&self, key: Key) -> Option<String> {
+        if self.service.stopped() {
+            return None;
+        }
+        self.service.requests.open(key, &self.name)
+    }
+
+    pub(crate) fn request_shell(&self, key: Key, pid: u32, wsl: bool) {
+        self.service.requests.shell(key, pid, wsl);
+    }
+
+    pub(crate) fn request_input(&self, key: Key, input: RequestInput) {
+        self.service.requests.input(key, input);
+    }
+
+    pub(crate) fn reviews(&self) -> Vec<Value> {
+        self.service.requests.reviews.list()
+    }
+
+    pub(crate) fn decide(&self, id: &str, approve: bool) -> ReviewOutcome {
+        if self.service.stopped() {
+            return ReviewOutcome::Stale;
+        }
+        self.service.requests.reviews.decide(id, approve)
+    }
+
+    pub(crate) fn questions(&self) -> Vec<Card> {
+        self.service.requests.questions.list(Instant::now())
+    }
+
+    pub(crate) fn waiting(&self, id: &str) -> bool {
+        self.service.requests.questions.waiting(id, Instant::now())
+    }
+
+    pub(crate) fn reply(&self, id: &str, answer: Answer) -> &'static str {
+        self.service.requests.submit(id, answer)
     }
 }
 
@@ -301,6 +358,7 @@ impl Service {
         desk: Desk,
     ) -> Self {
         let service = Self {
+            requests: requests::Requests::new(dir),
             room: Mutex::new(Room::new(desk)),
             ready: Condvar::new(),
             stopping: AtomicBool::new(false),
@@ -336,6 +394,8 @@ impl Service {
 
     fn sweep_with(&self, reader: &mut Watcher) -> Result<(), ()> {
         let setting = reader.messages();
+        let (settings, replies, codex_questions) = reader.requests();
+        self.requests.configure(settings, replies, codex_questions);
         let auto_send = reader.auto_send();
         let places = (self.places)();
         self.try_change(|room, now| {
@@ -353,6 +413,7 @@ impl Service {
         while !self.stopped() {
             if Instant::now() >= sweep {
                 self.sweep();
+                self.requests.expire();
                 sweep = Instant::now() + SWEEP;
             }
             let mut room = self.room.lock().unwrap();
@@ -538,6 +599,10 @@ impl Service {
             return;
         }
         let token = request["token"].as_str().unwrap_or_default();
+        if request["channel"] == "requests" {
+            self.review_pipe(pipe, &request, started);
+            return;
+        }
         let kind = match request["op"].as_str() {
             Some("rest" | "use") => Some(Kind::Claude),
             Some("link" | "call") => match request["agent"].as_str() {
@@ -680,9 +745,16 @@ impl Service {
                 json!({"looking":looking})
             }
             "go" => {
-                let go = self.change(|room, now| {
-                    room.desk.go(token, id()?, field(request, "thread")?, now)
+                let (go, key, owner, thread) = self.change(|room, now| -> Result<_, String> {
+                    let key = room.desk.key(token)?;
+                    let id = id()?;
+                    let thread = field(request, "thread")?;
+                    let (go, owner) = room.desk.go_with_owner(token, id, thread, now)?;
+                    Ok((go, key, owner, thread))
                 })?;
+                if go {
+                    self.requests.wake(key, owner.as_deref(), thread);
+                }
                 json!({"go":go,"locale":Locale::current()})
             }
             "woken" => {

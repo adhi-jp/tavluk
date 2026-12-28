@@ -99,7 +99,14 @@
   },
   "notifications": {
     "ToastDisabled": "Windows の通知が無効です",
-    "ToastLineCount": "通知は 1～3 行で指定してください。"
+    "ToastLineCount": "通知は 1～3 行で指定してください。",
+    "ToastQuestionChoose": "回答を選択",
+    "ToastQuestionInvalid": "この質問の通知は利用できません。",
+    "ToastQuestionOpen": "Tavluk で開く",
+    "ToastQuestionSendChoice": "選択を送信",
+    "ToastQuestionSubmitAnswer": "入力を送信",
+    "ToastQuestionType": "回答を入力",
+    "toast_live_question": "タブ {tab} の質問"
   },
   "notify_cli": {
     "ClosedTab": "タブは閉じられています。",
@@ -113,11 +120,11 @@
     "UseTab": "Tavluk のタブ内で実行してください。"
   },
   "settings": {
+    "SettingsAgentContent": "返答・質問・承認の内容を通知に入れる。新しいタブから反映",
+    "SettingsAi": "完了時に返答を下記の接続先に送り、通知文を生成する",
     "SettingsAgentAccess": "新しいタブでエージェントからの設定の照会・変更を受け付ける。共有する値を事前に確認し、変更は毎回承認する",
     "SettingsAgentReplies": "新しいタブで対応する質問に通知から返信できるようにする。端末でも回答できる",
     "SettingsCodexQuestions": "新しいタブで Codex の ask_tavluk による単一選択の質問に回答する",
-    "SettingsAgentContent": "返答・質問・承認の内容を通知に入れる。新しいタブから反映",
-    "SettingsAi": "完了時に返答を下記の接続先に送り、通知文を生成する",
     "SettingsAutoSend": "頼まれなくても、必要ならエージェントが自分から伝言を送る。false なら頼まれたときだけ。新しいタブから反映",
     "SettingsClaudeScrollSpeed": "新しいタブでの Claude Code のマウスホイール速度（0、2、3、5）。0 は CLI 側の設定を使う",
     "SettingsCodexScrollSpeed": "新しいタブで対応する起動方法を使ったときの Codex 0.180.0 のマウスホイール速度（0、2、3、5）。0 は CLI 側の設定を使う",

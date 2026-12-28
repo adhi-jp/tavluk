@@ -7,5 +7,7 @@
   "unexpected_line": "unexpected %s\\n",
   "still_running": "still running %s\\n",
   "startup_failed": "startup exited with status %d after %d ms\\n",
-  "startup_invalid_flag": "expected startup flag %s, got %s after %d ms\\n"
+  "startup_invalid_flag": "expected startup flag %s, got %s after %d ms\\n",
+  "codex_request_bin": "/test folder/\"quoted\"/'path'/$literal\\part",
+  "codex_request_prompt": "設定を確認する"
 }

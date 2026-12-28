@@ -742,6 +742,14 @@ impl Watcher {
         self.settings.auto_send
     }
 
+    pub(crate) fn requests(&self) -> (bool, bool, bool) {
+        (
+            self.settings.agent_settings,
+            self.settings.agent_replies,
+            self.settings.codex_questions,
+        )
+    }
+
     pub fn new(dir: &Path) -> Self {
         let mut watcher = Self::reader(dir);
         let create = |path: &Path| {

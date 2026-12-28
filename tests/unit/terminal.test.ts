@@ -115,7 +115,7 @@ test("a paste uses xterm newline conversion and the current bracketed paste mode
       expect(paste()).toBe(false);
     }
     await vi.waitFor(() => expect(send.mock.calls).toEqual([
-      [2, key, fixture.paste.bracketedText, false, 0],
+      [2, key, fixture.paste.bracketedText, false, 0, true],
       [2, key, fixture.paste.normalizedText, false, 0],
     ]));
     expect(report).not.toHaveBeenCalled();
@@ -208,6 +208,43 @@ function pasting(clipboard: string, written: Record<string, string[]> = {}) {
     close() { terminal.dispose(); vi.restoreAllMocks(); },
   };
 }
+
+test("only a user Enter from xterm outside paste capture is marked", async () => {
+  const terminal = pasting("\r");
+  const key = { id: 1, generation: 1 };
+  try {
+    terminal.press();
+    terminal.answer.resolve(true);
+    await vi.waitFor(() => expect(terminal.send.mock.calls).toEqual([[1, key, "\r", false, 0]]));
+
+    terminal.terminal.input("\r", true);
+    terminal.terminal.input("\r", false);
+    terminal.terminal.input("\x1b\r", true);
+    Reflect.get(terminal.terminal, "_core").coreService.triggerBinaryEvent("\r");
+    await vi.waitFor(() => expect(terminal.send.mock.calls.slice(1)).toEqual([
+      [1, key, "\r", false, 0, undefined, true],
+      [1, key, "\r", true, 0],
+      [1, key, "\x1b\r", false, 0],
+      [1, key, [13], false, 0],
+    ]));
+  } finally { terminal.close(); }
+});
+
+test.each([false, true])("literal frames in an unbracketed paste carry no flag when mode is ignored: %s", async ignored => {
+  const literal = "\x1b[200~\r\t\x1b[201~";
+  const t = pasting(literal);
+  try {
+    if (ignored) {
+      await t.write("\x1b[?2004h");
+      t.terminal.options.ignoreBracketedPasteMode = true;
+    }
+    t.press();
+    t.answer.resolve(true);
+    await vi.waitFor(() => expect(t.send.mock.calls).toEqual([
+      [1, { id: 1, generation: 1 }, literal, false, 0],
+    ]));
+  } finally { t.close(); }
+});
 
 test.each([
   ["a\nb", false, true], ["a\n", false, true], ["a\rb", false, true], ["a", false, false],

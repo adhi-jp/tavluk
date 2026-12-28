@@ -17,6 +17,12 @@ static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat
 const A: &str = "one";
 const B: &str = "two";
 
+impl Desk {
+    fn go(&mut self, token: &str, id: u64, thread: &str, now: Instant) -> Result<bool, String> {
+        self.go_with_owner(token, id, thread, now).map(|(go, _)| go)
+    }
+}
+
 fn name(id: u64) -> String {
     format!("m{id}")
 }
@@ -7624,7 +7630,7 @@ fn codex_queued_turn_that_started_normally_needs_no_check() {
 fn codex_queued_turn_on_an_old_link_cannot_take_over_a_new_one() {
     let (mut p, _, old) = queued();
     p.state(B, Idle);
-    let new = p.d.link(B, Codex, p.now).unwrap();
+    let new = origin_link(&mut p, 42, Some(true));
     p.state(B, Working);
     let stale = |now| codex("old", Some(old), now);
     assert!(p.d.call(B, stale(p.now), Tool::List, p.now).is_err());
@@ -7637,7 +7643,9 @@ fn codex_queued_turn_on_an_old_link_cannot_take_over_a_new_one() {
     p.state(B, Done);
     let w = p.wake();
     assert_eq!(w.target, Target::Link(new));
-    assert!(p.d.go(B, w.id, "new", p.now).unwrap());
+    let (go, owner) = p.d.go_with_owner(B, w.id, "new", p.now).unwrap();
+    assert!(go);
+    assert_eq!(owner.as_deref(), Some("parent42"));
     p.state(B, Working);
     assert!(p.d.call(B, stale(p.now), Tool::List, p.now).is_err());
     assert_eq!(p.d.tabs[&key(B)].link(Codex), Some(new));
@@ -7818,7 +7826,9 @@ fn codex_queued_turn_can_share_a_check_with_a_late_message_on_done() {
     assert_eq!(p.take(A)["sent"][0]["arrives"], "after_turn");
     assert_eq!(p.post(A, "a2")["arrives"], "now");
     assert!(p.calls().is_empty());
-    assert!(p.d.go(B, check.id, "old", p.now).unwrap());
+    let (go, owner) = p.d.go_with_owner(B, check.id, "old", p.now).unwrap();
+    assert!(go);
+    assert_eq!(owner.as_ref(), p.d.tabs[&key(B)].codex_owners.first());
     assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
     assert_eq!(p.d.messages[1].called.unwrap().attempt, check.id);
     p.state(B, Working);

@@ -1,0 +1,13 @@
+{
+  "first_conversation": "fixture-c01",
+  "second_conversation": "fixture-c02",
+  "font_families": ["源ノ角ゴシック", "sans-serif"],
+  "settings": "# approval fixture\n[agents]\nsettings = true\n\n[app]\nfont_families = [\"源ノ角ゴシック\", \"sans-serif\"]\n\n[terminal]\nfont_size = 18 # preserve this comment\n\n[new_tab]\nshell = \"powershell\"\ndirectory = 'C:\\review-fixture-fallback'\n\n[notifications.ai]\napi_key_env = \"TAVLUK_PRIVATE_REVIEW_FIXTURE\"\n",
+  "protected_fields": ["new_tab.directory", "notifications.ai.api_key_env", "profiles", "keys.unknown"],
+  "private_marker": "TAVLUK_PRIVATE_REVIEW_FIXTURE",
+  "external_edit": "\n# concurrent editor fixture\n",
+  "profile_name": "開発シェル",
+  "command": "  Write-Output '日本語'  ",
+  "escaped_command": "\"\\x20\\x20Write-Output\\x20\\'\\u{65e5}\\u{672c}\\u{8a9e}\\'\\x20\\x20\"",
+  "fallback": "C:\\review-fixture-fallback"
+}

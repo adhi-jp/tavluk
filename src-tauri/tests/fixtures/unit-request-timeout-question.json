@@ -1,0 +1,7 @@
+{
+  "question": "Which?",
+  "options": [
+    { "label": "A", "description": "" },
+    { "label": "B", "description": "" }
+  ]
+}

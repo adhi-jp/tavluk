@@ -82,6 +82,13 @@ impl Field {
 
 pub type Projection = BTreeMap<Field, Value>;
 
+/// Look up the effective shell locally before deciding whether WSL metadata
+/// is needed. This value is never included in the agent's response.
+pub(crate) fn new_tab_shell(watcher: &Watcher) -> Result<String, Refused> {
+    let bytes = read_local(&local_path(watcher)?)?;
+    Ok(reading(watcher, &bytes)?.settings.new_tab.shell)
+}
+
 /// The caller holds this result for consent and discloses it only to a currently
 /// verified conversation that is authorized for every selected field.
 pub fn project(watcher: &Watcher, scope: &[Field]) -> Result<Projection, Refused> {

@@ -31,6 +31,15 @@ if [[ -n ${TAVLUK_BIN-} && :${PATH-}: != *":$TAVLUK_BIN:"* ]]; then
     export PATH=${PATH:+$PATH:}$TAVLUK_BIN
 fi
 
+if [[ -n ${TAVLUK_REQUESTS-} ]]; then
+    export TAVLUK_WSL_SHELL=$BASHPID
+fi
+
+__tavluk_codex_requests() {
+    # Flag names are case-sensitive even with Bash's nocasematch on.
+    [ "$1" = s ] || [ "$1" = q ] || [ "$1" = sr ] || [ "$1" = sq ] || [ "$1" = rq ] || [ "$1" = srq ]
+}
+
 __tavluk_codex_interactive_arguments() (
     shopt -u nocasematch
     local LC_ALL=C resume= target= sandbox= profile=
@@ -69,27 +78,43 @@ __tavluk_codex_interactive_arguments() (
     done
 )
 
-if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] && ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
+__tavluk_request_flags=${TAVLUK_REQUESTS-}
+__tavluk_request_flags=${__tavluk_request_flags##*,}
+if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
+     __tavluk_codex_requests "$__tavluk_request_flags"; } &&
+   ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
     function codex {
         local options=() arg messages=${TAVLUK_MESSAGES-} no_daemon=1
         local executable= version verified= scroll=${TAVLUK_CODEX_SCROLL-}
-        local after_options= ambiguous_daemon=
+        local after_options= ambiguous_daemon= requests= flags=${TAVLUK_REQUESTS-}
+        flags=${flags##*,}
+        if __tavluk_codex_requests "$flags"; then
+            local bin=${TAVLUK_BIN-}
+            if [[ -n $bin && $bin != *[[:cntrl:]]* ]]; then
+                bin=${bin//\\/\\\\}
+                bin=${bin//\"/\\\"}
+                requests="mcp_servers.tavluk_requests={command='/bin/bash',args=[\"$bin/resources/shell/requests.bash\",'requests','codex'],env_vars=['TAVLUK_REQUESTS','TAVLUK_LANGUAGE','CODEX_HOME','TAVLUK_BIN','TAVLUK_WSL_SHELL','WSLENV','WSL_INTEROP'],tool_timeout_sec=135}"
+            fi
+        fi
         # Codex argument names are case-sensitive even with Bash's nocasematch on.
         if [ "${1-}" = queue ] || [ "${1-}" = remote-control ]; then
             no_daemon=
         fi
         for arg do
             if [ "$arg" = exec ] || [ "$arg" = e ] || [ "$arg" = review ]; then
-                messages=
+                messages= requests=
+            elif [ "${arg#mcp_servers.tavluk_requests[.=]}" != "$arg" ]; then
+                requests=
             elif [ "$arg" = -- ]; then
                 after_options=1
             elif [ "$arg" = queue ] || [ "$arg" = remote-control ]; then
                 ambiguous_daemon=1
+                [[ -n $after_options ]] || requests=
             elif [ "$arg" = --no-daemon ] || [ "${arg:0:8}" = --remote ]; then
                 if [[ -n $after_options ]]; then
                     ambiguous_daemon=1
                 else
-                    no_daemon=
+                    no_daemon= requests=
                 fi
             fi
         done
@@ -97,10 +122,11 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] && !
             command codex "$@"
             return
         fi
+        [[ -n $no_daemon ]] || requests=
         case "$scroll" in 2|3|5) ;; *) scroll= ;; esac
         # Bash exposes the call's file descriptors and execution context inside the function.
         # The marker after --version preserves trailing newlines for an exact check.
-        if [[ -n $scroll && $- == *i* && $BASH_SUBSHELL == 0 && ${#FUNCNAME[@]} == 1 &&
+        if [[ -n $scroll$requests && $- == *i* && $BASH_SUBSHELL == 0 && ${#FUNCNAME[@]} == 1 &&
               -z ${BASH_SOURCE[1]-}${BASH_EXECUTION_STRING-} && -t 0 && -t 1 && -t 2 &&
               /dev/fd/0 -ef /dev/fd/1 && /dev/fd/0 -ef /dev/fd/2 && -x /usr/bin/timeout ]] &&
            __tavluk_codex_interactive_arguments "$@" &&
@@ -109,9 +135,11 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] && !
                      printf '\037') 2>/dev/null &&
            { [ "$version" = $'codex-cli 0.180.0\n\037' ] || [ "$version" = $'codex-cli 0.180.0\037' ]; }; then
             verified=1
+        else
+            requests=
         fi
         # On the shared server Codex would run with the environment of another tab.
-        if [[ -n $no_daemon && -n ${TAVLUK_AGENT_TEXT-}$messages ]]; then
+        if [[ -n $no_daemon && -n ${TAVLUK_AGENT_TEXT-}$messages$requests ]]; then
             options+=(--no-daemon)
         fi
         if [[ -n ${TAVLUK_AGENT_TEXT-} ]]; then
@@ -124,6 +152,9 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] && !
             if [[ -n $scroll ]]; then
                 options+=(-c "tui.mouse_scroll_speed=$scroll.0")
             fi
+            if [[ -n $requests ]]; then
+                options+=(-c "$requests" -c "hooks.UserPromptSubmit=[{hooks=[{type='mcp_tool',server='tavluk_requests',tool='confirm_tavluk_turn',input={session='\${session_id}',turn='\${turn_id}'},timeout=2}]}]")
+            fi
             command "$executable" "${options[@]}" "$@"
             return
         fi
@@ -131,6 +162,7 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] && !
         command codex ${options[@]+"${options[@]}"} "$@"
     }
 fi
+unset __tavluk_request_flags
 
 __tavluk_directory() {
     local LC_ALL=C path= byte hex i
