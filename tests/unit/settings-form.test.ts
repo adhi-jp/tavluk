@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import en from "../../src-tauri/i18n/en.json";
+import ja from "../../src-tauri/i18n/ja.json";
 import { ipc } from "../../src/lib/ipc";
 import { defaultKeys } from "../../src/lib/keys";
 import type { Form, Outcome } from "../../src/lib/settings";
@@ -289,6 +291,45 @@ test("if only the key fails, the rest is saved and the key alone is sent again",
   t.answer({ form, saved: undefined });
   await t.form.save();
   expect(t.sent()).toEqual({ values: {}, aiKey: "secret", stamps: { a: "2" } });
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
+test("a key error follows a successful language change, including after both saves fail", async () => {
+  const t = await open();
+  const url = "https://a.example/v1";
+  const key = "test-key";
+  const values = { "notifications.ai.url": url, "notifications.ai.model": "m" };
+  const form = settingsForm({ values, stamps: { a: "2" } });
+  const keyError = { en: en.ai.AiKeySave, ja: ja.ai.AiKeySave };
+  const languageError = {
+    en: en.language.language_save.replace("{error}", fixture.save.noRoom),
+    ja: ja.language.language_save.replace("{error}", fixture.save.noRoom),
+  };
+  t.form.set("notifications.ai.url", url);
+  t.form.set("notifications.ai.model", "m");
+  t.form.key = key;
+  t.form.language = "en";
+  t.answer({ form, keyError });
+  vi.mocked(ipc.setLanguage).mockRejectedValueOnce(languageError);
+
+  await t.form.save();
+  expect(t.form.message).toBe([keyError.ja, languageError.ja].join("\n"));
+  expect(t.form.key).toBe(key);
+  expect(t.close).not.toHaveBeenCalled();
+  expect(t.ws.messages).toEqual([]);
+
+  t.answer({ form, keyError, saved: undefined });
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: {}, stamps: form.stamps, aiKey: key });
+  expect(t.ws.locale).toBe("en");
+  expect(t.form.message).toBe(keyError.en);
+  expect(t.form.key).toBe(key);
+  expect(t.close).not.toHaveBeenCalled();
+
+  t.answer({ form, saved: undefined });
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: {}, stamps: form.stamps, aiKey: key });
+  expect(ipc.setLanguage).toHaveBeenCalledTimes(2);
   expect(t.close).toHaveBeenCalledOnce();
 });
 

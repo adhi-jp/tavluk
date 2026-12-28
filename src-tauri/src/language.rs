@@ -79,6 +79,34 @@ impl Locale {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LocalizedText {
+    en: String,
+    ja: String,
+}
+
+impl LocalizedText {
+    pub(crate) fn new(render: impl Fn(Locale) -> String) -> Self {
+        Self {
+            en: render(Locale::En),
+            ja: render(Locale::Ja),
+        }
+    }
+
+    pub fn in_locale(&self, locale: Locale) -> &str {
+        match locale {
+            Locale::En => &self.en,
+            Locale::Ja => &self.ja,
+        }
+    }
+}
+
+impl From<Text> for LocalizedText {
+    fn from(text: Text) -> Self {
+        Self::new(|locale| text.in_locale(locale).into())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Preference {
@@ -107,7 +135,7 @@ impl Language {
 pub(crate) struct Store {
     path: PathBuf,
     pub(crate) current: Language,
-    pub(crate) warning: Option<String>,
+    pub(crate) warning: Option<LocalizedText>,
 }
 
 impl Store {
@@ -117,7 +145,7 @@ impl Store {
             Ok(preference) => (preference, None),
             Err(e) => (
                 Preference::System,
-                Some(files::preserve(&path, e, system).unwrap_or_else(|warning| warning)),
+                Some(files::preserve(&path, |_| &e).unwrap_or_else(|warning| warning)),
             ),
         };
         Self {
@@ -131,16 +159,16 @@ impl Store {
         &mut self,
         preference: Preference,
         system: Locale,
-    ) -> Result<Language, String> {
+    ) -> Result<Language, LocalizedText> {
         if let Err(e) = read(&self.path) {
             // A temporarily locked or unreadable file must never be overwritten.
-            files::preserve(&self.path, e, self.current.locale)?;
+            files::preserve(&self.path, |_| &e)?;
         }
         let result = fs::create_dir_all(self.path.parent().unwrap()).and_then(|()| {
             let data = serde_json::to_vec(&preference).map_err(io::Error::other)?;
             files::replace(&self.path, &data)
         });
-        result.map_err(|e| text::language_save(self.current.locale, e))?;
+        result.map_err(|e| LocalizedText::new(|locale| text::language_save(locale, &e)))?;
         self.current = Language::resolve(preference, system);
         Ok(self.current)
     }
@@ -278,6 +306,8 @@ mod tests {
 
     #[test]
     fn invalid_and_unreadable_preferences_are_backed_up_before_the_next_save() {
+        let sample = rendering_fixture();
+        let backup_fragment = sample["en"]["backup_fragment"].as_str().unwrap();
         for invalid in [br#""de""#.as_slice(), b"ja", b"{}", &[0xff, 0xfe]] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("language.json");
@@ -290,8 +320,8 @@ mod tests {
             assert!(
                 store
                     .warning
-                    .as_deref()
-                    .is_some_and(|warning| warning.contains("Check the backup"))
+                    .as_ref()
+                    .is_some_and(|warning| warning.in_locale(Locale::En).contains(backup_fragment))
             );
             assert!(!path.exists());
             let backup = fs::read_dir(dir.path())
@@ -323,7 +353,12 @@ mod tests {
             .unwrap();
 
         let error = store.save(Preference::Ja, Locale::Ja).unwrap_err();
-        assert!(error.starts_with("Could not save the display language."));
+        for locale in [Locale::En, Locale::Ja] {
+            let sample = text::language_save(locale, "{error}");
+            let (prefix, suffix) = sample.split_once("{error}").unwrap();
+            assert!(error.in_locale(locale).starts_with(prefix));
+            assert!(error.in_locale(locale).ends_with(suffix));
+        }
         assert_eq!(store.current, before);
         assert_eq!(Store::load(dir.path(), Locale::Ja).current, before);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);

@@ -7,9 +7,14 @@ static STRINGS: test_data::Strings =
 use serde_json::json;
 use std::fs;
 use tavluk_lib::{
+    language::Locale,
     messages::Setting,
-    settings::{KeySource, Watcher, parse, template},
+    settings::{Diagnostic, KeySource, Watcher, parse, template},
 };
+
+fn japanese(diagnostic: &Diagnostic) -> String {
+    diagnostic.message(Locale::Ja)
+}
 
 #[test]
 fn only_the_ai_address_and_whether_to_enter_a_key_reach_the_page() {
@@ -52,7 +57,7 @@ key = "not-a-key"
 "#,
     );
     assert_eq!(settings.errors.len(), 1);
-    assert!(settings.errors[0].contains("notifications.ai.key"));
+    assert!(japanese(&settings.errors[0]).contains("notifications.ai.key"));
     let ai = settings.ai.as_ref().unwrap();
     assert_eq!(ai.timeout, 120);
     assert_eq!(ai.options["custom"]["limit"].as_integer(), Some(20));
@@ -67,11 +72,43 @@ key = "not-a-key"
     let text = "[notifications.ai]\nmodel = 'my-model' ?";
     let broken = parse(text);
     let reason = text.parse::<toml::Table>().unwrap_err();
-    assert!(broken.errors[0].contains(&format!(
+    assert!(japanese(&broken.errors[0]).contains(&format!(
         include_str!("fixtures/settings/parse_error_line.txt"),
         reason.message()
     )));
-    assert!(!serde_json::to_string(&broken).unwrap().contains("my-model"));
+    let page = serde_json::to_value(&broken).unwrap();
+    let diagnostic = &page["errors"][0];
+    assert!(diagnostic["en"].as_str().unwrap().contains(&format!(
+        "{} ({})",
+        STRINGS.get("syntax_line_en"),
+        reason.message()
+    )));
+    assert!(
+        diagnostic["ja"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("defaults_fragment"))
+    );
+    assert!(
+        diagnostic["en"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("defaults_fragment_en"))
+    );
+    assert!(!page.to_string().contains("my-model"));
+}
+
+#[test]
+fn invalid_fields_serialize_as_a_pair_of_localized_warnings() {
+    let settings = parse("[terminal]\nfont_size = 2\n");
+    let page = serde_json::to_value(&settings).unwrap();
+    assert_eq!(
+        page["errors"],
+        json!([{
+            "en": STRINGS.get("invalid_font_size_en"),
+            "ja": STRINGS.get("invalid_font_size_ja"),
+        }])
+    );
 }
 
 #[test]
@@ -101,15 +138,17 @@ fn an_invalid_or_ambiguous_key_source_disables_ai_without_showing_values() {
             let s = read(&format!("{name} = {value}"));
             assert!(s.ai.is_none());
             assert_eq!(s.errors.len(), 1);
-            assert!(s.errors[0].contains(&format!("notifications.ai.{name}")));
-            assert!(!s.errors[0].contains("hidden"));
+            assert!(japanese(&s.errors[0]).contains(&format!("notifications.ai.{name}")));
+            assert!(!japanese(&s.errors[0]).contains("hidden"));
+            assert!(!serde_json::to_string(&s).unwrap().contains("hidden"));
         }
     }
     let both = read("api_key_command = ['hidden']\napi_key_env = 'hidden'");
     assert!(both.ai.is_none());
     assert_eq!(both.errors.len(), 1);
-    assert!(both.errors[0].contains("notifications.ai.api_key_command"));
-    assert!(!both.errors[0].contains("hidden"));
+    assert!(japanese(&both.errors[0]).contains("notifications.ai.api_key_command"));
+    assert!(!japanese(&both.errors[0]).contains("hidden"));
+    assert!(!serde_json::to_string(&both).unwrap().contains("hidden"));
     let s = read("api_key_command = ['node.exe', 'arg', '']");
     assert!(s.errors.is_empty());
     assert!(
@@ -145,7 +184,7 @@ fn ai_requires_a_base_url_and_model_and_reports_each_bad_field() {
         let settings = read(&format!("url = '{url}'\nmodel = 'm'"));
         assert!(settings.ai.is_none(), "{url}");
         assert_eq!(settings.errors.len(), 1);
-        assert!(settings.errors[0].contains("notifications.ai.url"));
+        assert!(japanese(&settings.errors[0]).contains("notifications.ai.url"));
     }
     for (fields, key) in [
         ("url = 'http://localhost'", "model"),
@@ -154,7 +193,7 @@ fn ai_requires_a_base_url_and_model_and_reports_each_bad_field() {
     ] {
         let settings = read(fields);
         assert!(settings.ai.is_none());
-        assert!(settings.errors[0].contains(&format!("notifications.ai.{key}")));
+        assert!(japanese(&settings.errors[0]).contains(&format!("notifications.ai.{key}")));
     }
     let wrong = read("url = 1\nmodel = false\ntimeout = '5'\noptions = []\nother = 1");
     assert!(wrong.ai.is_none());
@@ -164,7 +203,7 @@ fn ai_requires_a_base_url_and_model_and_reports_each_bad_field() {
             wrong
                 .errors
                 .iter()
-                .any(|e| e.contains(&format!("notifications.ai.{key}")))
+                .any(|e| japanese(e).contains(&format!("notifications.ai.{key}")))
         );
     }
     for timeout in [0, 1, 120, 121] {
@@ -193,7 +232,7 @@ fn automatic_updates_default_to_on_and_accept_only_booleans() {
     let wrong = parse("[update]\nauto = 'false'");
     assert!(wrong.auto_update);
     assert_eq!(wrong.errors.len(), 1);
-    assert!(wrong.errors[0].contains("update.auto"));
+    assert!(japanese(&wrong.errors[0]).contains("update.auto"));
 }
 
 #[test]
@@ -214,7 +253,7 @@ fn messages_default_to_off_and_only_the_service_gets_the_range() {
         let s = parse(&format!("[agents]\nmessages = {value}"));
         assert_eq!(s.messages, Setting::Off);
         assert_eq!(s.errors.len(), 1);
-        assert!(s.errors[0].contains("agents.messages"));
+        assert!(japanese(&s.errors[0]).contains("agents.messages"));
     }
 }
 
@@ -233,7 +272,7 @@ fn agents_may_write_on_their_own_unless_switched_off() {
     }
     let s = parse("[agents]\nauto_send = 'false'");
     assert_eq!(s.errors.len(), 1);
-    assert!(s.errors[0].contains("agents.auto_send"));
+    assert!(japanese(&s.errors[0]).contains("agents.auto_send"));
 }
 
 #[test]
@@ -256,7 +295,7 @@ fn agent_scroll_speeds_accept_only_supported_toml_integers() {
             let settings = parse(&format!("[agents]\n{key} = {speed}"));
             assert_eq!(value(&settings), 0);
             assert_eq!(settings.errors.len(), 1);
-            assert!(settings.errors[0].contains(key));
+            assert!(japanese(&settings.errors[0]).contains(key));
         }
     }
 }
@@ -273,7 +312,7 @@ fn agent_text_defaults_to_true_and_accepts_only_booleans() {
     let s = parse("[notifications]\nagent_text = 'false'\nenabled = false");
     assert!(s.agent_text && !s.enabled);
     assert_eq!(s.errors.len(), 1);
-    assert!(s.errors[0].contains("notifications.agent_text"));
+    assert!(japanese(&s.errors[0]).contains("notifications.agent_text"));
 }
 
 #[test]
@@ -317,7 +356,10 @@ fn invalid_settings_fall_back_independently_and_name_the_key() {
         "notifications.enabled",
         "other",
     ] {
-        assert!(s.errors.iter().any(|e| e.contains(name)), "{name}");
+        assert!(
+            s.errors.iter().any(|e| japanese(e).contains(name)),
+            "{name}"
+        );
     }
     assert!(!parse("[terminal\n").errors.is_empty());
 }
@@ -368,11 +410,11 @@ unknown = "x"
     for value in ["1", "true", "['F8', '']", "['F8', 1]", "{ a = 'F8' }"] {
         let settings = parse(&format!("[keys]\nnew_tab = {value}\ncopy = 'F8'"));
         assert_eq!(settings.errors.len(), 1, "{value}");
-        assert!(settings.errors[0].contains(" keys.new_tab "));
+        assert!(japanese(&settings.errors[0]).contains(" keys.new_tab "));
         assert_eq!(settings.keys.len(), 1);
     }
     let settings = parse("keys = 1");
-    assert!(settings.keys.is_empty() && settings.errors[0].contains(" keys "));
+    assert!(settings.keys.is_empty() && japanese(&settings.errors[0]).contains(" keys "));
 }
 
 #[test]
@@ -404,18 +446,75 @@ fn invalid_utf8_is_preserved_and_reported() {
     let mut watcher = Watcher::new(tmp.path());
     let settings = watcher.settings();
     assert!(!settings.auto_update);
-    assert!(settings.errors.iter().any(|e| e.contains("tavluk.toml")));
+    assert!(
+        settings
+            .errors
+            .iter()
+            .any(|e| japanese(e).contains("tavluk.toml"))
+    );
+    let page = serde_json::to_value(&settings).unwrap();
+    for (language, wording) in [("en", "backup_warning_en"), ("ja", "backup_warning_ja")] {
+        assert!(
+            page["errors"][0][language]
+                .as_str()
+                .unwrap()
+                .contains(STRINGS.get(wording))
+        );
+    }
     assert_eq!(fs::read_to_string(&watcher.path).unwrap(), template());
     assert!(watcher.refresh().unwrap().is_none());
     assert_eq!(watcher.settings().errors, settings.errors);
     fs::write(&watcher.path, "[terminal]\nfont_size = 16").unwrap();
     assert!(watcher.refresh().unwrap().unwrap().errors.is_empty());
-    let backup = fs::read_dir(tmp.path())
+    let backups: Vec<_> = fs::read_dir(tmp.path())
         .unwrap()
         .map(|item| item.unwrap().path())
-        .find(|path| path.extension().unwrap() == "broken")
-        .unwrap();
-    assert_eq!(fs::read(backup).unwrap(), [255, 254]);
+        .filter(|path| path.extension().unwrap() == "broken")
+        .collect();
+    assert_eq!(backups.len(), 1);
+    assert_eq!(fs::read(&backups[0]).unwrap(), [255, 254]);
+}
+
+#[test]
+fn a_file_creation_failure_serializes_in_both_languages() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let file = tmp.path().join("existing");
+    fs::write(&file, b"data").unwrap();
+    let settings = Watcher::new(&file).settings();
+    assert!(!settings.auto_update);
+    assert_eq!(settings.errors.len(), 1);
+    let page = serde_json::to_value(&settings.errors[0]).unwrap();
+    for (language, wording) in [("en", "create_warning_en"), ("ja", "create_warning_ja")] {
+        assert!(
+            page[language]
+                .as_str()
+                .unwrap()
+                .starts_with(STRINGS.get(wording))
+        );
+    }
+    assert_eq!(fs::read(&file).unwrap(), b"data");
+}
+
+#[test]
+fn a_polling_read_failure_serializes_in_both_languages_and_preserves_live_settings() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let path = tmp.path().join("tavluk.toml");
+    fs::write(&path, "[terminal]\nfont_size = 20\n").unwrap();
+    let mut watcher = Watcher::new(tmp.path());
+    fs::remove_file(&path).unwrap();
+    let error = watcher.refresh().unwrap_err();
+    let payload = serde_json::to_value(error).unwrap();
+    for (language, wording) in [("en", "read_warning_en"), ("ja", "read_warning_ja")] {
+        assert!(
+            payload[language]
+                .as_str()
+                .unwrap()
+                .starts_with(STRINGS.get(wording))
+        );
+    }
+    assert_eq!(watcher.settings().terminal.font_size, 20);
+    fs::write(&path, "[terminal]\nfont_size = 9\n").unwrap();
+    assert_eq!(watcher.refresh().unwrap().unwrap().terminal.font_size, 9);
 }
 
 #[test]
@@ -484,7 +583,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     let initial = watcher.settings();
     assert!(!initial.auto_update);
     assert_eq!(initial.terminal.scrollback, 1000);
-    assert!(initial.errors[0].contains(STRINGS.get("defaults_fragment")));
+    assert!(japanese(&initial.errors[0]).contains(STRINGS.get("defaults_fragment")));
     stable_file(
         &path,
         "[terminal]\nscrollback = 5000\n[notifications]\nenabled = false\n[agents]\nmessages = 'group'",
@@ -498,7 +597,12 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
         assert_eq!(s.messages, Setting::Group);
         assert!(!s.enabled);
         assert_eq!(s.errors.len(), 1);
-        assert!(s.errors[0].contains(STRINGS.get("retain_settings_fragment")));
+        assert!(japanese(&s.errors[0]).contains(STRINGS.get("retain_settings_fragment")));
+        assert!(
+            s.errors[0]
+                .message(Locale::En)
+                .contains(STRINGS.get("retain_settings_fragment_en"))
+        );
     }
     stable_file(&path, "[terminal]\nscrollback = 1");
     let s = watcher.refresh().unwrap().unwrap();
@@ -541,7 +645,7 @@ fn directory_form_is_checked_before_existence() {
             "[new_tab]\nshell = '{shell}'\ndirectory = '{directory}'"
         ));
         assert_eq!(s.new_tab.directory, "~");
-        assert!(s.errors[0].contains("new_tab.directory"));
+        assert!(japanese(&s.errors[0]).contains("new_tab.directory"));
     }
 }
 
@@ -588,7 +692,7 @@ fn a_faulty_profile_is_skipped_and_named_and_the_rest_stays() {
             settings.errors
         );
         assert!(
-            settings.errors[0].contains(&format!(" {key} ")),
+            japanese(&settings.errors[0]).contains(&format!(" {key} ")),
             "{profiles}: {:?}",
             settings.errors
         );

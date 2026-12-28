@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ipc, type PreviewImage } from "../../src/lib/ipc";
+import { operationText, type OperationMessage } from "../../src/lib/operation-message";
 import { pathInput, Previews } from "../../src/lib/preview.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import fixture from "../fixtures/preview.json";
+import operationAlerts from "../fixtures/operation-alerts.json";
 
 const location = (id: number) => ({ epoch: 1, key: { id, generation: 1 }, directory: "/" });
 const info = (id: string) => ({ id, width: 10, height: 20, size: 81, modified: 100 });
@@ -181,4 +183,16 @@ test("manual paths accept balanced quotes and preserve inner spaces", () => {
   expect(pathInput(fixture.paths.quotedWindows)).toBe(fixture.paths.windows);
   expect(pathInput(fixture.paths.quotedRelative)).toBe(fixture.paths.relative);
   expect(pathInput("a'b.png")).toBe("a'b.png");
+});
+
+test("a retained image picker error renders in the current language", async () => {
+  const ws = new Workspace();
+  ws.language = { preference: "en", locale: "en" };
+  ws.ready = true;
+  vi.spyOn(ipc, "setLanguage").mockResolvedValue({ preference: "ja", locale: "ja" });
+  const change = ws.setLanguage("ja");
+  const error: OperationMessage = { key: "pickFileFailed" };
+  expect(operationText(error, ws.words)).toBe(operationAlerts.en.pickFileFailed);
+  await change;
+  expect(operationText(error, ws.words)).toBe(operationAlerts.ja.pickFileFailed);
 });

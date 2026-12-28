@@ -1,0 +1,28 @@
+{
+  "detail": "ERROR_IO — 原因 {detail}",
+  "name": "入力した名前 {name}",
+  "en": {
+    "refusedLink": "This link cannot be opened. Use a local image or an HTTP or HTTPS link.",
+    "folderUnknown": "The current folder of this tab is not known. Check the folder to open.",
+    "pickFileFailed": "Could not choose a file. Enter its path.",
+    "terminalCommunicationFailed": "Could not communicate with the terminal. Check the connection.",
+    "previousCommandUnknown": "Could not verify that the previous command ran. Check the terminal.",
+    "terminalStartFailed": "Could not start 入力した名前 {name}. Check the shell and starting folder.",
+    "terminalStartFailedUnnamed": "Could not start Terminal. Check the shell and starting folder.",
+    "terminalStartFailedAutomatic": "Could not start Notifications. Check the shell and starting folder.",
+    "ambiguousTitle": "Tavluk couldn't confirm the active Codex turn in Tab 401.",
+    "aiEmpty": "Could not generate notification text. Showing the original. The AI response was empty. Check the model."
+  },
+  "ja": {
+    "refusedLink": "このリンクは開けません。ローカルの画像か HTTP・HTTPS のリンクを指定してください。",
+    "folderUnknown": "このタブの現在のフォルダーを確認できません。開くフォルダーを確かめてください。",
+    "pickFileFailed": "選択できません。パスを入力してください。",
+    "terminalCommunicationFailed": "端末との通信に失敗しました。接続を確認してください。",
+    "previousCommandUnknown": "以前のコマンドの実行を確認できません。端末を確認してください。",
+    "terminalStartFailed": "入力した名前 {name} を起動できません。シェルと開始フォルダーを確認してください。",
+    "terminalStartFailedUnnamed": "端末 を起動できません。シェルと開始フォルダーを確認してください。",
+    "terminalStartFailedAutomatic": "通知 を起動できません。シェルと開始フォルダーを確認してください。",
+    "ambiguousTitle": "「タブ 401」で Codex の現在のターンを確認できません。",
+    "aiEmpty": "通知文を生成できませんでした。原文を表示します。 AI の返答が空です。モデルを確認してください。"
+  }
+}

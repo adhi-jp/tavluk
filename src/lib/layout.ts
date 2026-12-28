@@ -1,7 +1,7 @@
 import { ipc } from "./ipc";
 import { entries, givenNames, initial, shellName, translateNames, type Layout } from "./model";
 import type { Existing } from "./ipc";
-import type { Locale } from "./language";
+import { isLocalizedText, textIdentity, type DisplayText, type Locale } from "./language";
 
 export function restore(saved: Layout | null, sessions: Existing[], locale: Locale = "ja") {
   const layout = saved ?? initial(locale);
@@ -25,7 +25,7 @@ export class Saver {
   private writing = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
 
-  constructor(private epoch: number, private report: (error: unknown) => void) {}
+  constructor(private epoch: number, private report: (error: DisplayText) => void) {}
 
   private send(layout: Layout | null, flush: boolean) {
     const request = this.writing.then(() => ipc.save(this.epoch, layout, flush));
@@ -33,9 +33,10 @@ export class Saver {
       if (flush) this.lastError = undefined;
     }, error => {
       this.last = "";
-      const message = String(error);
-      if (message !== this.lastError) this.report(message);
-      this.lastError = message;
+      const message = isLocalizedText(error) ? error : String(error);
+      const id = textIdentity(message);
+      if (id !== this.lastError) this.report(message);
+      this.lastError = id;
     });
     return request;
   }

@@ -1,6 +1,6 @@
 import { agents } from "../../src-tauri/i18n/fixed.json";
 import { ipc } from "./ipc";
-import type { LanguagePreference, Messages } from "./language";
+import { displayText, isLocalizedText, type DisplayText, type LanguagePreference, type Messages } from "./language";
 import { actions, allowedKey, createKeymap, defaultKeys, keyName, readKey, type Action } from "./keys";
 import type { Change, Form, InstalledFont, OwnProfile, SettingKey, SettingValue } from "./settings";
 import type { Workspace } from "./workspace.svelte";
@@ -86,7 +86,15 @@ export class SettingsForm {
   form = $state.raw<Form>();
   private failure = $state("");
   readonly error = $derived(this.form?.error ?? this.failure);
-  message = $state("");
+  private statusMessage = $state("");
+  private keyError = $state.raw<DisplayText>();
+  private languageError = $state.raw<DisplayText>();
+  get message() {
+    const { locale } = this.ws;
+    return [this.statusMessage, this.keyError && displayText(this.keyError, locale),
+      this.languageError && displayText(this.languageError, locale)].filter(Boolean).join("\n");
+  }
+  set message(value: string) { this.statusMessage = value; }
   question = $state<"discard" | "keyTarget" | "typedKey">();
   saving = $state(false);
   fonts = $state.raw<InstalledFont[]>();
@@ -427,6 +435,8 @@ export class SettingsForm {
     if (this.saving) return;
     this.question = undefined;
     this.message = "";
+    this.keyError = undefined;
+    this.languageError = undefined;
     fontKeys.forEach(key => this.addFont(key));
     if (this.refuse(this.findProblems())) return;
     if (!confirmed && this.form?.keySource === "file" && this.newAddress) this.question = "keyTarget";
@@ -436,7 +446,7 @@ export class SettingsForm {
     try {
       if (this.change && !await this.send(this.change)) return;
       if (this.languageChanged) {
-        await this.ws.setLanguage(this.language, error => this.message = [this.message, text(error)].filter(Boolean).join("\n"));
+        await this.ws.setLanguage(this.language, error => this.languageError = isLocalizedText(error) ? error : text(error));
       }
       if (!this.message) this.close();
     } catch (error) {
@@ -461,7 +471,7 @@ export class SettingsForm {
     this.edits = {};
     this.loadProfiles(form.profiles);
     this.form = form;
-    if (keyError) this.message = keyError;
+    if (keyError) this.keyError = keyError;
     else {
       this.key = "";
       this.keyMoved = this.forgetKey = false;

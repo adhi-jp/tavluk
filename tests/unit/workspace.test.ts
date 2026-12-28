@@ -4,16 +4,20 @@ import { Terminal } from "@xterm/xterm";
 import { render } from "svelte/server";
 import Changes from "../../src/components/Changes.svelte";
 import GitLine from "../../src/components/GitLine.svelte";
+import NewTab from "../../src/components/NewTab.svelte";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc, type Checked, type GitReport, type Repository } from "../../src/lib/ipc";
 import { Saver } from "../../src/lib/layout";
 import { initial, type Profile } from "../../src/lib/model";
-import { defaults } from "../../src/lib/settings";
+import { defaults, type Settings } from "../../src/lib/settings";
+import { operationTabName } from "../../src/lib/operation-message";
 import { deferred } from "./deferred";
 import { open as openTab } from "./open";
 import fixture from "../fixtures/workspace.json";
 import gitFixture from "../fixtures/git.json";
+import settingsWarnings from "../fixtures/settings-warnings.json";
+import operationAlerts from "../fixtures/operation-alerts.json";
 
 function stubDisplay() {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -47,6 +51,61 @@ test("link destinations are dispatched once with the directory of the printed li
   ws.follow(tab, location, candidates, false);
   expect(image).toHaveBeenLastCalledWith(location, candidates);
   expect(image).toHaveBeenCalledTimes(2);
+});
+
+test("a live link refusal keeps its identity and does not duplicate across languages", async () => {
+  const ws = new Workspace();
+  ws.language = { preference: "en", locale: "en" };
+  ws.ready = true;
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({
+    preference, locale: preference === "ja" ? "ja" : "en",
+  }));
+  const refuse = () => ws.follow(tab, tab.git.location(), ["unknown:a.png"], true);
+  refuse();
+  const original = ws.alerts[0]!;
+  expect(original.text).toBe(operationAlerts.en.refusedLink);
+  await ws.setLanguage("ja");
+  refuse();
+  expect(ws.sessions.get(tab.key.id)).toBe(tab);
+  expect(ws.alerts).toEqual([{ id: original.id, text: operationAlerts.ja.refusedLink }]);
+
+  ws.report(operationAlerts.ja.refusedLink);
+  await ws.setLanguage("en");
+  expect(ws.alerts.map(alert => alert.text)).toEqual([
+    operationAlerts.en.refusedLink, operationAlerts.ja.refusedLink,
+  ]);
+  expect(ws.alerts[0]!.id).toBe(original.id);
+  ws.dismissAlert(original);
+  expect(ws.messages).toEqual([operationAlerts.ja.refusedLink]);
+});
+
+test("terminal launch alerts translate the heading and retain literal names and details", async () => {
+  const ws = new Workspace();
+  ws.language = { preference: "en", locale: "en" };
+  ws.ready = true;
+  vi.spyOn(ipc, "setLanguage").mockResolvedValue({ preference: "ja", locale: "ja" });
+  const named = ws.sessions.get(ws.repeat()!)!;
+  ws.active!.name = operationAlerts.name;
+  ws.failed(named, operationAlerts.detail, true);
+
+  const orphan = { id: 401, shell: "pwsh", directory: "~", name: operationAlerts.name } as const;
+  ws.sessions.start(orphan);
+  const unattached = ws.sessions.get(orphan.id)!;
+  ws.failed(unattached, operationAlerts.detail, true);
+
+  ws.openNotices();
+  ws.reportOperation({ key: "terminalStartFailed", name: operationTabName(ws.active), detail: operationAlerts.detail });
+  const original = ws.alerts;
+  const texts = (locale: "en" | "ja") => [
+    operationAlerts[locale].terminalStartFailed,
+    operationAlerts[locale].terminalStartFailedUnnamed,
+    operationAlerts[locale].terminalStartFailedAutomatic,
+  ].map(text => text + " " + operationAlerts.detail);
+  expect(ws.messages).toEqual(texts("en"));
+  await ws.setLanguage("ja");
+  expect(ws.messages).toEqual(texts("ja"));
+  expect(ws.alerts.map(alert => alert.id)).toEqual(original.map(alert => alert.id));
 });
 
 test("a running or exited tab opens its last folder in File Explorer and reports a refusal", async () => {
@@ -391,7 +450,7 @@ test("settings messages clear on repair and dismissed errors wait for recovery o
   try {
     await ws.attach();
     expect(ws.messages).toEqual([fixture.settings.syntaxError, "layout"]);
-    ws.messages = ["layout"];
+    ws.dismissAlert(ws.alerts[0]!);
     await check();
     expect(ws.messages).toEqual(["layout"]);
     read.mockResolvedValueOnce({ ...settings, errors: ["other"] });
@@ -403,7 +462,7 @@ test("settings messages clear on repair and dismissed errors wait for recovery o
     read.mockRejectedValue(fixture.settings.unreadable);
     await check();
     expect(ws.messages).toEqual(["layout", fixture.settings.unreadable]);
-    ws.messages = ["layout"];
+    ws.dismissAlert(ws.alerts[1]!);
     await check();
     expect(ws.messages).toEqual(["layout"]);
     read.mockResolvedValueOnce(null);
@@ -435,7 +494,7 @@ test("problems of written keys join the messages about the settings and go away 
   try {
     await ws.attach();
     expect(ws.messages).toEqual([fixture.settings.syntaxError, wrong, double, unknown]);
-    ws.messages = ws.messages.filter(message => message !== double);
+    ws.dismissAlert(ws.alerts.find(alert => alert.text === double)!);
     read.mockResolvedValueOnce({ ...settings, errors: [] });
     await check();
     expect(ws.messages).toEqual([wrong, unknown]);
@@ -443,6 +502,92 @@ test("problems of written keys join the messages about the settings and go away 
     await check();
     expect(ws.messages).toEqual([]);
     expect(ws.withKey("A", "new_tab")).toBe(fixture.shortcuts.namedTitle);
+  } finally { ws.stop(); }
+});
+
+function warningWorkspace(settings: (base: Settings) => Settings) {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: { preference: "en", locale: "en" }, layout: null, settings: settings(ws.settings),
+    warning: settingsWarnings.input.ordinary, update: null, retained: { tab: 0, group: 0 },
+  });
+  vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({
+    preference, locale: preference === "ja" ? "ja" : "en",
+  }));
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  vi.spyOn(ipc, "save").mockResolvedValue();
+  const read = vi.spyOn(ipc, "settings").mockResolvedValue(null);
+  return { ws, read, check: () => vi.advanceTimersByTimeAsync(1000) };
+}
+
+test("live settings and shortcut warnings translate in place and return only after repair", async () => {
+  const { input, expected } = settingsWarnings;
+  const withWarnings = (base: Settings): Settings => ({
+    ...base, keys: input.keys, errors: [{ ...input.font }, input.legacy, { ...input.font }],
+  });
+  const { ws, read, check } = warningWorkspace(withWarnings);
+  const displayed = () => ws.alerts.map(alert => alert.text);
+  try {
+    await ws.attach();
+    ws.openNotices();
+    const tab = ws.active;
+    expect(displayed()).toEqual([expected.font.en, expected.legacy, expected.key.en, expected.ordinary]);
+    const ids = ws.alerts.map(alert => alert.id);
+
+    const settings = ws.settings;
+    await ws.setLanguage("ja");
+    expect(displayed()).toEqual([expected.font.ja, expected.legacy, expected.key.ja, expected.ordinary]);
+    expect(ws.alerts.map(alert => alert.id)).toEqual(ids);
+    expect(ws.settings).toBe(settings);
+    expect(ws.active).toBe(tab);
+    expect(read).not.toHaveBeenCalled();
+
+    ws.dismissAlert(ws.alerts[0]!);
+    ws.dismissAlert(ws.alerts[1]!);
+    read.mockResolvedValueOnce(withWarnings(settings));
+    await check();
+    await ws.setLanguage("en");
+    expect(displayed()).toEqual([expected.legacy, expected.ordinary]);
+
+    read.mockResolvedValueOnce({ ...settings, errors: [], keys: {} });
+    await check();
+    expect(displayed()).toEqual([expected.ordinary]);
+    await ws.setLanguage("ja");
+    read.mockResolvedValueOnce(withWarnings(settings));
+    await check();
+    expect(displayed()).toEqual([expected.ordinary, expected.font.ja, expected.legacy, expected.key.ja]);
+  } finally { ws.stop(); }
+});
+
+test("a settings read warning follows the language and dismissal survives polling until recovery", async () => {
+  const { input, expected } = settingsWarnings;
+  const { ws, read, check } = warningWorkspace(base => base);
+  const displayed = () => ws.alerts.map(alert => alert.text);
+  try {
+    await ws.attach();
+    read.mockImplementation(async () => { throw { ...input.read }; });
+    await check();
+    expect(displayed()).toEqual([expected.ordinary, expected.read.en]);
+    const original = ws.alerts[1]!;
+    await ws.setLanguage("ja");
+    expect(displayed()).toEqual([expected.ordinary, expected.read.ja]);
+    expect(ws.alerts[1]!.id).toBe(original.id);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    ws.dismissAlert(original);
+    await check();
+    await ws.setLanguage("en");
+    expect(displayed()).toEqual([expected.ordinary]);
+
+    read.mockResolvedValueOnce(null);
+    await check();
+    await check();
+    expect(displayed()).toEqual([expected.ordinary, expected.read.en]);
+    read.mockResolvedValueOnce(null);
+    await check();
+    expect(displayed()).toEqual([expected.ordinary]);
   } finally { ws.stop(); }
 });
 
@@ -764,7 +909,7 @@ test.each<[string, Partial<Profile>, Profile & { reported?: boolean }, string | 
   expect(ipc.checkFolder).not.toHaveBeenCalled();
   expect(ws.tabs).toHaveLength(count);
   expect(ws.creating).toMatchObject({ group: ws.current, preset, place });
-  if (problem) expect(ws.creating!.problem).toContain(problem);
+  if (problem) expect(render(NewTab, { props: { ws, request: ws.creating! } }).body).toContain(problem);
   else expect(ws.creating!.problem).toBeUndefined();
 });
 
@@ -781,6 +926,25 @@ test("a profile whose folder is refused or undecided opens the dialog, filled in
   expect(ws.creating).toEqual({ group: ws.current, preset: claude, place, checked });
   expect(ws.tabs).toHaveLength(1);
   expect(ipc.rememberFolder).not.toHaveBeenCalled();
+});
+
+test("the profile dialog translates its current-folder warning when a pending language change finishes", async () => {
+  const ws = profileTab("silent");
+  ws.language = { preference: "en", locale: "en" };
+  ws.ready = true;
+  const change = deferred<Awaited<ReturnType<typeof ipc.setLanguage>>>();
+  vi.spyOn(ipc, "setLanguage").mockReturnValue(change.promise);
+  const pending = ws.setLanguage("ja");
+  await ws.openProfile(claude);
+  const request = ws.creating!;
+  const dialog = () => render(NewTab, { props: { ws, request } }).body;
+  expect(dialog()).toContain(operationAlerts.en.folderUnknown);
+
+  change.resolve({ preference: "ja", locale: "ja" });
+  await pending;
+  expect(ws.creating).toBe(request);
+  expect(dialog()).toContain(operationAlerts.ja.folderUnknown);
+  expect(dialog()).not.toContain(operationAlerts.en.folderUnknown);
 });
 
 test("two quick clicks on a profile open one tab", async () => {
@@ -1207,7 +1371,7 @@ test("notification failure is reported once and leaves unread marks intact", asy
   tab.event({ state: "done" });
   await vi.advanceTimersByTimeAsync(300);
   await vi.waitFor(() => expect(ws.messages).toHaveLength(1));
-  ws.messages = [];
+  ws.dismissAlert(ws.alerts[0]!);
   tab.event({ state: "error" });
   await vi.advanceTimersByTimeAsync(300);
   await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));

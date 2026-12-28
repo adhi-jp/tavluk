@@ -10,7 +10,7 @@ import type { Entry } from "./model";
 import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
 import { bindLinks, type LinkHint } from "./links";
-import { messages, type Locale } from "./language";
+import { messages, type DisplayText, type Locale } from "./language";
 import type { Font } from "./settings";
 import { createKeymap, type Keymap } from "./keys";
 
@@ -56,8 +56,10 @@ export class Tab implements Receiver {
   private unbindLinks?: () => void;
   running = $state<boolean>();
   stale = $state(true);
-  warning = $state("");
-  error = $state("");
+  private commandWarning = $state<"previousCommandUnknown" | "commandNotRun">();
+  private communicationError = $state<string>();
+  warning = $derived(this.commandWarning ? this.words[this.commandWarning] : "");
+  error = $derived(this.communicationError === undefined ? "" : this.words.terminalCommunicationFailed + " " + this.communicationError);
   get locale() { return this.actions?.locale ?? "ja"; }
   get words() { return messages[this.locale]; }
   get keymap() { return this.actions?.keymap ?? standardKeys; }
@@ -99,7 +101,7 @@ export class Tab implements Receiver {
       this.code = old.code ?? 0;
       this.running = old.running;
       if (entry?.command && old.running === undefined) {
-        this.warning = this.words.previousCommandUnknown;
+        this.commandWarning = "previousCommandUnknown";
       }
       if (this.exited) this.input.stop();
     } else if (entry?.command) {
@@ -109,13 +111,16 @@ export class Tab implements Receiver {
   }
 
   private report = (error: unknown) => {
-    if (!this.closing && !this.exited) this.error = this.words.terminalCommunicationFailed + " " + error;
+    if (!this.closing && !this.exited) this.communicationError = String(error);
   };
+
+  dismissWarning() { this.commandWarning = undefined; }
+  dismissError() { this.communicationError = undefined; }
 
   private completePrompt(found: boolean) {
     if (!this.pending) return;
     clearTimeout(this.timer);
-    if (!found) this.warning = this.words.commandNotRun;
+    if (!found) this.commandWarning = "commandNotRun";
     this.input.release(found ? this.pending : undefined);
     this.pending = undefined;
   }
@@ -329,7 +334,11 @@ export class Tab implements Receiver {
 
 export class Sessions {
   tabs = $state<Tab[]>([]);
-  streamError = $state("");
+  private streamFailure = $state.raw<DisplayText>("");
+  get streamError() {
+    const failure = this.streamFailure;
+    return typeof failure === "string" ? failure : failure[this.actions.locale ?? "ja"];
+  }
   epoch = 0;
   private stream?: Stream;
   private closing = new Map<number, Promise<void>>();
@@ -356,7 +365,7 @@ export class Sessions {
     // A retry shares the previous session's key until the page is reloaded.
     this.stream = new Stream(this.epoch, id => this.closing.has(id) ? undefined : this.get(id),
       ipc, () => this.actions.locale ?? "ja");
-    void this.stream.run(message => { this.streamError = message; });
+    void this.stream.run(message => { this.streamFailure = message; });
   }
 
   async close(tab: Tab) {

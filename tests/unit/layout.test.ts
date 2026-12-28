@@ -1,4 +1,6 @@
 import { expect, test, vi } from "vitest";
+import en from "../../src-tauri/i18n/en.json";
+import ja from "../../src-tauri/i18n/ja.json";
 import { ipc } from "../../src/lib/ipc";
 import { restore, Saver } from "../../src/lib/layout";
 import { initial, translateNames, type Layout } from "../../src/lib/model";
@@ -20,6 +22,21 @@ test("save failures report once until a successful flush or a different error", 
     await saver.flush();
     await expect(saver.flush()).rejects.toBe(fixture.save.denied);
     expect(report.mock.calls).toEqual([[fixture.save.diskFull], [fixture.save.denied], [fixture.save.denied]]);
+  } finally { saver.stop(); save.mockRestore(); }
+});
+
+test("both translations determine whether a save failure is repeated", async () => {
+  const failure = { en: en.layout.InvalidSelection, ja: ja.layout.InvalidSelection };
+  const another = { ...failure, ja: ja.layout.InvalidTab };
+  const save = vi.spyOn(ipc, "save").mockRejectedValueOnce(failure)
+    .mockRejectedValueOnce({ ja: failure.ja, en: failure.en }).mockRejectedValueOnce(another);
+  const report = vi.fn();
+  const saver = new Saver(1, report);
+  try {
+    await expect(saver.flush()).rejects.toEqual(failure);
+    await expect(saver.flush()).rejects.toEqual(failure);
+    await expect(saver.flush()).rejects.toEqual(another);
+    expect(report.mock.calls).toEqual([[failure], [another]]);
   } finally { saver.stop(); save.mockRestore(); }
 });
 

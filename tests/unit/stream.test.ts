@@ -62,6 +62,25 @@ test("a lost response repeats the batch number and lost acknowledgements ride th
   expect(tab.exit).toHaveBeenCalledOnce();
 });
 
+test("an exception from a receiver keeps its original text even if it has translations", async () => {
+  vi.useFakeTimers();
+  const exception = {
+    en: messages.en.invalidTerminalData, ja: messages.ja.invalidTerminalData,
+    toString: () => fixture.transport.lostResponse,
+  };
+  const receiver = { key, write: () => { throw exception; }, event: vi.fn(), exit: vi.fn() };
+  const channel = { ack: vi.fn(), poll: vi.fn().mockResolvedValue(packet(1, [[0, [4]]])) };
+  const stream = new Stream(3, () => receiver, channel);
+  const report = vi.fn(() => stream.stop());
+  try {
+    const run = stream.run(report);
+    await vi.advanceTimersByTimeAsync(100);
+    await run;
+    expect(report).toHaveBeenCalledExactlyOnceWith(fixture.transport.lostResponse);
+    expect(channel.ack).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
 test("a stale generation cannot write or close the replacement", async () => {
   const tab = { key: { ...key, generation: 3 }, write: vi.fn(), event: vi.fn(), exit: vi.fn() };
   const channel = { ack: vi.fn(), poll: async () => packet(1, [[0, [42]], [1, [0, 0, 0, 0]]]) };

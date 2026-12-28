@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { ipc, type Checked, type Shell } from "../lib/ipc";
   import { folder, shellName } from "../lib/model";
+  import { OpenTabError, operationText, type OperationMessage } from "../lib/operation-message";
   import { candidates, environment, filter, isPath, type Place } from "../lib/places";
   import type { Preset } from "../lib/settings";
   import type { Workspace } from "../lib/workspace.svelte";
@@ -30,7 +31,8 @@
   let name = $state(preset && !preset.command && preset.name !== shellName(start.shell) ? preset.name : "");
   let target = $state(untrack(() => request.group.id));
   let more = $state(false);
-  let error = $state(untrack(() => request.problem ?? ""));
+  let error = $state.raw<string | OperationMessage>(untrack(() => request.problem ?? ""));
+  const errorText = $derived(typeof error === "string" ? error : operationText(error, ws.words));
   let working = $state(false);
   let question = $state.raw<Checked | undefined>(untrack(() => request.checked));
 
@@ -66,7 +68,7 @@
       error ||= String(e);
     });
     void ws.loadDistributions().then(() => {
-      if (ws.distributionsFailed && !windows) error ||= ws.words.distributionsFailed;
+      if (ws.distributionsFailed && !windows) error ||= { key: "distributionsFailed" };
     });
   });
 
@@ -128,7 +130,7 @@
   }
 
   async function fail(e: unknown) {
-    error = e instanceof Error ? e.message : String(e);
+    error = e instanceof OpenTabError ? { key: e.key } : e instanceof Error ? e.message : String(e);
     question = undefined;
     working = false;
     await tick();
@@ -154,7 +156,7 @@
     const to = ws.layout.groups.find(g => g.id === target);
     if (!to) {
       more = true;
-      throw new Error(ws.words.groupRemoved);
+      throw new OpenTabError("groupRemoved", ws.words);
     }
     const profile = typeof program === "object" ? program.name : undefined;
     ws.open({ shell: shown, directory: checked.directory, name: name.trim() || profile, command }, checked, to, trusted);
@@ -218,7 +220,7 @@
                       shell = shown;
                       setFolder(path);
                       input?.focus();
-                    } catch { error = ws.words.pickFolderFailed; }
+                    } catch { error = { key: "pickFolderFailed" }; }
                   }}><Icon name="folder" size={18}/></button>
               {/if}
             </div>
@@ -260,7 +262,7 @@
         </fieldset>
       </div>
       <p class="opens" role="status">{missing || (place && opens(place))}</p>
-      {#if error}<p class="problem" role="alert">{error}</p>{/if}
+      {#if errorText}<p class="problem" role="alert">{errorText}</p>{/if}
       <div class="buttons">
         <button type="button" disabled={working} onclick={() => dialog.close()}>{ws.words.cancel}</button>
         <button class="primary" disabled={working || !!missing}>{working ? ws.words.checking : ws.words.open}</button>

@@ -1,4 +1,4 @@
-use crate::language::{Locale, Text, text};
+use crate::language::{Locale, LocalizedText, Text, text};
 use crate::{files, paths::Environment, shell::Profile};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -43,7 +43,7 @@ fn same(a: &Environment, b: &Environment) -> bool {
 /// The folders that the user trusts or refused, and the ones opened last.
 pub struct Store {
     path: PathBuf,
-    pub warning: Option<String>,
+    pub warning: Option<LocalizedText>,
     blocked: bool,
     folders: Mutex<Folders>,
 }
@@ -63,7 +63,7 @@ impl Store {
         };
         match result {
             Ok(folders) => store.folders = Mutex::new(folders),
-            Err(e) => match files::preserve(&store.path, e, Locale::current()) {
+            Err(e) => match files::preserve(&store.path, |_| &e) {
                 Ok(w) => store.warning = Some(w),
                 Err(w) => {
                     store.warning = Some(w);

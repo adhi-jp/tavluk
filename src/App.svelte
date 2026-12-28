@@ -110,12 +110,12 @@
     {/if}
     {#if current?.warning}
       <div role="alert">{current.warning}
-        <button aria-label={ws.words.closeMessage} onclick={() => { if (current) current.warning = ""; ws.focus(); }}><Icon name="close"/></button>
+        <button aria-label={ws.words.closeMessage} onclick={() => { current?.dismissWarning(); ws.focus(); }}><Icon name="close"/></button>
       </div>
     {/if}
     {#if current?.error}
       <div role="alert">{current.error}
-        <button aria-label={ws.words.closeMessage} onclick={() => { if (current) current.error = ""; ws.focus(); }}><Icon name="close"/></button>
+        <button aria-label={ws.words.closeMessage} onclick={() => { current?.dismissError(); ws.focus(); }}><Icon name="close"/></button>
       </div>
     {/if}
   </aside>

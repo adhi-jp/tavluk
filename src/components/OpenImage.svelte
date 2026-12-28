@@ -3,6 +3,7 @@
   import { ipc, type Recent } from "../lib/ipc";
   import { modified, pathInput } from "../lib/preview.svelte";
   import { folder } from "../lib/model";
+  import { operationText, type OperationMessage } from "../lib/operation-message";
   import type { Tab } from "../lib/sessions.svelte";
   import type { Workspace } from "../lib/workspace.svelte";
   import Icon from "./Icon.svelte";
@@ -11,7 +12,8 @@
   let dialog: HTMLDialogElement;
   let path = $state("");
   let working = $state(false);
-  let error = $state("");
+  let error = $state.raw<string | OperationMessage>("");
+  const errorText = $derived(typeof error === "string" ? error : operationText(error, ws.words));
   let listError = $state(false);
   let recent = $state.raw<Recent>();
   let index = $state(-1);
@@ -46,7 +48,7 @@
     try {
       const result = await ipc.pickImage();
       if (result) await open(result);
-    } catch { error = ws.words.pickFileFailed; }
+    } catch { error = { key: "pickFileFailed" }; }
   }
 
   function navigate(event: KeyboardEvent) {
@@ -90,7 +92,7 @@
         </button>
       {/each}
     </div>
-    {#if error}<p role="alert" class="problem">{error}</p>{/if}
+    {#if errorText}<p role="alert" class="problem">{errorText}</p>{/if}
     <div class="buttons">
       <button type="button" onclick={dismiss}>{ws.words.cancel}</button>
       <button class="primary" disabled={working || (index < 0 && !pathInput(path))}>

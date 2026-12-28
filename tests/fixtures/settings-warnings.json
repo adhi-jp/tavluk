@@ -1,0 +1,31 @@
+{
+  "input": {
+    "font": {
+      "en": "terminal.font_size is invalid in tavluk.toml. Check the settings example. Tavluk will use the default.",
+      "ja": "tavluk.toml の terminal.font_size が無効です。設定例に合わせて修正してください。既定値を使います。"
+    },
+    "keys": { "qa_missing_action": ["F8"] },
+    "legacy": "Duplicate profile name.",
+    "ordinary": "Layout could not be restored.",
+    "read": {
+      "en": "Could not read tavluk.toml. Check the file and its permissions. (Access denied)",
+      "ja": "tavluk.toml を読めません。ファイルと権限を確認してください。(Access denied)"
+    }
+  },
+  "expected": {
+    "font": {
+      "en": "terminal.font_size is invalid in tavluk.toml. Check the settings example. Tavluk will use the default.",
+      "ja": "tavluk.toml の terminal.font_size が無効です。設定例に合わせて修正してください。既定値を使います。"
+    },
+    "key": {
+      "en": "There is no action keys.qa_missing_action in tavluk.toml.",
+      "ja": "tavluk.toml の keys.qa_missing_action という操作はありません。"
+    },
+    "legacy": "Duplicate profile name.",
+    "ordinary": "Layout could not be restored.",
+    "read": {
+      "en": "Could not read tavluk.toml. Check the file and its permissions. (Access denied)",
+      "ja": "tavluk.toml を読めません。ファイルと権限を確認してください。(Access denied)"
+    }
+  }
+}

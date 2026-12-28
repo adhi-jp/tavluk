@@ -4,9 +4,9 @@
 use crate::{
     ai::Service,
     files::{self, Staged},
-    language::{Locale, Text, text as message},
+    language::{Locale, LocalizedText, Text, text as message},
     messages::Setting,
-    settings::{self, Settings, Watcher, invalid},
+    settings::{self, Diagnostic, Settings, Watcher, invalid},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
@@ -108,7 +108,7 @@ pub struct Outcome {
     pub changed: Vec<&'static str>,
     pub invalid: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub key_error: Option<String>,
+    pub key_error: Option<LocalizedText>,
 }
 
 /// One state of the file.
@@ -241,14 +241,13 @@ fn list(table: &Table) -> &[Value] {
 }
 
 fn own_profiles(table: &Table, settings: &Settings) -> Vec<Own> {
-    let accepted = |value: &&Value| {
-        settings::parse_preset("", value, &settings.new_tab, &mut vec![]).is_some()
-    };
     let field = |value: &Value, name: &str| value.get(name)?.as_str().map(String::from);
     list(table)
         .iter()
         .enumerate()
-        .filter(|(_, value)| accepted(value))
+        .filter(|(index, value)| {
+            settings::parse_preset(index + 1, value, &settings.new_tab, &mut vec![]).is_some()
+        })
         .map(|(index, value)| Own {
             from: Some(index),
             name: field(value, "name").unwrap_or_default(),
@@ -303,17 +302,17 @@ impl Reading {
             .collect()
     }
 
-    fn store_key(&self, ai: &Service, key: &str) -> Result<(), String> {
+    fn store_key(&self, ai: &Service, key: &str) -> Result<(), Text> {
         if key.is_empty() {
-            return ai.delete();
+            return ai.delete_text();
         }
         if key_from_file(&self.table) {
-            return Err(Text::AiKeyFromFile.get().into());
+            return Err(Text::AiKeyFromFile);
         }
         let Some(target) = &self.settings.ai else {
-            return Err(Text::AiCheckEndpointModel.get().into());
+            return Err(Text::AiCheckEndpointModel);
         };
-        ai.save(&self.settings, &target.url, Some(key))
+        ai.save_text(&self.settings, &target.url, Some(key))
     }
 }
 
@@ -483,29 +482,24 @@ fn check(
     new: &Settings,
     change: &Change,
 ) -> Result<Vec<String>, String> {
-    let locale = Locale::current();
     let mut wrong = draft.invalid;
     let mut errors = new.errors.clone();
-    let mut remove = |text: String| {
+    let mut remove = |diagnostic: Diagnostic| {
         let before = errors.len();
-        errors.retain(|error| *error != text);
+        errors.retain(|error| *error != diagnostic);
         errors.len() < before
     };
     for key in KEYS {
-        let text = invalid(key);
+        let diagnostic = Diagnostic::invalid(key);
         let sent = change.values.contains_key(key);
-        if (sent || !old.errors.contains(&text)) && remove(text) {
+        if (sent || !old.errors.contains(&diagnostic)) && remove(diagnostic) {
             wrong.push(key.into());
         }
     }
     for (index, origin) in draft.profiles.iter().flatten().enumerate() {
-        let key = format!("profiles[{}]", index + 1);
         if let Some(sent) = origin {
             for field in FIELDS {
-                if remove(message::settings_profile_invalid(
-                    locale,
-                    &format!("{key}.{field}"),
-                )) {
+                if remove(Diagnostic::skipped(index + 1, Some(field))) {
                     wrong.push(format!("profiles.{sent}.{field}"));
                 }
             }
@@ -515,22 +509,22 @@ fn check(
         return Ok(wrong);
     }
     // The number of a skipped profile can be another one now.
-    let skipped = |error: &String| {
-        draft
-            .profiles
-            .iter()
-            .flatten()
-            .enumerate()
-            .any(|(index, origin)| {
-                let key = format!("profiles[{}]", index + 1);
-                origin.is_none() && error.contains(&key)
-            })
+    let skipped = |error: &Diagnostic| {
+        error.skipped_profile().is_some_and(|profile| {
+            draft
+                .profiles
+                .as_ref()
+                .and_then(|profiles| profiles.get(profile - 1))
+                .is_some_and(Option::is_none)
+        })
     };
     errors.retain(|error| !old.errors.contains(error) && !skipped(error));
     if errors.is_empty() {
         Ok(vec![])
     } else {
-        Err(errors.join("\n"))
+        let locale = Locale::current();
+        let messages: Vec<_> = errors.iter().map(|error| error.message(locale)).collect();
+        Err(messages.join("\n"))
     }
 }
 
@@ -561,7 +555,13 @@ impl Watcher {
             Err(_) => Reading {
                 table: Table::new(),
                 settings: Settings::default(),
-                error: Some(self.preview(source).errors.concat()),
+                error: Some(
+                    self.preview(source)
+                        .errors
+                        .iter()
+                        .map(|error| error.message(Locale::current()))
+                        .collect(),
+                ),
             },
         }
     }
@@ -626,7 +626,7 @@ impl Watcher {
             .ai_key
             .as_ref()
             .filter(|_| accepted)
-            .and_then(|key| reading.store_key(ai, key).err());
+            .and_then(|key| reading.store_key(ai, key).err().map(LocalizedText::from));
         Ok(Outcome {
             form: reading.form(ai),
             saved: step.saved.then(|| self.settings()),
@@ -743,7 +743,7 @@ impl Watcher {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::Write, path::Path};
+    use std::{io::Write, path::Path, process::Command};
 
     const TEXT: &str = "[agents]\nmessages = 'group'\n";
 
@@ -763,6 +763,65 @@ mod tests {
     fn start(dir: &Path) -> (Watcher, Service) {
         fs::write(dir.join("tavluk.toml"), TEXT).unwrap();
         (Watcher::new(dir), Service::new(dir))
+    }
+
+    #[test]
+    fn changing_language_preserves_existing_warnings_and_allows_an_unrelated_save() {
+        // Other tests in this binary use the default locale.
+        const CHILD: &str = "TAVLUK_TEST_SETTINGS_LOCALE";
+        if std::env::var_os(CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "settings_edit::tests::changing_language_preserves_existing_warnings_and_allows_an_unrelated_save",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && stdout.contains("1 passed"),
+                "{stdout}"
+            );
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tavluk.toml");
+        let source = format!(
+            "{TEXT}[terminal]\nfont_size = 5\n[[profiles]]\nname = 'A'\n[[profiles]]\ncommand = 'x'\n"
+        );
+        fs::write(&path, source).unwrap();
+        Locale::En.apply();
+        let mut watcher = Watcher::new(dir.path());
+        let ai = Service::new(dir.path());
+        let before = watcher.settings();
+        let mut change = change(&watcher, &ai, json!("off"));
+        change.profiles = Some(vec![]);
+
+        Locale::Ja.apply();
+        let outcome = watcher.save(&ai, &change).unwrap();
+        assert!(outcome.changed.is_empty() && outcome.invalid.is_empty());
+        let saved = outcome.saved.unwrap();
+        assert_eq!(saved.messages, Setting::Off);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "[agents]\nmessages = \"off\"\n[terminal]\nfont_size = 5\n[[profiles]]\ncommand = 'x'\n"
+        );
+        assert_eq!(
+            before.errors,
+            [
+                Diagnostic::invalid("terminal.font_size"),
+                Diagnostic::skipped(2, Some("name")),
+            ]
+        );
+        assert_eq!(
+            saved.errors,
+            [
+                before.errors[0].clone(),
+                Diagnostic::skipped(1, Some("name"))
+            ]
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use crate::language::{Locale, Text, text};
+use crate::language::{Locale, LocalizedText, Text, text};
 use crate::{files, shell::parse_shell};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -60,6 +60,10 @@ fn preview_width() -> u32 {
 
 impl Layout {
     pub fn validate(&self) -> Result<(), String> {
+        self.validate_text().map_err(|error| error.get().into())
+    }
+
+    fn validate_text(&self) -> Result<(), Text> {
         let mut tabs = HashSet::new();
         let mut groups = HashSet::new();
         if self.version != 1
@@ -68,11 +72,11 @@ impl Layout {
             || !(220..=8192).contains(&self.preview_width)
             || self.window.is_some_and(|w| w.width == 0 || w.height == 0)
         {
-            return Err(Text::InvalidLayout.get().into());
+            return Err(Text::InvalidLayout);
         }
         for g in &self.groups {
             if g.id == 0 || !groups.insert(g.id) || g.name.trim().is_empty() {
-                return Err(Text::InvalidGroup.get().into());
+                return Err(Text::InvalidGroup);
             }
             for t in &g.tabs {
                 if t.id == 0
@@ -86,7 +90,7 @@ impl Layout {
                         .as_ref()
                         .is_some_and(|s| s.contains(['\0', '\r', '\n']))
                 {
-                    return Err(Text::InvalidTab.get().into());
+                    return Err(Text::InvalidTab);
                 }
             }
         }
@@ -94,7 +98,7 @@ impl Layout {
             .active
             .map_or(!tabs.is_empty(), |id| !tabs.contains(&id))
         {
-            return Err(Text::InvalidSelection.get().into());
+            return Err(Text::InvalidSelection);
         }
         Ok(())
     }
@@ -103,7 +107,7 @@ impl Layout {
 pub struct Store {
     path: PathBuf,
     pub current: Option<Layout>,
-    pub warning: Option<String>,
+    pub warning: Option<LocalizedText>,
     blocked: bool,
     dirty: bool,
 }
@@ -120,17 +124,17 @@ impl Store {
         };
         let result = match fs::read(&store.path) {
             Err(e) if e.kind() == ErrorKind::NotFound => return store,
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(LocalizedText::new(|_| e.to_string())),
             Ok(data) => serde_json::from_slice::<Layout>(&data)
-                .map_err(|e| e.to_string())
+                .map_err(|e| LocalizedText::new(|_| e.to_string()))
                 .and_then(|v| {
-                    v.validate()?;
+                    v.validate_text()?;
                     Ok(v)
                 }),
         };
         match result {
             Ok(layout) => store.current = Some(layout),
-            Err(e) => match files::preserve(&store.path, e, Locale::current()) {
+            Err(e) => match files::preserve(&store.path, |locale| e.in_locale(locale)) {
                 Ok(w) => store.warning = Some(w),
                 Err(w) => {
                     store.warning = Some(w);
@@ -141,8 +145,12 @@ impl Store {
         store
     }
 
-    pub fn update(&mut self, mut layout: Layout) -> Result<(), String> {
-        layout.validate()?;
+    pub fn update(&mut self, layout: Layout) -> Result<(), String> {
+        self.update_text(layout).map_err(|error| error.get().into())
+    }
+
+    pub(crate) fn update_text(&mut self, mut layout: Layout) -> Result<(), Text> {
+        layout.validate_text()?;
         layout.window = self
             .current
             .as_ref()
@@ -154,6 +162,11 @@ impl Store {
     }
 
     pub fn flush(&mut self, bounds: Option<Bounds>) -> Result<(), String> {
+        self.flush_localized(bounds)
+            .map_err(|error| error.in_locale(Locale::current()).into())
+    }
+
+    pub(crate) fn flush_localized(&mut self, bounds: Option<Bounds>) -> Result<(), LocalizedText> {
         let Some(layout) = &mut self.current else {
             return Ok(());
         };
@@ -165,11 +178,12 @@ impl Store {
             return Ok(());
         }
         if self.blocked {
-            return Err(Text::LayoutPreserveFailed.get().into());
+            return Err(Text::LayoutPreserveFailed.into());
         }
-        let data = serde_json::to_vec_pretty(layout).map_err(|e| e.to_string())?;
+        let data =
+            serde_json::to_vec_pretty(layout).map_err(|e| LocalizedText::new(|_| e.to_string()))?;
         files::replace(&self.path, &data)
-            .map_err(|e| text::layout_save_failed(Locale::current(), e))?;
+            .map_err(|e| LocalizedText::new(|locale| text::layout_save_failed(locale, &e)))?;
         self.dirty = false;
         Ok(())
     }

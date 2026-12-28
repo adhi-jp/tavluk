@@ -1,11 +1,13 @@
 import { fonts } from "../../src-tauri/i18n/fixed.json";
+import type { DisplayText } from "./language";
 import type { Profile } from "./model";
 
 export type Font = { scrollback: number; font_size: number; line_height: number; font_families: string[] };
 export type Preset = Partial<Profile> & { name: string; command?: string };
+export type SettingsWarning = DisplayText;
 export type Settings = {
   app: { font_families: string[] }; terminal: Font; new_tab: Profile; profiles: Preset[]; enabled: boolean; agent_text: boolean; auto_update: boolean;
-  ai: { url: string; entered: boolean } | null; keys: Record<string, string[]>; errors: string[];
+  ai: { url: string; entered: boolean } | null; keys: Record<string, string[]>; errors: SettingsWarning[];
 };
 
 export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `new_tab.${keyof Profile}` | "update.auto" |
@@ -21,7 +23,7 @@ export type Form = {
 export type Change = {
   values: Record<string, SettingValue>; profiles?: OwnProfile[]; stamps: Record<string, string>; aiKey?: string;
 };
-export type Outcome = { form: Form; saved?: Settings; changed: string[]; invalid: string[]; keyError?: string };
+export type Outcome = { form: Form; saved?: Settings; changed: string[]; invalid: string[]; keyError?: DisplayText };
 // local: the name in the display language of Windows.
 export type InstalledFont = { name: string; local?: string; mono: boolean };
 

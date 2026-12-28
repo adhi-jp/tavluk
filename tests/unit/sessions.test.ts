@@ -1,9 +1,14 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import en from "../../src-tauri/i18n/en.json";
+import ja from "../../src-tauri/i18n/ja.json";
 import { Tab } from "../../src/lib/sessions.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc } from "../../src/lib/ipc";
+import { messages } from "../../src/lib/language";
+import { deferred } from "./deferred";
 import { open as openTab } from "./open";
 import fixture from "../fixtures/sessions.json";
+import operationAlerts from "../fixtures/operation-alerts.json";
 
 vi.mock("../../src/lib/terminal", async importOriginal => {
   const { createTerminal } = await importOriginal<typeof import("../../src/lib/terminal")>();
@@ -68,6 +73,33 @@ test("an attached tab keeps a usable report while a command is running", () => {
   tab.event({ prompt: "A" });
   tab.event({ prompt: "C" });
   expect(tab.stale).toBe(true);
+});
+
+test("live terminal errors and command warnings follow the locale and remain dismissed", async () => {
+  const ws = new Workspace();
+  ws.language = { locale: "en", preference: "en" };
+  ws.ready = true;
+  vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({
+    preference, locale: preference === "ja" ? "ja" : "en",
+  }));
+  const input = vi.spyOn(ipc, "input").mockRejectedValue(operationAlerts.detail);
+  const tab = new Tab(3, key, "wsl", {
+    key, shell: "wsl", exited: false, state: "working", modes: "",
+  }, { id: key.id, name: operationAlerts.name, shell: "wsl", directory: "~", command: "ls" }, ws);
+  tab.input.push("x");
+  await vi.waitFor(() => expect(tab.error).toBe(operationAlerts.en.terminalCommunicationFailed + " " + operationAlerts.detail));
+  expect(tab.warning).toBe(operationAlerts.en.previousCommandUnknown);
+  await ws.setLanguage("ja");
+  expect(tab.warning).toBe(operationAlerts.ja.previousCommandUnknown);
+  expect(tab.error).toBe(operationAlerts.ja.terminalCommunicationFailed + " " + operationAlerts.detail);
+  expect(input).toHaveBeenCalledOnce();
+
+  tab.dismissError();
+  tab.dismissWarning();
+  await ws.setLanguage("en");
+  expect(tab.error).toBe("");
+  expect(tab.warning).toBe("");
+  tab.stop();
 });
 
 test.each(["/tmp/a b", "/saved"])("repeat stores only the directory Rust chose (%s) and keeps early input", async used => {
@@ -237,6 +269,72 @@ test("a retry queues typing and ignores the old exit until the failed session cl
       expect(start).toHaveBeenCalledTimes(2);
     } finally { display.dispose(); }
   } finally { ws.stop(); first.dispose(); }
+});
+
+const invalidTerminalData = {
+  en: String(new Error(messages.en.invalidTerminalData)),
+  ja: String(new Error(messages.ja.invalidTerminalData)),
+};
+
+test.each([
+  {
+    kind: "invalidFrame",
+    first: async () => {
+      const packet = new Uint8Array(17);
+      packet[12] = 7;
+      return packet.buffer;
+    },
+    expected: invalidTerminalData,
+  },
+  {
+    kind: "outdatedPage",
+    first: async () => { throw { en: en.startup.PageOutdated, ja: ja.startup.PageOutdated }; },
+    expected: { en: en.startup.PageOutdated, ja: ja.startup.PageOutdated },
+  },
+  {
+    kind: "sequenceMismatch",
+    first: async () => { throw { en: en.terminal.OutputSequenceMismatch, ja: ja.terminal.OutputSequenceMismatch }; },
+    expected: { en: en.terminal.OutputSequenceMismatch, ja: ja.terminal.OutputSequenceMismatch },
+  },
+  {
+    kind: "externalError",
+    first: async () => { throw new Error(messages.en.invalidTerminalData); },
+    expected: { en: invalidTerminalData.en, ja: invalidTerminalData.en },
+  },
+])("a pending stream retry displays the $kind in the current language", async ({ first, expected }) => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  ws.ready = true;
+  ws.language = { preference: "en", locale: "en" };
+  const recovery = deferred<ArrayBuffer>();
+  const poll = vi.spyOn(ipc, "poll").mockImplementationOnce(first).mockReturnValueOnce(recovery.promise)
+    .mockReturnValue(new Promise(() => {}));
+  const ack = vi.spyOn(ipc, "ack").mockResolvedValue();
+  vi.spyOn(ipc, "setLanguage").mockResolvedValue({ preference: "ja", locale: "ja" });
+
+  try {
+    await ws.sessions.connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ws.sessions.streamError).toBe(expected.en);
+    expect(poll).toHaveBeenCalledExactlyOnceWith(0, 0, []);
+
+    await vi.advanceTimersByTimeAsync(100);
+    expect(poll.mock.calls).toEqual([[0, 0, []], [0, 0, []]]);
+    await ws.setLanguage("ja");
+    expect(ws.sessions.streamError).toBe(expected.ja);
+    expect(poll).toHaveBeenCalledTimes(2);
+
+    const batch = new DataView(new ArrayBuffer(4));
+    batch.setUint32(0, 1, true);
+    recovery.resolve(batch.buffer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ws.sessions.streamError).toBe("");
+    expect(poll.mock.calls).toEqual([[0, 0, []], [0, 0, []], [0, 1, []]]);
+    expect(ack).not.toHaveBeenCalled();
+  } finally {
+    ws.stop();
+    vi.useRealTimers();
+  }
 });
 
 test("starting a group focuses the active terminal after it mounts", async () => {

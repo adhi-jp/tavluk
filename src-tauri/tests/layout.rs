@@ -5,7 +5,10 @@ static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtu
 
 use serde_json::json;
 use std::fs;
-use tavluk_lib::layout::{Bounds, Layout, Store};
+use tavluk_lib::{
+    language::Locale,
+    layout::{Bounds, Layout, Store},
+};
 
 fn layout() -> Layout {
     serde_json::from_value(json!({
@@ -104,7 +107,7 @@ fn corrupt_unsupported_or_inconsistent_files_are_preserved_and_reported() {
         fs::write(&path, &bytes).unwrap();
         let mut store = Store::load(tmp.path());
         assert!(store.current.is_none());
-        assert!(store.warning.is_some());
+        let warning = store.warning.as_ref().unwrap();
         assert!(!path.exists());
         let backup = fs::read_dir(tmp.path())
             .unwrap()
@@ -112,9 +115,32 @@ fn corrupt_unsupported_or_inconsistent_files_are_preserved_and_reported() {
             .unwrap()
             .unwrap()
             .path();
+        for locale in [Locale::En, Locale::Ja] {
+            assert!(warning.in_locale(locale).contains(backup.to_str().unwrap()));
+        }
+        assert_ne!(warning.in_locale(Locale::En), warning.in_locale(Locale::Ja));
         store.update(layout()).unwrap();
         store.flush(None).unwrap();
         assert_eq!(fs::read(backup).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn the_reason_for_preserving_an_invalid_layout_uses_the_same_language_as_the_warning() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let path = tmp.path().join("layout.json");
+    let mut layout = layout();
+    layout.version = 0;
+    fs::write(path, serde_json::to_vec(&layout).unwrap()).unwrap();
+    let store = Store::load(tmp.path());
+    let warning = serde_json::to_value(store.warning.unwrap()).unwrap();
+    for (locale, catalog) in [
+        ("en", include_str!("../i18n/en.json")),
+        ("ja", include_str!("../i18n/ja.json")),
+    ] {
+        let catalog: serde_json::Value = serde_json::from_str(catalog).unwrap();
+        let reason = catalog["layout"]["InvalidLayout"].as_str().unwrap();
+        assert!(warning[locale].as_str().unwrap().contains(reason));
     }
 }
 

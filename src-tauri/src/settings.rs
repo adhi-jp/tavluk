@@ -1,6 +1,7 @@
 use crate::{
+    files::{Preservation, preserve_file},
     language::{
-        Locale, Text,
+        Locale, LocalizedText, Text,
         fixed::{agents, fonts},
         text,
     },
@@ -11,7 +12,7 @@ use serde::Serialize;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{ErrorKind, Write},
+    io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -74,7 +75,98 @@ pub struct Settings {
     pub auto_update: bool,
     #[serde(serialize_with = "ai_for_page")]
     pub ai: Option<Ai>,
-    pub errors: Vec<String>,
+    pub errors: Vec<Diagnostic>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Diagnostic(DiagnosticKind);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DiagnosticKind {
+    Invalid(String),
+    Skipped {
+        profile: usize,
+        field: Option<String>,
+    },
+    KeyEnvRequired,
+    KeyCommandRequired,
+    OneKeySource,
+    Syntax {
+        line: usize,
+        reason: String,
+        retained: bool,
+    },
+    Create(String),
+    Read(String),
+    Preserve {
+        path: PathBuf,
+        reason: String,
+        outcome: Preservation,
+    },
+}
+
+impl Diagnostic {
+    pub(crate) fn invalid(key: &str) -> Self {
+        Self(DiagnosticKind::Invalid(key.into()))
+    }
+
+    pub(crate) fn skipped(profile: usize, field: Option<&str>) -> Self {
+        Self(DiagnosticKind::Skipped {
+            profile,
+            field: field.map(String::from),
+        })
+    }
+
+    pub(crate) fn skipped_profile(&self) -> Option<usize> {
+        match &self.0 {
+            DiagnosticKind::Skipped { profile, .. } => Some(*profile),
+            _ => None,
+        }
+    }
+
+    pub fn message(&self, locale: Locale) -> String {
+        match &self.0 {
+            DiagnosticKind::Invalid(key) => text::settings_invalid(locale, key),
+            DiagnosticKind::Skipped { profile, field } => {
+                let mut key = format!("profiles[{profile}]");
+                if let Some(field) = field {
+                    key.push('.');
+                    key.push_str(field);
+                }
+                text::settings_profile_invalid(locale, &key)
+            }
+            DiagnosticKind::KeyEnvRequired => Text::SettingsKeyEnvRequired.in_locale(locale).into(),
+            DiagnosticKind::KeyCommandRequired => {
+                Text::SettingsKeyCommandRequired.in_locale(locale).into()
+            }
+            DiagnosticKind::OneKeySource => Text::SettingsOneKeySource.in_locale(locale).into(),
+            DiagnosticKind::Syntax {
+                line,
+                reason,
+                retained,
+            } => {
+                let action = if *retained {
+                    Text::SettingsRetained
+                } else {
+                    Text::SettingsDefaults
+                };
+                text::settings_parse_failed(locale, *line, reason, action.in_locale(locale))
+            }
+            DiagnosticKind::Create(reason) => text::settings_create_failed(locale, reason),
+            DiagnosticKind::Read(reason) => text::settings_read_failed(locale, reason),
+            DiagnosticKind::Preserve {
+                path,
+                reason,
+                outcome,
+            } => outcome.message(locale, path, text::settings_read_failed(locale, reason)),
+        }
+    }
+}
+
+impl Serialize for Diagnostic {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        LocalizedText::new(|locale| self.message(locale)).serialize(serializer)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -236,7 +328,7 @@ fn valid_url(text: &str) -> bool {
         && tauri::Url::parse(text).is_ok_and(|url| url.has_host())
 }
 
-fn key_source(table: &toml::Table, errors: &mut Vec<String>) -> Option<KeySource> {
+fn key_source(table: &toml::Table, errors: &mut Vec<Diagnostic>) -> Option<KeySource> {
     let mut key = Some(KeySource::Entered);
     if let Some(value) = table.get("api_key_env") {
         key = value
@@ -244,12 +336,12 @@ fn key_source(table: &toml::Table, errors: &mut Vec<String>) -> Option<KeySource
             .filter(|s| !s.is_empty() && !s.contains('=') && !s.contains(char::is_control))
             .map(|name| KeySource::Env(name.into()));
         if key.is_none() {
-            errors.push(Text::SettingsKeyEnvRequired.get().into());
+            errors.push(Diagnostic(DiagnosticKind::KeyEnvRequired));
         }
     }
     if let Some(value) = table.get("api_key_command") {
         if table.contains_key("api_key_env") {
-            errors.push(Text::SettingsOneKeySource.get().into());
+            errors.push(Diagnostic(DiagnosticKind::OneKeySource));
             return None;
         }
         key = value
@@ -261,7 +353,7 @@ fn key_source(table: &toml::Table, errors: &mut Vec<String>) -> Option<KeySource
             })
             .map(|args| KeySource::Command(args.into_iter().map(String::from).collect()));
         if key.is_none() {
-            errors.push(Text::SettingsKeyCommandRequired.get().into());
+            errors.push(Diagnostic(DiagnosticKind::KeyCommandRequired));
         }
     }
     key
@@ -284,7 +376,7 @@ pub(crate) fn ai_timeout(value: &Value) -> Option<u64> {
     Some(seconds as u64)
 }
 
-fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
+fn parse_ai(table: &toml::Table, errors: &mut Vec<Diagnostic>) -> Option<Ai> {
     let mut url = None;
     let mut model = None;
     let mut timeout = 10;
@@ -296,14 +388,14 @@ fn parse_ai(table: &toml::Table, errors: &mut Vec<String>) -> Option<Ai> {
             ("timeout", v) if ai_timeout(v).is_some() => timeout = ai_timeout(v).unwrap(),
             ("options", Value::Table(t)) => options = t.clone(),
             ("api_key_env" | "api_key_command", _) => (),
-            _ => errors.push(invalid(&format!("notifications.ai.{name}"))),
+            _ => errors.push(Diagnostic::invalid(&format!("notifications.ai.{name}"))),
         }
     }
     if url.is_some() && !table.contains_key("model") {
-        errors.push(invalid("notifications.ai.model"));
+        errors.push(Diagnostic::invalid("notifications.ai.model"));
     }
     if model.is_some() && !table.contains_key("url") {
-        errors.push(invalid("notifications.ai.url"));
+        errors.push(Diagnostic::invalid("notifications.ai.url"));
     }
     Some(Ai {
         key: key_source(table, errors)?,
@@ -372,14 +464,14 @@ fn with_built_in(mut own: Vec<Preset>) -> Vec<Preset> {
 }
 
 pub(crate) fn parse_preset(
-    key: &str,
+    profile: usize,
     value: &Value,
     new_tab: &Profile,
-    errors: &mut Vec<String>,
+    errors: &mut Vec<Diagnostic>,
 ) -> Option<Preset> {
-    let skipped = |key: &str| text::settings_profile_invalid(Locale::current(), key);
+    let skipped = |field: Option<&str>| Diagnostic::skipped(profile, field);
     let Some(table) = value.as_table() else {
-        errors.push(skipped(key));
+        errors.push(skipped(None));
         return None;
     };
     let before = errors.len();
@@ -392,11 +484,11 @@ pub(crate) fn parse_preset(
             ("command", Some(s)) => preset.command = Some(s.into()),
             ("shell", Some(s)) if shell::parse_shell(s).is_some() => preset.shell = Some(s.into()),
             ("directory", Some(s)) if !s.is_empty() => preset.directory = Some(s.into()),
-            _ => errors.push(skipped(&format!("{key}.{name}"))),
+            _ => errors.push(skipped(Some(name))),
         }
     }
     if !table.contains_key("name") {
-        errors.push(skipped(&format!("{key}.name")));
+        errors.push(skipped(Some("name")));
     }
     if errors.len() == before
         && let Some(directory) = &preset.directory
@@ -405,7 +497,7 @@ pub(crate) fn parse_preset(
             preset.shell.get_or_insert_with(|| new_tab.shell.clone()),
         )
     {
-        errors.push(skipped(&format!("{key}.directory")));
+        errors.push(skipped(Some("directory")));
     }
     (errors.len() == before).then_some(preset)
 }
@@ -416,23 +508,19 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         Ok(t) => t,
         Err(e) => {
             let mut result = previous.cloned().unwrap_or_default();
-            let locale = Locale::current();
-            let action = if previous.is_some() {
-                Text::SettingsRetained
-            } else {
+            let retained = previous.is_some();
+            if !retained {
                 result.auto_update = false;
-                Text::SettingsDefaults
-            };
+            }
             // A parser excerpt could expose the AI settings to the page.
             let line = e
                 .span()
                 .map_or(1, |s| text[..s.start].matches('\n').count() + 1);
-            result.errors = vec![text::settings_parse_failed(
-                locale,
+            result.errors = vec![Diagnostic(DiagnosticKind::Syntax {
                 line,
-                e.message(),
-                action.in_locale(locale),
-            )];
+                reason: e.message().into(),
+                retained,
+            })];
             return (result, false);
         }
     };
@@ -448,7 +536,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                 "app" | "terminal" | "new_tab" | "keys" | "notifications" | "update" | "agents"
             )
         }) else {
-            result.errors.push(invalid(section));
+            result.errors.push(Diagnostic::invalid(section));
             continue;
         };
         for (name, v) in values {
@@ -456,7 +544,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
             if section == "keys" {
                 match key_texts(v) {
                     Some(list) => _ = result.keys.insert(name.clone(), list),
-                    None => result.errors.push(invalid(&key)),
+                    None => result.errors.push(Diagnostic::invalid(&key)),
                 }
                 continue;
             }
@@ -474,7 +562,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                 ("app.font_families" | "terminal.font_families", _) => match font_families(v) {
                     Some(list) if section == "app" => result.app.font_families = list,
                     Some(list) => terminal.font_families = list,
-                    None => result.errors.push(invalid(&key)),
+                    None => result.errors.push(Diagnostic::invalid(&key)),
                 },
                 ("new_tab.shell", Value::String(s)) if shell::parse_shell(s).is_some() => {
                     result.new_tab.shell = s.clone()
@@ -490,7 +578,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                     "off" => result.messages = Setting::Off,
                     "group" => result.messages = Setting::Group,
                     "all" => result.messages = Setting::All,
-                    _ => result.errors.push(invalid(&key)),
+                    _ => result.errors.push(Diagnostic::invalid(&key)),
                 },
                 ("agents.auto_send", Value::Boolean(b)) => result.auto_send = *b,
                 ("agents.claude_scroll_speed" | "agents.codex_scroll_speed", Value::Integer(n)) => {
@@ -502,27 +590,27 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                         };
                         *speed_setting = speed;
                     } else {
-                        result.errors.push(invalid(&key));
+                        result.errors.push(Diagnostic::invalid(&key));
                     }
                 }
                 ("update.auto", Value::Boolean(b)) => result.auto_update = *b,
                 ("notifications.ai", Value::Table(t)) => {
                     result.ai = parse_ai(t, &mut result.errors)
                 }
-                _ => result.errors.push(invalid(&key)),
+                _ => result.errors.push(Diagnostic::invalid(&key)),
             }
         }
     }
     let p = &mut result.new_tab;
     if !fits_shell(&p.directory, &p.shell) {
-        result.errors.push(invalid("new_tab.directory"));
+        result.errors.push(Diagnostic::invalid("new_tab.directory"));
         p.directory = "~".into();
     }
     if let Some(list) = table.get("profiles").and_then(Value::as_array) {
-        let own = list.iter().zip(1..).filter_map(|(value, number)| {
-            let key = format!("profiles[{number}]");
-            parse_preset(&key, value, p, &mut result.errors)
-        });
+        let own = list
+            .iter()
+            .zip(1..)
+            .filter_map(|(value, number)| parse_preset(number, value, p, &mut result.errors));
         result.profiles = with_built_in(own.collect());
     }
     // A prefix ending on a line boundary can be valid TOML. Don't let
@@ -617,21 +705,26 @@ impl Watcher {
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
                     Err(e) => Err(e),
                 })
-                .map_err(|e| text::settings_create_failed(Locale::current(), e))
+                .map_err(|e| Diagnostic(DiagnosticKind::Create(e.to_string())))
         };
         if let Err(e) = create(&watcher.path) {
             watcher.settings.auto_update = false;
             watcher.settings.errors.push(e);
-        } else if let Err(e) = watcher.refresh() {
-            match crate::files::preserve(&watcher.path, e, Locale::current()) {
-                Ok(warning) => {
-                    if let Err(e) = create(&watcher.path).and_then(|_| watcher.refresh()) {
-                        watcher.settings.errors.push(e);
-                    }
-                    watcher.settings.errors.push(warning);
-                }
-                Err(e) => watcher.settings.errors.push(e),
+        } else if let Err(error) = watcher.refresh_file() {
+            let outcome = preserve_file(&watcher.path);
+            if matches!(outcome, Preservation::Saved(_))
+                && let Err(error) = create(&watcher.path).and_then(|_| watcher.refresh())
+            {
+                watcher.settings.errors.push(error);
             }
+            watcher
+                .settings
+                .errors
+                .push(Diagnostic(DiagnosticKind::Preserve {
+                    path: watcher.path.clone(),
+                    reason: error.to_string(),
+                    outcome,
+                }));
             watcher.settings.auto_update = false;
         }
         watcher
@@ -654,16 +747,20 @@ impl Watcher {
         self.settings = settings;
     }
 
-    pub fn refresh(&mut self) -> Result<Option<Settings>, String> {
-        let error = |e| text::settings_read_failed(Locale::current(), e);
-        let meta = fs::metadata(&self.path).map_err(error)?;
-        let modified = meta.modified().map_err(error)?;
+    pub fn refresh(&mut self) -> Result<Option<Settings>, Diagnostic> {
+        self.refresh_file()
+            .map_err(|error| Diagnostic(DiagnosticKind::Read(error.to_string())))
+    }
+
+    fn refresh_file(&mut self) -> io::Result<Option<Settings>> {
+        let meta = fs::metadata(&self.path)?;
+        let modified = meta.modified()?;
         let stamp = Some((modified, meta.len()));
         let changed = self.stamp != stamp;
         if !changed && self.retry_at.is_none_or(|at| Instant::now() < at) {
             return Ok(None);
         }
-        let text = fs::read_to_string(&self.path).map_err(error)?;
+        let text = fs::read_to_string(&self.path)?;
         // Editors can truncate before writing. The defaults would end all
         // message sessions and resume updates, even if disabled by the user.
         if text.len() as u64 != meta.len()

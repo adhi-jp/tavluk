@@ -1,0 +1,5 @@
+{
+  "authentication_message": "猫",
+  "notice_text": "hello",
+  "notice_frame": "{\"notice\":{\"text\":\"hello\"}}"
+}

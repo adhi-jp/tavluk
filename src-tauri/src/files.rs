@@ -1,4 +1,4 @@
-use crate::language::{Locale, text};
+use crate::language::{Locale, LocalizedText, text};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -28,22 +28,51 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     ))
 }
 
-pub fn preserve(
+pub fn preserve<E: std::fmt::Display>(
     path: &Path,
-    error: impl std::fmt::Display,
-    locale: Locale,
-) -> Result<String, String> {
+    error: impl Fn(Locale) -> E,
+) -> Result<LocalizedText, LocalizedText> {
+    let result = preserve_file(path);
+    let message = LocalizedText::new(|locale| result.message(locale, path, error(locale)));
+    match result {
+        Preservation::Saved(_) => Ok(message),
+        _ => Err(message),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Preservation {
+    Saved(PathBuf),
+    Unavailable,
+    RenameFailed(String),
+}
+
+impl Preservation {
+    pub(crate) fn message(
+        &self,
+        locale: Locale,
+        path: &Path,
+        error: impl std::fmt::Display,
+    ) -> String {
+        match self {
+            Self::Saved(backup) => {
+                text::file_preserved(locale, path.display(), backup.display(), error)
+            }
+            Self::Unavailable => text::file_read_failed(locale, path.display(), error),
+            Self::RenameFailed(error) => text::file_preserve_failed(locale, path.display(), error),
+        }
+    }
+}
+
+pub(crate) fn preserve_file(path: &Path) -> Preservation {
     let backup = sibling(path, "broken");
     if !path.is_file() || backup.exists() {
-        return Err(text::file_read_failed(locale, path.display(), error));
+        return Preservation::Unavailable;
     }
-    fs::rename(path, &backup).map_err(|e| text::file_preserve_failed(locale, path.display(), e))?;
-    Ok(text::file_preserved(
-        locale,
-        path.display(),
-        backup.display(),
-        error,
-    ))
+    match fs::rename(path, &backup) {
+        Ok(()) => Preservation::Saved(backup),
+        Err(error) => Preservation::RenameFailed(error.to_string()),
+    }
 }
 
 pub fn replace(path: &Path, data: &[u8]) -> io::Result<()> {

@@ -1,6 +1,6 @@
 import { ipc, type Details, type Key, type Total } from "./ipc";
 
-import { messages, type Locale } from "./language";
+import { isLocalizedText, messages, type DisplayText, type Locale, type LocalizedText } from "./language";
 
 const HEADER = 13;
 const RETRY_MS = 100;
@@ -13,6 +13,12 @@ type Frame = { key: Key } & (
   | { kind: "exit"; code: number }
   | { kind: "event"; value: SessionEvent }
 );
+
+class StreamFailure extends Error {
+  constructor(message: string, readonly translations: LocalizedText) {
+    super(message);
+  }
+}
 
 export function decode(buffer: ArrayBuffer, locale: Locale = "ja") {
   const view = new DataView(buffer);
@@ -30,7 +36,13 @@ export function decode(buffer: ArrayBuffer, locale: Locale = "ja") {
     if (kind === 0) frames.push({ key, kind: "output", bytes });
     else if (kind === 1 && length === 4) frames.push({ key, kind: "exit", code: u32(offset - 4) });
     else if (kind === 2) frames.push({ key, kind: "event", value: JSON.parse(decoder.decode(bytes)) });
-    else throw new Error(messages[locale].invalidTerminalData);
+    else {
+      const name = Error.prototype.name;
+      throw new StreamFailure(messages[locale].invalidTerminalData, {
+        en: `${name}: ${messages.en.invalidTerminalData}`,
+        ja: `${name}: ${messages.ja.invalidTerminalData}`,
+      });
+    }
   }
   return { batch, frames };
 }
@@ -62,13 +74,13 @@ export class Stream {
     this.stopped = true;
   }
 
-  async run(report: (message: string) => void) {
+  async run(report: (message: DisplayText) => void) {
     while (!this.stopped) {
       try {
         await this.poll();
         report("");
       } catch (error) {
-        report(String(error));
+        report(error instanceof StreamFailure ? error.translations : String(error));
         await new Promise(resolve => setTimeout(resolve, RETRY_MS));
       }
     }
@@ -76,7 +88,13 @@ export class Stream {
 
   async poll() {
     const totals = Array.from(this.totals.values());
-    const buffer = await this.channel.poll(this.epoch, this.last, totals);
+    let buffer: ArrayBuffer;
+    try {
+      buffer = await this.channel.poll(this.epoch, this.last, totals);
+    } catch (error) {
+      if (isLocalizedText(error)) throw new StreamFailure(error[this.locale()], error);
+      throw error;
+    }
     if (this.stopped) return;
     const { batch, frames } = decode(buffer, this.locale());
     for (const frame of frames) {

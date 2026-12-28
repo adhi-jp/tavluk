@@ -76,7 +76,7 @@ impl Desktop {
         places
     }
 
-    fn flush(&self, win: &tauri::WebviewWindow) -> Result<(), String> {
+    fn flush(&self, win: &tauri::WebviewWindow) -> Result<(), language::LocalizedText> {
         let previous = self
             .layout
             .lock()
@@ -85,7 +85,7 @@ impl Desktop {
             .as_ref()
             .and_then(|l| l.window);
         let bounds = window::capture(win, previous);
-        self.layout.lock().unwrap().flush(bounds)
+        self.layout.lock().unwrap().flush_localized(bounds)
     }
 
     fn notify(

@@ -98,25 +98,39 @@ impl Service {
     }
 
     pub fn save(&self, settings: &Settings, url: &str, key: Option<&str>) -> Result<(), String> {
+        self.save_text(settings, url, key)
+            .map_err(|error| error.get().into())
+    }
+
+    pub(crate) fn save_text(
+        &self,
+        settings: &Settings,
+        url: &str,
+        key: Option<&str>,
+    ) -> Result<(), Text> {
         if settings.ai.as_ref().is_none_or(|ai| ai.url != url) {
-            return Err(Text::AiEndpointChanged.get().into());
+            return Err(Text::AiEndpointChanged);
         }
         let Some(key) = key else {
-            return self.delete();
+            return self.delete_text();
         };
         let key = key.trim();
         if key.is_empty() || key.contains(char::is_control) {
-            return Err(Text::AiKeyControl.get().into());
+            return Err(Text::AiKeyControl);
         }
-        let encrypted = crypt(key.as_bytes(), url, true).ok_or(Text::AiKeyEncrypt.get())?;
-        files::replace(&self.path, &encrypted).map_err(|_| Text::AiKeySave.get().into())
+        let encrypted = crypt(key.as_bytes(), url, true).ok_or(Text::AiKeyEncrypt)?;
+        files::replace(&self.path, &encrypted).map_err(|_| Text::AiKeySave)
     }
 
     pub fn delete(&self) -> Result<(), String> {
+        self.delete_text().map_err(|error| error.get().into())
+    }
+
+    pub(crate) fn delete_text(&self) -> Result<(), Text> {
         match fs::remove_file(&self.path) {
             Ok(()) => Ok(()),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(Text::AiKeyDelete.get().into()),
+            Err(_) => Err(Text::AiKeyDelete),
         }
     }
 

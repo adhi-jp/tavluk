@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use std::fs;
 use tavluk_lib::{
     folders::{Decision, Store},
+    language::Locale,
     paths::Environment,
     shell::Profile,
 };
@@ -193,7 +194,11 @@ fn an_unreadable_file_is_kept_and_leaves_every_folder_undecided() {
         let path = tmp.path().join("folders.json");
         fs::write(&path, bytes).unwrap();
         let store = Store::load(tmp.path());
-        assert!(store.warning.as_ref().unwrap().contains("folders.json"));
+        let warning = store.warning.as_ref().unwrap();
+        for locale in [Locale::En, Locale::Ja] {
+            assert!(warning.in_locale(locale).contains("folders.json"));
+        }
+        assert_ne!(warning.in_locale(Locale::En), warning.in_locale(Locale::Ja));
         assert_eq!(store.decision(&Environment::Windows, r"C:\a"), None);
         assert!(!path.exists());
         let backup = fs::read_dir(tmp.path())

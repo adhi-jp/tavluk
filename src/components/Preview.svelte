@@ -88,7 +88,7 @@
   <img alt={name} draggable="false" style:width={imageWidth + "px"} style:height={imageHeight + "px"}
     style:transform={"translate(calc(-50% + " + dx + "px), calc(-50% + " + dy + "px))"}
     src={"http://tavluk-image.localhost/" + info.id + "?v=" + picture.version}
-    onerror={() => ws.report(ws.words.imageDisplayFailed)}/>
+    onerror={() => ws.reportOperation({ key: "imageDisplayFailed" })}/>
   {#if picture.note}
     <span role="status">{picture.note === "gone" ? ws.words.imageRemoved : ws.words.imageWaiting}</span>
   {/if}

@@ -14,6 +14,7 @@ use std::{
 };
 use tavluk_lib::{
     ai::Service,
+    language::Locale,
     messages::Setting,
     settings::{Watcher, template},
     settings_edit::{Form, Outcome},
@@ -1210,6 +1211,7 @@ fn the_key_follows_the_address_that_is_valid_after_the_change() {
         outcome
             .key_error
             .unwrap()
+            .in_locale(Locale::Ja)
             .contains(STRINGS.get("endpoint_changed_fragment"))
     );
     assert!(stored(&screen).is_none());
@@ -1234,7 +1236,19 @@ fn the_key_follows_the_address_that_is_valid_after_the_change() {
     let error = outcome.key_error.unwrap();
     assert!(outcome.saved.is_some() && outcome.form.has_key);
     assert!(!outcome.form.key_fits);
-    assert!(error.contains(STRINGS.get("key_control_character_fragment")));
+    assert!(
+        error
+            .in_locale(Locale::Ja)
+            .contains(STRINGS.get("key_control_character_fragment"))
+    );
+    let wire = serde_json::to_value(error).unwrap();
+    for (locale, catalog) in [
+        ("en", include_str!("../i18n/en.json")),
+        ("ja", include_str!("../i18n/ja.json")),
+    ] {
+        let catalog: Value = serde_json::from_str(catalog).unwrap();
+        assert_eq!(wire[locale], catalog["ai"]["AiKeyControl"]);
+    }
     assert_eq!(
         outcome.form.values["notifications.ai.url"],
         b["notifications.ai.url"]
@@ -1255,7 +1269,10 @@ fn the_key_follows_the_address_that_is_valid_after_the_change() {
 
     let mut screen = Screen::new(HAND);
     let error = screen.save(json!({ "aiKey": KEY })).key_error.unwrap();
-    assert!(error.contains("api_key_command") && !error.contains(KEY));
+    for locale in [Locale::En, Locale::Ja] {
+        let message = error.in_locale(locale);
+        assert!(message.contains("api_key_command") && !message.contains(KEY));
+    }
     assert!(stored(&screen).is_none());
 
     let mut screen = Screen::new(&template());
@@ -1263,6 +1280,13 @@ fn the_key_follows_the_address_that_is_valid_after_the_change() {
     let outcome = screen.try_save(json!({"values": a, "aiKey": KEY})).unwrap();
     assert_eq!(outcome.saved.unwrap().ai.unwrap().model, "m");
     let error = outcome.key_error.unwrap();
-    assert!(error.contains(STRINGS.get("save_failed_fragment")) && !error.contains(KEY));
+    assert!(
+        error
+            .in_locale(Locale::Ja)
+            .contains(STRINGS.get("save_failed_fragment"))
+    );
+    for locale in [Locale::En, Locale::Ja] {
+        assert!(!error.in_locale(locale).contains(KEY));
+    }
     assert!(!outcome.form.has_key);
 }

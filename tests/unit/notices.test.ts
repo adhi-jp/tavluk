@@ -12,6 +12,7 @@ import { initial, moveTab, rename } from "../../src/lib/model";
 import { SettingsForm } from "../../src/lib/settings-form.svelte";
 import { settingsForm } from "./settings-file";
 import fixture from "../fixtures/notices.json";
+import operationAlerts from "../fixtures/operation-alerts.json";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
@@ -235,7 +236,7 @@ test("failure falls back to the original and warns once until success, a setting
     await finish();
     expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", fixture.labels.done, fixture.message.result] });
     expect(ws.messages).toEqual([fixture.ai.fallbackWithModelError]);
-    ws.messages = [];
+    ws.dismissAlert(ws.alerts[0]!);
     await finish();
     expect(ws.messages).toEqual([]);
     write.mockResolvedValueOnce(fixture.ai.summary).mockResolvedValueOnce("---");
@@ -243,15 +244,37 @@ test("failure falls back to the original and warns once until success, a setting
     await finish();
     expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", fixture.labels.done, fixture.message.result] });
     expect(ws.messages[0]).toContain(fixture.ai.emptyResponse);
-    ws.messages = [];
+    ws.dismissAlert(ws.alerts[0]!);
     await vi.advanceTimersByTimeAsync(1000);
     await finish();
     expect(ws.messages).toHaveLength(1);
-    ws.messages = [];
+    ws.dismissAlert(ws.alerts[0]!);
     await saveKey(ws);
     await finish();
     expect(ws.messages).toHaveLength(1);
     expect(write).toHaveBeenCalledTimes(6);
+  } finally { ws.stop(); }
+});
+
+test("an empty AI reply translates both parts of the visible warning without touching history", async () => {
+  const ws = await attachedWithAi();
+  vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({
+    preference, locale: preference === "ja" ? "ja" : "en",
+  }));
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("---");
+  try {
+    await ws.setLanguage("en");
+    const tab = terminal(ws);
+    done(tab, fixture.ai.resultMarkdown);
+    await tick();
+    const alert = ws.alerts[0]!;
+    expect(alert.text).toBe(operationAlerts.en.aiEmpty);
+    const history = ws.notices.list.map(notice => notice.text);
+
+    await ws.setLanguage("ja");
+    expect(ws.alerts).toEqual([{ id: alert.id, text: operationAlerts.ja.aiEmpty }]);
+    expect(ws.notices.list.map(notice => notice.text)).toEqual(history);
+    expect(write).toHaveBeenCalledOnce();
   } finally { ws.stop(); }
 });
 

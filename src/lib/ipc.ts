@@ -1,4 +1,4 @@
-import type { Language, LanguagePreference } from "./language";
+import type { DisplayText, Language, LanguagePreference } from "./language";
 import type { Layout, Profile } from "./model";
 import type { Letter } from "./letters.svelte";
 import type { Notice } from "./notices.svelte";
@@ -61,7 +61,7 @@ export const ipc = {
   acknowledgeClose: (id: number) => invoke<boolean>("acknowledge_close", { id }),
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
   desktop: () => invoke<{
-    language: Language; settings: Settings; layout: Layout | null; warning?: string; notices?: Notice[] | null; update: Update | null;
+    language: Language; settings: Settings; layout: Layout | null; warning?: DisplayText | null; notices?: Notice[] | null; update: Update | null;
     retained: { tab: number; group: number };
   }>("desktop"),
   setLanguage: (preference: LanguagePreference) => invoke<Language>("set_language", { preference }),

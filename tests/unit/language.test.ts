@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { render } from "svelte/server";
+import en from "../../src-tauri/i18n/en.json";
+import ja from "../../src-tauri/i18n/ja.json";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import Notices from "../../src/components/Notices.svelte";
 import { ipc, type Existing } from "../../src/lib/ipc";
@@ -172,6 +174,59 @@ test("a failed save keeps the committed language, reports the failure and allows
   expect(ws.confirm?.message).toContain(fixture.fixed.windowsPowerShell);
   expect(sidebar(ws)).toContain(fixture.en.settingsLabel);
   expect(set.mock.calls).toEqual([["en"], ["en"]]);
+});
+
+test("file preservation and layout save alerts translate in place and keep their sources", async () => {
+  const ws = new Workspace();
+  const savedSettings = ws.settings;
+  const reasons = (catalog: typeof en) => ["layout.json", "folders.json"].map(path =>
+    catalog.files.file_preserved.replace("{path}", path).replace("{backup}", path + ".broken")
+      .replace("{error}", fixture.input.diskFull)).join("\n");
+  const startup = { en: reasons(en), ja: reasons(ja) };
+  const validation = { en: en.layout.InvalidGroup, ja: ja.layout.InvalidGroup };
+  const denied = {
+    en: en.layout.layout_save_failed.replace("{error}", fixture.input.diskFull),
+    ja: ja.layout.layout_save_failed.replace("{error}", fixture.input.diskFull),
+  };
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: { preference: "en", locale: "en" }, layout: null, update: null, warning: startup,
+    settings: { ...savedSettings, errors: [validation] }, retained: { tab: 0, group: 0 },
+  });
+  vi.spyOn(ipc, "setLanguage").mockResolvedValue({ preference: "ja", locale: "ja" });
+  const save = vi.spyOn(ipc, "save").mockRejectedValueOnce(validation).mockRejectedValueOnce(denied);
+
+  try {
+    await ws.attach();
+    await expect(ws.saver!.flush(initial())).rejects.toBe(validation);
+    await expect(ws.saver!.flush()).rejects.toBe(denied);
+    expect(ws.messages).toEqual([validation.en, startup.en, validation.en, denied.en]);
+    const ids = ws.alerts.map(alert => alert.id);
+    expect(new Set(ids).size).toBe(4);
+
+    await ws.setLanguage("ja");
+    save.mockRejectedValueOnce({ ja: denied.ja, en: denied.en });
+    await expect(ws.saver!.flush()).rejects.toEqual(denied);
+    expect(ws.messages).toEqual([validation.ja, startup.ja, validation.ja, denied.ja]);
+    expect(ws.alerts.map(alert => alert.id)).toEqual(ids);
+
+    ws.settingsSaved(savedSettings);
+    expect(ws.messages).toEqual([startup.ja, validation.ja, denied.ja]);
+  } finally { ws.stop(); }
+});
+
+test("a native language save failure follows the language when a later save works", async () => {
+  const ws = new Workspace();
+  ws.ready = true;
+  const failure = {
+    en: en.language.language_save.replace("{error}", fixture.input.diskFull),
+    ja: ja.language.language_save.replace("{error}", fixture.input.diskFull),
+  };
+  vi.spyOn(ipc, "setLanguage").mockRejectedValueOnce(failure).mockResolvedValue({ preference: "en", locale: "en" });
+  await ws.setLanguage("en");
+  expect(ws.messages).toEqual([failure.ja]);
+  const id = ws.alerts[0]!.id;
+  await ws.setLanguage("en");
+  expect(ws.alerts).toEqual([{ id, text: failure.en }]);
 });
 
 test.each([

@@ -7,7 +7,11 @@ use crate::{
     shell::Profile,
 };
 use std::sync::Arc;
-use tauri::{State, async_runtime::spawn_blocking, ipc::Response};
+use tauri::{
+    State,
+    async_runtime::spawn_blocking,
+    ipc::{InvokeError, Response},
+};
 
 use crate::preview::{Checked, Choice, Location, Preview, Projects};
 type App<'a> = State<'a, Arc<Sessions>>;
@@ -108,14 +112,17 @@ pub async fn pty_poll(
     epoch: u32,
     last_batch: u32,
     totals: Vec<Total>,
-) -> Result<Response, String> {
+) -> Result<Response, InvokeError> {
     let transport = app.transport.clone();
-    blocking(move || {
+    spawn_blocking(move || {
         transport
-            .poll(epoch, last_batch, &totals)
+            .poll_text(epoch, last_batch, &totals)
             .map(Response::new)
     })
     .await
+    .map_err(InvokeError::from_error)?
+    .map_err(LocalizedText::from)
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -167,7 +174,7 @@ pub async fn paste_text() -> Result<Option<String>, String> {
 use crate::{
     Desktop,
     fonts::Font,
-    language::{Language, Locale, Preference},
+    language::{Language, Locale, LocalizedText, Preference},
     layout::Layout,
     messages::{Messages, Page, RetainedIds},
     settings::{Settings, Watcher},
@@ -198,7 +205,7 @@ pub struct Startup {
     language: Language,
     update: Option<crate::update::Card>,
     layout: Option<Layout>,
-    warning: Option<String>,
+    warning: Option<LocalizedText>,
     notices: serde_json::Value,
     retained: RetainedIds,
 }
@@ -208,12 +215,18 @@ pub fn desktop(data: Data<'_>, projects: ProjectState<'_>, messages: MessageStat
     let (layout, language, warning) = {
         let store = data.layout.lock().unwrap();
         let language = data.language.lock().unwrap();
-        let warnings: Vec<_> = [&language.warning, &store.warning, &projects.folders.warning]
+        let warnings = [&language.warning, &store.warning, &projects.folders.warning]
             .into_iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
-        let warning = (!warnings.is_empty()).then(|| warnings.join("\n"));
+            .flatten();
+        let warning = warnings.clone().next().map(|_| {
+            LocalizedText::new(|locale| {
+                warnings
+                    .clone()
+                    .map(|warning| warning.in_locale(locale))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+        });
         (store.current.clone(), language.current, warning)
     };
     let retained = messages
@@ -232,15 +245,17 @@ pub fn desktop(data: Data<'_>, projects: ProjectState<'_>, messages: MessageStat
 }
 
 #[tauri::command]
-pub async fn set_language(data: Data<'_>, preference: Preference) -> Result<Language, String> {
+pub async fn set_language(data: Data<'_>, preference: Preference) -> Result<Language, InvokeError> {
     let data = data.inner().clone();
-    blocking(move || {
+    spawn_blocking(move || {
         let mut store = data.language.lock().unwrap();
         let language = store.save(preference, Locale::system())?;
         language.locale.apply();
-        Ok(language)
+        Ok::<_, LocalizedText>(language)
     })
     .await
+    .map_err(InvokeError::from_error)?
+    .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -281,16 +296,16 @@ pub async fn save_layout(
     epoch: u32,
     layout: Option<Layout>,
     flush: bool,
-) -> Result<(), String> {
+) -> Result<(), InvokeError> {
     let data = data.inner().clone();
     let transport = app.transport.clone();
     let messages = messages.inner().clone();
-    blocking(move || {
+    spawn_blocking(move || {
         if let Some(layout) = layout {
             let update = || {
                 let mut store = data.layout.lock().unwrap();
-                transport.check(epoch)?;
-                store.update(layout)
+                transport.check_epoch(epoch)?;
+                store.update_text(layout).map_err(LocalizedText::from)
             };
             if let Some(messages) = messages {
                 messages.update_layout(update)?;
@@ -301,32 +316,33 @@ pub async fn save_layout(
         if flush {
             data.flush(&window)?;
         }
-        Ok(())
+        Ok::<_, LocalizedText>(())
     })
     .await
+    .map_err(InvokeError::from_error)?
+    .map_err(Into::into)
 }
 
-/// Works on the settings and resumes the checks for updates if they are on again.
-fn with_settings<T>(
-    data: &Desktop,
-    task: impl FnOnce(&mut Watcher) -> Result<T, String>,
-) -> Result<T, String> {
+/// Applies settings changes to running services.
+fn with_settings<T>(data: &Desktop, task: impl FnOnce(&mut Watcher) -> T) -> T {
     let mut watcher = data.settings.lock().unwrap();
     let was_enabled = watcher.auto_update();
-    let result = task(&mut watcher)?;
-    if !was_enabled
-        && watcher.auto_update()
-        && let Some(service) = &data.update
-    {
+    let result = task(&mut watcher);
+    let resume = !was_enabled && watcher.auto_update();
+    drop(watcher);
+    if resume && let Some(service) = &data.update {
         service.resume_checks();
     }
-    Ok(result)
+    result
 }
 
 #[tauri::command]
-pub async fn refresh_settings(data: Data<'_>) -> Result<Option<Settings>, String> {
+pub async fn refresh_settings(data: Data<'_>) -> Result<Option<Settings>, InvokeError> {
     let data = data.inner().clone();
-    blocking(move || with_settings(&data, Watcher::refresh)).await
+    spawn_blocking(move || with_settings(&data, Watcher::refresh))
+        .await
+        .map_err(InvokeError::from_error)?
+        .map_err(Into::into)
 }
 
 #[tauri::command]

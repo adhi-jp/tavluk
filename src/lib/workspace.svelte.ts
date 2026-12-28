@@ -10,19 +10,21 @@ import { Previews } from "./preview.svelte";
 import { Search } from "./search.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
 import { label, next } from "./attention";
-import { defaults, type Preset, type Settings } from "./settings";
+import { defaults, type Preset, type Settings, type SettingsWarning } from "./settings";
 import type { Section } from "./settings-form.svelte";
 import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
   type Entry, type Group, type Launch, type Layout, type Profile } from "./model";
 import { environment, placeOf, type Place } from "./places";
 import { createKeymap, globalAction, keyName, type Action, type KeyProblem } from "./keys";
-import { startupLanguage, messages, type Language, type LanguagePreference, type Messages } from "./language";
+import { displayText, isLocalizedText, startupLanguage, messages, textIdentity,
+  type DisplayText, type Language, type LanguagePreference, type Messages } from "./language";
+import { OpenTabError, operationTabName, operationText, type OperationMessage } from "./operation-message";
 
 type Confirmation = { message: string; action: string; accept: () => void; cancel?: () => void; detail?: string;
   place?: string; note?: string };
 // What the dialog starts with. checked: it begins with the question about trust.
-type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string };
+type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string | OperationMessage };
 // field: the field of the key for the AI gets the focus.
 type Configuring = { section: Section; field?: "key"; unsaved?: () => boolean };
 type Tool = "search" | "git" | "commit";
@@ -32,7 +34,19 @@ type CommitRequest = {
 };
 export type View = Tool | "image";
 type Alert = { id: string; text: string };
+type AlertMessage = { id: string; contents: DisplayText } | { id: string; operation: OperationMessage };
+type AlertSource = "message" | "startup" | "layout" | "language";
 const lettersAlertId = "letters";
+const emptyAiReply = Symbol();
+
+function warningId(warning: SettingsWarning) {
+  return "settings:" + textIdentity(warning);
+}
+
+function keyProblem(problem: KeyProblem, words: Messages) {
+  if (problem.kind === "double") return words.doubleKey(problem.first, problem.action, problem.key);
+  return problem.kind === "wrong" ? words.wrongKey(problem.action) : words.unknownKey(problem.action);
+}
 
 export class Workspace implements Actions {
   language = $state.raw<Language>(startupLanguage(globalThis.window?.navigator?.language ?? "ja"));
@@ -59,7 +73,12 @@ export class Workspace implements Actions {
   update = $derived(this.ready && this.settings.auto_update ? this.pendingUpdate : null);
   quitting = $state(false);
   focused = $state(false);
-  messages = $state<string[]>([]);
+  private alertMessages = $state.raw<AlertMessage[]>([]);
+  private messageAlerts = $derived(this.alertMessages.map(alert => ({
+    id: alert.id,
+    text: "operation" in alert ? operationText(alert.operation, this.words) : displayText(alert.contents, this.locale),
+  })));
+  messages = $derived(this.messageAlerts.map(alert => alert.text));
   confirm = $state.raw<Confirmation>();
   creating = $state.raw<NewTab>();
   configuring = $state.raw<Configuring>();
@@ -84,23 +103,31 @@ export class Workspace implements Actions {
   // If a queued state is cancelled, only an unseen message may stay in Windows.
   private sending = new Map<number, "message" | "remove" | "empty">();
   private notified = new Map<number, Status | "message">();
-  private readError?: string;
+  private readError: SettingsWarning | null = null;
   private stopped = false;
 
-  report = (reason: unknown) => {
-    const message = String(reason);
-    if (!this.messages.includes(message)) this.messages.push(message);
+  report = (reason: unknown) => { this.reportWarning(String(reason)); };
+
+  reportWarning = (contents: DisplayText, source: AlertSource = "message") => {
+    this.addAlert({ id: source + ":" + textIdentity(contents), contents });
   };
+
+  reportOperation(operation: OperationMessage) {
+    this.addAlert({ id: "operation:" + JSON.stringify(operation), operation });
+  }
+
+  private addAlert(alert: AlertMessage) {
+    if (!this.alertMessages.some(message => message.id === alert.id)) {
+      this.alertMessages = [...this.alertMessages, alert];
+    }
+  }
 
   letters = new Letters();
   alerts = $derived.by(() => {
-    const alerts = this.messages.map(text => ({ id: "message:" + text, text }));
     const reason = this.letters.error;
-    if (reason !== undefined) {
-      const message = this.words.lettersFailed;
-      alerts.push({ id: lettersAlertId, text: reason ? `${message} ${reason}` : message });
-    }
-    return alerts;
+    if (reason === undefined) return this.messageAlerts;
+    const message = this.words.lettersFailed;
+    return [...this.messageAlerts, { id: lettersAlertId, text: reason ? `${message} ${reason}` : message }];
   });
   search = new Search(this);
   previews = new Previews(this.report);
@@ -116,7 +143,7 @@ export class Workspace implements Actions {
 
   dismissAlert(alert: Alert) {
     if (alert.id === lettersAlertId) this.letters.error = undefined;
-    else this.messages = this.messages.filter(message => message !== alert.text);
+    else this.alertMessages = this.alertMessages.filter(message => message.id !== alert.id);
   }
 
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true) {
@@ -131,7 +158,7 @@ export class Workspace implements Actions {
     if (kind === "web") {
       void ipc.openWeb(target).catch(this.report);
     } else if (kind === "refused" || (osc && kind === "relative" && /^[a-z][a-z0-9+.-]*:/i.test(target))) {
-      this.report(this.words.refusedLink);
+      this.reportOperation({ key: "refusedLink" });
     } else {
       void this.openImage(location, candidates).catch(this.report);
     }
@@ -222,7 +249,7 @@ export class Workspace implements Actions {
   chooseImage() {
     if (this.active?.kind === "notices") return;
     if (this.active) this.openingImage = this.sessions.get(this.active.id);
-    if (!this.openingImage) this.report(this.words.startToOpenImage);
+    if (!this.openingImage) this.reportOperation({ key: "startToOpenImage" });
   }
 
   async openImage(location: Location, candidates: string[]) {
@@ -282,23 +309,31 @@ export class Workspace implements Actions {
     void tick().then(() => this.focus());
   }
 
-  private replaceMessages(previous: string[], current: string[]) {
-    this.messages = this.messages.filter(m => !previous.includes(m) || current.includes(m));
-    for (const message of current) if (!previous.includes(message)) this.report(message);
+  private replaceWarnings(errors: SettingsWarning[], readError: SettingsWarning | null) {
+    const previous = new Set(this.settings.errors.map(warningId));
+    if (this.readError !== null) previous.add(warningId(this.readError));
+    const current = new Map(errors.map(warning => [warningId(warning), warning]));
+    if (readError !== null) current.set(warningId(readError), readError);
+
+    const retained = this.alertMessages.filter(({ id }) => !previous.has(id) || current.has(id));
+    const added: AlertMessage[] = [];
+    for (const [id, contents] of current) {
+      if (!previous.has(id)) added.push({ id, contents });
+    }
+    if (added.length || retained.length !== this.alertMessages.length) this.alertMessages = [...retained, ...added];
+    this.readError = readError;
   }
 
-  private apply(settings: Settings) {
+  private apply(settings: Settings, readError = this.readError) {
     this.writingState = { failed: false };
     if (settings.terminal.font_size !== this.settings.terminal.font_size) this.size = undefined;
     if (!settings.enabled) for (const id of this.notified.keys()) this.dismiss(id);
-    const errors = [...settings.errors, ...createKeymap(settings.keys).problems.map(problem => this.keyProblem(problem))];
-    this.replaceMessages(this.settings.errors, errors);
+    const keyWarnings = createKeymap(settings.keys).problems.map(problem => ({
+      en: keyProblem(problem, messages.en), ja: keyProblem(problem, messages.ja),
+    }));
+    const errors = [...settings.errors, ...keyWarnings];
+    this.replaceWarnings(errors, readError);
     this.settings = { ...settings, errors };
-  }
-
-  private keyProblem(problem: KeyProblem) {
-    if (problem.kind === "double") return this.words.doubleKey(problem.first, problem.action, problem.key);
-    return problem.kind === "wrong" ? this.words.wrongKey(problem.action) : this.words.unknownKey(problem.action);
   }
 
   withKey(text: string, action: Action) {
@@ -316,7 +351,8 @@ export class Workspace implements Actions {
     else this.writingState = { failed: false };
   }
 
-  async setLanguage(preference: LanguagePreference, failed: (error: unknown) => void = this.report) {
+  async setLanguage(preference: LanguagePreference, failed = (error: unknown) =>
+    this.reportWarning(isLocalizedText(error) ? error : String(error), "language")) {
     if (!this.ready || this.savingLanguage || this.quitting || this.stopped ||
         preference === this.language.preference) return;
     this.savingLanguage = true;
@@ -341,7 +377,7 @@ export class Workspace implements Actions {
       this.apply(data.settings);
       // An event may have already superseded the desktop snapshot.
       this.pendingUpdate ??= data.update;
-      if (data.warning) this.report(data.warning);
+      if (data.warning) this.reportWarning(data.warning, "startup");
       this.layout = restore(data.layout, attached.sessions, this.locale);
       this.nextId = Math.max(this.nextId, data.retained.tab + 1);
       this.nextGroup = Math.max(this.nextGroup, data.retained.group + 1);
@@ -361,7 +397,7 @@ export class Workspace implements Actions {
         }
       }
       for (const n of this.notices.list) this.nextId = Math.max(this.nextId, n.tab + 1);
-      this.saver = new Saver(attached.epoch, this.report);
+      this.saver = new Saver(attached.epoch, error => this.reportWarning(error, "layout"));
       this.seen();
       await this.sessions.connect();
       this.ready = true;
@@ -370,7 +406,7 @@ export class Workspace implements Actions {
         if (this.active && !this.quitting) this.sessions.get(this.active.id)?.git.interval(this.focused);
       }, 10000);
     } catch (e) {
-      this.report(this.words.connectionFailed + " " + e);
+      this.reportOperation({ key: "connectionFailed", detail: String(e) });
     }
   }
 
@@ -380,17 +416,10 @@ export class Workspace implements Actions {
     try {
       await this.saver?.flush().catch(() => {});
       const updated = await ipc.settings();
-      if (this.readError) {
-        this.replaceMessages([this.readError], []);
-        this.readError = undefined;
-      }
-      if (updated) this.apply(updated);
+      if (updated) this.apply(updated, null);
+      else if (this.readError !== null) this.replaceWarnings(this.settings.errors, null);
     } catch (e) {
-      const message = String(e);
-      if (message !== this.readError) {
-        this.replaceMessages(this.readError ? [this.readError] : [], [message]);
-        this.readError = message;
-      }
+      this.replaceWarnings(this.settings.errors, isLocalizedText(e) ? e : String(e));
     } finally { this.checking = false; }
   }
 
@@ -437,7 +466,7 @@ export class Workspace implements Actions {
   notificationError = () => {
     if (this.noticeFailed) return;
     this.noticeFailed = true;
-    this.report(this.words.noticesFailed);
+    this.reportOperation({ key: "noticesFailed" });
   };
 
   private notice(id: number, value: Toast | null) {
@@ -497,14 +526,15 @@ export class Workspace implements Actions {
       const result = await ipc.writeNotice(answer);
       if (result !== null) {
         generated = tidy(result, this.locale);
-        if (!generated) throw this.words.emptyAiReply;
+        if (!generated) throw emptyAiReply;
         this.notices.generated(entry.id, generated);
         state.failed = false;
       }
     } catch (error) {
       if (state === this.writingState && !state.failed) {
         state.failed = true;
-        this.report(this.words.aiNoticeFailed + " " + error);
+        this.reportOperation(error === emptyAiReply ? { key: "aiNoticeFailed", cause: "empty" }
+          : { key: "aiNoticeFailed", cause: "external", detail: String(error) });
       }
     } finally {
       this.writing.delete(entry.tab);
@@ -539,7 +569,7 @@ export class Workspace implements Actions {
 
   failed(tab: Tab, error: unknown, droppedInput: boolean) {
     const entry = this.tabs.find(t => t.id === tab.key.id);
-    this.report(this.words.terminalStartFailed(entry?.name ?? this.words.terminal) + " " + error);
+    this.reportOperation({ key: "terminalStartFailed", name: operationTabName(entry), detail: String(error) });
     void this.sessions.close(tab).catch(this.report);
     if (!droppedInput && this.layout.active === tab.key.id) void tick().then(() => this.focus());
   }
@@ -666,7 +696,7 @@ export class Workspace implements Actions {
     if (this.quitting) return false;
     // A shell that is still starting can delay the paste until the user does something else.
     if (this.active?.id !== tab.key.id || !this.canFocus()) {
-      this.report(this.words.pasteDropped);
+      this.reportOperation({ key: "pasteDropped" });
       return false;
     }
     const lines = text.split(/\r\n|\n|\r/);
@@ -723,7 +753,7 @@ export class Workspace implements Actions {
   }
 
   // Without a usable place, the dialog starts with the closest one.
-  private profilePlace({ shell, directory }: Preset): { place: Place; usable: boolean; problem?: string } {
+  private profilePlace({ shell, directory }: Preset): { place: Place; usable: boolean; problem?: OperationMessage } {
     const start = this.settings.new_tab;
     if (directory) return { place: { shell: shell ?? start.shell, directory }, usable: true };
     const entry = this.active;
@@ -734,14 +764,14 @@ export class Workspace implements Actions {
       const target = shell ?? start.shell;
       return {
         place: { shell: target, directory: environment(target) === environment(start.shell) ? start.directory : "~" },
-        usable: false, problem: other && entry?.kind !== "notices" ? this.words.otherEnvironment : undefined,
+        usable: false, problem: other && entry?.kind !== "notices" ? { key: "otherEnvironment" } : undefined,
       };
     }
     const place = {
       shell: shell ?? own!, directory: tab?.cwd ?? entry.directory,
       reported: !!tab && (!tab.stale || tab.cwd !== entry.directory),
     };
-    return tab?.stale ? { place, usable: false, problem: this.words.folderUnknown } : { place, usable: true };
+    return tab?.stale ? { place, usable: false, problem: { key: "folderUnknown" } } : { place, usable: true };
   }
 
   async openProfile(preset: Preset) {
@@ -752,27 +782,28 @@ export class Workspace implements Actions {
       this.creating = { group, preset, place, problem };
       return;
     }
-    const request: NewTab = { group, preset, place };
     let checked: Checked | undefined;
+    let refusal: string | undefined;
     this.openingProfile = true;
     try { checked = await this.checkPlace(place, place.reported); }
-    catch (error) { request.problem = String(error); }
+    catch (error) { refusal = String(error); }
     this.openingProfile = false;
     const { shell, directory } = place;
-    if (!this.layout.groups.includes(group)) this.report(this.words.groupRemoved);
-    else if (this.quitting || this.confirm || this.creating) this.report(this.words.retryProfile);
+    if (!this.layout.groups.includes(group)) this.reportOperation({ key: "groupRemoved" });
+    else if (this.quitting || this.confirm || this.creating) this.reportOperation({ key: "retryProfile" });
     else if (checked && !checked.undecided) {
       this.open({ shell, directory, command: preset.command, name: preset.name }, checked, group);
-    } else if (this.canFocus()) this.creating = { ...request, checked };
-    else this.report(request.problem ?? this.words.retryProfile);
+    } else if (this.canFocus()) this.creating = { group, preset, place, problem: refusal, checked };
+    else if (refusal !== undefined) this.report(refusal);
+    else this.reportOperation({ key: "retryProfile" });
   }
 
   // The caller has asked the user if the place is undecided.
   open(launch: Launch, checked: Checked, group: Group, trusted?: boolean) {
-    if (!this.layout.groups.includes(group)) throw new Error(this.words.groupRemoved);
+    if (!this.layout.groups.includes(group)) throw new OpenTabError("groupRemoved", this.words);
     // The folder can disappear while the user answers. WSL would then start in another one.
     const id = this.create({ ...launch, directory: checked.directory }, group, !checked.undecided);
-    if (id === undefined) throw new Error(this.words.retryOpen);
+    if (id === undefined) throw new OpenTabError("retryOpen", this.words);
     void this.remember(checked, trusted);
     return id;
   }
@@ -854,7 +885,7 @@ export class Workspace implements Actions {
       remove(this.layout, entry.id);
       this.search.selectionChanged();
       this.seen();
-      if (tab) void this.sessions.close(tab).catch(e => this.report(this.words.terminalCloseFailed + " " + e));
+      if (tab) void this.sessions.close(tab).catch(e => this.reportOperation({ key: "terminalCloseFailed", detail: String(e) }));
       if (this.layout.active !== previous) this.afterSelection(this.layout.active, true, false);
       else {
         const selection = this.selection;

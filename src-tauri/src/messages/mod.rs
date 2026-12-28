@@ -3,7 +3,7 @@ mod desk;
 pub use desk::{Place, RetainedIds, Setting};
 
 use crate::{
-    language::{Locale, fixed::desk as wording},
+    language::{Locale, LocalizedText, fixed::desk as wording},
     pty::transport::Key,
     settings::Watcher,
     status::State,
@@ -219,8 +219,8 @@ impl Messages {
     // Serialize the in-memory update and its snapshot with all other sweeps.
     pub(crate) fn update_layout(
         &self,
-        update: impl FnOnce() -> Result<(), String>,
-    ) -> Result<(), String> {
+        update: impl FnOnce() -> Result<(), LocalizedText>,
+    ) -> Result<(), LocalizedText> {
         let service = &self.service;
         if service.stopped() || service.room.is_poisoned() {
             return update();
@@ -910,6 +910,18 @@ fn a_hook_checks_for_work_when_its_pipe_is_ready() {
 mod layout_saves {
     use super::*;
 
+    mod test_data {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/strings.rs"
+        ));
+    }
+
+    static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/unit-messages.json"
+    )));
+
     // Without a watcher thread, only a save or an explicit sweep can observe the layout.
     fn without_watch(dir: &Path, layout: Arc<Mutex<BTreeMap<u32, Place>>>) -> Messages {
         std::fs::write(dir.join("tavluk.toml"), "[agents]\nmessages = 'group'").unwrap();
@@ -954,7 +966,7 @@ mod layout_saves {
             };
             let send = Tool::Send {
                 to: "a2",
-                text: "hello",
+                text: STRINGS.get("payload.hello"),
                 time: stamp(),
             };
             room.desk.call("1", caller(), send, now).unwrap();
@@ -964,7 +976,7 @@ mod layout_saves {
                 else {
                     panic!()
                 };
-                assert_eq!(reply["messages"][0]["text"], "hello");
+                assert_eq!(reply["messages"][0]["text"], STRINGS.get("payload.hello"));
                 (id, got)
             })
         });
@@ -1052,8 +1064,9 @@ mod layout_saves {
         let layout = tabs();
         let messages = without_watch(dir.path(), layout.clone());
         layout.lock().unwrap().get_mut(&1).unwrap().group_id = 9;
-        let result = messages.update_layout(|| Err("stale epoch".into()));
-        assert_eq!(result, Err("stale epoch".into()));
+        let outdated = crate::language::Text::PageOutdated;
+        let result = messages.update_layout(|| Err(outdated.into()));
+        assert_eq!(result, Err(outdated.into()));
         assert_eq!(messages.retained_ids().group, 1);
     }
 
@@ -1062,7 +1075,7 @@ mod layout_saves {
         fn poison<T>(lock: &Mutex<T>) {
             let _ = std::panic::catch_unwind(|| {
                 let _guard = lock.lock().unwrap();
-                panic!("poison the lock");
+                panic!("{}", STRINGS.get("poison_lock"));
             });
             assert!(lock.is_poisoned());
         }

@@ -152,8 +152,12 @@ struct Inner {
 
 impl Inner {
     fn check(&self, epoch: u32) -> Result<(), String> {
+        self.check_epoch(epoch).map_err(|error| error.get().into())
+    }
+
+    fn check_epoch(&self, epoch: u32) -> Result<(), Text> {
         if self.epoch != epoch {
-            Err(Text::PageOutdated.get().into())
+            Err(Text::PageOutdated)
         } else {
             Ok(())
         }
@@ -266,6 +270,10 @@ impl Transport {
         self.inner.lock().unwrap().check(epoch)
     }
 
+    pub(crate) fn check_epoch(&self, epoch: u32) -> Result<(), Text> {
+        self.inner.lock().unwrap().check_epoch(epoch)
+    }
+
     pub(super) fn detach(&self) {
         self.inner.lock().unwrap().epoch += 1;
         self.changed.notify_all();
@@ -338,19 +346,29 @@ impl Transport {
     }
 
     pub fn poll(&self, epoch: u32, last: u32, totals: &[Total]) -> Result<Vec<u8>, String> {
+        self.poll_text(epoch, last, totals)
+            .map_err(|error| error.get().into())
+    }
+
+    pub(crate) fn poll_text(
+        &self,
+        epoch: u32,
+        last: u32,
+        totals: &[Total],
+    ) -> Result<Vec<u8>, Text> {
         let mut inner = self.inner.lock().unwrap();
-        inner.check(epoch)?;
+        inner.check_epoch(epoch)?;
         inner.ack(totals);
         self.changed.notify_all();
         let deadline = Instant::now() + IDLE;
         loop {
-            inner.check(epoch)?;
+            inner.check_epoch(epoch)?;
             // A retry may already have been waiting when another poll took the batch.
             if last != inner.last {
                 return if last.wrapping_add(1) == inner.last && !inner.kept.is_empty() {
                     Ok(inner.kept.clone())
                 } else {
-                    Err(Text::OutputSequenceMismatch.get().into())
+                    Err(Text::OutputSequenceMismatch)
                 };
             }
             let now = Instant::now();
@@ -366,8 +384,23 @@ impl Transport {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-transport.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::language::{Locale, LocalizedText};
     use crate::status::State;
     use std::{sync::Arc, thread};
 
@@ -389,11 +422,27 @@ mod tests {
     }
 
     #[test]
+    fn poll_failures_provide_each_translation() {
+        let transport = Transport::default();
+        let (epoch, _) = transport.attach();
+        for (epoch, last, expected) in [
+            (epoch.wrapping_add(1), 0, Text::PageOutdated),
+            (epoch, 2, Text::OutputSequenceMismatch),
+        ] {
+            let error = LocalizedText::from(transport.poll_text(epoch, last, &[]).unwrap_err());
+            for locale in [Locale::En, Locale::Ja] {
+                assert_eq!(error.in_locale(locale), expected.in_locale(locale));
+            }
+        }
+    }
+
+    #[test]
     fn a_notice_for_the_matching_generation_survives_reattachment() {
         let t = Transport::default();
         t.attach();
         t.add(key(1));
-        let notice = Event::Notice(crate::message::Message::new("", "hello").unwrap());
+        let notice =
+            Event::Notice(crate::message::Message::new("", STRINGS.get("notice_text")).unwrap());
         assert!(!t.event(key(2), notice.clone()));
         assert!(!t.event(
             Key {
@@ -407,7 +456,7 @@ mod tests {
         let batch = t.poll(epoch, 0, &[]).unwrap();
         assert_eq!(
             frames(&batch),
-            [(1, EVENT, br#"{"notice":{"text":"hello"}}"#.as_slice())]
+            [(1, EVENT, STRINGS.get("notice_frame").as_bytes())]
         );
         let (_, screens) = t.attach();
         assert_eq!(screens[&1].status, Details::default());
@@ -436,7 +485,7 @@ mod tests {
         let details = Details {
             state: State::Blocked,
             kind: Some("auth".into()),
-            msg: Some("猫".into()),
+            msg: Some(STRINGS.get("authentication_message").into()),
         };
         t.publish(key(1), bytes, vec![(bytes.len(), Event::State(details))]);
         t.poll(epoch, 0, &[]).unwrap();
@@ -449,7 +498,7 @@ mod tests {
         assert_eq!(
             serde_json::to_value(&screens[&1]).unwrap(),
             serde_json::json!({
-                "modes":"\x1b[?2004h", "exited":false, "state":"blocked", "kind":"auth", "msg":"猫"
+                "modes":"\x1b[?2004h", "exited":false, "state":"blocked", "kind":"auth", "msg":STRINGS.get("authentication_message")
             })
         );
         assert_eq!(screens[&2].modes, "");

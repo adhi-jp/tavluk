@@ -4,6 +4,22 @@ import { resources } from "./locales/resources";
 export type Locale = "en" | "ja";
 export type LanguagePreference = "system" | Locale;
 export type Language = { preference: LanguagePreference; locale: Locale };
+export type LocalizedText = Record<Locale, string>;
+export type DisplayText = string | LocalizedText;
+
+export function isLocalizedText(value: unknown): value is LocalizedText {
+  return typeof value === "object" && value !== null &&
+    "en" in value && typeof value.en === "string" && "ja" in value && typeof value.ja === "string";
+}
+
+export function displayText(value: DisplayText, locale: Locale) {
+  return typeof value === "string" ? value : value[locale];
+}
+
+export function textIdentity(value: DisplayText) {
+  return JSON.stringify(typeof value === "string" ? value : [value.en, value.ja]);
+}
+
 // Only used while connecting. The desktop supplies the saved preference and Windows UI language.
 export function startupLanguage(language: string): Language {
   return { preference: "system", locale: /^ja(-|$)/i.test(language) ? "ja" : "en" };
