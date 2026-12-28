@@ -439,11 +439,11 @@ export class Workspace implements Actions {
     return this.focused && this.layout.active === id;
   }
 
-  seen() {
+  seen(explicit = false) {
     const id = this.layout.active;
     if (id === null || !this.looking(id)) return;
-    this.sessions.get(id)?.seen();
-    this.notices.read(id);
+    this.sessions.get(id)?.seen(explicit);
+    this.notices.read(id, explicit);
     this.dismiss(id);
   }
 
@@ -596,7 +596,7 @@ export class Workspace implements Actions {
   private showTab(id: number, focus: boolean) {
     select(this.layout, id);
     this.search.selectionChanged();
-    this.seen();
+    this.seen(true);
     this.afterSelection(id, focus, true);
   }
 

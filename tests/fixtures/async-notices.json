@@ -1,0 +1,17 @@
+{
+  "headings": {
+    "en": { "reply": "Reply card question", "ordinary": "Question" },
+    "ja": { "reply": "返信カードの質問", "ordinary": "質問" }
+  },
+  "question": "Question: `alpha` **beta**",
+  "body": "`alpha` **beta**",
+  "completion": "**gamma**",
+  "displayed": "gamma",
+  "other": "delta",
+  "prompts": [
+    "Approval requested: `alpha`",
+    "Approval requested by alpha",
+    "Codex wants to edit alpha",
+    "Plan mode prompt: alpha"
+  ]
+}

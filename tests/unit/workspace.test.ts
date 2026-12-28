@@ -1073,7 +1073,7 @@ test("focus and visibility control unread state, agent text can be disabled and 
   a.event({ state: "blocked", kind: "question" });
   await vi.advanceTimersByTimeAsync(300);
   expect(notice).toHaveBeenLastCalledWith(1, { lines: ["A", "質問"] });
-  expect(ws.notices.list[0]?.label).toBe("認証待ち");
+  expect(ws.notices.list[0]).toMatchObject({ label: fixture.notice.question, kind: "question", unread: true });
   ws.layout.groups[0]!.collapsed = true;
   ws.attention();
   expect(ws.active?.id).toBe(1);

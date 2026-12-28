@@ -5,7 +5,7 @@ import { InputQueue } from "./input";
 import { Stream, type Receiver, type SessionEvent } from "./stream";
 
 import { label, notifies, Output } from "./attention";
-import { blocked, tidy, untitled } from "./notice-text";
+import { blocked, isPrompt, isQuestion, noticeLimit, tidy, untitled } from "./notice-text";
 import type { Entry } from "./model";
 import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
@@ -15,12 +15,26 @@ import type { Font } from "./settings";
 import { createKeymap, type Keymap } from "./keys";
 
 const standardKeys = createKeymap({});
+const noticePairMs = 300;
 
 export type Notification = {
   state: boolean; label: string; text?: string; agentText?: string; answer?: string;
   seen?: boolean; focused?: boolean;
   status?: Status; kind?: Details["kind"]; heading?: "question";
 };
+
+function permissionWait(state: Status | undefined, kind: Details["kind"]) {
+  return state === "blocked" && (kind === undefined || kind === "permission");
+}
+
+function canBecomeQuestion(state: Status | undefined, kind: Details["kind"]) {
+  return state === "blocked" && kind !== "question";
+}
+
+function canPair(message: Pick<Notification, "heading" | "text">, status: Status | undefined, kind: Details["kind"]) {
+  if (message.heading === "question") return status === "blocked" && kind === "question";
+  return !message.text || !isPrompt(message.text) || permissionWait(status, kind);
+}
 
 export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true): void;
@@ -79,8 +93,9 @@ export class Tab implements Receiver {
   private deadline?: number;
   private timer?: ReturnType<typeof setTimeout>;
   private output = new Output();
-  private answer?: string;
-  private waiting?: { notice: Notification; pairOnly: boolean; timer: ReturnType<typeof setTimeout> };
+  private answer?: { text: string };
+  private waiting?: { notice: Notification; pairOnly: boolean; timer: ReturnType<typeof setTimeout>; questions: Notification[] };
+  private watchedWait?: { focused: true; until: number };
 
   constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
               private readonly entry?: Entry, private readonly actions?: Actions,
@@ -200,18 +215,22 @@ export class Tab implements Receiver {
     this.display!.terminal.write(bytes, done);
   }
 
-  seen() {
+  seen(explicit = false) {
     this.outputUnread = false;
-    this.stateNotice = undefined;
-    if (this.waiting) this.waiting.notice.seen = true;
+    if (explicit || this.state !== "blocked" || this.kind !== "question") this.stateNotice = undefined;
+    if (this.waiting) {
+      if (explicit || !isQuestion(this.waiting.notice)) this.waiting.notice.seen = true;
+      if (explicit) for (const question of this.waiting.questions) question.seen = true;
+    }
   }
 
   // Codex can send the untitled message and its state in either order.
   private waitForPair(notice: Notification) {
-    if (this.actions?.looking(this.key.id)) notice.seen = true;
+    notice.focused ??= this.actions?.focused;
+    if (!isQuestion(notice) && this.actions?.looking(this.key.id)) notice.seen = true;
     // A completion already in view is useful only to identify a trailing reply.
     const pairOnly = notice.state && !!notice.seen;
-    this.waiting = { notice, pairOnly, timer: setTimeout(() => this.flushNotice(), 300) };
+    this.waiting = { notice, pairOnly, questions: [], timer: setTimeout(() => this.flushNotice(), noticePairMs) };
   }
 
   private takeNotice() {
@@ -219,74 +238,118 @@ export class Tab implements Receiver {
     if (!waiting) return;
     clearTimeout(waiting.timer);
     this.waiting = undefined;
-    return waiting.notice;
+    return waiting;
   }
 
   private flushNotice() {
-    const pairOnly = this.waiting?.pairOnly;
-    const notice = this.takeNotice();
-    if (!notice || pairOnly) return;
-    if (!notice.state && notice.text) Object.assign(notice, untitled(notice.text));
-    this.actions?.notify(this, notice);
+    const pending = this.takeNotice();
+    if (!pending) return;
+    if (!pending.pairOnly) this.actions?.notify(this, pending.notice);
+    for (const question of pending.questions) this.actions?.notify(this, question);
   }
 
-  private join(notice: Notification, text: string, answer?: string) {
+  private join(notice: Notification, text: string, questions: Notification[], answer?: string) {
     // With a Stop answer waiting, the message belongs to another program.
     if (this.state === "done" && !answer) {
-      notice.answer = text;
+      // Timing can associate local display text, never authorize an AI request.
       notice.text = tidy(text, this.locale) || undefined;
     } else {
       notice.text = this.state === "blocked" ? blocked(text, true) : text;
     }
     this.actions?.notify(this, notice);
+    for (const question of questions) this.actions?.notify(this, question);
   }
 
   event(value: SessionEvent) {
     if ("state" in value) {
-      const notify = notifies(this.state, value.state, !!this.actions?.looking(this.key.id));
-      const answer = this.answer;
+      const answer = this.answer?.text ? this.answer : undefined;
       const changed = value.state !== this.state;
-      if (changed) {
-        // A pending report still belongs in history, but can no longer alert.
+      const questionWait = value.state === "blocked" && value.kind === "question";
+      const upgraded = questionWait && canBecomeQuestion(this.state, this.kind);
+      const notify = upgraded || notifies(this.state, value.state, !!this.actions?.looking(this.key.id));
+      const splitAnswer = changed && value.state === "done" && !value.msg && !answer;
+      const watchedEnd = !notify && !splitAnswer && (value.state === "done" || value.state === "error");
+      const watched = this.watchedWait;
+      let firstWait: Pick<Notification, "focused"> | undefined =
+        upgraded && watched && performance.now() < watched.until ? watched : undefined;
+      if (changed || upgraded) {
+        this.watchedWait = undefined;
+        if (!notify && canBecomeQuestion(value.state, value.kind)) {
+          // A wait already visible in the terminal has no notification to pair.
+          this.watchedWait = { focused: true, until: performance.now() + noticePairMs };
+        }
         this.stateNotice = undefined;
-        if (this.waiting?.notice.state) this.flushNotice();
+        const question = notify && questionWait && !value.msg ? this.waiting?.questions.pop() : undefined;
+        const prior = this.waiting?.notice;
+        if (upgraded && prior?.state && canBecomeQuestion(prior.status, prior.kind)) {
+          // A pending report describes the same wait. Use the more specific kind.
+          const pending = this.takeNotice()!;
+          firstWait = pending.notice;
+          for (const other of pending.questions) this.actions?.notify(this, other);
+        } else if (question || prior?.state || value.state === "working" || watchedEnd) this.flushNotice();
+        if (question) this.waitForPair(question);
         this.output = new Output();
         this.answer = undefined;
       }
       this.state = value.state;
       this.kind = value.kind;
       this.msg = value.msg;
-      const splitAnswer = changed && value.state === "done" && !value.msg && !answer;
       if (notify || splitAnswer) {
         // Only a report without its own text can be half of a Codex pair.
-        if (value.msg || (value.state === "done" && answer)) this.flushNotice();
+        const first = this.waiting?.notice;
+        if (value.msg || (first && !canPair(first, value.state, value.kind))
+          || (value.state === "done" && answer)) this.flushNotice();
         if (notify) this.stateNotice = "pending";
-        const message = this.takeNotice();
-        const notice = { state: true, label: label(value, this.locale), status: value.state, kind: value.kind,
-          focused: this.actions?.focused,
+        const pending = this.takeNotice();
+        const message = pending?.notice;
+        const notice: Notification = { state: true, label: label(value, this.locale), status: value.state, kind: value.kind,
+          focused: firstWait?.focused || message?.focused || this.actions?.focused,
           seen: !notify || (splitAnswer && message?.seen) };
-        if (message?.text) this.join(notice, message.text, answer);
+        if (pending && message?.text) this.join(notice, message.text, pending.questions, answer?.text);
         else if (value.msg) {
           const agentText = value.state === "blocked" ? blocked(value.msg, false) : value.msg;
           this.actions?.notify(this, { ...notice, agentText });
         } else if (value.state === "done" && answer) {
-          this.actions?.notify(this, { ...notice, answer, agentText: tidy(answer, this.locale) || undefined });
+          this.actions?.notify(this, { ...notice,
+            answer: answer.text, agentText: tidy(answer.text, this.locale) || undefined });
         } else this.waitForPair(notice);
       }
-      if (changed) this.actions?.stateChanged(this);
+      if (changed || upgraded) this.actions?.stateChanged(this);
       this.git.stateChanged();
     } else if ("notice" in value) {
       const message = value.notice;
+      const focused = this.actions?.focused;
       if (message.answer) {
-        this.answer = message.text;
+        this.answer = { text: message.text };
         return;
       }
-      if (!message.title && this.waiting?.notice.state) {
-        this.join(this.takeNotice()!, message.text, this.answer);
-        return;
+      if (!message.title) {
+        const content = untitled(message.text);
+        const prior = this.waiting;
+        const matches = canPair(content, prior?.notice.status, prior?.notice.kind);
+        if (content.heading && !matches) {
+          // Let a pending wait acquire the question kind. Otherwise
+          // publish in arrival order so the older event cannot replace the newer toast.
+          const question = { state: false, label: "", focused, ...content };
+          if (prior && !prior.notice.heading && (!prior.notice.state || prior.notice.status === "done"
+            || canBecomeQuestion(prior.notice.status, prior.notice.kind))) {
+            if (prior.questions.length === noticeLimit) prior.questions.shift();
+            prior.questions.push(question);
+          } else {
+            this.flushNotice();
+            this.waitForPair(question);
+          }
+          return;
+        }
+        if (prior?.notice.state && matches) {
+          this.takeNotice();
+          prior.notice.focused ||= focused;
+          this.join(prior.notice, content.text, prior.questions, this.answer?.text);
+          return;
+        }
       }
       this.flushNotice();
-      const notice = { state: false, label: message.title ?? "", text: message.text };
+      const notice = { state: false, label: message.title ?? "", text: message.text, focused };
       if (message.title) this.actions?.notify(this, notice);
       else this.waitForPair(notice);
     } else if ("cwd" in value) {

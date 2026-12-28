@@ -1,6 +1,7 @@
 import { label } from "./attention";
 import { ipc, type Details, type Status } from "./ipc";
 import { messages, type Locale } from "./language";
+import { isQuestion, noticeLimit } from "./notice-text";
 
 export type Notice = {
   id: number; tab: number; name: string; label: string; text: string; time: number; unread: boolean; state: boolean;
@@ -15,9 +16,14 @@ export function noticeLabel(notice: Notice, locale: Locale) {
   return notice.heading === "question" ? messages[locale].wait.question : notice.label;
 }
 
+export function unreviewedQuestion(notice: Notice) {
+  return notice.unread && notice.heading === "question";
+}
+
 export class Notices {
   list = $state.raw<Notice[]>([]);
   unread = $derived(this.list.filter(n => n.unread).length);
+  questions = $derived(this.list.filter(unreviewedQuestion));
   private saving = false;
   private epoch = 0;
 
@@ -29,16 +35,30 @@ export class Notices {
   add(entry: Omit<Notice, "id" | "time">) {
     const id = (this.list[0]?.id ?? 0) + 1;
     const added = { ...entry, id, time: Date.now() };
-    this.list = [added, ...this.list.slice(0, 199)];
+    this.list = [added, ...this.list.slice(0, noticeLimit - 1)];
     void this.save();
     return added;
   }
 
-  read(tab?: number) {
-    const matches = (n: Notice) => n.unread && (tab === undefined || n.tab === tab);
-    if (!this.list.some(matches)) return;
-    this.list = this.list.map(n => matches(n) ? { ...n, unread: false } : n);
-    void this.save();
+  read(tab?: number, questions = true) {
+    this.markRead(n => (tab === undefined || n.tab === tab) && (questions || !isQuestion(n)));
+  }
+
+  reviewQuestion(id: number) {
+    this.markRead(n => n.id === id && n.heading === "question");
+  }
+
+  private markRead(matches: (notice: Notice) => boolean) {
+    let changed = false;
+    const updated = this.list.map(n => {
+      if (!n.unread || !matches(n)) return n;
+      changed = true;
+      return { ...n, unread: false };
+    });
+    if (changed) {
+      this.list = updated;
+      void this.save();
+    }
   }
 
   generated(id: number, text: string) {

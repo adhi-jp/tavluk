@@ -18,6 +18,14 @@
   const history = $derived(unreadOnly ? ws.notices.list.filter(notice => notice.unread) : ws.notices.list);
   const canRead = $derived(ws.notices.unread > 0 || ws.sessions.tabs.some(tab => typeof tab.stateNotice === "number"));
 
+  async function showQuestion() {
+    const question = ws.notices.questions[0];
+    if (!question) return;
+    ws.letters.selected = false;
+    await tick();
+    document.getElementById(`notice-${question.id}-row`)?.focus();
+  }
+
   async function navigate(e: KeyboardEvent) {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
@@ -55,6 +63,17 @@
       <p class="notice-empty">{ws.words.noWaiting}</p>
     {/if}
   </section>
+
+  {#if ws.notices.questions[0]}
+    <section class="notice-group" aria-labelledby="questions-title">
+      <div class="history-bar">
+        <h3 id="questions-title">{ws.words.unreviewedQuestions}
+          <span class="count" aria-label={ws.words.unreadCount(ws.notices.questions.length)}>{ws.notices.questions.length}</span>
+        </h3>
+        <button class="read-all" onclick={showQuestion}>{ws.words.showQuestions}</button>
+      </div>
+    </section>
+  {/if}
 
   <section class="notice-group" aria-labelledby={title}>
     <div class="history-bar">

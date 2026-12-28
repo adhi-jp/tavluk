@@ -11,6 +11,7 @@ import { expose } from "../../src/lib/e2e";
 import { initial, moveTab, rename } from "../../src/lib/model";
 import { SettingsForm } from "../../src/lib/settings-form.svelte";
 import { settingsForm } from "./settings-file";
+import samples from "../fixtures/async-notices.json";
 import fixture from "../fixtures/notices.json";
 import operationAlerts from "../fixtures/operation-alerts.json";
 
@@ -63,6 +64,146 @@ function done(tab: ReturnType<typeof terminal>, text: string) {
   tab.event({ state: "done" });
 }
 
+test.each([true, false].flatMap(first => [0, 299, 300, 301].map(delay => ({ first, delay }))))(
+  "an asynchronous question has its own record beside completion ($first, $delay ms)", async ({ first, delay }) => {
+    vi.useFakeTimers();
+    const ws = new Workspace();
+    ws.settings.ai = ai;
+    const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(null);
+    const tab = terminal(ws);
+    tab.event({ state: "working" });
+    const question = { notice: { text: samples.question } };
+    const end = { state: "done" } as const;
+    tab.event(first ? question : end);
+    await vi.advanceTimersByTimeAsync(delay);
+    tab.event(first ? end : question);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(write).not.toHaveBeenCalled();
+    expect(ws.notices.list).toHaveLength(2);
+    expect(ws.notices.list).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tab: 1, heading: "question", text: samples.body, state: false }),
+      expect.objectContaining({ tab: 1, status: "done", text: "", state: true }),
+    ]));
+    expect(tab.state).toBe("done");
+  });
+
+test.each(["QAD", "AQD", "ADQ", "DAQ", "DQA", "QDA"])(
+  "a question cannot consume either half of the separate completion in %s", async order => {
+    vi.useFakeTimers();
+    const ws = new Workspace();
+    ws.settings.ai = ai;
+    const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(null);
+    const tab = terminal(ws);
+    tab.event({ state: "working" });
+    for (const action of order) {
+      if (action === "D") tab.event({ state: "done" });
+      else tab.event({ notice: { text: action === "Q" ? samples.question : samples.completion } });
+    }
+    await vi.advanceTimersByTimeAsync(300);
+    expect(ws.notices.list).toHaveLength(2);
+    expect(ws.notices.list.find(n => n.heading === "question")).toMatchObject({ text: samples.body, state: false });
+    expect(ws.notices.list.find(n => n.status === "done")).toMatchObject({ text: samples.displayed });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+test.each(["D", "A", "DA", "AD"])("an earlier split event %s cannot replace a newer question", async order => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ state: "working" });
+  const half = (s: string) => tab.event(s === "D" ? { state: "done" } : { notice: { text: samples.completion } });
+  half(order[0]!);
+  await vi.advanceTimersByTimeAsync(100);
+  tab.event({ notice: { text: samples.question } });
+  if (order[1]) half(order[1]);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toHaveLength(2);
+  expect(ws.notices.list[0]).toMatchObject({ heading: "question", text: samples.body });
+  expect(vi.mocked(ipc.notice).mock.calls.at(-1)?.[1]?.lines.at(-1)).toBe(samples.body);
+});
+
+test.each([true, false])("a reported question wait keeps its own text, message first %s", async first => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ state: "working" });
+  const text = { notice: { text: samples.question } };
+  const wait = { state: "blocked", kind: "question" } as const;
+  tab.event(first ? text : wait);
+  tab.event(first ? wait : text);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toMatchObject([{ kind: "question", state: true, text: samples.body }]);
+  expect(vi.mocked(ipc.notice).mock.calls.at(-1)?.[1]?.lines.at(-1)).toBe(samples.body);
+});
+
+test("the visit flag covers questions waiting behind another message", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ notice: { text: samples.completion } });
+  tab.event({ notice: { text: samples.question } });
+  ws.focused = true;
+  ws.seen(true);
+  ws.focused = false;
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toHaveLength(2);
+  expect(ws.notices.unread).toBe(0);
+  expect(vi.mocked(ipc.notice).mock.calls.filter(([, t]) => t)).toHaveLength(0);
+});
+
+test.each(["done", "message"])("a question interrupting %s can still pair with its reported wait", async first => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ state: "working" });
+  if (first === "done") tab.event({ state: "done" });
+  else tab.event({ notice: { text: samples.completion } });
+  tab.event({ notice: { text: samples.question } });
+  tab.event({ state: "blocked", kind: "question" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toHaveLength(2);
+  expect(ws.notices.list[0]).toMatchObject({ text: samples.body, kind: "question", state: true });
+  expect(vi.mocked(ipc.notice).mock.calls.at(-1)?.[1]?.lines.at(-1)).toBe(samples.body);
+});
+
+test.each(samples.prompts)("a prompt is never an answer: %s", async text => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  ws.settings.ai = ai;
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(null);
+  const tab = terminal(ws);
+  for (const first of [true, false]) {
+    tab.event({ state: "working" });
+    if (first) tab.event({ notice: { text } });
+    tab.event({ state: "done" });
+    if (!first) tab.event({ notice: { text } });
+    await vi.advanceTimersByTimeAsync(300);
+  }
+  expect(write).not.toHaveBeenCalled();
+  expect(ws.notices.list.filter(n => !n.state).map(n => n.text)).toEqual([text, text]);
+  expect(ws.notices.list.filter(n => n.status === "done").map(n => n.text)).toEqual(["", ""]);
+});
+
+test.each([
+  { state: "blocked", kind: "question" },
+  { state: "error" },
+  { state: "done" },
+] as const)("an approval stays separate from $state $kind in either order", async status => {
+  vi.useFakeTimers();
+  const message = { notice: { text: samples.prompts[0]! } };
+  for (const first of [true, false]) {
+    const ws = new Workspace();
+    const from = terminal(ws);
+    from.event({ state: "working" });
+    from.event(first ? message : status);
+    from.event(first ? status : message);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(ws.notices.list).toHaveLength(2);
+    expect(ws.notices.list.find(n => n.state)).toMatchObject({ status: status.state, text: "" });
+    expect(ws.notices.list.find(n => !n.state)).toMatchObject({ text: message.notice.text });
+  }
+});
+
 test("only blocked reports and their messages lose approval prefixes, a lone question gets its label", () => {
   vi.useFakeTimers();
   const ws = new Workspace();
@@ -112,7 +253,7 @@ test("the list shows the original at once and later the text of the toast in its
   expect(ipc.keepNotices).toHaveBeenLastCalledWith(0, ws.notices.list);
 });
 
-test("only an enabled finished answer goes to the AI, including Codex in either order", async () => {
+test("only an explicit finished answer goes to the AI, never a timed pair in either order", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
@@ -126,7 +267,7 @@ test("only an enabled finished answer goes to the AI, including Codex in either 
   ws.settings.enabled = false;
   done(tab, fixture.ai.silentText);
   ws.settings.enabled = true;
-  tab.event({ state: "blocked", msg: "approve Bash: touch a" });
+  tab.event({ state: "blocked", msg: fixture.prefixes.inlineCommand });
   tab.event({ state: "error", msg: fixture.message.failure });
   tab.event({ notice: { text: fixture.message.standaloneMarkdown } });
   await vi.advanceTimersByTimeAsync(300);
@@ -152,7 +293,7 @@ test("only an enabled finished answer goes to the AI, including Codex in either 
   vi.advanceTimersByTime(299);
   tab.event({ notice: { text: fixture.message.lastCode } });
   await vi.advanceTimersByTimeAsync(0);
-  expect(write.mock.calls).toEqual([[fixture.message.firstMarkdown], [fixture.message.lastCode]]);
+  expect(write).not.toHaveBeenCalled();
   expect(ws.notices.list.slice(0, 2).map(n => n.text)).toEqual([fixture.message.after, fixture.message.before]);
   expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", fixture.labels.done, fixture.message.after] });
   expect(ws.messages).toEqual([]);
@@ -351,16 +492,19 @@ test.each(states)("%s without text keeps its label through exit and arrives at 3
   else expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label] });
 });
 
-test("a state change releases the previous notice even when the new state is silent", async () => {
+test.each([
+  ["permission", fixture.labels.signIn],
+  ["question", fixture.labels.question],
+] as const)("a silent state change records one pending sign-in refined to %s", async (kind, expected) => {
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
   tab.event({ state: "blocked", kind: "auth" });
   vi.advanceTimersByTime(100);
-  tab.event({ state: "blocked", kind: "question" });
+  tab.event({ state: "blocked", kind });
   expect(ws.notices.list).toEqual([]);
   tab.event({ state: "working" });
-  expect(ws.notices.list).toMatchObject([{ label: fixture.labels.signIn, text: "" }]);
+  expect(ws.notices.list).toMatchObject([{ label: expected, text: "" }]);
   expect(ipc.notice).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.list).toHaveLength(1);
@@ -599,7 +743,7 @@ test("disabled notifications or a pending exit still record messages and notifyi
   tab.event({ state: "blocked", kind: "question" });
   tab.event({ state: "done", msg: fixture.message.detail });
   expect(tab.unread).toBe(true);
-  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([[fixture.labels.done, fixture.message.detail], [fixture.labels.signIn, ""], ["", fixture.message.body]]);
+  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([[fixture.labels.done, fixture.message.detail], [fixture.labels.question, ""], ["", fixture.message.body]]);
   expect(ws.notices.unread).toBe(3);
   const other = terminal(ws);
   ws.settings.enabled = true;

@@ -1,5 +1,6 @@
 {
   "question": "Question: ",
   "approval": "Approval requested: ",
+  "otherPrompts": ["Approval requested by ", "Codex wants to edit ", "Plan mode prompt: "],
   "blocked": ["answer: ", "approve "]
 }

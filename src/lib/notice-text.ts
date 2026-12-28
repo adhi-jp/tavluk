@@ -1,6 +1,8 @@
 import { messages, type Locale } from "./language";
 import prefixes from "./notice-prefixes.json";
 
+export const noticeLimit = 200;
+
 // The first part keeps a long run of spaces from being tried again from each of them.
 const tags = /(?<!\s)\s*(?:<(?:br\s*\/?|\/?(?:details|summary)(?:\s[^<>]*)?)>\s*)+/gi;
 
@@ -79,8 +81,19 @@ export function blocked(text: string, fromMessage: boolean) {
   return rest.trim() ? rest : text;
 }
 
+// These are display hints from untrusted text. They grant no reply capability.
+export function isPrompt(text: string) {
+  return text.startsWith(prefixes.question) || text.startsWith(prefixes.approval)
+    || prefixes.otherPrompts.some(prefix => text.startsWith(prefix));
+}
+
 export function untitled(text: string) {
   if (!text.startsWith(prefixes.question)) return { text };
   const rest = text.slice(prefixes.question.length);
   return rest.trim() ? { heading: "question" as const, text: rest } : { text };
+}
+
+// A window activation alone is not evidence that the user saw the question.
+export function isQuestion(notice: { heading?: string; status?: string; kind?: string }) {
+  return notice.heading === "question" || (notice.status === "blocked" && notice.kind === "question");
 }
