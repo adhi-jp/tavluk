@@ -6,7 +6,7 @@ import Notices from "../../src/components/Notices.svelte";
 import SettingsFields from "../../src/components/SettingsFields.svelte";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
-import { ipc } from "../../src/lib/ipc";
+import { ipc, type ToastOwner } from "../../src/lib/ipc";
 import { expose } from "../../src/lib/e2e";
 import { initial, moveTab, rename } from "../../src/lib/model";
 import { SettingsForm } from "../../src/lib/settings-form.svelte";
@@ -517,7 +517,7 @@ test("the list shows the original at once and later the text of the toast in its
   expect(html).toMatch(new RegExp(fixture.ai.openTabButtonPattern));
   expect(html).toMatch(new RegExp(fixture.ai.renderedSummaryPattern));
   expect(body()).not.toContain(fixture.ai.omittedOriginal);
-  expect(ipc.keepNotices).toHaveBeenLastCalledWith(0, ws.notices.list);
+  expect(ipc.keepNotices).toHaveBeenLastCalledWith(0, ws.notices.list, 0);
 });
 
 test("only an explicit finished answer goes to the AI, never a timed pair in either order", async () => {
@@ -1108,7 +1108,7 @@ test("reading all keeps pending states, pending messages, live waits and unrelat
   expect(ws.notices.unread).toBe(0);
   expect(ws.notices.list).toHaveLength(4);
   await tick();
-  expect(ipc.keepNotices).toHaveBeenLastCalledWith(0, ws.notices.list);
+  expect(ipc.keepNotices).toHaveBeenLastCalledWith(0, ws.notices.list, 0);
   expect(windowsCalls().slice(-4)).toEqual([[1, null], [2, null], [3, null], [4, null]]);
   expect(ws.sessions.tabs.map(t => t.unread)).toEqual([false, false, true, true]);
   expect(ws.nextAttention?.id).toBe(wait.key.id);
@@ -1165,7 +1165,7 @@ test("only the newest 200 entries survive a burst and follow the first save even
   ws.settings.enabled = false;
   for (let i = 1; i <= 201; i++) tab.event({ notice: { text: String(i) } });
   vi.advanceTimersByTime(300);
-  expect(keep).toHaveBeenCalledExactlyOnceWith(0, [expect.objectContaining({ text: "1", unread: true })]);
+  expect(keep).toHaveBeenCalledExactlyOnceWith(0, [expect.objectContaining({ text: "1", unread: true })], 0);
   expect(ws.notices.unread).toBe(200);
   expect(ws.notices.list.map(n => n.id)).toEqual(Array.from({ length: 200 }, (_, i) => 201 - i));
   ws.focused = true;
@@ -1173,7 +1173,7 @@ test("only the newest 200 entries survive a burst and follow the first save even
   reject();
   await tick();
   expect(keep).toHaveBeenCalledTimes(2);
-  expect(keep).toHaveBeenLastCalledWith(0, ws.notices.list);
+  expect(keep).toHaveBeenLastCalledWith(0, ws.notices.list, 0);
   expect(ws.notices.unread).toBe(0);
   expect(ws.messages).toEqual([]);
 });
@@ -1199,7 +1199,7 @@ test("reload restores unread tabs before seeing the active one and reserves clos
     await ws.attach();
     expect(ws.tabs.map(t => ws.notices.has(t.id))).toEqual([false, true]);
     expect(ws.notices.list.map(n => n.unread)).toEqual([false, false, true]);
-    expect(ipc.keepNotices).toHaveBeenCalledExactlyOnceWith(7, ws.notices.list);
+    expect(ipc.keepNotices).toHaveBeenCalledExactlyOnceWith(7, ws.notices.list, 0);
     expect(ws.repeat()).toBe(48);
     ws.focused = false;
     ws.sessions.get(2)!.event({ state: "done" });
@@ -1304,6 +1304,93 @@ test.each([
     if (status === "message") {
       ws.select(key.id);
       expect(windowsCalls()).toEqual([[key.id, null]]);
+    }
+  } finally { ws.stop(); }
+});
+
+test.each([false, true])("a Windows owner with missing history survives until the state changes (%s)", async evicted => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const layout = initial();
+  layout.active = 1;
+  const key = { id: 2, generation: 5 };
+  const toastOwners: ToastOwner[] = [{ ...key, status: "done", entry: evicted ? 1 : 205 }];
+  const notices = Array.from({ length: evicted ? 200 : 1 }, (_, i) => ({
+    id: evicted ? 201 - i : 2, name: "A", tab: key.id, label: "", time: 1,
+    text: fixture.message.previous, unread: true, state: false,
+  }));
+  const pendingQuestions = evicted ? [] : [{
+    sequence: 1, id: "1", tab: key.id + 1, generation: key.generation, name: "B", time: 2, text: samples.body,
+  }];
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, settings: ws.settings, layout, notices, pendingQuestions,
+    update: null, retained: { tab: 0, group: 0 },
+  });
+  vi.spyOn(ipc, "attach").mockResolvedValue({
+    epoch: 7, sessions: [{ key, shell: "wsl", state: "done", modes: "", exited: false }], toastOwners,
+  });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  try {
+    await ws.attach();
+    expect(ipc.notice).not.toHaveBeenCalled();
+    expect(ipc.keepNotices).toHaveBeenCalledTimes(pendingQuestions.length);
+    if (!evicted) expect(ws.notices.list[0]).toMatchObject({ id: 206, request: pendingQuestions[0]?.id });
+    const restored = ws.sessions.get(key.id)!;
+    expect(restored.stateNotice).toBeUndefined();
+    restored.event({ state: "working" });
+    expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(key.id, null, { epoch: 7 });
+    await tick();
+    restored.event({ notice: { text: samples.question } });
+    await vi.advanceTimersByTimeAsync(300);
+    const lastId = evicted ? 202 : 207;
+    expect(ws.notices.list[0]?.id).toBe(lastId);
+    expect(ipc.keepNotices).toHaveBeenCalledTimes(pendingQuestions.length + 1);
+    expect(ipc.keepNotices).toHaveBeenLastCalledWith(7, ws.notices.list, pendingQuestions.length);
+    expect(ipc.notice).toHaveBeenLastCalledWith(key.id, expect.objectContaining({
+      lines: expect.arrayContaining([samples.body]),
+    }), { epoch: 7, owner: { generation: key.generation, entry: lastId } });
+  } finally { ws.stop(); }
+});
+
+test.each([
+  "read", "unread", "missing", "generation", "tab", "entry", "state", "request",
+] as const)("reattachment checks the history row of a Windows message (%s)", async condition => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const layout = initial();
+  layout.active = 1;
+  const key = { id: 2, generation: 5 };
+  const accepted = { ...key, entry: 10 };
+  const row = {
+    id: condition === "entry" ? accepted.entry - 1 : accepted.entry,
+    tab: condition === "tab" ? key.id + 1 : key.id,
+    generation: condition === "generation" ? key.generation - 1 : key.generation,
+    state: condition === "state", status: condition === "state" ? "done" as const : undefined,
+    request: condition === "request" ? "1" : undefined,
+    name: "A", label: "", time: 1, text: samples.other, unread: condition === "unread",
+  };
+  vi.spyOn(ipc, "attach").mockResolvedValue({
+    epoch: 7, sessions: [{ key, shell: "wsl", state: "done", modes: "", exited: false }], toastOwners: [accepted],
+  });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, settings: ws.settings, layout, notices: condition === "missing" ? [] : [row],
+    update: null, retained: { tab: 0, group: 0 },
+    pendingQuestions: condition === "missing" ? [{
+      sequence: 1, id: "1", tab: key.id + 1, generation: key.generation, name: "B", time: 2, text: samples.body,
+    }] : [],
+  });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  ws.focused = true;
+  try {
+    await ws.attach();
+    const expected = condition === "read" ? [[key.id, null]] : [];
+    expect(windowsCalls()).toEqual(expected);
+    ws.sessions.get(key.id)!.event({ state: "working" });
+    await tick();
+    expect(windowsCalls()).toEqual(expected);
+    if (condition === "missing") {
+      expect(ws.notices.list[0]).toMatchObject({ id: accepted.entry + 1, request: "1" });
+      expect(ipc.keepNotices).toHaveBeenCalledExactlyOnceWith(7, ws.notices.list, 1);
     }
   } finally { ws.stop(); }
 });

@@ -1,0 +1,67 @@
+{
+  "first": {
+    "id": "5943710b-d47b-43c4-89ae-1f741ec29a27",
+    "tab": 14,
+    "generation": 2,
+    "agent": "claude",
+    "conversation": "07406970-fe37-4c98-b91d-bd4ff41300d3",
+    "question": "どのファイルを先に確認しますか？",
+    "options": [
+      { "label": "テスト", "description": "失敗したケースから確認します。" },
+      { "label": "実装", "description": "変更した箇所から確認します。" }
+    ],
+    "remaining_ms": 120000,
+    "state": "waiting"
+  },
+  "second": {
+    "id": "60265760-2338-4960-a165-dec6ca6026ea",
+    "tab": 22,
+    "generation": 1,
+    "agent": "claude",
+    "conversation": "910c9e5f-f114-46fe-97e5-a7645849831a",
+    "question": "Which directory should I inspect?",
+    "options": [
+      { "label": "src", "description": "Look at source files." },
+      { "label": "tests", "description": "Look at regression tests." }
+    ],
+    "remaining_ms": 78000,
+    "state": "waiting"
+  },
+  "missing": "d666300c-9eae-41db-b33e-c0526a5dd6c4",
+  "text": { "type": "text", "text": "  まずテストを確認してください。  " },
+  "choice": { "type": "choice", "index": 1 },
+  "badChoice": { "type": "choice", "index": 2 },
+  "terminal": { "type": "terminal" },
+  "textCases": {
+    "invalid": ["", " ", "　", "one\nline", "one\rline", "\u0000", "x\u001fy", "x\u007fy", "x\u2028y"],
+    "unicode": "🥁",
+    "validLength": 1000,
+    "invalidLength": 1001
+  },
+  "display": { "input": "先頭\n  \t結果\u202e\u0000", "output": "先頭\n  \t結果\\u{202e}\\u{0}" },
+  "localized": {
+    "en": {
+      "pending": "Reply to questions (2)",
+      "remaining": "120s left",
+      "source": "Tab 14: どのファイルを先に確認しますか？",
+      "unknown": "Delivery could not be confirmed. Check the terminal before continuing."
+    },
+    "ja": {
+      "pending": "質問に回答（2）",
+      "remaining": "残り 120 秒",
+      "source": "タブ 14：どのファイルを先に確認しますか？",
+      "unknown": "回答が届いたか確認できませんでした。端末で状況を確認してください。"
+    }
+  },
+  "result": {
+    "accepted": "accepted",
+    "invalid": "invalid",
+    "stale": "stale",
+    "unknown": "unknown",
+    "terminal": "terminal",
+    "waiting": "waiting",
+    "sending": "sending"
+  },
+  "remaining": { "initial": 120, "afterSwitch": 78, "expired": 0 },
+  "transportError": "IPC unavailable"
+}

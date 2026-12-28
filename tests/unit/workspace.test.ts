@@ -110,6 +110,25 @@ test("terminal launch alerts translate the heading and retain literal names and 
   expect(ws.alerts.map(alert => alert.id)).toEqual(original.map(alert => alert.id));
 });
 
+test("the ambiguous-request alert updates the fallback tab label and ignores stale generations", async () => {
+  const ws = new Workspace();
+  ws.language = { preference: "en", locale: "en" };
+  ws.ready = true;
+  vi.spyOn(ipc, "setLanguage").mockResolvedValue({ preference: "ja", locale: "ja" });
+  ws.sessions.start({ id: 401, shell: "pwsh", directory: "~", name: operationAlerts.name });
+  const { generation } = ws.sessions.get(401)!.key;
+  ws.reportAmbiguousRequests(401, generation + 1);
+  expect(ws.alerts).toEqual([]);
+  ws.reportAmbiguousRequests(401, generation);
+  const original = ws.alerts[0]!;
+  expect(original.text).toContain(operationAlerts.en.ambiguousTitle);
+  await ws.setLanguage("ja");
+  ws.reportAmbiguousRequests(401, generation);
+  expect(ws.alerts).toHaveLength(1);
+  expect(ws.alerts[0]!.id).toBe(original.id);
+  expect(ws.alerts[0]!.text).toContain(operationAlerts.ja.ambiguousTitle);
+});
+
 test("a running or exited tab opens its last folder in File Explorer and reports a refusal", async () => {
   const ws = new Workspace();
   const tab = ws.sessions.get(ws.repeat()!)!;
@@ -719,7 +738,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout, update: null, retained: { tab: 0, group: 0 }, settings: {
-    app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], sounds: ws.settings.sounds, sound_volume: 40, enabled: true, agent_text: true, auto_update: true, ai: null, keys: {}, errors: [],
+    app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], sounds: ws.settings.sounds, sound_volume: 40, enabled: true, agent_text: true, auto_update: true, agent_settings: false, agent_replies: false, codex_questions: false, ai: null, keys: {}, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.mocked(ipc.checkFolder).mockRejectedValue(fixture.launch.badPath);

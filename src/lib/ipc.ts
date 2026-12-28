@@ -2,6 +2,7 @@ import type { DisplayText, Language, LanguagePreference } from "./language";
 import type { MeasurementPage } from "./profiling.svelte";
 import type { Layout, Profile } from "./model";
 import type { Letter } from "./letters.svelte";
+import type { LiveQuestion, QuestionAnswer, ReplyOutcome } from "./question-replies.svelte";
 import type { Notice } from "./notices.svelte";
 import type { Change as SettingsChange, Form, InstalledFont, Outcome, Settings } from "./settings";
 import { invoke } from "@tauri-apps/api/core";
@@ -47,6 +48,10 @@ export type ImageInfo = { id: string; width: number; height: number; size: numbe
 export type PreviewImage = { path: string; info: ImageInfo };
 export type ImageChange = ({ kind: "updated" } & ImageInfo) | { kind: "waiting" | "gone"; id: string };
 export type Recent = { images: { path: string; modified: number; size: number }[]; incomplete: boolean };
+export type QuestionReceived = { sequence: number; tab: number; sound: boolean };
+export type QuestionNotice = {
+  sequence: number; tab: number; generation: number; id: string; name: string | null; text: string; time: number;
+};
 export type LetterRow = Omit<Letter, "text"> & { text?: string };
 
 export const ipc = {
@@ -68,6 +73,7 @@ export const ipc = {
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
   desktop: () => invoke<{
     language: Language; settings: Settings; layout: Layout | null; warning?: DisplayText | null; notices?: Notice[] | null; update: Update | null;
+    pendingQuestions?: QuestionNotice[]; questionThrough?: number;
     retained: { tab: number; group: number };
   }>("desktop"),
   setLanguage: (preference: LanguagePreference) => invoke<Language>("set_language", { preference }),
@@ -78,6 +84,8 @@ export const ipc = {
   edit: () => invoke<void>("open_settings"),
   settingsForm: () => invoke<Form>("settings_form"),
   saveSettings: (change: SettingsChange) => invoke<Outcome>("save_settings", { change }),
+  liveQuestions: () => invoke<LiveQuestion[]>("live_questions"),
+  replyQuestion: (id: string, answer: QuestionAnswer) => invoke<ReplyOutcome>("reply_question", { id, answer }),
   installedFonts: () => invoke<InstalledFont[]>("installed_fonts"),
   distributions: () => invoke<string[]>("distributions"),
   pick: () => invoke<string | null>("pick_directory"),
@@ -87,7 +95,9 @@ export const ipc = {
     invoke<void>("remember_folder", { shell, directory, decision }),
   recentFolders: () => invoke<Profile[]>("recent_folders"),
   letters: (known: number[]) => invoke<{ on: boolean; list: LetterRow[] }>("letters", { known }),
-  keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
+  pendingQuestions: (after: number) => invoke<QuestionNotice[]>("pending_questions", { after }),
+  keepNotices: (epoch: number, list: Notice[], through: number) =>
+    invoke<void>("keep_notices", { epoch, list, through }),
   setProfiling: (epoch: number, enabled: boolean) => invoke<number>("set_profiling", { epoch, enabled }),
   saveProfile: (session: number, page: MeasurementPage) => invoke<boolean>("save_profile", { session, page }),
   writeNotice: (answer: string) => invoke<string | null>("write_notice", { answer }),

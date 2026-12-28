@@ -11,7 +11,8 @@ export type OperationMessage =
   | { key: OperationLabel }
   | { key: "connectionFailed" | "terminalCloseFailed"; detail: string }
   | { key: "aiNoticeFailed"; cause: "empty" } | { key: "aiNoticeFailed"; cause: "external"; detail: string }
-  | { key: "terminalStartFailed"; name?: TabName; detail: string };
+  | { key: "terminalStartFailed"; name?: TabName; detail: string }
+  | { key: "ambiguousRequests"; id: number; name?: TabName };
 
 export function operationTabName(entry?: Entry): TabName | undefined {
   return entry?.kind === "notices" && entry.autoName ? { kind: "notices" } : entry?.name;
@@ -23,6 +24,8 @@ function displayName(name: TabName | undefined, words: Messages) {
 
 export function operationText(message: OperationMessage, words: Messages): string {
   switch (message.key) {
+    case "ambiguousRequests":
+      return words.ambiguousRequests(displayName(message.name, words) ?? words.reviewTab(message.id));
     case "terminalStartFailed":
       return words.terminalStartFailed(displayName(message.name, words) ?? words.terminal) + " " + message.detail;
     case "aiNoticeFailed":

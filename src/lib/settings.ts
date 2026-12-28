@@ -11,13 +11,16 @@ export const maxSoundVolume = 100;
 export type SettingsWarning = DisplayText;
 export type Settings = {
   app: { font_families: string[] }; terminal: Font; new_tab: Profile; profiles: Preset[]; enabled: boolean; agent_text: boolean; auto_update: boolean;
+  agent_settings: boolean;
+  agent_replies: boolean;
+  codex_questions: boolean;
   sounds: Record<SoundKind, boolean>;
   sound_volume: number;
   ai: { url: string; entered: boolean } | null; keys: Record<string, string[]>; errors: SettingsWarning[];
 };
 
 export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `new_tab.${keyof Profile}` | "update.auto" |
-  `agents.${"messages" | "auto_send" | "claude_scroll_speed" | "codex_scroll_speed"}` |
+  `agents.${"messages" | "auto_send" | "claude_scroll_speed" | "codex_scroll_speed" | "settings" | "replies" | "codex_questions"}` |
   `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout" | "sound_volume" | `sound_${SoundKind}`}`;
 export type SettingValue = string | number | boolean | string[] | null;
 // from: the place in the list of the file.

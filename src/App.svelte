@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
   import { Workspace } from "./lib/workspace.svelte";
-  import type { ImageChange, Update } from "./lib/ipc";
+  import type { ImageChange, QuestionReceived, Update } from "./lib/ipc";
   import { containing } from "./lib/model";
   import { fontFamily } from "./lib/settings";
   import Pane from "./components/Pane.svelte";
@@ -13,6 +13,7 @@
   import TerminalView from "./components/TerminalView.svelte";
   import StartPane from "./components/StartPane.svelte";
   import Notices from "./components/Notices.svelte";
+  import QuestionReplies from "./components/QuestionReplies.svelte";
   import ForegroundNotices from "./components/ForegroundNotices.svelte";
   import NewTab from "./components/NewTab.svelte";
   import Settings from "./components/Settings.svelte";
@@ -21,6 +22,7 @@
 
   const ws = new Workspace();
   let current = $derived(ws.active && ws.sessions.get(ws.active.id));
+  const questionRepliesEnabled = $derived(ws.settings.agent_replies || ws.settings.codex_questions);
 
   $effect(() => {
     if (ws.ready && !ws.quitting) ws.saver?.changed(ws.layout);
@@ -29,9 +31,16 @@
   $effect(() => { document.documentElement.lang = ws.locale; });
   $effect(() => { document.documentElement.style.fontFamily = fontFamily(ws.settings.app.font_families); });
 
+  $effect(() => {
+    if (!ws.ready) return;
+    const enabled = questionRepliesEnabled;
+    untrack(() => { void ws.questionReplies.configure(!!enabled); });
+  });
+
   function focus() {
     ws.focused = document.hasFocus() && !document.hidden;
     ws.seen();
+    if (ws.focused) void ws.questionReplies.refresh();
   }
 
   onMount(() => {
@@ -43,6 +52,14 @@
       }),
       listen<[number, number]>("select-tab", e => ws.activate(...e.payload)),
       listen("notification-failed", ws.notificationError),
+      listen<QuestionReceived | null>("live-questions", e => ws.questionsChanged(e.payload)),
+      listen<string>("open-question", e => {
+        void ws.openQuestionFromNotification(e.payload);
+      }),
+      listen<string>("show-question", e => {
+        void ws.openQuestionFromNotification(e.payload, true);
+      }),
+      listen<[number, number]>("ambiguous-requests", ({ payload: [id, generation] }) => ws.reportAmbiguousRequests(id, generation)),
       listen<ImageChange>("image-change", e => ws.previews.change(e.payload)),
       listen<Update>("update", e => ws.pendingUpdate = e.payload),
     ];
@@ -127,6 +144,7 @@
         {/if}
       </aside>
       <ForegroundNotices {ws}/>
+      {#if questionRepliesEnabled && ws.ready}<QuestionReplies {ws}/>{/if}
     </div>
     {#if current?.target}<LinkTarget target={current.target} hint={ws.words.linkTargetHint(current.targetHint)}/>{/if}
   </div>

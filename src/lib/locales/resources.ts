@@ -112,6 +112,15 @@ const argumentsByFeature = {
     lettersCount: ["count"],
     replyToLetter: ["id"],
   },
+  agentQuestions: {
+    questionPending: ["count"],
+    questionTime: ["seconds"],
+    questionListItem: ["tab", "question"],
+  },
+  agentReviews: {
+    reviewTab: ["id"],
+    ambiguousRequests: ["name"],
+  },
   settings: {
     range: ["from", "to", "usual"],
     confirmKeyTarget: ["url"],
@@ -150,6 +159,8 @@ export function resources(locale: keyof typeof catalogs) {
     ...readLabels(catalog.notices.labels),
     ...readLabels(catalog.letters.labels),
     ...readLabels(catalog.settings.labels),
+    ...readLabels(catalog.agentReviews.labels),
+    ...readLabels(catalog.agentQuestions.labels),
   };
   const { listSeparator, ...words } = labels;
   return {

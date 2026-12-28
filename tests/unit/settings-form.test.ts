@@ -96,6 +96,35 @@ test("a wheel speed conflict preserves the edit and picks up the other speed fro
   expect(t.close).toHaveBeenCalledOnce();
 });
 
+test("quick replies start disabled and have an independent settings stamp", async () => {
+  const { off, on, key, unchangedMessages, stamp, values } = fixture.replies;
+  const setting = key as "agents.replies";
+  const t = await open(settingsForm({ stamps: { [setting]: stamp } }));
+  expect(t.form.value(setting)).toBe(off);
+  expect(t.ws.settings.agent_replies).toBe(off);
+  t.form.set(setting, on);
+  t.answer({ saved: { ...t.ws.settings, agent_replies: on } });
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledExactlyOnceWith({ values, stamps: t.stamps });
+  expect(t.ws.settings.agent_replies).toBe(on);
+  expect(t.form.value("agents.messages")).toBe(unchangedMessages);
+});
+
+test("Codex questions start disabled and can be enabled on their own", async () => {
+  const { off, on, key, stamp, values } = fixture.codexQuestions;
+  const setting = key as "agents.codex_questions";
+  const t = await open(settingsForm({ stamps: { [setting]: stamp } }));
+  expect(t.form.value(setting)).toBe(off);
+  expect(t.ws.settings.codex_questions).toBe(off);
+  t.form.set(setting, on);
+  t.answer({ saved: { ...t.ws.settings, codex_questions: on } });
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledExactlyOnceWith({ values, stamps: t.stamps });
+  expect(t.ws.settings.codex_questions).toBe(on);
+  expect(t.ws.settings.agent_settings).toBe(false);
+  expect(t.ws.settings.agent_replies).toBe(false);
+});
+
 test("a font that is typed but not added yet is saved, and closing asks about it", async () => {
   const t = await open();
   t.form.typedFonts["app.font_families"] = " Meiryo ";

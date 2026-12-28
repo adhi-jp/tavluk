@@ -391,6 +391,7 @@
     "labels": {
       "notices": "通知の一覧",
       "unread": "未読",
+      "replyCardQuestion": "返信カードの質問",
       "listBullet": "・",
       "unreviewedQuestions": "未確認の質問",
       "showQuestions": "質問を確認",
@@ -497,6 +498,9 @@
         "agents.messages": "エージェント同士の伝言",
         "agents.claude_scroll_speed": "Claude Code のマウスホイール速度",
         "agents.codex_scroll_speed": "Codex のマウスホイール速度",
+        "agents.settings": "エージェントからの設定アクセスのリクエストを許可する",
+        "agents.replies": "Tavluk で Claude Code の質問に回答する",
+        "agents.codex_questions": "Tavluk で Codex の質問に回答する",
         "agents.auto_send": "必要なら、頼まれなくても伝言を送る"
       },
       "openSettingsFile": "設定ファイルを開く",
@@ -529,6 +533,9 @@
       },
       "claudeScrollSpeedNote": "新しいタブで、ホイールを 1 目盛り回したときの移動量を CLI の既定値の何倍にするかを選びます。環境変数 CLAUDE_CODE_SCROLL_SPEED が設定済みの場合は、その値を優先します。",
       "codexScrollSpeedNote": "新しいタブで、PowerShell（codex.exe 版）か WSL の bash から codex または codex resume を単独で起動します。倍率の指定は Codex 0.180.0 の設定ファイルより優先します。起動引数に依頼文、-m、速度指定などがある場合は適用しません。",
+      "agentSettingsNote": "新しいタブのエージェントが、一部の設定の読み取りや変更をリクエストできます。Tavluk で内容を確認します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks の Session flags で UserPromptSubmit の tavluk_requests/confirm_tavluk_turn を確認して信頼します。",
+      "agentRepliesNote": "新しく開始した Claude Code の単一選択の質問にクイック回答できます。いつでも端末での回答に切り替えられます。",
+      "codexQuestionsNote": "新しいタブで、ask_tavluk の質問に 120 秒以内に選択肢か 1 行の入力で回答します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks の Session flags で UserPromptSubmit の tavluk_requests/confirm_tavluk_turn を確認して信頼します。標準の質問には端末で Shift+Left を使い、CLI の権限確認も端末で行います。",
       "autoSendNote": "相手のタブで利用枠や料金を使います。新しく開いたタブから反映します。",
       "up": "上へ",
       "down": "下へ",
@@ -565,6 +572,53 @@
       "settingsChanged": "設定ファイルの次の項目が、この画面を開いた後に変わりました: {items}。もう一度保存すると、この画面の値に置き換えます。",
       "wrongNumber": "この値は使えません。{from} ～ {to} の数を入力してください。",
       "wrongWholeNumber": "この値は使えません。{from} ～ {to} の整数を入力してください。"
+    }
+  },
+  "agentReviews": {
+    "labels": {
+      "reviewAgents": {
+        "claude": "Claude Code",
+        "codex": "Codex"
+      },
+      "reviewRetry": "リクエストを再取得"
+    },
+    "templates": {
+      "reviewTab": "タブ {id}",
+      "ambiguousRequests": "「{name}」で Codex の現在のターンを確認できません。設定リクエストやクイック回答を使うには、Codex を終了し、同じフォルダーで新しいタブを開きます。codex resume で目的の会話を選びます。/hooks で Tavluk の UserPromptSubmit を確認してから、依頼し直してください。"
+    }
+  },
+  "agentQuestions": {
+    "labels": {
+      "questionRepliesTitle": "エージェントからの質問",
+      "questionReplyClose": "回答カードを閉じる",
+      "questionChoose": "質問",
+      "questionChoosePrompt": "質問を選択",
+      "questionReplyNote": "この会話に返答を送ります。権限の承認は端末で行ってください。",
+      "questionCodexNote": "ここから Codex に回答を送れます。権限の承認は端末で行ってください。",
+      "questionReplyText": "または回答を入力",
+      "questionInvalidText": "制御文字を含まない 1,000 文字以内の 1 行を入力してください。",
+      "questionUseTerminal": "端末で回答",
+      "questionCodexUseTerminal": "質問を閉じて端末へ",
+      "questionCodexTerminal": "質問ツールを未回答で閉じました。必要なら端末の会話で Codex に質問し直すよう伝えてください。",
+      "questionSend": "回答を送信",
+      "questionReadFailed": "回答できる質問を確認できませんでした。",
+      "questionRetry": "質問を再取得",
+      "questionEmpty": "回答できる質問はありません。",
+      "questionStates": {
+        "loading": "質問を確認しています…",
+        "sending": "送信しています…",
+        "accepted": "エージェントが回答を受け取りました。端末で状況を確認できます。",
+        "returned": "質問ツールが回答を返しました。Codex が受け取ったかは未確認です。",
+        "terminal": "端末で回答できます。",
+        "stale": "この質問にはクイック回答できなくなりました。",
+        "invalid": "回答が受け付けられませんでした。内容を確認してから再送信してください。",
+        "unknown": "回答が届いたか確認できませんでした。端末で状況を確認してください。"
+      }
+    },
+    "templates": {
+      "questionPending": "質問に回答（{count}）",
+      "questionTime": "残り {seconds} 秒",
+      "questionListItem": "{tab}：{question}"
     }
   }
 }

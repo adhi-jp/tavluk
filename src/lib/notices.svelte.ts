@@ -1,7 +1,8 @@
 import { label } from "./attention";
-import { ipc, type Details, type Status } from "./ipc";
+import { ipc, type Details, type QuestionNotice, type Status } from "./ipc";
 import { messages, type Locale } from "./language";
 import { isPrompt, isQuestion, noticeLimit } from "./notice-text";
+import { questionText } from "./question-replies.svelte";
 import type { SoundKind } from "./settings";
 
 export type Notice = {
@@ -10,12 +11,14 @@ export type Notice = {
   status?: Status;
   kind?: Details["kind"];
   heading?: "question";
+  request?: string;
   generation?: number;
 };
 
 export function noticeLabel(notice: Notice, locale: Locale) {
   if (notice.status) return label({ state: notice.status, kind: notice.kind }, locale);
-  return notice.heading === "question" ? messages[locale].wait.question : notice.label;
+  if (notice.heading !== "question") return notice.label;
+  return notice.request ? messages[locale].replyCardQuestion : messages[locale].wait.question;
 }
 
 export function unreviewedQuestion(notice: Notice) {
@@ -45,16 +48,29 @@ export class Notices {
   private stored = 0;
   private lastId = 0;
   private epoch = 0;
+  questionThrough = 0;
 
-  restore(epoch: number, list: Notice[] | null = null, lastToastId = 0) {
+  restore(epoch: number, list: Notice[] | null = null, questionThrough = 0, lastToastId = 0) {
     this.clearCards();
     this.epoch = epoch;
+    this.questionThrough = questionThrough;
     this.turnStarts.clear();
     this.list = list ?? [];
     this.stored = this.list[0]?.id ?? 0;
     this.lastId = Math.max(this.stored, lastToastId);
     // The snapshot retains history but cannot identify the current turn.
     this.restoredThrough = this.lastId;
+  }
+
+  addQuestion(question: QuestionNotice, name: string) {
+    if (question.sequence <= this.questionThrough) return;
+    // add can start a save immediately. Never acknowledge the rest of a batch
+    // until those rows have also been added, even when older rows are evicted.
+    this.questionThrough = question.sequence;
+    this.add({
+      tab: question.tab, generation: question.generation, request: question.id, name,
+      heading: "question", label: "", text: questionText(question.text), state: false, unread: true,
+    }, question.time);
   }
 
   add(entry: Omit<Notice, "id" | "time">, time = Date.now()) {
@@ -171,19 +187,20 @@ export class Notices {
     return this.list.some(n => n.tab === tab && n.unread);
   }
 
+  // Reply cards have their own Windows notification and never replace a tab's.
   latestTabNotice(tab: number) {
-    return this.list.find(n => n.tab === tab);
+    return this.list.find(n => n.tab === tab && !n.request);
   }
 
   latestText(entry: Notice) {
-    if (!entry.state || entry.generation === undefined) return;
+    if (!entry.state || entry.generation === undefined || entry.request !== undefined) return;
     const start = this.turnStarts.get(entry.tab);
     const through = start?.end?.id === entry.id ? start.end.through : start?.through ?? this.restoredThrough;
     for (const previous of this.list) {
       if (previous.id <= through) break;
       if (previous.id >= entry.id || previous.tab !== entry.tab || previous.generation !== entry.generation) continue;
       if (previous.status === "done" || previous.status === "error") break;
-      if (previous.state || !previous.unread || !previous.text) continue;
+      if (previous.state || previous.request !== undefined || !previous.unread || !previous.text) continue;
       if (previous.heading === "question") {
         return entry.status === "blocked" && entry.kind === "question" ? previous.text : undefined;
       }
@@ -207,6 +224,7 @@ export class Notices {
   private save() {
     if (this.saving) return;
     const sent = this.list;
+    const questionThrough = this.questionThrough;
     const through = sent[0]?.id ?? 0;
     const epoch = this.epoch;
     const finish = (saved: boolean) => {
@@ -216,9 +234,9 @@ export class Notices {
       return saved;
     };
     const question = sent.some(n => n.id > this.stored && n.heading === "question");
-    const done = ipc.keepNotices(epoch, sent).then(() => finish(true), () => {
+    const done = ipc.keepNotices(epoch, sent, questionThrough).then(() => finish(true), () => {
       if (!question || epoch !== this.epoch) return finish(false);
-      return ipc.keepNotices(epoch, sent).then(() => finish(true), () => finish(false));
+      return ipc.keepNotices(epoch, sent, questionThrough).then(() => finish(true), () => finish(false));
     });
     this.saving = { through, done };
   }

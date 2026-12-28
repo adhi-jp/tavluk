@@ -393,6 +393,7 @@
       "unread": "Unread",
       "needsAttention": "Needs attention",
       "noWaiting": "No tabs need attention",
+      "replyCardQuestion": "Reply card question",
       "listBullet": "• ",
       "unreviewedQuestions": "Unreviewed questions",
       "showQuestions": "Review questions",
@@ -497,6 +498,9 @@
         "agents.messages": "Messages between agents",
         "agents.claude_scroll_speed": "Claude Code mouse wheel speed",
         "agents.codex_scroll_speed": "Codex mouse wheel speed",
+        "agents.settings": "Allow agents to request settings access",
+        "agents.replies": "Reply to Claude Code questions in Tavluk",
+        "agents.codex_questions": "Reply to Codex questions in Tavluk",
         "agents.auto_send": "Let agents send messages on their own if necessary"
       },
       "openSettingsFile": "Open the settings file",
@@ -529,6 +533,9 @@
       },
       "claudeScrollSpeedNote": "In new tabs, multiply the CLI’s default distance per wheel step. The CLAUDE_CODE_SCROLL_SPEED environment variable takes precedence.",
       "codexScrollSpeedNote": "In a new tab, start codex or codex resume directly in PowerShell (codex.exe) or WSL bash. Multipliers override the Codex configuration file for version 0.180.0. With a prompt, -m, an explicit speed or other unsupported arguments, Codex uses its own settings.",
+      "agentSettingsNote": "In new tabs, agents can ask to read selected settings or propose changes for review in Tavluk. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks under Session flags, verify and trust the UserPromptSubmit handler for tavluk_requests/confirm_tavluk_turn.",
+      "agentRepliesNote": "New Claude Code sessions can offer quick replies to single-choice questions. You can switch to the terminal at any time.",
+      "codexQuestionsNote": "In new tabs, reply to ask_tavluk with one choice or a line of text within 120 seconds. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks under Session flags, verify and trust the UserPromptSubmit handler for tavluk_requests/confirm_tavluk_turn. Answer standard questions with Shift+Left and handle CLI permissions in the terminal.",
       "autoSendNote": "The agent in the other tab then uses its allowance or costs money. This takes effect in tabs that you open afterwards.",
       "up": "Move up",
       "down": "Move down",
@@ -565,6 +572,53 @@
       "settingsChanged": "These items in the settings file changed after you opened this screen: {items}. Save again to replace them with the values shown here.",
       "wrongNumber": "This value cannot be used. Enter a number from {from} to {to}.",
       "wrongWholeNumber": "This value cannot be used. Enter a whole number from {from} to {to}."
+    }
+  },
+  "agentReviews": {
+    "labels": {
+      "reviewAgents": {
+        "claude": "Claude Code",
+        "codex": "Codex"
+      },
+      "reviewRetry": "Refresh requests"
+    },
+    "templates": {
+      "reviewTab": "Tab {id}",
+      "ambiguousRequests": "Tavluk couldn't confirm the active Codex turn in {name}. To use settings requests or quick replies, exit Codex and open a new tab in the same folder. Run codex resume and select the conversation. Check the Tavluk UserPromptSubmit hook in /hooks, then ask again."
+    }
+  },
+  "agentQuestions": {
+    "labels": {
+      "questionRepliesTitle": "Agent questions",
+      "questionReplyClose": "Close replies",
+      "questionChoose": "Question",
+      "questionChoosePrompt": "Choose a question",
+      "questionReplyNote": "This sends a reply to the conversation. Review permission requests in the terminal.",
+      "questionCodexNote": "Send your answer to Codex here. Handle permission requests in the terminal.",
+      "questionReplyText": "Or type a reply",
+      "questionInvalidText": "Enter one line of up to 1,000 characters without control characters.",
+      "questionUseTerminal": "Answer in terminal",
+      "questionCodexUseTerminal": "Close question and open terminal",
+      "questionCodexTerminal": "The question tool was closed without an answer. Ask Codex to repeat the question in the conversation if needed.",
+      "questionSend": "Send reply",
+      "questionReadFailed": "Could not check live questions.",
+      "questionRetry": "Refresh live questions",
+      "questionEmpty": "There are no live questions.",
+      "questionStates": {
+        "loading": "Checking the question…",
+        "sending": "Sending…",
+        "accepted": "Reply accepted by the agent. Check the terminal for its status.",
+        "returned": "The question tool returned your answer. Receipt by Codex is unconfirmed.",
+        "terminal": "You can answer in the terminal now.",
+        "stale": "This question is no longer open for quick replies.",
+        "invalid": "The reply was rejected. Check your answer before sending again.",
+        "unknown": "Delivery could not be confirmed. Check the terminal before continuing."
+      }
+    },
+    "templates": {
+      "questionPending": "Reply to questions ({count})",
+      "questionTime": "{seconds}s left",
+      "questionListItem": "{tab}: {question}"
     }
   }
 }

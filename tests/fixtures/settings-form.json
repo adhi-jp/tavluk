@@ -1,4 +1,19 @@
 {
+  "replies": {
+    "off": false,
+    "on": true,
+    "key": "agents.replies",
+    "unchangedMessages": "off",
+    "stamp": "1",
+    "values": { "agents.replies": true }
+  },
+  "codexQuestions": {
+    "off": false,
+    "on": true,
+    "key": "agents.codex_questions",
+    "stamp": "1",
+    "values": { "agents.codex_questions": true }
+  },
   "fonts": {
     "rustAppDefaults": [
       "Segoe UI",

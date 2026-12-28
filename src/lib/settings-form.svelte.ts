@@ -12,7 +12,7 @@ const settingKeys: SettingKey[] = [
   "app.font_families", "terminal.font_families", "terminal.font_size", "terminal.line_height", "terminal.scrollback",
   "new_tab.shell", "new_tab.directory", "notifications.enabled", "notifications.agent_text",
   "notifications.ai.url", "notifications.ai.model", "notifications.ai.timeout", "agents.messages", "agents.auto_send",
-  "agents.claude_scroll_speed", "agents.codex_scroll_speed",
+  "agents.claude_scroll_speed", "agents.codex_scroll_speed", "agents.settings", "agents.replies", "agents.codex_questions",
   "update.auto",
   "notifications.sound_volume",
   ...soundKinds.map(kind => `notifications.sound_${kind}` as const),

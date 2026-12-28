@@ -1,7 +1,8 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { ipc, type Checked, type CommitReport, type Directory, type Location,
+import { ipc, type Checked, type CommitReport, type Directory, type Location, type QuestionNotice, type QuestionReceived,
   type Shell, type Status, type Toast, type ToastGroup, type ToastOwner as WindowsToastOwner, type Update } from "./ipc";
+import { QuestionReplies } from "./question-replies.svelte";
 import { Letters, type Letter, type LetterSide, type LetterSurface } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { NoticeSound } from "./notice-sound";
@@ -77,7 +78,7 @@ export class Workspace implements Actions {
     app: { font_families: [] }, terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, profiles: [], enabled: true, agent_text: true,
     sounds: { question: false, blocked: false, done: false, error: false, message: false },
     sound_volume: defaultSoundVolume,
-    auto_update: true, ai: null, keys: {}, errors: [],
+    auto_update: true, agent_settings: false, agent_replies: false, codex_questions: false, ai: null, keys: {}, errors: [],
   });
   keymap = $derived(createKeymap(this.settings.keys));
   size = $state<number>();
@@ -127,6 +128,9 @@ export class Workspace implements Actions {
   private checking = false;
   private checkingClose = new Map<Tab, Promise<Set<number>>>();
   private noticeFailed = false;
+  private questionTarget = 0;
+  private restoredQuestions = 0;
+  private readingQuestions = false;
   private writing = new Set<number>();
   private writingState = { failed: false };
   private toasts = new Map<number, TabToasts>();
@@ -143,6 +147,11 @@ export class Workspace implements Actions {
     this.addAlert({ id: "operation:" + JSON.stringify(operation), operation });
   }
 
+  reportAmbiguousRequests(id: number, generation: number) {
+    if (this.sessions.get(id)?.key.generation !== generation) return;
+    this.reportOperation({ key: "ambiguousRequests", id, name: operationTabName(this.tabs.find(tab => tab.id === id)) });
+  }
+
   private addAlert(alert: AlertMessage) {
     if (!this.alertMessages.some(message => message.id === alert.id)) {
       this.alertMessages = [...this.alertMessages, alert];
@@ -150,6 +159,7 @@ export class Workspace implements Actions {
   }
 
   letters = new Letters();
+  questionReplies = new QuestionReplies(ipc.liveQuestions, ipc.replyQuestion);
   alerts = $derived.by(() => {
     const reason = this.letters.error;
     if (reason === undefined) return this.messageAlerts;
@@ -424,7 +434,9 @@ export class Workspace implements Actions {
       for (const t of this.tabs) this.nextId = Math.max(this.nextId, t.id + 1);
       const toastOwners = attached.toastOwners ?? [];
       const lastToastId = Math.max(0, ...toastOwners.map(owner => owner.entry));
-      this.notices.restore(attached.epoch, data.notices, lastToastId);
+      this.notices.restore(attached.epoch, data.notices, data.questionThrough, lastToastId);
+      this.recordQuestions(data.pendingQuestions ?? []);
+      this.restoredQuestions = this.notices.questionThrough;
       for (const old of attached.sessions) {
         const id = old.key.id;
         this.sessions.start(this.tabs.find(t => t.id === id)!, old);
@@ -440,6 +452,7 @@ export class Workspace implements Actions {
       this.seen();
       await this.sessions.connect(this.poll);
       this.ready = true;
+      void this.readQuestions();
       this.interval = setInterval(() => { void this.check(); }, 1000);
       this.gitInterval = setInterval(() => {
         if (this.active && !this.quitting) this.sessions.get(this.active.id)?.git.interval(this.focused);
@@ -452,6 +465,7 @@ export class Workspace implements Actions {
   private async check() {
     if (this.checking || this.quitting || this.stopped) return;
     this.checking = true;
+    void this.readQuestions();
     try {
       await this.saver?.flush().catch(() => {});
       const updated = await ipc.settings();
@@ -468,6 +482,7 @@ export class Workspace implements Actions {
     clearInterval(this.interval);
     clearInterval(this.gitInterval);
     this.letters.stop();
+    this.questionReplies.configure(false);
     this.clearCommit();
     this.profiling.stop();
     this.notices.clearCards();
@@ -493,6 +508,56 @@ export class Workspace implements Actions {
     this.dismiss(id);
     for (const question of questions) {
       if (question && this.canDeliverQuestion(question)) this.showForeground(question);
+    }
+  }
+
+  questionsChanged(ask: QuestionReceived | null) {
+    if (this.stopped) return;
+    if (ask) {
+      this.nextId = Math.max(this.nextId, ask.tab + 1);
+      this.questionTarget = Math.max(this.questionTarget, ask.sequence);
+      if (ask.sound && ask.sequence > this.restoredQuestions && this.ready && this.acceptsNotifications) {
+        this.playNoticeSound("question");
+      }
+    }
+    void this.readQuestions();
+    void this.questionReplies.refresh();
+  }
+
+  openQuestionFromNotification(id: string, explicit = false) {
+    if (!this.acceptsNotifications) return;
+    if (this.ready) {
+      if (!this.settings.agent_replies && !this.settings.codex_questions) return;
+      if (!explicit && (!this.settings.enabled || !this.settings.agent_text)) return;
+    }
+    return this.questionReplies.openFromNotification(id, explicit);
+  }
+
+  private recordQuestions(questions: QuestionNotice[]) {
+    for (const question of questions) {
+      this.nextId = Math.max(this.nextId, question.tab + 1);
+      const name = question.name ?? this.tabs.find(t => t.id === question.tab)?.name ?? this.words.reviewTab(question.tab);
+      this.notices.addQuestion(question, name);
+    }
+  }
+
+  // An event can race startup or another event. Read in receipt order and
+  // catch up even if the live card has already been withdrawn or disabled.
+  private async readQuestions() {
+    if (!this.ready || this.readingQuestions || this.stopped || this.questionTarget <= this.notices.questionThrough) return;
+    this.readingQuestions = true;
+    try {
+      while (this.questionTarget > this.notices.questionThrough) {
+        const after = this.notices.questionThrough;
+        const questions = await ipc.pendingQuestions(after);
+        if (this.stopped) return;
+        this.recordQuestions(questions);
+        if (after === this.notices.questionThrough) return;
+      }
+    } catch {
+      // Still pending in Rust. The next event or periodic check retries.
+    } finally {
+      this.readingQuestions = false;
     }
   }
 
@@ -557,7 +622,7 @@ export class Workspace implements Actions {
       this.nextId = Math.max(this.nextId, id + 1);
       const tab = this.sessions.get(id);
       const row = this.notices.list.find(n => n.id === entry && n.tab === id && n.generation === generation &&
-        n.state === (status !== undefined) && n.status === status);
+        n.request === undefined && n.state === (status !== undefined) && n.status === status);
       // An accepted state notification can outlive its saved history row.
       const mark = typeof tab?.stateNotice === "number" ? tab.stateNotice : undefined;
       const owner = status ? { status, entry: row?.id ?? mark } : { status: "message" as const };
@@ -894,7 +959,8 @@ export class Workspace implements Actions {
   }
 
   private canFocus() {
-    return !this.editing && !this.creating && !this.configuring && !this.confirm && !this.openingImage && !document.querySelector("dialog[open]");
+    return !this.editing && !this.creating && !this.configuring && !this.confirm && !this.openingImage &&
+      !document.querySelector("dialog[open]");
   }
 
   attention() {

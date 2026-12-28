@@ -40,12 +40,19 @@ function load(locale: Locale) {
   const notices = format("notices");
   const letters = format("letters");
   const settings = format("settings");
+  const questions = format("agentQuestions");
+  const reviews = format("agentReviews");
   const number = (value: number) => value.toLocaleString(locale);
   const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always" });
   const ordinals = ["nthTabFirst", "nthTabSecond", "nthTabThird"] as const;
 
   return {
     ...words,
+    questionPending: (count: number) => questions("questionPending", { count: number(count) }),
+    questionTime: (seconds: number) => questions("questionTime", { seconds: number(seconds) }),
+    questionListItem: (tab: string, question: string) => questions("questionListItem", { tab, question }),
+    reviewTab: (id: number) => reviews("reviewTab", { id: number(id) }),
+    ambiguousRequests: (name: string) => reviews("ambiguousRequests", { name }),
     defaultGroup: (id: number) => workspace("defaultGroup", { id }),
     terminalStartFailed: (name: string) => terminal("terminalStartFailed", { name }),
     exited: (code: number) => code ? terminal("exited", { code }) : terminal("exitedWithoutCode"),
