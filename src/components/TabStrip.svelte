@@ -87,8 +87,8 @@
     const distros = ws.distributions?.map(name => home(`wsl:${name}`, ws.words.wslDistribution(name)));
     return [
       ...ws.settings.profiles.map(preset => ({ label: preset.name, run: () => ws.openProfile(preset) })),
-      home("pwsh", "PowerShell", true),
-      home("powershell", "Windows PowerShell"),
+      home("pwsh", shellName("pwsh"), true),
+      home("powershell", shellName("powershell")),
       ...distros ?? [ws.distributionsFailed ? home("wsl", ws.words.wslDefault)
         : { label: ws.words.wslLoading, id: "loading", disabled: true, run() {} }],
       { label: ws.words.editProfiles, id: "edit", line: true, run: () => ws.openSettings("profiles") },
@@ -316,8 +316,8 @@
         void ws.setLanguage(choice);
       }}>
       <option value="system">{ws.words.systemLanguage}</option>
-      <option value="en" lang="en">English</option>
-      <option value="ja" lang="ja">日本語</option>
+      <option value="en" lang="en">{ws.words.nativeNames.en}</option>
+      <option value="ja" lang="ja">{ws.words.nativeNames.ja}</option>
     </select>
   </label>
   <div class="grip" role="slider" aria-label={ws.words.sidebarWidth} aria-orientation="horizontal"

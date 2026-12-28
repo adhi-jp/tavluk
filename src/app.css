@@ -10,7 +10,7 @@
   --working: #5fb0e8;
   --done: #6cc495;
   --error: #ee7a6f;
-  font: 13px/1.5 "Segoe UI", "Yu Gothic UI", sans-serif;
+  font: 13px/1.5 var(--app-font, sans-serif);
   color-scheme: dark;
   color: var(--text);
   background: var(--background);
@@ -329,7 +329,7 @@ dialog pre {
   padding: 8px 10px;
   overflow: clip;
   text-overflow: ellipsis;
-  font: 12px/1.5 "Cascadia Mono", Consolas, "BIZ UDGothic", monospace;
+  font: 12px/1.5 var(--monospace-font, monospace);
   background: var(--background);
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -467,7 +467,7 @@ input, select {
   -webkit-line-clamp: 3;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font: 12px/1.5 "Cascadia Mono", Consolas, "BIZ UDGothic", monospace;
+  font: 12px/1.5 var(--monospace-font, monospace);
 }
 .result[aria-current="true"] { background: var(--raised); border-color: var(--secondary); }
 .result mark { color: var(--background); background: var(--accent); }

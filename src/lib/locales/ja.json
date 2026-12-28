@@ -1,0 +1,487 @@
+{
+  "start": {
+    "labels": {
+      "language": "表示言語",
+      "systemLanguage": "Windows（システム）",
+      "listSeparator": "、",
+      "nativeNames": {
+        "en": "English",
+        "ja": "日本語"
+      }
+    },
+    "templates": {}
+  },
+  "workspace": {
+    "labels": {
+      "mainGroup": "メイン",
+      "defaultNoticesName": "通知",
+      "newTab": "新しいタブ",
+      "openProfile": "プロファイルから開く",
+      "editProfiles": "プロファイルを編集",
+      "wslLoading": "WSL の一覧を確認中…",
+      "folderUnknown": "このタブの現在のフォルダーを確認できません。開くフォルダーを確かめてください。",
+      "otherEnvironment": "プロファイルのシェルでは、選択中のタブのフォルダーを使えません。開くフォルダーを選んでください。",
+      "retryProfile": "別の操作が始まったため、開きませんでした。もう一度プロファイルを選んでください。",
+      "duplicateTab": "タブを複製",
+      "newGroup": "新しいグループ",
+      "rename": "名前を変更",
+      "moveUp": "上に移動",
+      "moveDown": "下に移動",
+      "closeTab": "タブを閉じる",
+      "expand": "展開",
+      "collapse": "折りたたむ",
+      "startAll": "未起動のタブをすべて開始",
+      "deleteGroup": "グループを削除",
+      "focusSidebar": "サイドバーに移動",
+      "groupsAndTabs": "グループとタブ",
+      "groupMenu": "グループのメニュー",
+      "addToGroup": "このグループにタブを追加",
+      "nextAttention": "次の要確認タブ",
+      "openSettings": "設定を開く"
+    },
+    "templates": {
+      "defaultGroup": "グループ {id}",
+      "atHome": "{shell} ・ ホーム",
+      "moveTo": "移動先　{group}",
+      "closeNamedTab": "{name} を閉じる",
+      "namedGroupMenu": "{name} のメニュー",
+      "addToNamedGroup": "{name} にタブを追加",
+      "attentionCountOne": "1 件の要確認",
+      "attentionCount": "{count} 件の要確認",
+      "nextAttentionDetail": "次の要確認タブ：{name}（{state}）"
+    }
+  },
+  "terminal": {
+    "labels": {
+      "terminal": "端末",
+      "terminalScreen": "端末画面",
+      "connecting": "接続中…",
+      "connectionFailed": "端末に接続できません。アプリを再起動してください。",
+      "terminalCommunicationFailed": "端末との通信に失敗しました。接続を確認してください。",
+      "invalidTerminalData": "不正な端末データです",
+      "retryingOutput": "出力を再取得しています。",
+      "terminalCloseFailed": "端末の終了に失敗しました。プロセスを確認してください。",
+      "closeMessage": "メッセージを閉じる",
+      "previousCommandUnknown": "以前のコマンドの実行を確認できません。端末を確認してください。",
+      "commandNotRun": "プロンプトを確認できず、コマンドを実行しませんでした。必要なら手動で入力してください。",
+      "state": {
+        "unknown": "不明",
+        "shell": "シェル",
+        "idle": "待機",
+        "working": "作業中",
+        "blocked": "承認待ち",
+        "done": "完了",
+        "error": "エラー"
+      },
+      "wait": {
+        "permission": "承認待ち",
+        "auth": "認証待ち",
+        "question": "質問"
+      },
+      "notStarted": "未起動",
+      "previousScreenLost": "以前の画面は失われました",
+      "checkCommand": "コマンド要確認",
+      "skippedCommand": "コマンド未実行"
+    },
+    "templates": {
+      "terminalStartFailed": "{name} を起動できません。シェルと開始フォルダーを確認してください。",
+      "exitedWithoutCode": "終了",
+      "exited": "終了 ({code})"
+    }
+  },
+  "shortcuts": {
+    "labels": {
+      "sidebarWidth": "サイドバーの幅",
+      "keyScopes": {
+        "everywhere": "どこでも",
+        "terminal": "ターミナル",
+        "sidebar": "サイドバー"
+      },
+      "keysNote": "Ctrl、Alt、F1 ～ F24 のどれかを使うキーか、Shift と Enter などの組み合わせを使えます。ここで割り当てたキーは、ターミナルのプログラムには届きません。Ctrl+C は変えられません。",
+      "sidebarKeysNote": "サイドバーの操作には、Delete、Backspace、Insert を単独でも使えます。",
+      "addKey": "キーを追加",
+      "pressKey": "キーを押してください（Esc で取り消し）",
+      "unusableKey": "このキーは使えません。",
+      "actions": {
+        "new_tab": "新しいタブのダイアログを開く",
+        "duplicate_tab": "タブを複製",
+        "close_tab": "タブを閉じる",
+        "next_tab": "次のタブ",
+        "previous_tab": "前のタブ",
+        "next_attention": "次の要確認タブ",
+        "open_image": "画像を開く",
+        "search": "すべてのタブを検索",
+        "larger_text": "文字を大きく",
+        "smaller_text": "文字を小さく",
+        "reset_text": "文字を設定の大きさに戻す",
+        "copy": "選択範囲かリンク先をコピー",
+        "paste": "文字を貼り付け",
+        "paste_text": "文字だけを貼り付け",
+        "line_break": "改行を送る",
+        "rename": "名前を変更",
+        "delete": "タブを閉じる、グループを削除"
+      }
+    },
+    "templates": {
+      "withKey": "{label} ({key})",
+      "wrongKey": "tavluk.toml の keys.{action} の書き方が違うか、使えないキーです。既定のキーが空いていれば、それを使います。",
+      "doubleKey": "tavluk.toml の keys.{first} と keys.{action} が同じキーです（{key}）。keys.{action} には割り当てません。",
+      "unknownKey": "tavluk.toml の keys.{action} という操作はありません。",
+      "sameKey": "「{action}」と同じキーです。",
+      "takenDefault": "既定の {key} は「{action}」で使っています。",
+      "nthTabFirst": "上から {n} 番目のタブ",
+      "nthTabSecond": "上から {n} 番目のタブ",
+      "nthTabThird": "上から {n} 番目のタブ",
+      "nthTab": "上から {n} 番目のタブ"
+    }
+  },
+  "openTab": {
+    "labels": {
+      "start": "開始",
+      "wslDefault": "WSL（既定）",
+      "distributionsFailed": "WSL の一覧を取得できません。WSL のインストールを確認してください。",
+      "startDirectory": "開始フォルダー",
+      "pickFolder": "フォルダーを選択",
+      "pickFolderFailed": "フォルダーを選択できません。パスを入力してください。",
+      "enterFolder": "フォルダーのパスを入力するか、候補から選んでください。",
+      "chooseFolder": "開くフォルダーを候補から選んでください（↑ ↓）。",
+      "noFolder": "当てはまる候補がありません。フォルダーのパスを入力してください。",
+      "folderPlaceholder": "パス、または名前の一部",
+      "folderCandidates": "フォルダーの候補",
+      "runs": "起動するもの",
+      "shellOnly": "シェルだけ",
+      "otherCommand": "ほかのコマンド",
+      "enterCommand": "起動時のコマンドを入力してください。",
+      "nameAndGroup": "タブ名とグループ",
+      "trustFolderNote": "信頼すると、Tavluk がフォルダーの内容をもとに自動で処理します。今の版で行うのは、Git の状態の読み取りだけです。リポジトリの設定によっては、Git がプログラムを起動したり、外部のサーバーに接続したりします。",
+      "wholeRepository": "この選択はリポジトリ全体に適用します。",
+      "back": "戻る",
+      "openWithoutTrust": "信頼せずに開く",
+      "trustAndOpen": "信頼して開く",
+      "tabName": "タブ名",
+      "startupCommand": "起動時のコマンド",
+      "command": "コマンド",
+      "group": "グループ",
+      "cancel": "キャンセル",
+      "checking": "確認中…",
+      "open": "開く",
+      "groupRemoved": "グループが削除されました。移動先を選び直してください。",
+      "retryOpen": "もう一度「開く」を押してください。"
+    },
+    "templates": {
+      "wslDistribution": "WSL ・ {distro}",
+      "folderCountOne": "候補 1 件",
+      "folderCount": "候補 {count} 件",
+      "opensShell": "{shell} の {folder} でシェルを開きます。",
+      "opensCommand": "{shell} の {folder} で {command} を実行します。",
+      "eitherWay": "どちらを選んでも、{line}",
+      "shellCommandChoice": "{shell} ({command})"
+    }
+  },
+  "dialogs": {
+    "labels": {
+      "moveAndDelete": "移動して削除",
+      "endAndClose": "終了して閉じる",
+      "confirmUnsavedUpdate": "配置を保存できません。変更を保存せずに更新しますか？",
+      "confirmUnsavedExit": "配置を保存できません。変更を保存せずに終了しますか？",
+      "updateWithoutSaving": "保存せず更新",
+      "exitWithoutSaving": "保存せず終了",
+      "confirmUpdate": "開いているタブをすべて終了して更新しますか？",
+      "confirmExit": "すべて終了してウィンドウを閉じますか？",
+      "settingsLost": "設定の変更は保存されていません。",
+      "closeAndUpdate": "終了して更新",
+      "closeAll": "すべて終了",
+      "pasteMayRun": "貼り付けると、すぐに実行されることがあります。",
+      "paste": "貼り付け",
+      "pasteDropped": "別の操作に移ったため、貼り付けとその後の入力を取り消しました。もう一度貼り付けてください。"
+    },
+    "templates": {
+      "confirmDeleteGroupOne": "「{name}」の 1 個のタブを「{to}」に移動してグループを削除しますか？",
+      "confirmDeleteGroup": "「{name}」の {count} 個のタブを「{to}」に移動してグループを削除しますか？",
+      "confirmCloseTab": "「{name}」の実行中のプログラムを終了してタブを閉じますか？",
+      "runningTabsOne": "1 個のタブでプログラムが実行中です。",
+      "runningTabs": "{count} 個のタブでプログラムが実行中です。",
+      "confirmPasteOne": "改行で終わる 1 行を貼り付けますか？",
+      "confirmPaste": "{lines} 行を貼り付けますか？"
+    }
+  },
+  "git": {
+    "labels": {
+      "refreshGit": "Git の状態を更新",
+      "openFolder": "エクスプローラーで開く",
+      "gitOff": "Git 停止中",
+      "gitOffHint": "信頼していないフォルダーのため、Git を動かしていません。押すと、信頼するかどうかを選べます。",
+      "trustFolder": "フォルダーを信頼…",
+      "stopTrusting": "フォルダーの信頼を取り消す",
+      "confirmTrust": "このフォルダーを信頼しますか？",
+      "trustGit": "信頼すると、Tavluk がここで自動的に Git を動かします。リポジトリの設定によっては、Git がプログラムを起動したり、外部のサーバーに接続したりします。",
+      "trust": "信頼する",
+      "noUpstream": "Upstream なし",
+      "divergenceUnknown": "差分不明",
+      "noDivergence": "差分なし",
+      "previous": "前回",
+      "gitIsStale": "Git の情報が古くなっています。メニューから更新してください。",
+      "gitFailed": "Git の情報を取得できません。メニューから更新してください。",
+      "staleGit": "古い情報",
+      "unavailableGit": "Git 取得不可",
+      "git": "Git",
+      "closeGit": "Git を閉じる",
+      "showGit": "Git の変更を表示",
+      "noGitTab": "このタブには Git の状態がありません。",
+      "startForGit": "タブを開始すると、Git の状態を表示します。",
+      "noRepository": "Git リポジトリではありません。",
+      "gitOffHere": "信頼していないフォルダーのため、Git を動かしていません。",
+      "gitAfterExit": "シェルが終了したため、最後に読み取った状態です。",
+      "noChanges": "変更はありません。",
+      "gitSections": {
+        "conflicted": "競合",
+        "staged": "ステージ済み",
+        "unstaged": "変更（未ステージ）",
+        "untracked": "未追跡"
+      },
+      "fileKinds": {
+        "M": "変更",
+        "A": "追加",
+        "D": "削除",
+        "R": "名前変更",
+        "C": "コピー",
+        "T": "種類の変更",
+        "U": "競合",
+        "?": "未追跡"
+      }
+    },
+    "templates": {
+      "stagedCount": "S{count}",
+      "unstagedCount": "M{count}",
+      "untrackedCount": "?{count}",
+      "conflictedCount": "!{count}",
+      "divergence": "↑{ahead} ↓{behind}",
+      "refreshNamedGit": "{name} の Git の状態を更新",
+      "commit": "コミット {hash}",
+      "branch": "ブランチ {name}",
+      "changes": "ステージ済み {staged}　未ステージ {unstaged}　未追跡 {untracked}　競合 {conflicted}",
+      "previousPath": "{path}（前回確認時）",
+      "firstFiles": "先頭の {shown} 件を表示（全 {total} 件）"
+    }
+  },
+  "search": {
+    "labels": {
+      "search": "検索",
+      "closeSearch": "検索を閉じる",
+      "searchTabs": "すべてのタブを検索",
+      "searchText": "検索する文字",
+      "searchScope": "検索する範囲",
+      "allTabs": "すべてのタブ",
+      "thisTab": "このタブ",
+      "matchCase": "大文字と小文字を区別",
+      "wholeWord": "単語単位",
+      "regularExpression": "正規表現",
+      "searchAgain": "もう一度検索",
+      "nothingFound": "見つかりません。",
+      "searchTooSlow": "3 秒以内に終わらなかったため、検索をやめました。範囲を絞るか、正規表現を簡単にしてください。",
+      "searchFailed": "検索できませんでした。もう一度検索してください。",
+      "fullScreenNote": "全画面表示中のタブは、今見えている画面だけを検索します。",
+      "lineGone": "この行はもうありません。検索し直しました。"
+    },
+    "templates": {
+      "inGroup": "グループ「{name}」",
+      "foundLinesOneEach": "1 行（1 タブ）",
+      "foundLinesOneLine": "1 行（{tabs} タブ）",
+      "foundLinesOneTab": "{lines} 行（1 タブ）",
+      "foundLines": "{lines} 行（{tabs} タブ）",
+      "wrongPattern": "正規表現に誤りがあります。（{reason}）",
+      "newestLines": "新しい {shown} 行を表示（全 {total} 行）"
+    }
+  },
+  "preview": {
+    "labels": {
+      "image": "画像",
+      "openImage": "画像を開く",
+      "startToOpenImage": "画像を開くにはタブを開始してください。",
+      "path": "パス",
+      "imagePathPlaceholder": "画像のパスを入力",
+      "pickFile": "ファイルを選択",
+      "pickFileFailed": "選択できません。パスを入力してください。",
+      "recentImages": "最近の画像",
+      "recentImagesDay": "最近の画像 ・ 24 時間以内",
+      "imageListFailed": "一覧を取得できません。パスを入力してください。",
+      "searching": "検索中…",
+      "imageListIncomplete": "一部のフォルダーを検索できませんでした。",
+      "noRecentImages": "最近の画像はありません。",
+      "imagePreview": "画像プレビュー",
+      "paneWidth": "右ペインの幅",
+      "pinImage": "画像を固定",
+      "unpinImage": "固定を解除",
+      "openDefaultApp": "既定のアプリで開く",
+      "closePreview": "プレビューを閉じる",
+      "fitImage": "全体表示",
+      "actualSize": "原寸",
+      "zoomHint": "Ctrl + ホイールで拡大・縮小",
+      "imageArea": "画像表示領域",
+      "imageDisplayFailed": "画像を表示できません。もう一度開いてください。",
+      "imageRemoved": "削除されました ・ 前の画像を表示中",
+      "imageWaiting": "更新待ち ・ 前の画像を表示中"
+    },
+    "templates": {
+      "modified": "更新 {date}",
+      "imageSize": "{width} × {height} px · {bytes} B",
+      "imageZoom": "{percent}%"
+    }
+  },
+  "links": {
+    "labels": {
+      "refusedLink": "このリンクは開けません。ローカルの画像か HTTP・HTTPS のリンクを指定してください。",
+      "copiedLink": "リンク先をコピーしました"
+    },
+    "templates": {
+      "copyLinkHint": "Ctrl+クリック 開く",
+      "copyLinkHintWithKey": "Ctrl+クリック 開く　{key} リンク先をコピー",
+      "copySelectionHint": "Ctrl+クリック 開く",
+      "copySelectionHintWithKey": "Ctrl+クリック 開く　{key} 選択した文字をコピー",
+      "linkTargetHint": "{hint}　"
+    }
+  },
+  "update": {
+    "labels": {
+      "updateOnRestart": "次の起動時に適用します",
+      "restartToUpdate": "再起動して更新"
+    },
+    "templates": {
+      "importantUpdate": "重要な更新 {version}",
+      "availableUpdate": "{version} に更新できます",
+      "updatePreviousFailure": "自動では適用しません。前回の更新が完了していないか、前の版に戻したためです。",
+      "updateCheckFailed": "更新できるか確認できません。Windows を再起動してから、もう一度お試しください。",
+      "updateInUse": "次の起動時にもう一度試します。{programs} が Tavluk のファイルを使用中です。終了してください。"
+    }
+  },
+  "notices": {
+    "labels": {
+      "notices": "通知の一覧",
+      "unread": "未読",
+      "listBullet": "・",
+      "needsAttention": "対応待ち",
+      "noWaiting": "対応待ちのタブはありません",
+      "history": "履歴",
+      "notificationHistory": "通知履歴",
+      "unreadOnly": "未読のみ",
+      "markAllRead": "すべて既読にする",
+      "noUnreadNotices": "未読の通知はありません",
+      "noNotices": "通知はありません",
+      "openTab": "タブを開く",
+      "closedTab": "閉じたタブ",
+      "generatedNotice": "完了（AI）",
+      "showGenerated": "AI の文に戻す",
+      "showOriginal": "原文を表示",
+      "readMore": "続きを読む",
+      "noticesFailed": "通知を表示できません。Windows の通知設定を確認してください。タブで状態を確認できます。",
+      "emptyAiReply": "AI の返答が空です。モデルを確認してください。",
+      "aiNoticeFailed": "通知文を生成できませんでした。原文を表示します。"
+    },
+    "templates": {
+      "noticesWithUnread": "通知の一覧（未読 {count} 件）",
+      "unreadCount": "未読 {count}",
+      "openWaitingTab": "{name}（{status}）を開く"
+    }
+  },
+  "letters": {
+    "labels": {
+      "messages": "伝言",
+      "noMessages": "伝言はありません",
+      "lettersFailed": "伝言の一覧を更新できませんでした。一覧が表示されないか古い場合は、ベルを押して再試行してください。",
+      "letter": {
+        "unread": "未取得",
+        "read": "取得済み",
+        "undelivered": "届かず"
+      },
+      "openSender": "送信元を開く",
+      "openRecipient": "宛先を開く"
+    },
+    "templates": {
+      "unclaimedCount": "未取得 {count} 件",
+      "unclaimedMessagesOne": "未取得の伝言 1 件",
+      "unclaimedMessages": "未取得の伝言 {count} 件",
+      "agentLabel": "（{agent}）"
+    }
+  },
+  "settings": {
+    "labels": {
+      "aiKey": "AI のキー",
+      "key": "キー",
+      "delete": "削除",
+      "save": "保存",
+      "settings": "設定",
+      "settingSections": {
+        "general": "全般",
+        "terminal": "ターミナル",
+        "newTab": "新しいタブ",
+        "profiles": "プロファイル",
+        "notifications": "通知",
+        "agents": "エージェント",
+        "keys": "キー"
+      },
+      "settingNames": {
+        "app.font_families": "アプリのフォント",
+        "update.auto": "更新を自動で確認して適用する",
+        "terminal.font_families": "フォント",
+        "terminal.font_size": "文字の大きさ",
+        "terminal.line_height": "行の高さ",
+        "terminal.scrollback": "さかのぼれる行数",
+        "notifications.enabled": "Windows の通知を出す",
+        "notifications.agent_text": "返答や質問の内容を通知に入れる",
+        "notifications.ai.url": "接続先",
+        "notifications.ai.model": "モデル",
+        "notifications.ai.timeout": "待つ秒数",
+        "agents.messages": "エージェント同士の伝言",
+        "agents.auto_send": "必要なら、頼まれなくても伝言を送る"
+      },
+      "openSettingsFile": "設定ファイルを開く",
+      "appFontNote": "タブ、メニュー、ダイアログのフォントです。前のフォントにない文字は、後ろのフォントで補います。日本語のフォントを先頭にすると、\\ が ¥ と表示されることがあります。",
+      "terminalFontNote": "前のフォントにない文字は、後ろのフォントで補います。",
+      "scrollbackNote": "減らした値は、開いているタブには反映しません。",
+      "newTabNote": "「新しいタブ」のダイアログに、最初に入る値です。",
+      "agentTextNote": "オフの間に開いたタブは、オンに戻した後に開き直します。",
+      "aiNotice": "通知文を AI に書かせる",
+      "aiNoticeNote": "見ていないタブでエージェントが返答を終えるたびに、返答の先頭（4000 文字まで）をこの接続先に送ります。料金がかかることがあります。接続先とモデルを両方入れるとオンに、両方を空にするとオフになります。",
+      "keyStored": "登録済み",
+      "noKey": "なし",
+      "forgetKey": "登録したキーを削除",
+      "keyOfAddress": "登録済みのキーは、登録したときの接続先にだけ使います。この接続先にもキーが必要なら、ここに入れてください。",
+      "keyFromFile": "キーは、設定ファイルの api_key_env か api_key_command から読みます。",
+      "messageRange": {
+        "off": "オフ",
+        "group": "同じグループ",
+        "all": "すべてのタブ"
+      },
+      "messagesNote": "オンにしたときは、新しく開いたタブから使えます。",
+      "autoSendNote": "相手のタブで利用枠や料金を使います。新しく開いたタブから反映します。",
+      "up": "上へ",
+      "down": "下へ",
+      "add": "追加",
+      "edit": "編集",
+      "restoreDefault": "既定に戻す",
+      "addFont": "追加するフォント",
+      "notInstalled": "この PC にありません",
+      "builtIn": "最初から入っています",
+      "name": "名前",
+      "noCommand": "なし（シェルだけ）",
+      "noShell": "指定しない",
+      "noShellNote": "指定しないと、選択中のタブのシェルを使います。開始フォルダーを指定したときは、「新しいタブ」のシェルです。",
+      "noDirectory": "選択中のタブの現在のフォルダー",
+      "enterName": "名前を入力してください。",
+      "profilesReplaced": "プロファイルは一覧ごと置き換えるので、ファイルで加えた変更は消えます。",
+      "confirmDiscard": "変更を保存せずに閉じますか？",
+      "discard": "保存せずに閉じる",
+      "wrongValue": "この値は使えません。",
+      "fontSample": "user@pc:~$ git status  0O 1lI",
+      "wideFontSample": "漢字 かな カナ ｶﾅ ─│┌ ✓ 😀"
+    },
+    "templates": {
+      "range": "{from} ～ {to}。既定は {usual}。",
+      "confirmKeyTarget": "設定ファイルにある api_key_env か api_key_command のキーが、新しい接続先 {url} に送られます。保存しますか？",
+      "confirmTypedKey": "入力したキーは、接続先 {url} に送られます。保存しますか？",
+      "settingsChanged": "設定ファイルの次の項目が、この画面を開いた後に変わりました: {items}。もう一度保存すると、この画面の値に置き換えます。",
+      "wrongNumber": "この値は使えません。{from} ～ {to} の数を入力してください。",
+      "wrongWholeNumber": "この値は使えません。{from} ～ {to} の整数を入力してください。"
+    }
+  }
+}

@@ -1,11 +1,22 @@
 import type { IBufferRange, ILinkHandler, ILinkProvider, Terminal } from "@xterm/xterm";
+import boundaries from "./locales/link-boundaries.json";
 import { ipc } from "./ipc";
 import { keyName, type Keymap } from "./keys";
 
 const maxLength = 16384;
 const absolute = /^(?:[a-z]:[\\/]|[\\/]|~[\\/])/i;
 const scheme = /^[a-z][a-z0-9+.-]*:/i;
-const extension = /\.(?:png|jpe?g|webp|gif)(?::\d+(?::\d+)?)?(?=$|[.:](?![\p{L}\d_])|(?!\p{ASCII})\p{L}|[\s,!?;*|…。、「」！？，“”‘’\x60)\]}〉》】）"'<>])/giu;
+const extension = new RegExp(
+  String.raw`\.(?:png|jpe?g|webp|gif)(?::\d+(?::\d+)?)?(?=$|[.:](?![\p{L}\d_])|(?!\p{ASCII})\p{L}|[\s,!?;*|\x60)\]}"'<>${boundaries.extensionPunctuation}])`, "giu",
+);
+const webTrailing = new RegExp(`[.,;:!?${boundaries.webTrailingPunctuation}]`);
+const pathDelimiters = new RegExp(String.raw`[\t\r\n"<>|*?=\x60${boundaries.pathDelimiters}]`);
+const pathSeparators = new RegExp(`['${boundaries.pathSeparators}]`);
+const absoluteStart = new RegExp(String.raw`(?:^|[\s:'${boundaries.pathColon}${boundaries.pathSeparators}])(?=[a-z]:[\\/]|[\\/])`, "i");
+const pathBoundary = new RegExp(
+  String.raw`(?<=[\s'${boundaries.pathSeparators}])(?=\S)|(?<![a-z0-9])(?=[a-z]:[\\/])|(?=~[\\/]|\.{1,2}[\\/]|\/|\\\\)|(?<=[^\x00-\x7f])(?=[!-~])(?!\.(?:png|jpe?g|webp|gif)\b)`, "gi",
+);
+const closingPairs: Record<string, string> = boundaries.closingPairs;
 
 export type Target = "web" | "file" | "relative" | "refused";
 
@@ -56,7 +67,7 @@ function stripPunctuation(text: string) {
       const count = excess[c] ?? 0;
       if (count <= 0) break;
       excess[c] = count - 1;
-    } else if (!/[.,;:!?。、，！？）」】》〉]/.test(c)) break;
+    } else if (!webTrailing.test(c)) break;
     end--;
   }
   return text.slice(0, end);
@@ -76,9 +87,9 @@ function webTarget(text: string): string {
     const end = index + 1;
     const afterPort = port !== -1 && end > port;
     // An ASCII suffix can be followed by prose and a local path. Preserve
-    // mixed labels before the suffix, as in studio猫.example.
+    // mixed labels before the suffix, including mixed ASCII and CJK authority labels.
     const afterSuffix = firstDot !== -1 && end > firstDot;
-    const prose = bare && afterSuffix && (authority.startsWith("から", end) || authority.startsWith("と", end));
+    const prose = bare && afterSuffix && boundaries.afterHost.some(part => authority.startsWith(part, end));
     if (authority[index] === "]" || afterPort || (end > lastDot && (bare || afterSuffix)) || prose) {
       return stripPunctuation(token.slice(0, start + end));
     }
@@ -87,12 +98,7 @@ function webTarget(text: string): string {
 }
 
 function pathText(prefix: string, next: string): string {
-  const pairs: Record<string, string> = {
-    '"': '"', "'": "'", ")": "(", "]": "[", "}": "{", ">": "<",
-    "」": "「", "】": "【", "）": "（", "”": "“", "’": "‘", "》": "《",
-  };
-  if (next === String.fromCharCode(96)) pairs[next] = next;
-  const opener = pairs[next];
+  const opener = closingPairs[next];
   if (opener) {
     let depth = 1;
     for (let i = prefix.length - 1; i >= 0; i--) {
@@ -101,12 +107,12 @@ function pathText(prefix: string, next: string): string {
       } else if (prefix[i] === next) depth++;
     }
   }
-  const tail = prefix.split(/[\t\r\n"<>|*?=「」【】（），。\x60]/).at(-1)!.trimStart();
-  const value = tail.split(/['、]/).at(-1)!.trimStart();
+  const tail = prefix.split(pathDelimiters).at(-1)!.trimStart();
+  const value = tail.split(pathSeparators).at(-1)!.trimStart();
   // These punctuation marks can also be part of an absolute filename.
-  const absoluteStart = /(?:^|[\s:：'、])(?=[a-z]:[\\/]|[\\/])/i.exec(tail);
-  if (absoluteStart) {
-    const start = absoluteStart.index + absoluteStart[0].length;
+  const absolutePath = absoluteStart.exec(tail);
+  if (absolutePath) {
+    const start = absolutePath.index + absolutePath[0].length;
     if (start < tail.length - value.length) return tail.slice(start);
   }
   const anchor = /(?:^|\s)(?=[a-z]:[\\/]|[\\/]|~[\\/]|\.{1,2}[\\/]|file:)/i.exec(value);
@@ -131,9 +137,8 @@ function pathCandidates(prefix: string, next: string): string[] {
       starts.push(labels[0].length);
     }
   }
-  const boundary = /(?<=[\s'、])(?=\S)|(?<![a-z0-9])(?=[a-z]:[\\/])|(?=~[\\/]|\.{1,2}[\\/]|\/|\\\\)|(?<=[^\x00-\x7f])(?=[!-~])(?!\.(?:png|jpe?g|webp|gif)\b)/gi;
-  for (const match of path.matchAll(boundary)) {
-    if (match.index <= skip || (unc && /['、]/.test(path[match.index - 1]!))) continue;
+  for (const match of path.matchAll(pathBoundary)) {
+    if (match.index <= skip || (unc && pathSeparators.test(path[match.index - 1]!))) continue;
     if (allowed(base + match.index) || /^[a-z]:[\\/]/i.test(path.slice(match.index))) {
       starts.push(match.index);
     }

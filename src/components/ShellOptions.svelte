@@ -7,8 +7,8 @@
   const distros = $derived(ws.distributions ?? []);
 </script>
 
-<option value="pwsh">PowerShell (pwsh)</option>
-<option value="powershell">Windows PowerShell</option>
+<option value="pwsh">{ws.words.shellCommandChoice(shellName("pwsh"), "pwsh")}</option>
+<option value="powershell">{shellName("powershell")}</option>
 <option value="wsl">{ws.words.wslDefault}</option>
 {#if shell.startsWith("wsl:") && !distros.includes(shell.slice(4))}
   <option value={shell}>{shellName(shell as Shell)}</option>

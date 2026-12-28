@@ -1,7 +1,10 @@
+import { messages, type Locale } from "./language";
+import prefixes from "./notice-prefixes.json";
+
 // The first part keeps a long run of spaces from being tried again from each of them.
 const tags = /(?<!\s)\s*(?:<(?:br\s*\/?|\/?(?:details|summary)(?:\s[^<>]*)?)>\s*)+/gi;
 
-function lineText(line: string) {
+function lineText(line: string, bullet: string) {
   // Hide code before processing links, emphasis and table cells.
   const code: string[] = [];
   let text = line.trim().replaceAll("\0", " ")
@@ -15,7 +18,8 @@ function lineText(line: string) {
     .replace(/^([-*+]|\d+[.)])\n/, "$1 ")
     .replace(/^#{1,6}\s+/gm, "");
   if (/^([-*_])(?:\s*\1){2,}$/.test(text)) return "";
-  text = text.replace(/^[-*+](?:\s+|$)/gm, "・");
+  if (/^[-*+]$/.test(text)) return null;
+  text = text.replace(/^[-*+](?:\s+|$)/gm, bullet);
   if (text.startsWith("|") && text.endsWith("|")) {
     const cells = text.slice(1, -1).split("|").map(cell => cell.trim());
     if (cells.every(cell => /^:?-+:?$/.test(cell))) return "";
@@ -27,8 +31,10 @@ function lineText(line: string) {
     .replace(/\0(\d+)\0/g, (_, i: string) => code[Number(i)]!);
 }
 
-export function tidy(answer: string) {
+export function tidy(answer: string, locale: Locale) {
+  const bullet = messages[locale].listBullet;
   const lines: string[] = [];
+  let pendingBullet = false;
   let fence = "";
   let quote = /^/;
   for (const line of answer.split(/\r\n?|\n/)) {
@@ -47,13 +53,17 @@ export function tidy(answer: string) {
       const depth = start[1]!.split(">").length - 1;
       // Only one part may match a space: a choice at each sign doubles the time to fail.
       quote = depth ? new RegExp(`^(?:\\s*>){${depth}} ?`) : /^/;
+      pendingBullet = false;
       fence = start[2]!;
       continue;
     }
-    const text = lineText(line);
+    const text = lineText(line, bullet);
     // The text of a list item can begin after a line that held only a tag.
-    if (lines.at(-1) === "・") lines[lines.length - 1] += text;
-    else if (text) lines.push(text);
+    if (text === null) pendingBullet = true;
+    else if (text) {
+      lines.push(pendingBullet && !text.startsWith(bullet) ? bullet + text : text);
+      pendingBullet = false;
+    }
   }
   const text = lines.join("\n");
   if (/^[\s\p{P}<>`~|+=]*$/u.test(text)) return "";
@@ -62,12 +72,15 @@ export function tidy(answer: string) {
 }
 
 export function blocked(text: string, fromMessage: boolean) {
-  const prefix = fromMessage ? /^Approval requested: / : /^(?:answer: |approve )/;
-  const rest = text.replace(prefix, "");
+  const candidates = fromMessage ? [prefixes.approval] : prefixes.blocked;
+  const prefix = candidates.find(value => text.startsWith(value));
+  if (!prefix) return text;
+  const rest = text.slice(prefix.length);
   return rest.trim() ? rest : text;
 }
 
 export function untitled(text: string) {
-  const rest = text.replace(/^Question: /, "");
-  return rest !== text && rest.trim() ? { heading: "question" as const, text: rest } : { text };
+  if (!text.startsWith(prefixes.question)) return { text };
+  const rest = text.slice(prefixes.question.length);
+  return rest.trim() ? { heading: "question" as const, text: rest } : { text };
 }

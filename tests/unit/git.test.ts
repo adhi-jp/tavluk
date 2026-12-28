@@ -111,6 +111,15 @@ test("a new directory clears a timeout and looks up its own repository", async (
   expect(vi.mocked(ipc.git).mock.lastCall![0]).toMatchObject({ directory: "/b", root: undefined });
 });
 
+test.each(["en", "ja"] as const)("Git line status abbreviations in %s", locale => {
+  const entry = { id: 1, name: "A", shell: "wsl" as const, directory: "/a" };
+  const tab = new Tab(1, { id: 1, generation: 1 }, entry.shell, undefined, entry);
+  tab.git.repo = repo;
+  const html = render(GitLine, { props: { tab, entry, locale } }).body;
+  for (const badge of fixture.line.badges) expect(html).toContain(">" + badge + "</span>");
+  expect(upstream(repo, locale)).toBe(fixture.divergence.counts);
+});
+
 test("Git line distinguishes unavailable and stale results and omits only zero badges", () => {
   const entry = { id: 1, name: "A", shell: "wsl" as const, directory: "/a" };
   const tab = new Tab(1, { id: 1, generation: 1 }, entry.shell, undefined, entry);

@@ -1,3 +1,4 @@
+import { fonts } from "../../src-tauri/i18n/fixed.json";
 import type { Profile } from "./model";
 
 export type Font = { scrollback: number; font_size: number; line_height: number; font_families: string[] };
@@ -8,7 +9,8 @@ export type Settings = {
 };
 
 export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `new_tab.${keyof Profile}` | "update.auto" |
-  `agents.${"messages" | "auto_send"}` | `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout"}`;
+  `agents.${"messages" | "auto_send"}` |
+  `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout"}`;
 export type SettingValue = string | number | boolean | string[] | null;
 // from: the place in the list of the file.
 export type OwnProfile = { from?: number; name: string; command?: string; shell?: string; directory?: string };
@@ -23,9 +25,12 @@ export type Outcome = { form: Form; saved?: Settings; changed: string[]; invalid
 // local: the name in the display language of Windows.
 export type InstalledFont = { name: string; local?: string; mono: boolean };
 
+export const appFontFamilies = [fonts.SEGOE_UI, fonts.YU_GOTHIC_UI, fonts.SANS_SERIF];
+export const monospaceFontFamilies = [fonts.CASCADIA_MONO, fonts.CONSOLAS, fonts.BIZ_UDGOTHIC, fonts.MONOSPACE];
+
 export const defaults: Font = {
   scrollback: 1000, font_size: 15, line_height: 1,
-  font_families: ["Cascadia Mono", "Consolas", "BIZ UDGothic", "MS Gothic", "Segoe UI Emoji", "monospace"],
+  font_families: [fonts.CASCADIA_MONO, fonts.CONSOLAS, fonts.BIZ_UDGOTHIC, fonts.MS_GOTHIC, fonts.SEGOE_UI_EMOJI, fonts.MONOSPACE],
 };
 
 export function fontFamily(families: string[]) {

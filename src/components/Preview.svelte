@@ -68,7 +68,7 @@
 <div class="zoom">
   <button aria-pressed={zoom === undefined} onclick={() => reset()}>{ws.words.fitImage}</button>
   <button aria-pressed={zoom === 1} onclick={() => reset(1)}>{ws.words.actualSize}</button>
-  <span title={ws.words.zoomHint}>{Math.round(scale * 100)}%</span>
+  <span title={ws.words.zoomHint}>{ws.words.imageZoom(Math.round(scale * 100))}</span>
 </div>
 <div class="canvas" role="group" aria-label={ws.words.imageArea} class:enlarged class:moving={!!panning} use:wheel
   bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}
@@ -94,6 +94,6 @@
   {/if}
 </div>
 <footer>
-  <span>{info.width} × {info.height} px · {info.size.toLocaleString(ws.locale)} B</span>
+  <span>{ws.words.imageSize(info.width, info.height, info.size)}</span>
   <span>{ws.words.modified(modified(info.modified, ws.locale))}</span>
 </footer>

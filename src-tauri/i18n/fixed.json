@@ -1,0 +1,22 @@
+{
+  "agents": {
+    "CLAUDE_DISPLAY_NAME": "Claude Code",
+    "CODEX_DISPLAY_NAME": "Codex"
+  },
+  "fonts": {
+    "CASCADIA_MONO": "Cascadia Mono",
+    "CONSOLAS": "Consolas",
+    "BIZ_UDGOTHIC": "BIZ UDGothic",
+    "MS_GOTHIC": "MS Gothic",
+    "SEGOE_UI_EMOJI": "Segoe UI Emoji",
+    "MONOSPACE": "monospace",
+    "SEGOE_UI": "Segoe UI",
+    "YU_GOTHIC_UI": "Yu Gothic UI",
+    "SANS_SERIF": "sans-serif"
+  },
+  "shells": {
+    "POWERSHELL": "PowerShell",
+    "WINDOWS_POWERSHELL": "Windows PowerShell",
+    "WSL": "WSL"
+  }
+}

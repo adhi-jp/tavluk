@@ -44,8 +44,10 @@ export const inTerminal = (action: Action): action is TerminalAction =>
   ["copy", "paste", "paste_text", "line_break"].includes(action);
 export const inSidebar = (action: Action): action is SidebarAction => action === "rename" || action === "delete";
 
+export const enterKey = "Enter";
+
 const names = new Map([
-  "Enter", "Tab", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
+  enterKey, "Tab", "Backspace", "Delete", "Insert", "Home", "End", "PageUp", "PageDown",
   "Up", "Down", "Left", "Right", "Space", ...Array.from({ length: 24 }, (_, i) => "F" + (i + 1)),
 ].map(name => [name.toLowerCase(), name]));
 

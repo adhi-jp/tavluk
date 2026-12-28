@@ -62,7 +62,7 @@
   <div class="field">
     <label for="settings-language">{words.language}</label>
     <select id="settings-language" bind:value={form.language} disabled={!ws.ready || form.saving}>
-      {#each [["system", words.systemLanguage], ["en", "English"], ["ja", "日本語"]] as [LanguagePreference, string][] as [value, name] (value)}
+      {#each [["system", words.systemLanguage], ["en", words.nativeNames.en], ["ja", words.nativeNames.ja]] as [LanguagePreference, string][] as [value, name] (value)}
         <option {value} lang={value === "system" ? undefined : value}>{name}</option>
       {/each}
     </select>
@@ -76,7 +76,7 @@
     {:else if form.section === "terminal"}
       <div class="sample" aria-hidden="true" style:font-family={fontFamily(form.list("terminal.font_families"))}
         style:font-size={form.number("terminal.font_size") + "px"}>
-        <div style:line-height={`calc(1lh * ${lineHeight})`} style:margin-top={`calc(.5lh / ${lineHeight} - .5lh)`}>user@pc:~$ git status  0O 1lI<br/>漢字 かな カナ ｶﾅ ─│┌ ✓ 😀</div>
+        <div style:line-height={`calc(1lh * ${lineHeight})`} style:margin-top={`calc(.5lh / ${lineHeight} - .5lh)`}>{words.fontSample}<br/>{words.wideFontSample}</div>
       </div>
       <SettingsFonts {form} {words} key="terminal.font_families" note={words.terminalFontNote}/>
       {@render number("terminal.font_size")}

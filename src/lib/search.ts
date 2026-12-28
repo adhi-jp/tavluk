@@ -1,4 +1,5 @@
 import type { IBufferLine, Terminal } from "@xterm/xterm";
+import { invalidRegExp } from "./locales/runtime-formats.json";
 
 export type Range = [start: number, end: number];
 export type Place = { row: number; x: number; width: number };
@@ -50,7 +51,8 @@ export function expression(query: string, { matchCase, wholeWord, regex }: Optio
   try { new RegExp(source, "u"); }
   catch (error) {
     const { message } = error as Error;
-    const prefix = `Invalid regular expression: /${source}/u: `;
+    // V8 includes the pattern before its diagnostic reason.
+    const prefix = invalidRegExp.beforePattern + source + invalidRegExp.afterPattern;
     return message.startsWith(prefix) ? message.slice(prefix.length) : message;
   }
   // \b knows only ASCII letters.

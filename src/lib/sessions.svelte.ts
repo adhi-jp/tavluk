@@ -229,7 +229,7 @@ export class Tab implements Receiver {
     // With a Stop answer waiting, the message belongs to another program.
     if (this.state === "done" && !answer) {
       notice.answer = text;
-      notice.text = tidy(text) || undefined;
+      notice.text = tidy(text, this.locale) || undefined;
     } else {
       notice.text = this.state === "blocked" ? blocked(text, true) : text;
     }
@@ -265,7 +265,7 @@ export class Tab implements Receiver {
           const agentText = value.state === "blocked" ? blocked(value.msg, false) : value.msg;
           this.actions?.notify(this, { ...notice, agentText });
         } else if (value.state === "done" && answer) {
-          this.actions?.notify(this, { ...notice, answer, agentText: tidy(answer) || undefined });
+          this.actions?.notify(this, { ...notice, answer, agentText: tidy(answer, this.locale) || undefined });
         } else this.waitForPair(notice);
       }
       if (changed) this.actions?.stateChanged(this);

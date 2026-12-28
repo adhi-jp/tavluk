@@ -1,4 +1,13 @@
 {
+  "list": {
+    "source": "-\n- alpha\n* <br>\n**beta**\n+ gamma\n* <br>",
+    "en": "• alpha\n• beta\n• gamma",
+    "ja": "・alpha\n・beta\n・gamma"
+  },
+  "literalMarker": {
+    "source": "```\nalpha\n• \n```\n```\n・\n```\nomega",
+    "expected": "alpha\n• \n・\nomega"
+  },
   "markdown": {
     "heading": {
       "input": "## 結果",

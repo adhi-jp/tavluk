@@ -3,6 +3,11 @@ import "@xterm/xterm/css/xterm.css";
 import "./app.css";
 import App from "./App.svelte";
 import { reloadKey } from "./lib/keys";
+import { appFontFamilies, fontFamily, monospaceFontFamilies } from "./lib/settings";
+
+const rootStyle = document.documentElement.style;
+rootStyle.setProperty("--app-font", fontFamily(appFontFamilies));
+rootStyle.setProperty("--monospace-font", fontFamily(monospaceFontFamilies));
 
 window.addEventListener("keydown", event => {
   if (reloadKey(event)) event.preventDefault();

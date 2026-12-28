@@ -119,7 +119,7 @@
       </div>
     {/if}
   </aside>
-  {#if current?.target}<LinkTarget target={current.target} hint={current.targetHint}/>{/if}
+  {#if current?.target}<LinkTarget target={current.target} hint={ws.words.linkTargetHint(current.targetHint)}/>{/if}
 </main>
 {#if ws.view}<Pane {ws}/>{/if}
 {#if ws.openingImage}<OpenImage {ws} tab={ws.openingImage}/>{/if}

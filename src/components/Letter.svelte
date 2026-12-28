@@ -1,18 +1,19 @@
 <script lang="ts">
+  import { agents } from "../../src-tauri/i18n/fixed.json";
   import type { Letter } from "../lib/letters.svelte";
   import { when } from "../lib/when";
   import type { Workspace } from "../lib/workspace.svelte";
   import Folded from "./Folded.svelte";
 
   let { ws, letter }: { ws: Workspace; letter: Letter } = $props();
-  const agents = { claude: "Claude Code", codex: "Codex" };
+  const agentNames = { claude: agents.CLAUDE_DISPLAY_NAME, codex: agents.CODEX_DISPLAY_NAME };
   const id = $derived("letter-" + letter.id);
   const from = $derived(ws.tabs.find(t => t.id === letter.from.tab));
   const to = $derived(ws.tabs.find(t => t.id === letter.to.tab));
 </script>
 
-{#snippet party(name: string, agent: keyof typeof agents)}
-  <span class="party"><bdi class="name" title={name}>{name}</bdi>{ws.words.agentLabel(agents[agent])}</span>
+{#snippet party(name: string, agent: keyof typeof agentNames)}
+  <span class="party"><bdi class="name" title={name}>{name}</bdi>{ws.words.agentLabel(agentNames[agent])}</span>
 {/snippet}
 
 {#snippet go()}

@@ -1,3 +1,4 @@
+import { agents } from "../../src-tauri/i18n/fixed.json";
 import { ipc } from "./ipc";
 import type { LanguagePreference, Messages } from "./language";
 import { actions, allowedKey, createKeymap, defaultKeys, keyName, readKey, type Action } from "./keys";
@@ -10,7 +11,8 @@ export type Section = typeof sections[number];
 const settingKeys: SettingKey[] = [
   "app.font_families", "terminal.font_families", "terminal.font_size", "terminal.line_height", "terminal.scrollback",
   "new_tab.shell", "new_tab.directory", "notifications.enabled", "notifications.agent_text",
-  "notifications.ai.url", "notifications.ai.model", "notifications.ai.timeout", "agents.messages", "agents.auto_send", "update.auto",
+  "notifications.ai.url", "notifications.ai.model", "notifications.ai.timeout", "agents.messages", "agents.auto_send",
+  "update.auto",
 ];
 export type FontKey = "app.font_families" | "terminal.font_families";
 const fontKeys: FontKey[] = ["app.font_families", "terminal.font_families"];
@@ -24,7 +26,10 @@ export const ranges: Record<NumberKey, { from: number; to: number; digits: 0 | 1
 const numbers = Object.keys(ranges) as NumberKey[];
 const isNumber = (key: string): key is NumberKey => key in ranges;
 
-const builtIns = [{ name: "Claude Code", command: "claude" }, { name: "Codex", command: "codex" }];
+const builtIns = [
+  { name: agents.CLAUDE_DISPLAY_NAME, command: "claude" },
+  { name: agents.CODEX_DISPLAY_NAME, command: "codex" },
+];
 type BuiltIn = typeof builtIns[number];
 const fields = ["name", "command", "shell", "directory"] as const;
 export type ProfileField = typeof fields[number];

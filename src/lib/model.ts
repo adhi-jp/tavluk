@@ -1,3 +1,4 @@
+import { shells } from "../../src-tauri/i18n/fixed.json";
 import type { Shell } from "./ipc";
 import { messages, type Locale } from "./language";
 
@@ -14,9 +15,9 @@ export function initial(locale: Locale = "ja"): Layout {
 }
 
 export function shellName(shell: Shell) {
-  if (shell === "pwsh") return "PowerShell";
-  if (shell === "powershell") return "Windows PowerShell";
-  return shell === "wsl" ? "WSL" : shell.slice(4);
+  if (shell === "pwsh") return shells.POWERSHELL;
+  if (shell === "powershell") return shells.WINDOWS_POWERSHELL;
+  return shell === "wsl" ? shells.WSL : shell.slice(4);
 }
 
 export function entries(layout: Layout) {

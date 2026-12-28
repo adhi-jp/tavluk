@@ -1,5 +1,8 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vitest/config";
+import { validateFrontendCatalogs } from "./src/lib/locales/resources.ts";
+
+validateFrontendCatalogs();
 
 export default defineConfig({
   plugins: [svelte()],

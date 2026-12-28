@@ -29,9 +29,9 @@
   {#if repo}
     <bdi>· {repo.branch}</bdi>
     <span>{upstream(repo, locale)}</span>
-    {#if repo.staged}<span>S{repo.staged}</span>{/if}
-    {#if repo.unstaged}<span>M{repo.unstaged}</span>{/if}
-    {#if repo.untracked}<span>?{repo.untracked}</span>{/if}
-    {#if repo.conflicted}<span class="conflict">!{repo.conflicted}</span>{/if}
+    {#if repo.staged}<span>{words.gitCount("staged", repo.staged)}</span>{/if}
+    {#if repo.unstaged}<span>{words.gitCount("unstaged", repo.unstaged)}</span>{/if}
+    {#if repo.untracked}<span>{words.gitCount("untracked", repo.untracked)}</span>{/if}
+    {#if repo.conflicted}<span class="conflict">{words.gitCount("conflicted", repo.conflicted)}</span>{/if}
   {/if}
 </span>

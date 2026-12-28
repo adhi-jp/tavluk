@@ -1,0 +1,5 @@
+{
+  "question": "Question: ",
+  "approval": "Approval requested: ",
+  "blocked": ["answer: ", "approve "]
+}

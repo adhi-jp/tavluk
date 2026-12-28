@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { enterKey } from "../lib/keys";
   import type { Workspace } from "../lib/workspace.svelte";
   import { shellName, type Entry } from "../lib/model";
   import Icon from "./Icon.svelte";
@@ -13,6 +14,6 @@
     {#if entry.command}<dt>{ws.words.command}</dt><dd><code>{entry.command}</code></dd>{/if}
   </dl>
   <button id="start" class="primary" onclick={() => ws.start(entry)}>
-    <Icon name="start" size={14}/>{ws.words.start} <kbd>Enter</kbd>
+    <Icon name="start" size={14}/>{ws.words.start} <kbd>{enterKey}</kbd>
   </button>
 </div>

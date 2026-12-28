@@ -1,0 +1,81 @@
+{
+  "input": {
+    "name": "作業{status}",
+    "path": "C:\\仕事\\{name}\\$&",
+    "shell": "PowerShell",
+    "shellCommand": "pwsh",
+    "command": "Get-Item -LiteralPath '{target}'",
+    "key": "Ctrl+{key}",
+    "programs": ["tavluk-agent.exe", "音声.exe"]
+  },
+  "expected": {
+    "en": {
+      "names": ["Main", "Group 7", "Notifications"],
+      "openings": [
+        "Opens a shell in C:\\仕事\\{name}\\$& (PowerShell).",
+        "Runs Get-Item -LiteralPath '{target}' in C:\\仕事\\{name}\\$& (PowerShell).",
+        "With either choice, Tavluk opens a shell in C:\\仕事\\{name}\\$& (PowerShell)."
+      ],
+      "counts": [
+        "1 tab needs attention", "2 tabs need attention",
+        "1 line in 1 tab", "1 line in 1,234 tabs", "12,345 lines in 1 tab", "12,345 lines in 1,234 tabs",
+        "Notifications (5 unread)"
+      ],
+      "ordinals": ["The 1st tab from the top", "The 2nd tab from the top", "The 3rd tab from the top", "The 4th tab from the top"],
+      "status": ["Sign-in needed", "Open 作業{status} (Sign-in needed)", "Exited", "Exited (-1)"],
+      "confirmations": [
+        "Paste 1 line that ends in a line break?", "Paste 2 lines?",
+        "A program is running in 1 tab. ", "Programs are running in 2 tabs. "
+      ],
+      "hints": ["Ctrl+click to open", "Ctrl+click to open · Ctrl+{key} to copy the target"],
+      "display": ["PowerShell (pwsh)", "640 × 480 px · 12,345 B", "125%", "Ctrl+click to open　", "作業{status} (Ctrl+{key})"],
+      "update": "Close tavluk-agent.exe, 音声.exe to free the files Tavluk needs. Tavluk will try the update again the next time it starts."
+    },
+    "ja": {
+      "names": ["メイン", "グループ 7", "通知"],
+      "openings": [
+        "PowerShell の C:\\仕事\\{name}\\$& でシェルを開きます。",
+        "PowerShell の C:\\仕事\\{name}\\$& で Get-Item -LiteralPath '{target}' を実行します。",
+        "どちらを選んでも、PowerShell の C:\\仕事\\{name}\\$& でシェルを開きます。"
+      ],
+      "counts": [
+        "1 件の要確認", "2 件の要確認",
+        "1 行（1 タブ）", "1 行（1,234 タブ）", "12,345 行（1 タブ）", "12,345 行（1,234 タブ）",
+        "通知の一覧（未読 5 件）"
+      ],
+      "ordinals": ["上から 1 番目のタブ", "上から 2 番目のタブ", "上から 3 番目のタブ", "上から 4 番目のタブ"],
+      "status": ["認証待ち", "作業{status}（認証待ち）を開く", "終了", "終了 (-1)"],
+      "confirmations": [
+        "改行で終わる 1 行を貼り付けますか？", "2 行を貼り付けますか？",
+        "1 個のタブでプログラムが実行中です。", "2 個のタブでプログラムが実行中です。"
+      ],
+      "hints": ["Ctrl+クリック 開く", "Ctrl+クリック 開く　Ctrl+{key} リンク先をコピー"],
+      "display": ["PowerShell (pwsh)", "640 × 480 px · 12,345 B", "125%", "Ctrl+クリック 開く　", "作業{status} (Ctrl+{key})"],
+      "update": "次の起動時にもう一度試します。tavluk-agent.exe、音声.exe が Tavluk のファイルを使用中です。終了してください。"
+    }
+  },
+  "grammar": {
+    "catalog": {
+      "en": {
+        "sample": {
+          "labels": { "title": "Literal {{path}}" },
+          "templates": { "line": "Path: {{{path}}}, tab: {name}, again: {path}" }
+        }
+      },
+      "ja": {
+        "sample": {
+          "labels": { "title": "{{path}} は文字のまま" },
+          "templates": { "line": "{name} のパスは {{{path}}}。再掲: {path}" }
+        }
+      }
+    },
+    "title": "{path} は文字のまま",
+    "line": "作業{status} のパスは {C:\\仕事\\{name}\\$&}。再掲: C:\\仕事\\{name}\\$&",
+    "invalid": {
+      "blank": "  \t",
+      "missingArgument": "Open {path}",
+      "extraArgument": "Open {path} in {name} for {owner}",
+      "brokenBrace": "Open {path in {name}"
+    }
+  }
+}

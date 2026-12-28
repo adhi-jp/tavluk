@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { decode, Stream } from "../../src/lib/stream";
+import { messages } from "../../src/lib/language";
 import fixture from "../fixtures/stream.json";
 
 function packet(batch: number, frames: [number, number[]][]) {
@@ -32,6 +33,12 @@ test("raw output, UTF-8 events and final exit decode in order", () => {
   expect(() => decode(packet(1, [[7, []]]))).toThrow();
   expect(() => decode(packet(1, [[1, []]]))).toThrow();
   expect(decode(packet(18, [])).frames).toEqual([]);
+});
+
+test.each(["en", "ja"] as const)("decode still throws an Error in the requested language %s", locale => {
+  const invalid = () => decode(packet(1, [[7, []]]), locale);
+  expect(invalid).toThrow(Error);
+  expect(invalid).toThrow(messages[locale].invalidTerminalData);
 });
 
 test("a lost response repeats the batch number and lost acknowledgements ride the next poll", async () => {

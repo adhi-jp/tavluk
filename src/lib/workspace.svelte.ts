@@ -238,7 +238,7 @@ export class Workspace implements Actions {
 
   withKey(text: string, action: Action) {
     const key = this.keymap.keys[action][0];
-    return key ? `${text} (${key})` : text;
+    return key ? this.words.withKey(text, key) : text;
   }
 
   openSettings(section: Section = "general", field?: "key") {
@@ -430,7 +430,7 @@ export class Workspace implements Actions {
     try {
       const result = await ipc.writeNotice(answer);
       if (result !== null) {
-        generated = tidy(result);
+        generated = tidy(result, this.locale);
         if (!generated) throw this.words.emptyAiReply;
         this.notices.generated(entry.id, generated);
         state.failed = false;

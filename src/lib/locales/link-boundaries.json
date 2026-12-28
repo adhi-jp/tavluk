@@ -1,0 +1,27 @@
+{
+  "afterHost": [
+    "から",
+    "と"
+  ],
+  "extensionPunctuation": "…。、「」！？，“”‘’〉》】）",
+  "webTrailingPunctuation": "。、，！？）」】》〉",
+  "pathDelimiters": "「」【】（），。",
+  "prolongedSoundMark": "ー",
+  "pathSeparators": "、",
+  "pathColon": "：",
+  "closingPairs": {
+    "\"": "\"",
+    "'": "'",
+    ")": "(",
+    "]": "[",
+    "}": "{",
+    ">": "<",
+    "`": "`",
+    "」": "「",
+    "】": "【",
+    "）": "（",
+    "”": "“",
+    "’": "‘",
+    "》": "《"
+  }
+}

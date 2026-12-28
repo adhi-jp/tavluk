@@ -3,10 +3,11 @@ import { ipc, type Directory, type GitReport, type Key, type Location, type Repo
 import { messages, type Locale } from "./language";
 
 export function upstream(repo: Repository, locale: Locale = "ja") {
-  if (!repo.upstream) return messages[locale].noUpstream;
-  if (repo.ahead === null || repo.behind === null) return messages[locale].divergenceUnknown;
-  if (!repo.ahead && !repo.behind) return messages[locale].noDivergence;
-  return "↑" + repo.ahead + " ↓" + repo.behind;
+  const words = messages[locale];
+  if (!repo.upstream) return words.noUpstream;
+  if (repo.ahead === null || repo.behind === null) return words.divergenceUnknown;
+  if (!repo.ahead && !repo.behind) return words.noDivergence;
+  return words.divergence(repo.ahead, repo.behind);
 }
 
 export function description(repo: Repository, locale: Locale = "ja") {

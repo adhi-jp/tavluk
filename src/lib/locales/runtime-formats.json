@@ -1,0 +1,6 @@
+{
+  "invalidRegExp": {
+    "beforePattern": "Invalid regular expression: /",
+    "afterPattern": "/u: "
+  }
+}
