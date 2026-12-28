@@ -1,0 +1,406 @@
+[
+  {
+    "id": "typescript-product-label",
+    "file": "src/example.ts",
+    "source": "const item = { label: 'Save' };",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "typescript-product-diagnostic",
+    "file": "src/example.ts",
+    "source": "throw new Error('Cannot open this tab');",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "typescript-template",
+    "file": "src/example.ts",
+    "source": "const label = `Close all ${count} tabs`;",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "typescript-test-input-and-expected",
+    "file": "tests/unit/source.test.ts",
+    "source": "test.each(['旅の記録'])('keeps the original name', input => {\n  expect(parse(input)).toBe('Travel journal');\n});",
+    "expected": [["language/japanese", 1], ["language/english", 2]]
+  },
+  {
+    "id": "typescript-escaped-input",
+    "file": "tests/unit/source.test.ts",
+    "source": "type('\\u30c6\\u30b9\\u30c8');",
+    "expected": [["language/japanese", 1]]
+  },
+  {
+    "id": "typescript-machine-data-and-metadata",
+    "file": "tests/unit/source.test.ts",
+    "source": "describe('paths to local files', () => {\n  test.each(['x.docx', 'a.png'])('opens %s in a tab', file => {});\n  const keys = ['keydown', 'ctrl+shift+p', 'profile-name', 'tabs/open'];\n  const selector = '#side .canvas img';\n  const interfaceName = /* language:machine(Windows font family) */ 'Example Display';\n});",
+    "expected": []
+  },
+  {
+    "id": "svelte-labels-and-script",
+    "file": "src/Example.svelte",
+    "source": "<script lang=\"ts\">\n  let title = 'Save the session';\n</script>\n<button aria-label={'Continue'} title=\"Open the session\">開く</button>",
+    "expected": [["language/english", 2], ["language/english", 4], ["language/english", 4], ["language/japanese", 4]]
+  },
+  {
+    "id": "svelte-fixed-metadata",
+    "file": "src/Example.svelte",
+    "source": "<script lang=\"ts\">const words = getWords('en');</script>\n<!-- use the language of the tab here -->\n<button type=\"button\" class=\"tab active\" id=\"open-tab\">{words.open}</button>",
+    "expected": []
+  },
+  {
+    "id": "rust-raw-strings-and-character",
+    "file": "src-tauri/src/example.rs",
+    "source": "// Japanese examples in comments are ignored: あ\n/* This /* nested */ comment has \"Open this tab\" in it. */\nlet heading = r##\"Open this tab\"##;\nlet ch = '\\u{65e5}';\nassert_eq!(output, \"The tab is closed\");",
+    "expected": [["language/english", 3], ["language/japanese", 4], ["language/english", 5]]
+  },
+  {
+    "id": "rust-protocol-and-paths",
+    "file": "src-tauri/tests/example.rs",
+    "source": "let config = \"[agents]\\nmessages = true\";\nlet event = format!(\"go {id} main\");\nlet request = \"mcp codex-wsl boot:ns:3:4 {}\";\nconst FIXTURE: &str = include_str!(\"example/input.json\");\nlet path = r\"C:\\Program Files\\Tavluk\";\npanic!(\"{error}\");",
+    "expected": []
+  },
+  {
+    "id": "rust-embedded-shell",
+    "file": "src-tauri/tests/example.rs",
+    "source": "let shell = r#\"set -eu\necho 'Open the program'\n\"#;",
+    "expected": [["language/english", 2]]
+  },
+  {
+    "id": "shell-diagnostic-and-test-data",
+    "file": "src-tauri/tests/fixtures/example.sh",
+    "source": "# Use a local test folder.\nprintf '%s\\n' 'Cannot connect to the agent'\ntouch 猫.txt\necho Keep this tab open",
+    "expected": [["language/english", 2], ["language/japanese", 3], ["language/english", 4]]
+  },
+  {
+    "id": "powershell-diagnostic",
+    "file": "tools/windows/example.ps1",
+    "source": "$path = 'C:\\Program Files\\Tavluk\\'\nthrow 'Failed'",
+    "expected": [["language/english", 2]]
+  },
+  {
+    "id": "powershell-bom-before-comment",
+    "file": "tools/windows/example.ps1",
+    "source": "\uFEFF# Don't scan 猫 here.\r\nWrite-Host 'Retry'\r\n",
+    "expected": [["language/english", 2]],
+    "columns": [12]
+  },
+  {
+    "id": "workflow-metadata-and-diagnostic",
+    "file": ".github/workflows/example.yml",
+    "source": "name: Validate the release\nsteps:\n  - name: Confirm the settings\n    run: |\n      echo 'Cannot read the settings'",
+    "expected": [["language/english", 5]]
+  },
+  {
+    "id": "nsis-diagnostic",
+    "file": "src-tauri/windows/installer.nsh",
+    "source": "MessageBox MB_OK \"Choose a language\"",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "nsis-bom-before-comment",
+    "file": "src-tauri/windows/installer.nsh",
+    "source": "\uFEFF; Don't scan 猫 here.\r\nMessageBox MB_OK 'Retry'\r\n",
+    "expected": [["language/english", 2]],
+    "columns": [18]
+  },
+  {
+    "id": "nsis-declarative-resource",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "﻿!define TAVLUK_LANG_JAPANESE 1041\nLangString failed ${TAVLUK_LANG_ENGLISH} \"The update failed.$\\r$\\n$EXEPATH\"\nLangString failed ${TAVLUK_LANG_JAPANESE} \"更新できませんでした。$\\r$\\n$EXEPATH\"\n!define TAVLUK_LANGUAGE_TITLE \"Installer language / 言語\"",
+    "expected": []
+  },
+  {
+    "id": "nsis-resource-cannot-hide-executable-source",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "MessageBox MB_OK \"Choose a language\"",
+    "expected": [["language/invalid-installer-resource", 1]]
+  },
+  {
+    "id": "typescript-variable-and-accessibility",
+    "file": "src/example.ts",
+    "source": "const title = 'Instructions';\nnode.setAttribute('aria-label', available ? 'Continue' : 'Retry');",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 2]]
+  },
+  {
+    "id": "typescript-japanese-punctuation",
+    "file": "tests/unit/source.test.ts",
+    "source": "test('display a full-width stop', () => type('\\u3002'));",
+    "expected": [["language/japanese", 1]]
+  },
+  {
+    "id": "python-diagnostic",
+    "file": "tools/ci/example.py",
+    "source": "\"\"\"Names the checks performed by the release script.\"\"\"\nraise SystemExit(\"Retry\")",
+    "expected": [["language/english", 2]]
+  },
+  {
+    "id": "svelte-css-generated-content",
+    "file": "src/Example.svelte",
+    "source": "<span class=\"warning\"></span><style>.warning::after { content: \"Retry\"; }</style>",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "typescript-parser-and-japanese-regular-expression",
+    "file": "src/example.ts",
+    "source": "const delimiter = /[、。]/;\nconst particle = /から/;",
+    "expected": [["language/japanese", 2]]
+  },
+  {
+    "id": "typescript-machine-punctuation-and-input",
+    "file": "src/example.ts",
+    "source": "const delimiter = /* language:machine(path closing delimiter) */ '」';\nconst payload = /* language:machine(test note) */ '開く';",
+    "expected": [["language/japanese", 2]]
+  },
+  {
+    "id": "workflow-run-list-item-and-crlf",
+    "file": ".github/workflows/example.yml",
+    "source": "steps:\r\n  - run: |-\r\n      echo 'Cannot open this tab'\r\n  - run: echo 'Please try again'\r\n",
+    "expected": [["language/english", 3], ["language/english", 4]]
+  },
+  {
+    "id": "workflow-environment-strings",
+    "file": ".github/workflows/example.yml",
+    "source": "name: Release metadata\nsteps:\n  - env:\n      API: https://example.test/release\n      MESSAGE: 'A new version is available'\n      MESSAGE_REQUIRED: Retry\n      MULTILINE: >-\n        Please reopen\n        this tab\n      VALUE: ${{ github.event.inputs.example }}\n      MODE: release\n    run: echo \"$MESSAGE\"",
+    "expected": [["language/english", 5], ["language/english", 6], ["language/english", 8]]
+  },
+  {
+    "id": "svelte-message-props",
+    "file": "src/Example.svelte",
+    "source": "<Alert message=\"Cannot open this tab\" />\n<Alert message=\"Retry\" class=\"tab active\" />",
+    "expected": [["language/english", 1], ["language/english", 2]]
+  },
+  {
+    "id": "typescript-bracketed-diagnostic",
+    "file": "src/example.ts",
+    "source": "throw new Error('[Process exited]');\nconst config = '[agents]\\nmessages = true';",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "rust-command-prefix-in-prose",
+    "file": "src-tauri/src/example.rs",
+    "source": "let message = \"git status could not be read\";\nlet command = \"git status --short\";",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "svelte-visible-logical-fallback",
+    "file": "src/Example.svelte",
+    "source": "<span>{name || \"Untitled\"}</span>\n<Alert message={message ?? \"Retry\"} />\n{#if mode === \"work\"}<button>{\"Open \" + count + \" tabs\"}</button>{/if}",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 3], ["language/english", 3]]
+  },
+  {
+    "id": "typescript-visible-string-expressions",
+    "file": "src/example.ts",
+    "source": "const label = 'Close ' + n + ' tabs';\nnode.textContent = 'Retry';\nlet title = $state('Untitled');\nconst value = 'type-' + id;",
+    "expected": [["language/english", 1], ["language/english", 1], ["language/english", 2], ["language/english", 3]]
+  },
+  {
+    "id": "typescript-machine-note-and-display-text",
+    "file": "src/example.ts",
+    "source": "throw new Error(/* language:machine(x) */ 'Cannot open this tab');\nthrow new Error(/* language:machine(Windows font family) */ 'Retry');\nconst label = /* language:machine(display label) */ 'Open';\nconst value = /* language:machine(x) */ 'Missing traceable reason';",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 3], ["language/english", 4]]
+  },
+  {
+    "id": "typescript-test-title-must-be-english",
+    "file": "tests/unit/example.test.ts",
+    "source": "test('日本語を表示する', () => {});\ntest('can display text', () => {});",
+    "expected": [["language/japanese", 1]]
+  },
+  {
+    "id": "nsis-empty-translation",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "!define TAVLUK_LANG_ENGLISH 1033\n!define TAVLUK_LANG_JAPANESE 1041\nLangString failed ${TAVLUK_LANG_ENGLISH} \"The update failed\"\nLangString failed ${TAVLUK_LANG_JAPANESE} \" \"",
+    "expected": [["language/empty-installer-translation", 4]]
+  },
+  {
+    "id": "nsis-missing-translation",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "!define TAVLUK_LANG_ENGLISH 1033\n!define TAVLUK_LANG_JAPANESE 1041\nLangString failed ${TAVLUK_LANG_ENGLISH} \"The update failed\"\nLangString retry ${TAVLUK_LANG_JAPANESE} \"再試行\"",
+    "expected": [["language/missing-installer-translation", 3], ["language/missing-installer-translation", 4]]
+  },
+  {
+    "id": "nsis-duplicate-translation",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "LangString failed ${TAVLUK_LANG_ENGLISH} \"The update failed\"\nLangString failed ${TAVLUK_LANG_JAPANESE} \"更新できませんでした。\"\nLangString failed ${TAVLUK_LANG_JAPANESE} \"更新失敗\"",
+    "expected": [["language/duplicate-installer-translation", 3]]
+  },
+  {
+    "id": "rust-machine-note-and-display-text",
+    "file": "src-tauri/src/example.rs",
+    "source": "panic!(\n    /* language:machine(Windows font family) */ \"Retry\"\n);",
+    "expected": [["language/english", 2]]
+  },
+  {
+    "id": "rust-git-configuration",
+    "file": "src-tauri/tests/example.rs",
+    "source": "let config = \"[remote \\\"origin\\\"]\\n url = ext::touch fetch.called\\n\";",
+    "expected": []
+  },
+  {
+    "id": "svelte-keyboard-hint",
+    "file": "src/Example.svelte",
+    "source": "<button title={title + ' (Esc)'}>{open}</button>",
+    "expected": []
+  },
+  {
+    "id": "svelte-component-heading",
+    "file": "src/Example.svelte",
+    "source": "<Dialog heading=\"Delete this group\" />\n<Dialog heading=\"Delete\" id=\"group active\" />",
+    "expected": [["language/english", 1], ["language/english", 2]]
+  },
+  {
+    "id": "svelte-nested-menu-label",
+    "file": "src/Example.svelte",
+    "source": "<Menu items={[{ label: \"Delete\", type: \"link\" }]} />\n<Menu items={[{ [\"label\"]: canDelete ? \"Delete\" : \"Close\", type: \"link\" }]} />",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 2]]
+  },
+  {
+    "id": "typescript-prose-around-syntax",
+    "file": "src/example.ts",
+    "source": "showToast(\"Open a tab\");\nthrow new Error(\".json files cannot be opened\");\nconst help = \"(Optional) Restart the app; changes are saved\";\nconst selector = \"#side .canvas img\";",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 3]]
+  },
+  {
+    "id": "typescript-language-in-identifiers",
+    "file": "src/example.ts",
+    "source": "const 開く = true;\nconst item = { 保存: true, ['folder-key']: true };\nconst value = '！';",
+    "expected": [["language/japanese", 1], ["language/japanese", 2], ["language/japanese", 3]]
+  },
+  {
+    "id": "rust-context-for-diagnostics",
+    "file": "src-tauri/src/example.rs",
+    "source": "let message = format!(\"{name} failed\");\nreturn Err(\"export failed because the file is locked\".into());\nlet wire = format!(\"{id}:{signal}\");",
+    "expected": [["language/english", 1], ["language/english", 2]]
+  },
+  {
+    "id": "rust-language-in-generated-code",
+    "file": "src-tauri/build.rs",
+    "source": "writeln!(gen, \"pub fn {name}() {{ panic!(\\\"Retry\\\"); }}\");\nwriteln!(gen, \"pub const {key}: &str = \\\"wire-key\\\";\");\nlet 保存 = true;",
+    "expected": [["language/english", 1], ["language/japanese", 3]]
+  },
+  {
+    "id": "python-module-description",
+    "file": "tools/ci/example.py",
+    "source": "\"\"\"Verify the release assets.\"\"\"\nfrom argparse import ArgumentParser\nparser = ArgumentParser(description=__doc__)\nparser.add_argument(\"--manifest\")",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "shell-jq-program-with-literal",
+    "file": "tools/ci/example.sh",
+    "source": "jq -n '{label: \"Open a tab\"} | select(.label != \"\")'\njq -n '{key: \"agent-id\"} | select(.key != \"\")'\njq -n 'error(\"Retry\")'\njq -n \\\n  '{title: \"Retry\"}'\njq -n --arg value \"Open a tab\" '{value: $value}'",
+    "expected": [["language/english", 1], ["language/english", 3], ["language/english", 5], ["language/english", 6]]
+  },
+  {
+    "id": "shell-heredoc",
+    "file": "tools/ci/example.sh",
+    "source": "cat <<'EOF'\nOpen a tab\nEOF\ncat <<-END\n\tRetry the update\n\tEND\ncat <<'DATA'\n[agents]\nmessages = true\nDATA\ncat <<EOF\nRetry\nEOF",
+    "expected": [["language/english", 2], ["language/english", 5], ["language/english", 12]]
+  },
+  {
+    "id": "powershell-forms",
+    "file": "tools/windows/example.ps1",
+    "source": "Write-Host Please restart the app\nWrite-Host Retry\nWrite-Host @'\nA newer version is available\n'@\nWrite-Host $settings.Message\nWrite-Host -Object $settings.Message",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 4]]
+  },
+  {
+    "id": "workflow-action-inputs",
+    "file": ".github/workflows/example.yml",
+    "source": "name: Release metadata\nsteps:\n  - uses: example/action@main\n    with:\n      title: Retry\n      body: >-\n        Open a tab\n      path: out/release.exe\n      mode: production\n      value: ${{ github.event.inputs.example }}",
+    "expected": [["language/english", 5], ["language/english", 7]]
+  },
+  {
+    "id": "nsis-source-syntax",
+    "file": "src-tauri/windows/installer.nsh",
+    "source": "StrCmp \"$INSTDIR\" \"${NAME}\" done\nStrCmp \"$INSTDIR\" \"$PROGRAMFILES\\Tavluk\" done\n!define VERSION \"1.0.0\"\n!define BAD_MESSAGE \"Retry\"\n!define SUPPORT_MSG \"Open a tab\"",
+    "expected": [["language/english", 4], ["language/english", 5]]
+  },
+  {
+    "id": "css-used-strings",
+    "file": "src/example.css",
+    "source": ".item::before { content: counter(n) \"：\"; }\n.item { --unit: \"個\"; --status: \"Retry\"; --font-family: \"Segoe UI\"; }\n.item::after { content: \"\" url('icon.svg'); }\n.item { --currency: 円; }",
+    "expected": [["language/japanese", 1], ["language/japanese", 2], ["language/english", 2], ["language/japanese", 4]]
+  },
+  {
+    "id": "nsis-resource-interpolation",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "LangString changed ${TAVLUK_LANG_ENGLISH} \"Close ${NAME} at $INSTDIR or tell $R0.\"\nLangString changed ${TAVLUK_LANG_JAPANESE} \"名前 ${NAME} を $INSTDIR で閉じてください。${OTHER} も確認してください。\"\nLangString same ${TAVLUK_LANG_ENGLISH} \"Tell $0 about $INSTDIR and ${NAME}.\"\nLangString same ${TAVLUK_LANG_JAPANESE} \"$INSTDIR にある ${NAME} を $0 に伝えてください。$$INSTDIR\"",
+    "expected": [["language/mismatched-installer-arguments", 2]]
+  },
+  {
+    "id": "nsis-resource-define-text",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "!define WORK_DIR \"C:\\Program Files\\Tavluk\"\n!define BUILD_NUMBER 42\n!define MACHINE_TOKEN \"UPDATER_BUSY\"\n!define REPAIR_TITLE \"Repair this installation\"\n!define REPAIR_PROMPT \"Retry\"\n!define TAVLUK_LANGUAGE_PROMPT \"Retry\"",
+    "expected": [["language/english", 4], ["language/english", 5], ["language/missing-installer-translation", 6]]
+  },
+  {
+    "id": "nsis-resource-only-whitespace-escapes",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "LangString failed ${TAVLUK_LANG_ENGLISH} \"The installer failed\"\nLangString failed ${TAVLUK_LANG_JAPANESE} \"$\\r$\\n$\\t\"",
+    "expected": [["language/empty-installer-translation", 2]]
+  },
+  {
+    "id": "nsis-resource-untranslated-placeholder",
+    "file": "src-tauri/windows/i18n/strings.nsh",
+    "source": "LangString failed ${TAVLUK_LANG_ENGLISH} \"Restart from $EXEPATH\"\nLangString failed ${TAVLUK_LANG_JAPANESE} \"$EXEPATH。\"",
+    "expected": [["language/wrong-installer-translation-language", 2]]
+  },
+  {
+    "id": "typescript-label-punctuation",
+    "file": "src/example.ts",
+    "source": "const label = \"Name:\";\nconsole.error('Failed:', e);\nconst path = '%APPDATA%';\nconst registryKey = 'Env:ProgramFiles(x86)';",
+    "expected": [["language/english", 1], ["language/english", 2]]
+  },
+  {
+    "id": "svelte-text-punctuation",
+    "file": "src/Example.svelte",
+    "source": "<span>Loading...</span>\n<input placeholder=\"Search...\" />\n<span>{percent}% used</span>\n<span>{folder}</span>",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 3]]
+  },
+  {
+    "id": "rust-format-punctuation",
+    "file": "src-tauri/src/example.rs",
+    "source": "let error = format!(\"open failed: {e}\");\nlet protocol = format!(\"mcp {mode}\");\nlet range = format!(\"{start}:{end}\");\nlet api = format!(\"CreatePipe: {e}\");\nlet wire = format!(\"Location: {url}/other\\r\\n\");",
+    "expected": [["language/english", 1]]
+  },
+  {
+    "id": "css-declarations-after-comments",
+    "file": "src/example.css",
+    "source": ".label:after { /* description with content: \"Skip\"; */ content: \"Loading...\"; }\n.label { --fallback: \"\"; /* width */ --unit: \"個\"; }",
+    "expected": [["language/english", 1], ["language/japanese", 2]]
+  },
+  {
+    "id": "svelte-css-after-comments",
+    "file": "src/Example.svelte",
+    "source": "<div class=\"label\"></div>\n<style>.label { /* explanatory comment */ --unit: \"個\"; }</style>",
+    "expected": [["language/japanese", 2]]
+  },
+  {
+    "id": "compact-kana-punctuation",
+    "file": "tests/unit/source.test.ts",
+    "source": "const middleDot = '\\u30fb';\nconst longVowel = '\\u30fc';\nconst asciiDash = '-';\nconst structural = String.raw /* language:machine(Unicode path letter classification) */ `[\\p{Script=Katakana}ー]`;",
+    "expected": [["language/japanese", 1], ["language/japanese", 2]]
+  },
+  {
+    "id": "workflow-indented-heredoc",
+    "file": ".github/workflows/example.yml",
+    "source": "steps:\n  - run: |-\n      cat <<'DISPLAY'\n      Restart Tavluk\n      DISPLAY\n      echo 'The program restarted'\n  - run: |2\n      cat <<'DISPLAY'\n      Retry\n      DISPLAY\n",
+    "expected": [["language/english", 4], ["language/english", 6], ["language/english", 9]]
+  },
+  {
+    "id": "shell-escaped-bare-apostrophe",
+    "file": "tools/check.bash",
+    "source": "printf '%s' wire\\'\necho 'The setup failed'\nprintf '%s' \"machine\\\"key\"",
+    "expected": [["language/english", 2]]
+  },
+  {
+    "id": "rust-command-prefixes-in-prose",
+    "file": "src-tauri/src/example.rs",
+    "source": "let text = \"codex exec could not be started\";\nlet message = \"export could not be completed\";\nlet command = \"codex exec --json\";\nlet profile = r#\"export NAME='fixture-key'\"#;\nlet message = \"codex exec couldn't start; reopen the tab\";",
+    "expected": [["language/english", 1], ["language/english", 2], ["language/english", 5]]
+  },
+  {
+    "id": "shell-quoted-command-prefix-in-prose",
+    "file": "tools/check.bash",
+    "source": "echo 'git merge could not be completed'\nprintf '%s\\n' 'git merge could not be completed'\ngit merge --no-edit test-branch\necho 'git merge test-branch' > command",
+    "expected": [["language/english", 1], ["language/english", 2]]
+  }
+]
