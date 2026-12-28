@@ -1,0 +1,126 @@
+{
+  "osc": {
+    "wslUriWithJapaneseName": "file://host/home/u/猫%201.png",
+    "bidiUri": "https://example.invalid/‮gnp.a"
+  },
+  "copy": {
+    "savedFileLine": "saved a.png",
+    "clipboardBusy": "clipboard busy",
+    "twoLineSelection": "saved a.png\r\na.png"
+  },
+  "candidates": {
+    "bashOutput": "Bash(python plot.py -o out.png)",
+    "bashCommand": "python plot.py -o out.png",
+    "multilingualPath": "画像 テスト/結果 1.png",
+    "encodedSpaces": "画像%20テスト/結果%201.png",
+    "outputWithJapaneseTerminator": "created 画像 テスト/結果 1.png。",
+    "longestCandidate": "created 画像 テスト/結果 1.png",
+    "lastFolderAndFile": "テスト/結果 1.png",
+    "fileFromRoot": "/結果 1.png",
+    "quotedOutput": "saved \"画像 テスト/結果 1.png\"",
+    "bracketedOutput": "saved [画像 テスト/結果 1.png]",
+    "parenthesizedOutput": "label (画像 テスト/結果 1.png).",
+    "cornerQuotes": "「画像 テスト/結果 1.png」",
+    "markdownLink": "[画像](画像 テスト/結果 1.png)",
+    "singleQuotes": "'画像 テスト/結果 1.png'",
+    "nestedParentheses": "label (画像 (1).png)",
+    "nestedFileName": "画像 (1).png",
+    "parenthesizedReference": "(see docs/img/a.png)",
+    "referenceWithPrefix": "see docs/img/a.png",
+    "quotedSpacedFilename": "\"label with spaces.png\"",
+    "spacedFilename": "label with spaces.png",
+    "shortSpacedFilename": "spaces.png"
+  },
+  "targets": {
+    "wslUri": "file://host/home/u/猫",
+    "internationalDomain": "https://例.jp/test"
+  },
+  "conventions": {
+    "savedAbsoluteFile": "Saved:/tmp/a.png",
+    "wroteAbsoluteFile": "Wrote:/home/u/out.png",
+    "savedWindowsFile": "Saved:C:\\tmp\\a.png",
+    "japaneseFolder": "画像/a.png",
+    "japaneseAbsoluteFile": "画像は/tmp/a.png",
+    "savedFile": "Saved:out.png",
+    "outputFile": "output:plots/a.png",
+    "savedWithLineAndColumn": "INFO:Saved:plots/a.png:12:3",
+    "loggingOutput": "INFO:root:Saved out.png",
+    "label": "label"
+  },
+  "fileUris": {
+    "japaneseParentheses": "file:///tmp/絵（1）.png",
+    "followedByOpen": "file:///tmp/a.pngを開く",
+    "quotedWithLineAndColumn": "「file:///tmp/絵、写真 1.jpg:12:3」を開く",
+    "withLineAndColumn": "file:///tmp/絵、写真 1.jpg:12:3",
+    "followedByReference": "file:///tmp/a.png（参照）",
+    "followedByShow": "file:///tmp/b.gif:4を表示",
+    "commaSeparated": "file:///tmp/a.png、file:///tmp/b.png"
+  },
+  "japaneseAdjacency": {
+    "saved": "out.pngに保存しました",
+    "absolute": "保存先：/tmp/a.png",
+    "windows": "保存先：C:\\絵\\a.png",
+    "windowsPath": "C:\\絵\\a.png",
+    "home": "画像は~/a.png",
+    "relative": "画像はout.pngです",
+    "encodedSpace": "保存先：%20out.png",
+    "leadingHyphen": "画像は-plot.png"
+  },
+  "web": {
+    "japaneseParentheses": "（https://example.com/a）を参照",
+    "localhostFollowedByOpen": "http://localhost:5173を開いて",
+    "followedByReference": "https://example.comを参照",
+    "quotedInternationalDomain": "「https://例.jp/猫」、次",
+    "internationalUrl": "https://例.jp/猫",
+    "internationalSubdomainWithPath": "https://studio猫.example/path",
+    "internationalDomainWithNumbers": "https://東京2026案内.example/猫",
+    "internationalBareDomain": "https://studio猫.example",
+    "internationalFollowedByReference": "https://studio猫.exampleを参照",
+    "localhostAndRelativeFile": "http://localhost:5173を開いてout.pngと比較",
+    "destinationWithJapaneseConnector": "https://example.comからgithub.comへ移行",
+    "userInfoWithJapaneseConnector": "https://example.comからname@example.invalid/",
+    "twoUrlsWithConnector": "https://example.comとhttps://example.orgを比較",
+    "mirror": "https://example.comのミラーhttps://example.org",
+    "openAfterBracket": "]を開いて",
+    "downloadPrefix": "https://example.comから",
+    "downloadSuffix": "を取得"
+  },
+  "windows": {
+    "japaneseSlashPath": "C:/shots/図、表.png",
+    "japaneseSavedOutput": "保存先：C:\\絵、写真\\結果 1.png。",
+    "japanesePath": "C:\\絵、写真\\結果 1.png",
+    "savedApostrophePath": "saved /tmp/pics/July's.png",
+    "apostrophePath": "/tmp/pics/July's.png",
+    "nonlocalJapaneseShare": "\\\\foreign\\share\\図、表.png",
+    "nonlocalApostropheShare": "//foreign/share/July's.png",
+    "localTwoFiles": "C:\\work\\memo.txt、結果.png",
+    "lastFile": "結果.png",
+    "wslTwoFiles": "\\\\wsl.localhost\\Ubuntu\\work\\memo.txt、結果.png",
+    "comparisonPrefix": "// 比較、"
+  },
+  "matching": {
+    "logPrefix": "log ",
+    "followedByEllipsis": "out.png…",
+    "windowsPathWithLineAndColumn": "D:\\絵 2\\結果 1.PNG:12:3",
+    "wslLocalhostPath": "\\\\wsl.localhost\\Ubuntu\\絵 1.jpg",
+    "linuxPath": "/tmp/絵 2/結果.jpeg",
+    "homePath": "~/絵/結果 1.webp",
+    "createdPrefix": "created ",
+    "japaneseTerminator": "。"
+  },
+  "columns": {
+    "encodedDriveUri": "file:///C:/絵%201.png:12",
+    "wslUri": "file://host/home/u/絵.txt",
+    "openWithQuotedSpaces": "open \"file:///C:/test 1.png\"",
+    "fileUriWithSpaces": "file:///C:/test 1.png"
+  },
+  "wrapping": {
+    "wideChar": "猫",
+    "emoji": "👩‍💻",
+    "firstRow": " (猫",
+    "secondRow": "/猫.pn",
+    "recoveredPath": "猫/猫.png",
+    "terminalOutput": "猫 (abc猫/結果 1.png)",
+    "embeddedPath": "abc猫/結果 1.png"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "event": {
+    "wireJson": "{\"cwd\":\"猫\"}",
+    "directory": "猫"
+  },
+  "transport": {
+    "lostResponse": "lost"
+  }
+}

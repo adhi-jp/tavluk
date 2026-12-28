@@ -1,0 +1,15 @@
+{
+  "save": {
+    "diskFull": "disk full",
+    "denied": "denied"
+  },
+  "retainedTab": {
+    "name": "作業"
+  },
+  "legacyNames": {
+    "main": "Main",
+    "groupTwo": "Group 2",
+    "otherGroup": "グループ 3",
+    "notices": "Notifications"
+  }
+}

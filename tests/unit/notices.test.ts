@@ -11,6 +11,7 @@ import { expose } from "../../src/lib/e2e";
 import { initial, moveTab, rename } from "../../src/lib/model";
 import { SettingsForm } from "../../src/lib/settings-form.svelte";
 import { settingsForm } from "./settings-file";
+import fixture from "../fixtures/notices.json";
 
 beforeEach(() => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
@@ -25,11 +26,11 @@ const ai = { url: "https://example.invalid/v1", entered: true };
 test("only an entered AI key has a button and its field offers deletion only for a stored key", async () => {
   const ws = new Workspace();
   const list = () => render(Notices, { props: { ws } }).body;
-  expect(list()).not.toContain("AI のキー");
+  expect(list()).not.toContain(fixture.key.button);
   ws.settings.ai = { ...ai, entered: false };
-  expect(list()).not.toContain("AI のキー");
+  expect(list()).not.toContain(fixture.key.button);
   ws.settings.ai = ai;
-  expect(list()).toMatch(/<button[^>]*>AI のキー<\/button>/);
+  expect(list()).toMatch(new RegExp(fixture.key.buttonPattern));
   for (const [stored, fits] of [[false, false], [true, true], [true, false]] as const) {
     vi.spyOn(ipc, "settingsForm").mockResolvedValue(settingsForm({ values: { "notifications.ai.url": ai.url }, hasKey: stored, keyFits: fits }));
     const form = new SettingsForm(ws, "notifications", vi.fn());
@@ -39,9 +40,9 @@ test("only an entered AI key has a button and its field offers deletion only for
     const key = /<input[^>]*id="ai-key"[^>]*>/.exec(body)![0];
     expect(key).toContain('type="password"');
     expect(key).toContain('autocomplete="off"');
-    expect(key).toContain(fits ? "登録済み" : "なし");
-    expect(body.includes("登録したときの接続先にだけ使います")).toBe(stored && !fits);
-    expect(body.includes("削除")).toBe(stored);
+    expect(key).toContain(fits ? fixture.key.registered : fixture.key.empty);
+    expect(body.includes(fixture.key.wrongAddressHint)).toBe(stored && !fits);
+    expect(body.includes(fixture.key.delete)).toBe(stored);
   }
 });
 
@@ -52,7 +53,7 @@ function terminal(ws: Workspace, name = "A") {
 }
 
 const states = [
-  ["done", "完了"], ["blocked", "承認待ち"], ["error", "エラー"],
+  ["done", fixture.labels.done], ["blocked", fixture.labels.permission], ["error", fixture.labels.error],
 ] as const;
 
 function done(tab: ReturnType<typeof terminal>, text: string) {
@@ -75,12 +76,12 @@ test("only blocked reports and their messages lose approval prefixes, a lone que
   tab.event({ state: "working" });
   tab.event({ state: "blocked" });
   tab.event({ notice: { text: "Approval requested: X" } });
-  tab.event({ notice: { title: "題", text: "Question: X" } });
+  tab.event({ notice: { title: fixture.prefixes.explicitTitle, text: "Question: X" } });
   tab.event({ notice: { text: "Question: `X`" } });
   vi.advanceTimersByTime(300);
   expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text]).reverse()).toEqual([
-    ["承認待ち", command], ["エラー", "answer: **a**"], ["質問", "X"], ["承認待ち", command],
-    ["承認待ち", "X"], ["題", "Question: X"], ["質問", "`X`"],
+    [fixture.labels.permission, command], [fixture.labels.error, "answer: **a**"], [fixture.labels.question, "X"], [fixture.labels.permission, command],
+    [fixture.labels.permission, "X"], [fixture.prefixes.explicitTitle, "Question: X"], [fixture.labels.question, "`X`"],
   ]);
 });
 
@@ -88,25 +89,25 @@ test("the list shows the original at once and later the text of the toast in its
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.settings.ai = ai;
-  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("**要約**\n" + "🐕".repeat(1000));
-  const answer = "## 結果\n```\n  a\n```\n\n未検証\n" + "猫".repeat(3000);
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(fixture.ai.generatedMarkdown + fixture.ai.emoji.repeat(1000));
+  const answer = fixture.ai.answerMarkdown + fixture.ai.wideCharacter.repeat(3000);
   done(tab, answer);
   expect(write).toHaveBeenCalledExactlyOnceWith(answer);
   expect(ipc.notice).not.toHaveBeenCalled();
-  const text = "結果\n  a\n未検証\n" + "猫".repeat(988) + "…";
-  expect(ws.notices.list).toMatchObject([{ text, label: "完了", unread: true }]);
+  const text = fixture.ai.answerTextWithNewline + fixture.ai.wideCharacter.repeat(988) + fixture.ai.ellipsis;
+  expect(ws.notices.list).toMatchObject([{ text, label: fixture.labels.done, unread: true }]);
   const body = () => render(Notices, { props: { ws } }).body;
-  expect(body()).toContain("結果\n  a\n未検証");
+  expect(body()).toContain(fixture.ai.answerText);
   expect(body()).not.toMatch(/完了（AI）|aria-expanded/);
   await tick();
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了（AI）", "要約\n" + "🐕".repeat(996) + "…"] });
-  expect(ws.notices.list).toMatchObject([{ text, label: "完了", unread: true }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.generated, fixture.ai.generatedTextWithNewline + fixture.ai.emoji.repeat(996) + fixture.ai.ellipsis] });
+  expect(ws.notices.list).toMatchObject([{ text, label: fixture.labels.done, unread: true }]);
   const html = body();
-  expect(html).toContain("完了（AI）");
+  expect(html).toContain(fixture.labels.generated);
   expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-controls="notice-1"[^>]*>[^]*?原文を表示<\/button>/);
   expect(html).toMatch(/<button[^>]*>タブを開く<\/button>/);
   expect(html).toMatch(/class="text[^>]*>要約\n🐕/);
-  expect(body()).not.toContain("未検証");
+  expect(body()).not.toContain(fixture.ai.omittedOriginal);
   expect(ipc.keepNotices).toHaveBeenLastCalledWith(0, ws.notices.list);
 });
 
@@ -115,44 +116,44 @@ test("only an enabled finished answer goes to the AI, including Codex in either 
   const ws = new Workspace();
   const tab = terminal(ws);
   const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(null);
-  done(tab, "**既定**");
-  expect(ipc.notice).toHaveBeenCalledWith(1, { lines: ["A", "完了", "既定"] });
+  done(tab, fixture.ai.defaultMarkdown);
+  expect(ipc.notice).toHaveBeenCalledWith(1, { lines: ["A", fixture.labels.done, fixture.ai.defaultText] });
   ws.settings.ai = ai;
   ws.settings.agent_text = false;
-  done(tab, "非表示");
+  done(tab, fixture.ai.hiddenText);
   ws.settings.agent_text = true;
   ws.settings.enabled = false;
-  done(tab, "通知なし");
+  done(tab, fixture.ai.silentText);
   ws.settings.enabled = true;
   tab.event({ state: "blocked", msg: "approve Bash: touch a" });
-  tab.event({ state: "error", msg: "失敗" });
-  tab.event({ notice: { text: "**単独**" } });
+  tab.event({ state: "error", msg: fixture.message.failure });
+  tab.event({ notice: { text: fixture.message.standaloneMarkdown } });
   await vi.advanceTimersByTimeAsync(300);
-  tab.event({ state: "done", msg: "**詳細**" });
+  tab.event({ state: "done", msg: fixture.message.detailMarkdown });
   tab.event({ state: "working" });
-  tab.event({ notice: { text: "**別**" } });
-  tab.event({ notice: { text: "返答", answer: true } });
+  tab.event({ notice: { text: fixture.message.otherMarkdown } });
+  tab.event({ notice: { text: fixture.message.reply, answer: true } });
   tab.event({ state: "done" });
-  expect(ws.notices.list.slice(0, 4).map(n => n.text)).toEqual(["返答", "**別**", "**詳細**", "**単独**"]);
+  expect(ws.notices.list.slice(0, 4).map(n => n.text)).toEqual([fixture.message.reply, fixture.message.otherMarkdown, fixture.message.detailMarkdown, fixture.message.standaloneMarkdown]);
   await tick();
-  expect(write).toHaveBeenCalledExactlyOnceWith("返答");
+  expect(write).toHaveBeenCalledExactlyOnceWith(fixture.message.reply);
   write.mockClear();
   done(tab, "---\n***");
   expect(ws.notices.list[0]?.text).toBe("");
   await tick();
   expect(write).not.toHaveBeenCalled();
   tab.event({ state: "working" });
-  tab.event({ notice: { text: "**先**" } });
+  tab.event({ notice: { text: fixture.message.firstMarkdown } });
   tab.event({ state: "done" });
   await tick();
   tab.event({ state: "working" });
   tab.event({ state: "done" });
   vi.advanceTimersByTime(299);
-  tab.event({ notice: { text: "`後`" } });
+  tab.event({ notice: { text: fixture.message.lastCode } });
   await vi.advanceTimersByTimeAsync(0);
-  expect(write.mock.calls).toEqual([["**先**"], ["`後`"]]);
-  expect(ws.notices.list.slice(0, 2).map(n => n.text)).toEqual(["後", "先"]);
-  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", "完了", "後"] });
+  expect(write.mock.calls).toEqual([[fixture.message.firstMarkdown], [fixture.message.lastCode]]);
+  expect(ws.notices.list.slice(0, 2).map(n => n.text)).toEqual([fixture.message.after, fixture.message.before]);
+  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", fixture.labels.done, fixture.message.after] });
   expect(ws.messages).toEqual([]);
 });
 
@@ -161,15 +162,15 @@ test("one request at a time per tab lets another tab finish and shows the second
   ws.settings.ai = ai;
   const a = terminal(ws);
   const b = terminal(ws, "B");
-  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("生成");
-  done(a, "初回");
-  done(b, "別");
-  done(a, "**次**");
-  expect(write.mock.calls).toEqual([["初回"], ["別"]]);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了", "次"] });
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(fixture.ai.generatedText);
+  done(a, fixture.ai.firstInput);
+  done(b, fixture.message.other);
+  done(a, fixture.message.nextMarkdown);
+  expect(write.mock.calls).toEqual([[fixture.ai.firstInput], [fixture.message.other]]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.done, fixture.message.next] });
   await tick();
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
-    [1, { lines: ["A", "完了", "次"] }], [2, { lines: ["B", "完了（AI）", "生成"] }],
+    [1, { lines: ["A", fixture.labels.done, fixture.message.next] }], [2, { lines: ["B", fixture.labels.generated, fixture.ai.generatedText] }],
   ]);
 });
 
@@ -177,8 +178,8 @@ test.each(["seen", "closed", "newer", "disabled"])("a late popup is suppressed w
   const ws = new Workspace();
   ws.settings.ai = ai;
   const tab = terminal(ws);
-  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("古い");
-  done(tab, "返答");
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(fixture.ai.outdatedText);
+  done(tab, fixture.message.reply);
   if (action === "seen") {
     ws.focused = true;
     ws.seen();
@@ -186,15 +187,15 @@ test.each(["seen", "closed", "newer", "disabled"])("a late popup is suppressed w
   } else if (action === "closed") {
     tab.exit(0);
     await ws.close(ws.active!);
-  } else if (action === "newer") tab.event({ state: "error", msg: "失敗" });
+  } else if (action === "newer") tab.event({ state: "error", msg: fixture.message.failure });
   else ws.settings.enabled = false;
   await tick();
-  expect(write).toHaveBeenCalledExactlyOnceWith("返答");
-  expect(vi.mocked(ipc.notice).mock.calls).toEqual(action === "newer" ? [[1, { lines: ["A", "エラー", "失敗"] }]] : []);
-  expect(ws.notices.list.find(n => n.text === "返答")!.generated).toBe("古い");
+  expect(write).toHaveBeenCalledExactlyOnceWith(fixture.message.reply);
+  expect(vi.mocked(ipc.notice).mock.calls).toEqual(action === "newer" ? [[1, { lines: ["A", fixture.labels.error, fixture.message.failure] }]] : []);
+  expect(ws.notices.list.find(n => n.text === fixture.message.reply)!.generated).toBe(fixture.ai.outdatedText);
   if (action === "closed") {
     const { body } = render(Notices, { props: { ws } });
-    expect(body).toContain("閉じたタブ");
+    expect(body).toContain(fixture.labels.closedTab);
     expect(body).not.toMatch(/<button[^>]* disabled|タブを開く/);
   }
 });
@@ -227,21 +228,21 @@ async function saveKey(ws: Workspace) {
 
 test("failure falls back to the original and warns once until success, a settings change or a new key", async () => {
   const ws = await attachedWithAi();
-  const write = vi.spyOn(ipc, "writeNotice").mockRejectedValue("モデルを確認してください。");
+  const write = vi.spyOn(ipc, "writeNotice").mockRejectedValue(fixture.ai.modelError);
   try {
     const tab = terminal(ws);
-    const finish = async () => { done(tab, "**結果**"); await tick(); };
+    const finish = async () => { done(tab, fixture.ai.resultMarkdown); await tick(); };
     await finish();
-    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", "完了", "結果"] });
-    expect(ws.messages).toEqual(["通知文を生成できませんでした。原文を表示します。 モデルを確認してください。"]);
+    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", fixture.labels.done, fixture.message.result] });
+    expect(ws.messages).toEqual([fixture.ai.fallbackWithModelError]);
     ws.messages = [];
     await finish();
     expect(ws.messages).toEqual([]);
-    write.mockResolvedValueOnce("要約").mockResolvedValueOnce("---");
+    write.mockResolvedValueOnce(fixture.ai.summary).mockResolvedValueOnce("---");
     await finish();
     await finish();
-    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", "完了", "結果"] });
-    expect(ws.messages[0]).toContain("空");
+    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", fixture.labels.done, fixture.message.result] });
+    expect(ws.messages[0]).toContain(fixture.ai.emptyResponse);
     ws.messages = [];
     await vi.advanceTimersByTimeAsync(1000);
     await finish();
@@ -257,11 +258,11 @@ test("failure falls back to the original and warns once until success, a setting
 test.each(["settings", "key"])("an old failure after a change of %s leaves the next warning available", async change => {
   const ws = await attachedWithAi();
   let reject!: (reason: string) => void;
-  const write = vi.spyOn(ipc, "writeNotice").mockRejectedValue("新しいエラー")
+  const write = vi.spyOn(ipc, "writeNotice").mockRejectedValue(fixture.ai.newError)
     .mockReturnValueOnce(new Promise((_, fail) => reject = fail));
   try {
     const tab = terminal(ws);
-    done(tab, "**前**");
+    done(tab, fixture.message.previousMarkdown);
     expect(write).toHaveBeenCalledOnce();
     if (change === "settings") {
       vi.mocked(ipc.settings).mockResolvedValueOnce({ ...ws.settings, ai: { ...ai, url: ai.url + "/other" } });
@@ -269,13 +270,13 @@ test.each(["settings", "key"])("an old failure after a change of %s leaves the n
     } else {
       await saveKey(ws);
     }
-    reject("古いエラー");
+    reject(fixture.ai.oldError);
     await tick();
     expect(ws.messages).toEqual([]);
-    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", "完了", "前"] });
-    done(tab, "次");
+    expect(ipc.notice).toHaveBeenLastCalledWith(tab.key.id, { lines: ["A", fixture.labels.done, fixture.message.previous] });
+    done(tab, fixture.message.next);
     await tick();
-    expect(ws.messages).toEqual(["通知文を生成できませんでした。原文を表示します。 新しいエラー"]);
+    expect(ws.messages).toEqual([fixture.ai.fallbackWithNewError]);
   } finally { ws.stop(); }
 });
 
@@ -283,15 +284,15 @@ test.each(states)("an untitled message and %s in one burst give one entry and on
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
-  tab.event({ notice: { text: "本文" } });
-  if (state === "error") tab.event({ notice: { text: "返答", answer: true } });
+  tab.event({ notice: { text: fixture.message.body } });
+  if (state === "error") tab.event({ notice: { text: fixture.message.reply, answer: true } });
   expect(ws.notices.list).toEqual([]);
   expect(ipc.notice).not.toHaveBeenCalled();
   tab.event({ state });
-  expect(ws.notices.list).toMatchObject([{ tab: 1, label, text: "本文", state: true, unread: true }]);
+  expect(ws.notices.list).toMatchObject([{ tab: 1, label, text: fixture.message.body, state: true, unread: true }]);
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.unread).toBe(1);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label, "本文"] });
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label, fixture.message.body] });
 });
 
 test.each(states)("%s marks the tab immediately and joins the following untitled message", async (state, label) => {
@@ -303,9 +304,9 @@ test.each(states)("%s marks the tab immediately and joins the following untitled
   vi.advanceTimersByTime(299);
   expect(ws.notices.list).toEqual([]);
   expect(ipc.notice).not.toHaveBeenCalled();
-  tab.event({ notice: { text: "本文" } });
-  expect(ws.notices.list).toMatchObject([{ tab: 1, label, text: "本文", state: true, unread: true }]);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label, "本文"] });
+  tab.event({ notice: { text: fixture.message.body } });
+  expect(ws.notices.list).toMatchObject([{ tab: 1, label, text: fixture.message.body, state: true, unread: true }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label, fixture.message.body] });
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.list).toHaveLength(1);
   expect(ipc.notice).toHaveBeenCalledTimes(1);
@@ -336,7 +337,7 @@ test("a state change releases the previous notice even when the new state is sil
   tab.event({ state: "blocked", kind: "question" });
   expect(ws.notices.list).toEqual([]);
   tab.event({ state: "working" });
-  expect(ws.notices.list).toMatchObject([{ label: "認証待ち", text: "" }]);
+  expect(ws.notices.list).toMatchObject([{ label: fixture.labels.signIn, text: "" }]);
   expect(ipc.notice).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.list).toHaveLength(1);
@@ -351,15 +352,15 @@ test("a new state gets its own wait and takes only its tab's message", async () 
   a.event({ state: "done" });
   vi.advanceTimersByTime(200);
   a.event({ state: "blocked" });
-  b.event({ notice: { text: "別" } });
+  b.event({ notice: { text: fixture.message.other } });
   await vi.advanceTimersByTimeAsync(299);
-  a.event({ notice: { text: "承認" } });
+  a.event({ notice: { text: fixture.message.approval } });
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.list.map(n => [n.tab, n.label, n.text])).toEqual([
-    [2, "", "別"], [1, "承認待ち", "承認"], [1, "完了", ""],
+    [2, "", fixture.message.other], [1, fixture.labels.permission, fixture.message.approval], [1, fixture.labels.done, ""],
   ]);
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
-    [1, { lines: ["A", "承認待ち", "承認"] }], [2, { lines: ["B", "別"] }],
+    [1, { lines: ["A", fixture.labels.permission, fixture.message.approval] }], [2, { lines: ["B", fixture.message.other] }],
   ]);
 });
 
@@ -368,19 +369,19 @@ test("a state with details and a titled message each release a waiting state fir
   const ws = new Workspace();
   const tab = terminal(ws);
   tab.event({ state: "done" });
-  tab.event({ state: "error", msg: "失敗" });
-  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([["エラー", "失敗"], ["完了", ""]]);
+  tab.event({ state: "error", msg: fixture.message.failure });
+  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([[fixture.labels.error, fixture.message.failure], [fixture.labels.done, ""]]);
   await vi.advanceTimersByTimeAsync(100);
   tab.event({ state: "blocked" });
-  tab.event({ notice: { title: "結果", text: "本文" } });
-  expect(ws.notices.list.map(n => n.label)).toEqual(["結果", "承認待ち", "エラー", "完了"]);
+  tab.event({ notice: { title: fixture.message.result, text: fixture.message.body } });
+  expect(ws.notices.list.map(n => n.label)).toEqual([fixture.message.result, fixture.labels.permission, fixture.labels.error, fixture.labels.done]);
   await vi.advanceTimersByTimeAsync(300);
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
-    [1, { lines: ["A", "エラー", "失敗"] }], [1, null], [1, { lines: ["A", "承認待ち"] }],
+    [1, { lines: ["A", fixture.labels.error, fixture.message.failure] }], [1, null], [1, { lines: ["A", fixture.labels.permission] }],
   ]);
 });
 
-test.each(["", "本文"])("a waiting state delivered in view is read without a toast (text=%s)", async text => {
+test.each(["", fixture.message.body])("a waiting state delivered in view is read without a toast (text=%s)", async text => {
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
@@ -391,7 +392,7 @@ test.each(["", "本文"])("a waiting state delivered in view is read without a t
   if (text) tab.event({ notice: { text } });
   await vi.advanceTimersByTimeAsync(1);
   expect(tab.unread).toBe(false);
-  expect(ws.notices.list).toMatchObject([{ label: "エラー", text, state: true, unread: false }]);
+  expect(ws.notices.list).toMatchObject([{ label: fixture.labels.error, text, state: true, unread: false }]);
   expect(ipc.notice).not.toHaveBeenCalled();
 });
 
@@ -401,7 +402,7 @@ test("a question received in view stays read even after leaving during pairing",
   const a = terminal(ws);
   ws.focused = true;
   a.event({ state: "working" });
-  a.event({ notice: { text: "続行？" } });
+  a.event({ notice: { text: fixture.message.continueQuestion } });
   vi.advanceTimersByTime(1);
   const b = terminal(ws, "B");
   ws.focused = false;
@@ -410,11 +411,11 @@ test("a question received in view stays read even after leaving during pairing",
   expect(ws.notices.list).toEqual([]);
   expect(ipc.notice).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  expect(ws.notices.list).toMatchObject([{ tab: 1, text: "続行？", label: "", unread: false, state: false }]);
+  expect(ws.notices.list).toMatchObject([{ tab: 1, text: fixture.message.continueQuestion, label: "", unread: false, state: false }]);
   expect(ipc.notice).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
-  expect(ws.notices.list).toMatchObject([{ tab: 2, text: "" }, { tab: 1, text: "続行？" }]);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(2, { lines: ["B", "完了"] });
+  expect(ws.notices.list).toMatchObject([{ tab: 2, text: "" }, { tab: 1, text: fixture.message.continueQuestion }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(2, { lines: ["B", fixture.labels.done] });
   expect(a.state).toBe("working");
   expect(a.unread).toBe(false);
 });
@@ -423,37 +424,37 @@ test("a watched tab leaves the waiting message alone and forgets the answer on t
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
-  tab.event({ notice: { text: "本文" } });
-  tab.event({ notice: { text: "返答", answer: true } });
+  tab.event({ notice: { text: fixture.message.body } });
+  tab.event({ notice: { text: fixture.message.reply, answer: true } });
   ws.focused = true;
-  tab.event({ state: "blocked", msg: "承認" });
+  tab.event({ state: "blocked", msg: fixture.message.approval });
   vi.advanceTimersByTime(299);
   expect(ws.notices.list).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
-  expect(ws.notices.list).toMatchObject([{ label: "", text: "本文", unread: false }]);
+  expect(ws.notices.list).toMatchObject([{ label: "", text: fixture.message.body, unread: false }]);
   expect(ipc.notice).not.toHaveBeenCalled();
   expect(tab.unread).toBe(false);
   ws.focused = false;
   tab.event({ state: "done" });
   await vi.advanceTimersByTimeAsync(300);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了"] });
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.done] });
 });
 
 test("a second message releases the first and a titled message releases both in order", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
-  tab.event({ notice: { text: "一" } });
+  tab.event({ notice: { text: fixture.history.first } });
   vi.advanceTimersByTime(200);
-  tab.event({ notice: { text: "二" } });
-  expect(ws.notices.list).toMatchObject([{ text: "一" }]);
+  tab.event({ notice: { text: fixture.history.second } });
+  expect(ws.notices.list).toMatchObject([{ text: fixture.history.first }]);
   await vi.advanceTimersByTimeAsync(100);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "一"] });
-  tab.event({ notice: { title: "結果", text: "三" } });
-  expect(ws.notices.list.map(n => n.text)).toEqual(["三", "二", "一"]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.history.first] });
+  tab.event({ notice: { title: fixture.message.result, text: fixture.history.third } });
+  expect(ws.notices.list.map(n => n.text)).toEqual([fixture.history.third, fixture.history.second, fixture.history.first]);
   await vi.advanceTimersByTimeAsync(300);
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
-    [1, { lines: ["A", "一"] }], [1, { lines: ["A", "二"] }], [1, { lines: ["A", "結果", "三"] }],
+    [1, { lines: ["A", fixture.history.first] }], [1, { lines: ["A", fixture.history.second] }], [1, { lines: ["A", fixture.message.result, fixture.history.third] }],
   ]);
   expect(ws.notices.unread).toBe(3);
 });
@@ -463,29 +464,29 @@ test("two answers before done keep only the newest, even across a repeated state
   const ws = new Workspace();
   const tab = terminal(ws);
   tab.event({ state: "working" });
-  tab.event({ notice: { answer: true, text: "初稿" } });
-  tab.event({ notice: { answer: true, text: "最終稿" } });
-  tab.event({ state: "working", msg: "作業" });
+  tab.event({ notice: { answer: true, text: fixture.message.draft } });
+  tab.event({ notice: { answer: true, text: fixture.message.finalDraft } });
+  tab.event({ state: "working", msg: fixture.message.work });
   await vi.advanceTimersByTimeAsync(1000);
   expect(tab.unread).toBe(false);
   expect(ws.notices.list).toEqual([]);
   expect(ipc.notice).not.toHaveBeenCalled();
   tab.event({ state: "done" });
-  expect(ws.notices.list).toMatchObject([{ label: "完了", text: "最終稿", unread: true, state: true }]);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了", "最終稿"] });
+  expect(ws.notices.list).toMatchObject([{ label: fixture.labels.done, text: fixture.message.finalDraft, unread: true, state: true }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.done, fixture.message.finalDraft] });
 });
 
 test.each(["blocked", "working"] as const)("an answer expires on a change to %s", async state => {
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
-  tab.event({ notice: { answer: true, text: "古い" } });
+  tab.event({ notice: { answer: true, text: fixture.ai.outdatedText } });
   tab.event({ state });
   await tick();
   tab.event({ state: "done" });
   await vi.advanceTimersByTimeAsync(300);
-  const labels = state === "working" ? ["完了"] : ["承認待ち", "完了"];
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了"] });
+  const labels = state === "working" ? [fixture.labels.done] : [fixture.labels.permission, fixture.labels.done];
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.done] });
   expect(ws.notices.list.map(n => n.label).reverse()).toEqual(labels);
   expect(ws.notices.list.map(n => n.text)).toEqual(labels.map(() => ""));
 });
@@ -494,17 +495,17 @@ test("state text takes precedence over answers and is never repeated as unread m
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
-  tab.event({ state: "blocked", kind: "question", msg: "続行？" });
+  tab.event({ state: "blocked", kind: "question", msg: fixture.message.continueQuestion });
   await tick();
-  tab.event({ notice: { answer: true, text: "代替" } });
-  tab.event({ state: "done", msg: "詳細" });
+  tab.event({ notice: { answer: true, text: fixture.message.alternative } });
+  tab.event({ state: "done", msg: fixture.message.detail });
   await tick();
   tab.event({ state: "error" });
   await vi.advanceTimersByTimeAsync(300);
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
-    [1, { lines: ["A", "質問", "続行？"] }], [1, { lines: ["A", "完了", "詳細"] }], [1, null], [1, { lines: ["A", "エラー"] }],
+    [1, { lines: ["A", fixture.labels.question, fixture.message.continueQuestion] }], [1, { lines: ["A", fixture.labels.done, fixture.message.detail] }], [1, null], [1, { lines: ["A", fixture.labels.error] }],
   ]);
-  expect(ws.notices.list.map(n => n.text)).toEqual(["", "詳細", "続行？"]);
+  expect(ws.notices.list.map(n => n.text)).toEqual(["", fixture.message.detail, fixture.message.continueQuestion]);
 });
 
 test.each([true, false])("agent text enabled=%s controls state details and answers but keeps messages", async enabled => {
@@ -512,23 +513,23 @@ test.each([true, false])("agent text enabled=%s controls state details and answe
   const ws = new Workspace();
   ws.settings.agent_text = enabled;
   const tab = terminal(ws);
-  tab.event({ notice: { answer: true, text: "返答" } });
+  tab.event({ notice: { answer: true, text: fixture.message.reply } });
   tab.event({ state: "done" });
   await tick();
-  tab.event({ state: "blocked", msg: "承認" });
+  tab.event({ state: "blocked", msg: fixture.message.approval });
   await tick();
-  tab.event({ notice: { text: "本文" } });
+  tab.event({ notice: { text: fixture.message.body } });
   vi.advanceTimersByTime(299);
-  tab.event({ state: "error", msg: "失敗" });
-  expect(ws.notices.list.map(n => n.text)).toEqual([enabled ? "失敗" : "", "本文", enabled ? "承認" : "", enabled ? "返答" : ""]);
+  tab.event({ state: "error", msg: fixture.message.failure });
+  expect(ws.notices.list.map(n => n.text)).toEqual([enabled ? fixture.message.failure : "", fixture.message.body, enabled ? fixture.message.approval : "", enabled ? fixture.message.reply : ""]);
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
-    [1, { lines: enabled ? ["A", "完了", "返答"] : ["A", "完了"] }],
-    [1, { lines: enabled ? ["A", "承認待ち", "承認"] : ["A", "承認待ち"] }],
-    [1, { lines: ["A", "エラー", enabled ? "失敗" : "本文"] }],
+    [1, { lines: enabled ? ["A", fixture.labels.done, fixture.message.reply] : ["A", fixture.labels.done] }],
+    [1, { lines: enabled ? ["A", fixture.labels.permission, fixture.message.approval] : ["A", fixture.labels.permission] }],
+    [1, { lines: ["A", fixture.labels.error, enabled ? fixture.message.failure : fixture.message.body] }],
   ]);
 });
 
-test.each([{ notice: { text: "本文" } }, { state: "done" }] as const)("closing a tab cancels delivery of %j", async event => {
+test.each([{ notice: { text: fixture.message.body } }, { state: "done" }] as const)("closing a tab cancels delivery of %j", async event => {
   vi.useFakeTimers();
   const ws = new Workspace();
   const tab = terminal(ws);
@@ -548,16 +549,16 @@ test("a message in view goes straight to read history without a mark or toast", 
   const ws = new Workspace();
   ws.focused = true;
   const tab = terminal(ws);
-  tab.event({ state: "blocked", kind: "question", msg: "続行？" });
+  tab.event({ state: "blocked", kind: "question", msg: fixture.message.continueQuestion });
   const refresh = vi.spyOn(tab.git, "stateChanged");
   const request = vi.spyOn(tab.git, "request");
-  tab.event({ notice: { title: "結果", text: "出力" } });
+  tab.event({ notice: { title: fixture.message.result, text: fixture.message.output } });
   expect(tab.unread).toBe(false);
   expect(ipc.notice).not.toHaveBeenCalled();
   expect(ws.notices.list).toEqual([
-    { id: 1, tab: 1, name: "A", label: "結果", text: "出力", unread: false, state: false, time: expect.any(Number) },
+    { id: 1, tab: 1, name: "A", label: fixture.message.result, text: fixture.message.output, unread: false, state: false, time: expect.any(Number) },
   ]);
-  expect([tab.state, tab.kind, tab.msg]).toEqual(["blocked", "question", "続行？"]);
+  expect([tab.state, tab.kind, tab.msg]).toEqual(["blocked", "question", fixture.message.continueQuestion]);
   expect(refresh).not.toHaveBeenCalled();
   expect(request).not.toHaveBeenCalled();
 });
@@ -567,25 +568,25 @@ test("disabled notifications or a pending exit still record messages and notifyi
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.settings.enabled = false;
-  tab.event({ notice: { text: "本文" } });
+  tab.event({ notice: { text: fixture.message.body } });
   vi.advanceTimersByTime(300);
   expect(ws.notices.has(1)).toBe(true);
   tab.event({ state: "working" });
   tab.event({ state: "blocked", kind: "auth" });
   tab.event({ state: "blocked", kind: "question" });
-  tab.event({ state: "done", msg: "詳細" });
+  tab.event({ state: "done", msg: fixture.message.detail });
   expect(tab.unread).toBe(true);
-  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([["完了", "詳細"], ["認証待ち", ""], ["", "本文"]]);
+  expect(ws.notices.list.map(n => [noticeLabel(n, ws.locale), n.text])).toEqual([[fixture.labels.done, fixture.message.detail], [fixture.labels.signIn, ""], ["", fixture.message.body]]);
   expect(ws.notices.unread).toBe(3);
   const other = terminal(ws);
   ws.settings.enabled = true;
   ws.quitting = true;
-  other.event({ notice: { text: "終了中" } });
+  other.event({ notice: { text: fixture.message.closing } });
   vi.advanceTimersByTime(300);
   other.event({ state: "error" });
   vi.advanceTimersByTime(300);
   expect(ws.notices.list.slice(0, 2).map(n => [n.tab, n.label, n.text, n.unread]))
-    .toEqual([[2, "エラー", "", true], [2, "", "終了中", true]]);
+    .toEqual([[2, fixture.labels.error, "", true], [2, "", fixture.message.closing, true]]);
   expect(ipc.notice).not.toHaveBeenCalled();
 });
 
@@ -600,7 +601,7 @@ test("a message to a finished tab that was seen marks it unread but does not ask
   const b = terminal(ws, "B");
   const marks = () => render(TabStrip, { props: { ws } }).body.split('aria-label="未読"').length - 1;
   expect(marks()).toBe(0);
-  a.event({ notice: { text: "追記" } });
+  a.event({ notice: { text: fixture.message.addendum } });
   vi.advanceTimersByTime(300);
   expect(marks()).toBe(1);
   ws.attention();
@@ -617,22 +618,22 @@ test("state toasts carry only the latest unseen text from their own tab until se
   const a = terminal(ws);
   const b = terminal(ws, "B");
   ws.focused = true;
-  a.event({ notice: { text: "前" } });
+  a.event({ notice: { text: fixture.message.previous } });
   vi.advanceTimersByTime(300);
   expect(ws.notices.has(1)).toBe(true);
-  expect(ipc.notice).toHaveBeenCalledWith(1, { lines: ["A", "前"] });
+  expect(ipc.notice).toHaveBeenCalledWith(1, { lines: ["A", fixture.message.previous] });
   await tick();
-  a.event({ notice: { title: "結果", text: "最新" } });
-  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", "結果", "最新"] });
+  a.event({ notice: { title: fixture.message.result, text: fixture.message.latest } });
+  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", fixture.message.result, fixture.message.latest] });
   ws.focused = false;
-  b.event({ notice: { text: "別" } });
+  b.event({ notice: { text: fixture.message.other } });
   vi.advanceTimersByTime(300);
-  a.event({ state: "blocked", msg: "承認" });
+  a.event({ state: "blocked", msg: fixture.message.approval });
   await tick();
-  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", "承認待ち", "承認"] });
+  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", fixture.labels.permission, fixture.message.approval] });
   a.event({ state: "done" });
   await vi.advanceTimersByTimeAsync(300);
-  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", "完了", "最新"] });
+  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", fixture.labels.done, fixture.message.latest] });
   ws.select(1);
   expect(ws.notices.unread).toBe(5);
   ws.focused = true;
@@ -643,20 +644,20 @@ test("state toasts carry only the latest unseen text from their own tab until se
   ws.focused = false;
   a.event({ state: "error" });
   await vi.advanceTimersByTimeAsync(300);
-  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", "エラー"] });
+  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", fixture.labels.error] });
 });
 
 test("reading all keeps pending states, pending messages, live waits and unrelated output", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
   const wait = terminal(ws), result = terminal(ws), pending = terminal(ws), output = terminal(ws);
-  wait.event({ state: "blocked", msg: "承認" });
-  done(result, "結果");
-  pending.event({ notice: { title: "進捗", text: "前" } });
+  wait.event({ state: "blocked", msg: fixture.message.approval });
+  done(result, fixture.message.result);
+  pending.event({ notice: { title: fixture.message.progress, text: fixture.message.previous } });
   pending.event({ state: "error" });
   output.outputUnread = true;
-  output.event({ notice: { title: "進捗", text: "後" } });
-  output.event({ notice: { text: "未確定" } });
+  output.event({ notice: { title: fixture.message.progress, text: fixture.message.after } });
+  output.event({ notice: { text: fixture.message.unsettled } });
   ws.openNotices();
   await tick();
   expect(ws.notices.unread).toBe(4);
@@ -671,8 +672,8 @@ test("reading all keeps pending states, pending messages, live waits and unrelat
   wait.event({ state: "working" });
   expect(ws.nextAttention?.id).toBe(pending.key.id);
   await vi.advanceTimersByTimeAsync(300);
-  expect(ws.notices.list.filter(n => n.unread)).toMatchObject([{ text: "未確定" }, { label: "エラー" }]);
-  expect(vi.mocked(ipc.notice).mock.calls.slice(-2)).toEqual([[3, { lines: ["A", "エラー"] }], [4, { lines: ["A", "未確定"] }]]);
+  expect(ws.notices.list.filter(n => n.unread)).toMatchObject([{ text: fixture.message.unsettled }, { label: fixture.labels.error }]);
+  expect(vi.mocked(ipc.notice).mock.calls.slice(-2)).toEqual([[3, { lines: ["A", fixture.labels.error] }], [4, { lines: ["A", fixture.message.unsettled] }]]);
   ws.readAllNotices();
   expect(output.unread).toBe(true);
   expect(ws.nextAttention).toBeUndefined();
@@ -681,9 +682,9 @@ test("reading all keeps pending states, pending messages, live waits and unrelat
 test.each([true, false])("bulk read stays available after eviction, other messages in view=%s", async focused => {
   const ws = new Workspace();
   const a = terminal(ws), b = terminal(ws);
-  done(a, "結果");
+  done(a, fixture.message.result);
   ws.focused = focused;
-  for (let i = 0; i < 200; i++) b.event({ notice: { title: "途中", text: String(i) } });
+  for (let i = 0; i < 200; i++) b.event({ notice: { title: fixture.message.intermediate, text: String(i) } });
   ws.openNotices();
   await tick();
   const list = () => render(Notices, { props: { ws } }).body;
@@ -703,11 +704,11 @@ test("reading all during generation retains the summary without replaying the re
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.settings.ai = ai;
-  vi.spyOn(ipc, "writeNotice").mockResolvedValue("要約");
-  done(tab, "結果");
+  vi.spyOn(ipc, "writeNotice").mockResolvedValue(fixture.ai.summary);
+  done(tab, fixture.message.result);
   ws.readAllNotices();
   await tick();
-  expect(ws.notices.list).toMatchObject([{ generated: "要約", unread: false }]);
+  expect(ws.notices.list).toMatchObject([{ generated: fixture.ai.summary, unread: false }]);
   expect(ipc.notice).not.toHaveBeenCalled();
 });
 
@@ -740,7 +741,7 @@ test("reload restores unread tabs before seeing the active one and reserves clos
   const layout = initial();
   layout.active = 1;
   const notices = [1, 47, 2].map((tab, i) => ({
-    id: 9 - i, name: "A", tab, text: "前", label: "", time: 1, unread: tab !== 47, state: false,
+    id: 9 - i, name: "A", tab, text: fixture.message.previous, label: "", time: 1, unread: tab !== 47, state: false,
   }));
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: ws.language, settings: ws.settings, layout, notices, update: null, retained: { tab: 0, group: 0 },
@@ -761,7 +762,7 @@ test("reload restores unread tabs before seeing the active one and reserves clos
     ws.sessions.get(2)!.event({ state: "done" });
     vi.advanceTimersByTime(300);
     expect(ws.notices.list[0]?.id).toBe(10);
-    expect(ipc.notice).toHaveBeenLastCalledWith(2, { lines: ["WSL", "完了", "前"] });
+    expect(ipc.notice).toHaveBeenLastCalledWith(2, { lines: ["WSL", fixture.labels.done, fixture.message.previous] });
   } finally { ws.stop(); }
 });
 
@@ -776,10 +777,10 @@ test("reattachment restores only matching marks and keeps an urgent banner ahead
     kind: state === "blocked" ? "question" as const : undefined,
   }));
   const statuses = ["done", "blocked", "error", "done", "done", "blocked"] as const;
-  const notices = ["完了", "認証待ち", "エラー", "完了", "完了", "質問"].map((label, i) => ({
-    tab: i + 1, id: i + 1, name: "WSL", label, status: statuses[i], text: "前", time: 1, unread: true, state: true,
+  const notices = [fixture.labels.done, fixture.labels.signIn, fixture.labels.error, fixture.labels.done, fixture.labels.done, fixture.labels.question].map((label, i) => ({
+    tab: i + 1, id: i + 1, name: "WSL", label, status: statuses[i], text: fixture.message.previous, time: 1, unread: true, state: true,
   })).reverse();
-  for (const tab of [2, 3, 4]) notices.unshift({ ...notices[0]!, tab, id: 6 + tab, status: undefined, state: false, label: "後" });
+  for (const tab of [2, 3, 4]) notices.unshift({ ...notices[0]!, tab, id: 6 + tab, status: undefined, state: false, label: fixture.message.after });
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: ws.language, settings: ws.settings, layout, notices, update: null, retained: { tab: 0, group: 0 },
   });
@@ -791,9 +792,9 @@ test("reattachment restores only matching marks and keeps an urgent banner ahead
     expect(ws.sessions.tabs.map(t => t.unread)).toEqual([false, true, true, true, false, false]);
     expect(ws.notices.unread).toBe(8);
     expect(ws.nextAttention?.id).toBe(2);
-    for (const id of [2, 3, 4]) ws.sessions.get(id)!.event({ notice: { title: "追加", text: "新" } });
+    for (const id of [2, 3, 4]) ws.sessions.get(id)!.event({ notice: { title: fixture.history.additionTitle, text: fixture.history.additionBody } });
     await tick();
-    expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, null], [4, { lines: ["WSL", "追加", "新"] }]]);
+    expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, null], [4, { lines: ["WSL", fixture.history.additionTitle, fixture.history.additionBody] }]]);
     ws.sessions.get(2)!.event({ state: "working" });
     expect(ipc.notice).toHaveBeenLastCalledWith(2, null);
     expect(ws.nextAttention?.id).toBe(3);
@@ -810,30 +811,30 @@ test("the bell counts unread entries and the list shows plain text, local times 
   const ws = new Workspace();
   const list = () => render(Notices, { props: { ws } }).body;
   const sidebar = () => render(TabStrip, { props: { ws } }).body;
-  expect(list()).toContain("通知はありません");
+  expect(list()).toContain(fixture.history.empty);
   expect(sidebar()).toContain('aria-label="通知の一覧"');
-  const tab = terminal(ws, "元の名前");
+  const tab = terminal(ws, fixture.history.originalName);
   const entry = ws.active!;
   tab.event({ notice: { text: "<img>" } });
   vi.advanceTimersByTime(300);
   vi.setSystemTime(new Date(2026, 0, 2, 8, 5));
-  tab.event({ notice: { title: "報告", text: "今日" } });
-  entry.name = "新しい名前";
+  tab.event({ notice: { title: fixture.message.reportTitle, text: fixture.history.today } });
+  entry.name = fixture.history.changedName;
   ws.openNotices();
   const html = list();
-  expect(html).toContain("新しい名前");
+  expect(html).toContain(fixture.history.changedName);
   expect(html).toContain('aria-label="未読"');
   expect(html).toContain("08:05");
   expect(html).toContain(">1/1 23:59<");
   expect(html).toContain("&lt;img");
-  expect(html.indexOf("今日")).toBeLessThan(html.indexOf("&lt;img"));
+  expect(html.indexOf(fixture.history.today)).toBeLessThan(html.indexOf("&lt;img"));
   expect(sidebar()).toContain('aria-label="通知の一覧（未読 2 件）"');
   tab.exit(0);
   await ws.close(entry);
   expect(ws.notices.unread).toBe(0);
-  expect(list()).toContain("閉じたタブ");
-  expect(list()).toContain("元の名前");
-  expect(list()).not.toContain("タブを開く");
+  expect(list()).toContain(fixture.labels.closedTab);
+  expect(list()).toContain(fixture.history.originalName);
+  expect(list()).not.toContain(fixture.history.openTab);
   expect(sidebar()).not.toMatch(/未起動|directory|Git の状態を更新/);
 });
 
@@ -843,9 +844,9 @@ test("the exposed history follows the read state of the selected tab", () => {
   const ws = new Workspace();
   const tab = terminal(ws);
   expose(ws);
-  tab.event({ notice: { text: "確認" } });
+  tab.event({ notice: { text: fixture.message.review } });
   vi.advanceTimersByTime(300);
-  expect(window.__tavluk?.notices).toEqual([{ id: 1, tab: 1, label: "", text: "確認", unread: true }]);
+  expect(window.__tavluk?.notices).toEqual([{ id: 1, tab: 1, label: "", text: fixture.message.review, unread: true }]);
   ws.openNotices();
   ws.focused = true;
   window.__tavluk!.select(1);
@@ -856,8 +857,8 @@ test("the bell selects the same renamed, moved list after a layout reload withou
   const ws = new Workspace();
   ws.openNotices();
   const list = ws.active!;
-  expect(list).toMatchObject({ kind: "notices", name: "通知", shell: "powershell", directory: "~" });
-  rename(list, "履歴");
+  expect(list).toMatchObject({ kind: "notices", name: fixture.labels.defaultTab, shell: "powershell", directory: "~" });
+  rename(list, fixture.history.customTabName);
   ws.newGroup();
   ws.editing = undefined;
   const group = ws.layout.groups[1]!;
@@ -939,10 +940,10 @@ test("successive jumps visit every result once before returning to a wait", () =
   const second = terminal(ws);
   const result = terminal(ws);
   ws.openNotices();
-  wait.event({ state: "blocked", msg: "承認" });
-  first.event({ state: "error", msg: "失敗" });
-  second.event({ state: "error", msg: "失敗" });
-  done(result, "完了");
+  wait.event({ state: "blocked", msg: fixture.message.approval });
+  first.event({ state: "error", msg: fixture.message.failure });
+  second.event({ state: "error", msg: fixture.message.failure });
+  done(result, fixture.labels.done);
   const jump = () => { ws.attention(); return ws.active?.id; };
   expect([jump(), jump(), jump(), jump(), jump()]).toEqual([1, 2, 3, 4, 1]);
 });
@@ -952,13 +953,13 @@ test("other tabs finish quietly while focused and still notify while away", asyn
   const tab = terminal(ws);
   ws.openNotices();
   ws.focused = true;
-  done(tab, "前面");
+  done(tab, fixture.message.foreground);
   expect(ws.notices.unread).toBe(1);
   expect(ipc.notice).not.toHaveBeenCalled();
   ws.focused = false;
-  done(tab, "背面");
+  done(tab, fixture.message.background);
   await tick();
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了", "背面"] });
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.done, fixture.message.background] });
 });
 
 test.each([true, false])("focus at either end of pairing suppresses the completion (initial=%s)", async focused => {
@@ -970,10 +971,10 @@ test.each([true, false])("focus at either end of pairing suppresses the completi
   tab.event({ state: "done" });
   vi.advanceTimersByTime(299);
   ws.focused = !focused;
-  tab.event({ notice: { text: "**結果**" } });
+  tab.event({ notice: { text: fixture.ai.resultMarkdown } });
   ws.focused = false;
   await vi.advanceTimersByTimeAsync(300);
-  expect(ws.notices.list).toMatchObject([{ label: "完了", text: "結果", unread: true }]);
+  expect(ws.notices.list).toMatchObject([{ label: fixture.labels.done, text: fixture.message.result, unread: true }]);
   expect(ws.nextAttention?.id).toBe(tab.key.id);
   expect(ipc.notice).not.toHaveBeenCalled();
 });
@@ -986,14 +987,14 @@ test.each([true, false])("focus at either end of generation keeps the summary in
   let finish!: (text: string) => void;
   const write = vi.spyOn(ipc, "writeNotice").mockReturnValue(new Promise(resolve => finish = resolve));
   ws.focused = focused;
-  done(tab, "結果");
+  done(tab, fixture.message.result);
   ws.focused = !focused;
-  finish("要約");
+  finish(fixture.ai.summary);
   await tick();
   ws.focused = false;
   await tick();
-  expect(write).toHaveBeenCalledExactlyOnceWith("結果");
-  expect(ws.notices.list).toMatchObject([{ generated: "要約", text: "結果", unread: true }]);
+  expect(write).toHaveBeenCalledExactlyOnceWith(fixture.message.result);
+  expect(ws.notices.list).toMatchObject([{ generated: fixture.ai.summary, text: fixture.message.result, unread: true }]);
   expect(ipc.notice).not.toHaveBeenCalled();
 });
 
@@ -1003,14 +1004,14 @@ test.each([[true, true], [true, false], [false, true], [false, false]])(
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.focused = true;
-  const message = { notice: { text: "返答" } };
+  const message = { notice: { text: fixture.message.reply } };
   tab.event(first ? message : { state: "done" });
   vi.advanceTimersByTime(299);
   if (between) ws.focused = false;
   tab.event(first ? { state: "done" } : message);
   ws.focused = false;
   await vi.advanceTimersByTimeAsync(300);
-  expect(ws.notices.list).toMatchObject([{ text: "返答", unread: false, label: "完了" }]);
+  expect(ws.notices.list).toMatchObject([{ text: fixture.message.reply, unread: false, label: fixture.labels.done }]);
   expect(tab.unread).toBe(false);
   expect(ipc.notice).not.toHaveBeenCalled();
 });
@@ -1024,10 +1025,10 @@ test("a watched completion alone leaves no record and cannot silence a later mes
   ws.focused = false;
   await vi.advanceTimersByTimeAsync(300);
   expect(ws.notices.list).toEqual([]);
-  tab.event({ notice: { text: "追記" } });
+  tab.event({ notice: { text: fixture.message.addendum } });
   await vi.advanceTimersByTimeAsync(300);
-  expect(ws.notices.list).toMatchObject([{ text: "追記", unread: true, state: false }]);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "追記"] });
+  expect(ws.notices.list).toMatchObject([{ text: fixture.message.addendum, unread: true, state: false }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.message.addendum] });
 });
 
 test.each(states)("a read message cannot replace a new %s report's own text", async (state, label) => {
@@ -1035,12 +1036,12 @@ test.each(states)("a read message cannot replace a new %s report's own text", as
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.focused = true;
-  tab.event({ notice: { text: "既読" } });
+  tab.event({ notice: { text: fixture.history.alreadyRead } });
   ws.focused = false;
-  tab.event({ state, msg: "新しい内容" });
+  tab.event({ state, msg: fixture.message.newContent });
   await vi.advanceTimersByTimeAsync(300);
-  expect(ws.notices.list).toMatchObject([{ label, text: "新しい内容", unread: true }, { text: "既読", unread: false }]);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label, "新しい内容"] });
+  expect(ws.notices.list).toMatchObject([{ label, text: fixture.message.newContent, unread: true }, { text: fixture.history.alreadyRead, unread: false }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", label, fixture.message.newContent] });
 });
 
 test.each(states)("an unread message cannot replace %s details or be sent for generation", async (state, label) => {
@@ -1050,12 +1051,12 @@ test.each(states)("an unread message cannot replace %s details or be sent for ge
   ws.settings.ai = ai;
   const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(null);
   tab.event({ state: "working" });
-  tab.event({ notice: { text: "別件" } });
-  tab.event({ state, msg: "詳細" });
+  tab.event({ notice: { text: fixture.message.unrelated } });
+  tab.event({ state, msg: fixture.message.detail });
   await vi.advanceTimersByTimeAsync(300);
   expect(write).not.toHaveBeenCalled();
   expect(ws.notices.list).toMatchObject([
-    { label, text: "詳細", state: true }, { text: "別件", state: false },
+    { label, text: fixture.message.detail, state: true }, { text: fixture.message.unrelated, state: false },
   ]);
 });
 
@@ -1064,16 +1065,16 @@ test("a read message cannot replace a later Stop answer sent for generation", as
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.settings.ai = ai;
-  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue("要約");
+  const write = vi.spyOn(ipc, "writeNotice").mockResolvedValue(fixture.ai.summary);
   ws.focused = true;
-  tab.event({ notice: { text: "既読" } });
+  tab.event({ notice: { text: fixture.history.alreadyRead } });
   ws.focused = false;
-  tab.event({ notice: { text: "返答", answer: true } });
+  tab.event({ notice: { text: fixture.message.reply, answer: true } });
   tab.event({ state: "done" });
   await vi.advanceTimersByTimeAsync(300);
-  expect(write).toHaveBeenCalledExactlyOnceWith("返答");
-  expect(ws.notices.list).toMatchObject([{ generated: "要約", unread: true }, { text: "既読", unread: false }]);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "完了（AI）", "要約"] });
+  expect(write).toHaveBeenCalledExactlyOnceWith(fixture.message.reply);
+  expect(ws.notices.list).toMatchObject([{ generated: fixture.ai.summary, unread: true }, { text: fixture.history.alreadyRead, unread: false }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.generated, fixture.ai.summary] });
 });
 
 test("a completion suppressed at dispatch leaves the previous message until seen", async () => {
@@ -1082,13 +1083,13 @@ test("a completion suppressed at dispatch leaves the previous message until seen
   ws.openNotices();
   let release!: () => void;
   vi.mocked(ipc.notice).mockReturnValueOnce(new Promise(resolve => release = resolve));
-  tab.event({ notice: { title: "前", text: "準備" } });
-  done(tab, "結果");
+  tab.event({ notice: { title: fixture.message.previous, text: fixture.message.prepare } });
+  done(tab, fixture.message.result);
   ws.focused = true;
   release();
   await tick();
   ws.focused = false;
-  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", "前", "準備"] }]]);
+  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", fixture.message.previous, fixture.message.prepare] }]]);
   expect(ws.notices.unread).toBe(2);
   ws.focused = true;
   ws.select(tab.key.id);
@@ -1101,12 +1102,12 @@ test("an obsolete state banner still clears if its queued replacement is suppres
   ws.openNotices();
   let release!: () => void;
   vi.mocked(ipc.notice).mockReturnValueOnce(new Promise(resolve => release = resolve));
-  tab.event({ state: "error", msg: "失敗" });
-  done(tab, "結果");
+  tab.event({ state: "error", msg: fixture.message.failure });
+  done(tab, fixture.message.result);
   ws.focused = true;
   release();
   await tick();
-  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", "エラー", "失敗"] }], [1, null]]);
+  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", fixture.labels.error, fixture.message.failure] }], [1, null]]);
 });
 
 test("a queued request which resolves before dispatch cannot replace the current tab banner", async () => {
@@ -1114,12 +1115,12 @@ test("a queued request which resolves before dispatch cannot replace the current
   const tab = terminal(ws);
   let release!: () => void;
   vi.mocked(ipc.notice).mockReturnValueOnce(new Promise(resolve => release = resolve));
-  done(tab, "結果");
-  tab.event({ state: "blocked", msg: "質問" });
+  done(tab, fixture.message.result);
+  tab.event({ state: "blocked", msg: fixture.labels.question });
   tab.event({ state: "working" });
   release();
   await tick();
-  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", "完了", "結果"] }], [1, null]]);
+  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", fixture.labels.done, fixture.message.result] }], [1, null]]);
   expect(ws.notices.unread).toBe(2);
 });
 
@@ -1133,10 +1134,10 @@ test("seeing the source during the pairing window counts even after switching aw
   ws.select(1);
   ws.openNotices();
   await vi.advanceTimersByTimeAsync(300);
-  expect(ws.notices.list).toMatchObject([{ label: "エラー", unread: false }]);
+  expect(ws.notices.list).toMatchObject([{ label: fixture.labels.error, unread: false }]);
   expect(ipc.notice).not.toHaveBeenCalled();
-  tab.event({ state: "blocked", msg: "承認" });
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "承認待ち", "承認"] });
+  tab.event({ state: "blocked", msg: fixture.message.approval });
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.permission, fixture.message.approval] });
 });
 
 test("visiting during an untitled message reads it but does not acknowledge a later request", async () => {
@@ -1150,14 +1151,14 @@ test("visiting during an untitled message reads it but does not acknowledge a la
     ws.select(tab.key.id);
     ws.openNotices();
   };
-  visit("単独");
+  visit(fixture.message.standalone);
   await vi.advanceTimersByTimeAsync(300);
-  expect(ws.notices.list).toMatchObject([{ text: "単独", unread: false }]);
+  expect(ws.notices.list).toMatchObject([{ text: fixture.message.standalone, unread: false }]);
   expect(ipc.notice).not.toHaveBeenCalled();
-  visit("確認");
+  visit(fixture.message.review);
   tab.event({ state: "blocked" });
-  expect(ws.notices.list[0]).toMatchObject({ text: "確認", unread: true });
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "承認待ち", "確認"] });
+  expect(ws.notices.list[0]).toMatchObject({ text: fixture.message.review, unread: true });
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.permission, fixture.message.review] });
 });
 
 test.each(["blocked", "error"] as const)("%s owns its banner until seen, even after unrelated messages", async state => {
@@ -1166,22 +1167,22 @@ test.each(["blocked", "error"] as const)("%s owns its banner until seen, even af
   const a = terminal(ws), b = terminal(ws, "B");
   ws.openNotices();
   ws.focused = true;
-  a.event({ state, msg: "確認" });
-  const message = { notice: { title: "報告", text: "別件" } };
+  a.event({ state, msg: fixture.message.review });
+  const message = { notice: { title: fixture.message.reportTitle, text: fixture.message.unrelated } };
   a.event(message);
   b.event(message);
-  a.event({ notice: { text: "追記" } });
+  a.event({ notice: { text: fixture.message.addendum } });
   await vi.advanceTimersByTimeAsync(300);
   expect(vi.mocked(ipc.notice).mock.calls).toEqual([
-    [1, { lines: ["A", state === "blocked" ? "承認待ち" : "エラー", "確認"] }], [2, { lines: ["B", "報告", "別件"] }],
+    [1, { lines: ["A", state === "blocked" ? fixture.labels.permission : fixture.labels.error, fixture.message.review] }], [2, { lines: ["B", fixture.message.reportTitle, fixture.message.unrelated] }],
   ]);
-  expect(ws.notices.list.map(n => n.text)).toEqual(["追記", "別件", "別件", "確認"]);
+  expect(ws.notices.list.map(n => n.text)).toEqual([fixture.message.addendum, fixture.message.unrelated, fixture.message.unrelated, fixture.message.review]);
   ws.select(a.key.id);
   ws.openNotices();
   await tick();
   expect(ipc.notice).toHaveBeenLastCalledWith(1, null);
   a.event(message);
-  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", "報告", "別件"] });
+  expect(ipc.notice).toHaveBeenLastCalledWith(1, { lines: ["A", fixture.message.reportTitle, fixture.message.unrelated] });
   a.event({ state: "working" });
   await tick();
   expect(ipc.notice).toHaveBeenCalledTimes(4);
@@ -1191,11 +1192,11 @@ test.each(states)("%s withdraws on departure and leaves the unread record", asyn
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.openNotices();
-  tab.event({ state, msg: "内容" });
+  tab.event({ state, msg: fixture.message.content });
   if (state === "blocked") tab.exit(0);
   else tab.event({ state: "working" });
   await tick();
-  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", label, "内容"] }], [1, null]]);
+  expect(vi.mocked(ipc.notice).mock.calls).toEqual([[1, { lines: ["A", label, fixture.message.content] }], [1, null]]);
   expect(ws.notices.list).toMatchObject([{ label, unread: true }]);
   expect(ws.nextAttention).toBeUndefined();
 });
@@ -1204,14 +1205,14 @@ test("a newer message takes the banner from a completion, even when its summary 
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.settings.ai = ai;
-  vi.spyOn(ipc, "writeNotice").mockResolvedValue("要約");
-  done(tab, "結果");
-  tab.event({ notice: { title: "報告", text: "別件" } });
+  vi.spyOn(ipc, "writeNotice").mockResolvedValue(fixture.ai.summary);
+  done(tab, fixture.message.result);
+  tab.event({ notice: { title: fixture.message.reportTitle, text: fixture.message.unrelated } });
   await tick();
   tab.event({ state: "working" });
   await tick();
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "報告", "別件"] });
-  expect(ws.notices.list).toMatchObject([{ text: "別件", unread: true }, { text: "結果", generated: "要約", unread: true }]);
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.message.reportTitle, fixture.message.unrelated] });
+  expect(ws.notices.list).toMatchObject([{ text: fixture.message.unrelated, unread: true }, { text: fixture.message.result, generated: fixture.ai.summary, unread: true }]);
 });
 
 test("resuming work invalidates a late completion even before a new wait is paired", async () => {
@@ -1219,32 +1220,32 @@ test("resuming work invalidates a late completion even before a new wait is pair
   const ws = new Workspace();
   const tab = terminal(ws);
   ws.settings.ai = ai;
-  vi.spyOn(ipc, "writeNotice").mockResolvedValue("前の結果");
-  done(tab, "結果");
+  vi.spyOn(ipc, "writeNotice").mockResolvedValue(fixture.ai.previousResult);
+  done(tab, fixture.message.result);
   tab.event({ state: "working" });
   tab.event({ state: "blocked" });
   await tick();
-  expect(ws.notices.list[0]?.generated).toBe("前の結果");
+  expect(ws.notices.list[0]?.generated).toBe(fixture.ai.previousResult);
   expect(ipc.notice).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(300);
-  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", "承認待ち"] });
+  expect(ipc.notice).toHaveBeenCalledExactlyOnceWith(1, { lines: ["A", fixture.labels.permission] });
 });
 
 test("the live list follows current waits even when all history is read", () => {
   const ws = new Workspace();
-  const tab = terminal(ws, "作業");
+  const tab = terminal(ws, fixture.message.work);
   ws.openNotices();
-  tab.event({ state: "blocked", kind: "question", msg: "入力" });
+  tab.event({ state: "blocked", kind: "question", msg: fixture.message.inputRequested });
   const list = () => render(Notices, { props: { ws } }).body;
-  expect(list()).toContain("未読のみ");
-  expect(list()).toContain("すべて既読にする");
-  expect(list()).toContain("タブを開く");
+  expect(list()).toContain(fixture.labels.unreadOnly);
+  expect(list()).toContain(fixture.labels.markAllRead);
+  expect(list()).toContain(fixture.history.openTab);
   ws.readAllNotices();
   tab.event({ state: "blocked", kind: "auth" });
-  expect(list()).toContain("認証待ち");
-  expect(list()).toContain("質問");
+  expect(list()).toContain(fixture.labels.signIn);
+  expect(list()).toContain(fixture.labels.question);
   expect(ws.notices.unread).toBe(0);
   tab.event({ state: "working" });
-  expect(list()).not.toContain("認証待ち");
-  expect(list()).toContain("質問");
+  expect(list()).not.toContain(fixture.labels.signIn);
+  expect(list()).toContain(fixture.labels.question);
 });

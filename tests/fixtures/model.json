@@ -1,0 +1,11 @@
+{
+  "layout": {
+    "secondGroup": "次"
+  },
+  "paths": {
+    "encodedWsl": "file://host/home/%E7%8C%AB%20a",
+    "decodedWsl": "/home/猫 a",
+    "windows": "C:\\Work\\日本語\\",
+    "lastFolder": "日本語"
+  }
+}

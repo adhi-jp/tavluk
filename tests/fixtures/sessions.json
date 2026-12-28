@@ -1,0 +1,18 @@
+{
+  "launch": {
+    "delayedCommand": "git status\r",
+    "invalidFolder": "invalid",
+    "startFailure": "failed",
+    "existingSessionFailure": "session exists"
+  },
+  "attach": {
+    "waitingMessage": "確認"
+  },
+  "warnings": {
+    "commandNotRun": "実行しませんでした"
+  },
+  "exit": {
+    "multibyteOutput": "日本語",
+    "label": "終了 (12)"
+  }
+}

@@ -1,11 +1,12 @@
 import { expect, test } from "vitest";
 import { initial, remove, removeGroup, moveTab, moveGroup, entries, select, directory, folder } from "../../src/lib/model";
+import fixture from "../fixtures/model.json";
 
 function example() {
   const layout = initial();
   const tab = (id: number) => ({ id, name: String(id), shell: "pwsh" as const, directory: "~" });
   layout.groups[0]!.tabs.push(tab(4), tab(2), tab(8));
-  layout.groups.push({ id: 2, name: "次", collapsed: true, tabs: [tab(9)] });
+  layout.groups.push({ id: 2, name: fixture.layout.secondGroup, collapsed: true, tabs: [tab(9)] });
   layout.active = 2;
   return layout;
 }
@@ -50,8 +51,8 @@ test("closing selects the next neighbour then previous and opens collapsed group
 });
 
 test("reported directories are decoded as text only", () => {
-  expect(directory("file://host/home/%E7%8C%AB%20a")).toBe("/home/猫 a");
-  expect(folder(directory("C:\\Work\\日本語\\"))).toBe("日本語");
+  expect(directory(fixture.paths.encodedWsl)).toBe(fixture.paths.decodedWsl);
+  expect(folder(directory(fixture.paths.windows))).toBe(fixture.paths.lastFolder);
   expect(directory("file://host/%zz")).toBe("/%zz");
   expect(folder("/")).toBe("/");
 });

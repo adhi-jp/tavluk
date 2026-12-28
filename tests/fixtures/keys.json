@@ -1,0 +1,28 @@
+{
+  "layouts": {
+    "us": "US",
+    "japanese": "Japanese",
+    "german": "German",
+    "french": "French",
+    "usInternational": "US-International",
+    "programmerDvorak": "Programmer Dvorak",
+    "hungarian": "Hungarian",
+    "numberPad": "number pad"
+  },
+  "german": {
+    "umlautLowercase": "ä",
+    "normalizedLowercase": "Ctrl+Ä",
+    "umlautUppercase": "Ä",
+    "normalizedUppercase": "Ctrl+Shift+Ä",
+    "sharpS": "ß",
+    "normalizedSharpS": "Ctrl+ß"
+  },
+  "french": {
+    "graveAccent": "à",
+    "normalizedGraveAccent": "Ctrl+À"
+  },
+  "rule": {
+    "germanModifiedInput": "Alt+ä",
+    "germanModifiedOutput": "Alt+Ä"
+  }
+}

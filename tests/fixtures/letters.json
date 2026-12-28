@@ -1,0 +1,73 @@
+{
+  "message": {
+    "request": "確認してください",
+    "reviewPrompt": "確認"
+  },
+  "history": {
+    "noMessagesTab": "tablist|tabpanel|伝言",
+    "heading": "<h3 id=\"history-title\">通知履歴</h3>",
+    "unreadFilter": "未読のみ",
+    "markAllRead": "すべて既読にする"
+  },
+  "list": {
+    "empty": "伝言はありません",
+    "noHistoryControls": "未読のみ|すべて既読にする",
+    "heading": "伝言",
+    "deliveryOrder": "届かず[^]*取得済み",
+    "unclaimed": "未取得",
+    "addTabDisabledPattern": "title=\"このグループにタブを追加\"[^>]* disabled",
+    "groupMenuDisabledPattern": "title=\"グループのメニュー\"[^>]* disabled",
+    "today": "08:05",
+    "yesterday": "1/1 23:59"
+  },
+  "people": {
+    "sender": "送信側",
+    "receiver": "受信側",
+    "claudeSuffix": "</bdi>（Claude Code）",
+    "codexSuffix": "</bdi>（Codex）",
+    "openSender": "送信元を開く",
+    "openRecipient": "宛先を開く",
+    "renamedSender": "新しい名前"
+  },
+  "body": {
+    "wideCharacter": "猫"
+  },
+  "actions": {
+    "newLetter": "new letter",
+    "removedLetter": "removed letter",
+    "closeRecipient": "close recipient",
+    "closeOtherTab": "close another tab"
+  },
+  "counts": {
+    "notificationsLabel": "aria-label=\"通知の一覧（未読 1 件）\"",
+    "attentionLabel": "aria-label=\"1 件の要確認\"",
+    "unreadLabel": "aria-label=\"未読\"",
+    "unclaimedMarkup": "伝言<span class=\"count\" aria-label=\"未取得 3 件\">3</span>",
+    "oneUnclaimedLabel": "aria-label=\"未取得の伝言 1 件\"",
+    "twoUnclaimedPattern": "aria-label=\"未取得の伝言 2 件\" title=\"未取得の伝言 2 件\"[^>]*><svg.*<\\/svg>2<\\/button>"
+  },
+  "errors": {
+    "oldFailure": "古いエラー",
+    "fetch": "伝言を取得できません。",
+    "listen": "listen failed",
+    "firstListener": "first listener failure",
+    "secondListener": "second listener failure",
+    "fetchAfterListener": "fetch failure",
+    "staleRegistration": "old registration failure",
+    "offline": "offline",
+    "first": "first failure",
+    "second": "second failure",
+    "third": "third failure"
+  },
+  "retry": {
+    "initialReply": "initial reply",
+    "reply": "retry reply",
+    "error": "retry error"
+  },
+  "alert": {
+    "refreshFailed": {
+      "ja": "伝言の一覧を更新できませんでした。一覧が表示されないか古い場合は、ベルを押して再試行してください。",
+      "en": "Could not update tab messages. If the list is missing or out of date, click the bell to try again."
+    }
+  }
+}

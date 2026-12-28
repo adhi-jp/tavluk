@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { allowedKey, createKeymap, defaultKeys, globalAction, keyName, readKey, reloadKey, sidebarAction, terminalAction,
   type Action } from "../../src/lib/keys";
+import fixture from "../fixtures/keys.json";
 
 type Press = Parameters<typeof keyName>[0];
 const standard = createKeymap({});
@@ -57,31 +58,31 @@ const plain: Press = { key: "", ctrlKey: false, altKey: false, shiftKey: false, 
 const ctrl = (key: string, code: string, shiftKey = false): Press => ({ ...plain, key, code, shiftKey, ctrlKey: true });
 
 test.each([
-  ["US", "!", "Digit1", true, "Ctrl+Shift+1"],
-  ["US", "+", "Equal", true, "Ctrl++"],
-  ["US", "=", "Equal", false, "Ctrl+="],
-  ["US", "_", "Minus", true, "Ctrl+_"],
-  ["Japanese", "\"", "Digit2", true, "Ctrl+Shift+2"],
-  ["Japanese", "+", "Semicolon", true, "Ctrl++"],
-  ["Japanese", "=", "Minus", true, "Ctrl+="],
-  ["Japanese", ";", "Semicolon", false, "Ctrl+;"],
-  ["German", "/", "Digit7", true, "Ctrl+Shift+7"],
-  ["German", "+", "BracketRight", false, "Ctrl++"],
-  ["German", "ä", "Quote", false, "Ctrl+Ä"],
-  ["German", "Ä", "Quote", true, "Ctrl+Shift+Ä"],
-  ["German", "ß", "Minus", false, "Ctrl+ß"],
-  ["German", "?", "Minus", true, "Ctrl+?"],
-  ["French", "-", "Digit6", false, "Ctrl+-"],
-  ["French", "6", "Digit6", true, "Ctrl+Shift+6"],
-  ["French", "&", "Digit1", false, "Ctrl+&"],
-  ["French", "1", "Digit1", true, "Ctrl+Shift+1"],
-  ["French", "à", "Digit0", false, "Ctrl+À"],
-  ["US-International", "Dead", "Digit6", true, "Ctrl+Shift+6"],
-  ["Programmer Dvorak", "7", "Digit2", true, "Ctrl+Shift+2"],
-  ["Hungarian", "+", "Digit3", true, "Ctrl++"],
-  ["German", "=", "Digit0", true, "Ctrl+="],
-  ["number pad", "+", "NumpadAdd", false, "Ctrl++"],
-  ["number pad", "0", "Numpad0", false, "Ctrl+0"],
+  [fixture.layouts.us, "!", "Digit1", true, "Ctrl+Shift+1"],
+  [fixture.layouts.us, "+", "Equal", true, "Ctrl++"],
+  [fixture.layouts.us, "=", "Equal", false, "Ctrl+="],
+  [fixture.layouts.us, "_", "Minus", true, "Ctrl+_"],
+  [fixture.layouts.japanese, "\"", "Digit2", true, "Ctrl+Shift+2"],
+  [fixture.layouts.japanese, "+", "Semicolon", true, "Ctrl++"],
+  [fixture.layouts.japanese, "=", "Minus", true, "Ctrl+="],
+  [fixture.layouts.japanese, ";", "Semicolon", false, "Ctrl+;"],
+  [fixture.layouts.german, "/", "Digit7", true, "Ctrl+Shift+7"],
+  [fixture.layouts.german, "+", "BracketRight", false, "Ctrl++"],
+  [fixture.layouts.german, fixture.german.umlautLowercase, "Quote", false, fixture.german.normalizedLowercase],
+  [fixture.layouts.german, fixture.german.umlautUppercase, "Quote", true, fixture.german.normalizedUppercase],
+  [fixture.layouts.german, fixture.german.sharpS, "Minus", false, fixture.german.normalizedSharpS],
+  [fixture.layouts.german, "?", "Minus", true, "Ctrl+?"],
+  [fixture.layouts.french, "-", "Digit6", false, "Ctrl+-"],
+  [fixture.layouts.french, "6", "Digit6", true, "Ctrl+Shift+6"],
+  [fixture.layouts.french, "&", "Digit1", false, "Ctrl+&"],
+  [fixture.layouts.french, "1", "Digit1", true, "Ctrl+Shift+1"],
+  [fixture.layouts.french, fixture.french.graveAccent, "Digit0", false, fixture.french.normalizedGraveAccent],
+  [fixture.layouts.usInternational, "Dead", "Digit6", true, "Ctrl+Shift+6"],
+  [fixture.layouts.programmerDvorak, "7", "Digit2", true, "Ctrl+Shift+2"],
+  [fixture.layouts.hungarian, "+", "Digit3", true, "Ctrl++"],
+  [fixture.layouts.german, "=", "Digit0", true, "Ctrl+="],
+  [fixture.layouts.numberPad, "+", "NumpadAdd", false, "Ctrl++"],
+  [fixture.layouts.numberPad, "0", "Numpad0", false, "Ctrl+0"],
 ])("%s keyboard: %s from %s with Shift %s is %s", (_, key, code, shift, name) => {
   expect(keyName(ctrl(key, code, shift))).toBe(name);
   // The settings must be able to hold every name that a key press has.
@@ -113,7 +114,7 @@ test("AltGr, conversion, the Windows key and keys without a name have none", () 
 test.each([
   ["ctrl+shift+t", "Ctrl+Shift+T"], [" Shift + CTRL + t ", "Ctrl+Shift+T"], ["alt+ctrl+pageup", "Ctrl+Alt+PageUp"],
   ["Ctrl++", "Ctrl++"], ["ctrl + +", "Ctrl++"], ["+", "+"], ["Ctrl+=", "Ctrl+="], ["f13", "F13"], ["shift+SPACE", "Shift+Space"],
-  ["Ctrl+Shift+6", "Ctrl+Shift+6"], ["Alt+ä", "Alt+Ä"], ["up", "Up"],
+  ["Ctrl+Shift+6", "Ctrl+Shift+6"], [fixture.rule.germanModifiedInput, fixture.rule.germanModifiedOutput], ["up", "Up"],
   ["", undefined], ["Ctrl", undefined], ["Ctrl+", undefined], ["++", undefined], ["Ctrl+++", undefined], ["Ctrl+Ctrl+T", undefined],
   ["Strg+T", undefined], ["Ctrl+TT", undefined], ["Ctrl+Escape", undefined], ["Win+T", undefined], ["F25", undefined], ["Ctrl T", undefined],
   ["Ctrl+Shift++", undefined], ["Ctrl+Shift+!", undefined],

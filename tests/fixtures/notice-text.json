@@ -1,0 +1,226 @@
+{
+  "markdown": {
+    "heading": {
+      "input": "## 結果",
+      "expected": "結果"
+    },
+    "boldAndUnderscores": {
+      "input": "**太字** と __強調__",
+      "expected": "太字 と __強調__"
+    },
+    "adjacentBold": {
+      "input": "これは**太字**です。**1回目**：**Enter** で送信",
+      "expected": "これは太字です。1回目：Enter で送信"
+    },
+    "boldAtSentenceEdges": {
+      "input": "計画です。**本体は変更していません。**Codexの計画は**未確認**API",
+      "expected": "計画です。本体は変更していません。Codexの計画は未確認API"
+    },
+    "literalCodeAndArithmetic": {
+      "input": "`__init__` and 2 * 3 * 4 and snake_case_name",
+      "expected": "__init__ and 2 * 3 * 4 and snake_case_name"
+    },
+    "inlineLinkAndBoldAsCode": {
+      "input": "Use `[a](b)` and `**x**`",
+      "expected": "Use [a](b) and **x**"
+    },
+    "nestedBacktick": {
+      "input": "``a`b`` and `x`",
+      "expected": "a`b and x"
+    },
+    "labelLink": {
+      "input": "[説明](https://e.example)",
+      "expected": "説明"
+    },
+    "inlineLinks": {
+      "input": "説明は[ここ](a) と [次](b)",
+      "expected": "説明はここ と 次"
+    },
+    "listMarkers": {
+      "input": "- a\n  - b\n* c\n+ d\n1. a",
+      "expected": "・a\n・b\n・c\n・d\n1. a"
+    },
+    "pipeInTable": {
+      "input": "| a | b |\n|---|---|\n| `a|b` | **c** |",
+      "expected": "a / b\na|b / c"
+    },
+    "quoteThenRule": {
+      "input": "> 引用\r\n---\n\n  \n* * *\n次",
+      "expected": "引用\n次"
+    },
+    "nestedLinkAndCode": {
+      "input": "**[結果](a)** は `**x**` です。**`未検証`**",
+      "expected": "結果 は **x** です。未検証"
+    },
+    "markersWithoutContent": {
+      "input": "---\n##\n**\n>\n|---|---|\n",
+      "expected": ""
+    },
+    "emptyLinkAndPunctuation": {
+      "input": "[]() **!!!**",
+      "expected": ""
+    },
+    "checkMark": {
+      "input": "✅",
+      "expected": "✅"
+    },
+    "diffBlock": {
+      "input": "## 結果\n\n```diff\n- removed\n+ added\n\n  # comment\n```\n- 次",
+      "expected": "結果\n- removed\n+ added\n\n  # comment\n・次"
+    },
+    "openPlainBlock": {
+      "input": "```\n  # comment\n- removed",
+      "expected": "  # comment\n- removed"
+    },
+    "openTextBlock": {
+      "input": "```text\n保留\n  **literal**",
+      "expected": "保留\n  **literal**"
+    }
+  },
+  "folding": {
+    "detailsWithFileList": {
+      "input": "<details>\n<summary>変更したファイル</summary>\n\n- `src/a.ts`\n\n</details>\n\n完了",
+      "expected": "変更したファイル\n・src/a.ts\n完了"
+    },
+    "detailsInSentence": {
+      "input": "前<details open><summary>ログ</summary>本文</details>次",
+      "expected": "前\nログ\n本文\n次"
+    },
+    "detailsWithSpaces": {
+      "input": "<details> <summary>ログ</summary> 本文 </details> 次",
+      "expected": "ログ\n本文\n次"
+    },
+    "mixedCaseDetails": {
+      "input": "<DETAILS class=\"a\"><Summary>## 見出し</SUMMARY>- 項目</Details>",
+      "expected": "見出し\n・項目"
+    },
+    "br": {
+      "input": "成功<br>失敗",
+      "expected": "成功\n失敗"
+    },
+    "mixedCaseBr": {
+      "input": "a<BR/>b<br />c",
+      "expected": "a\nb\nc"
+    },
+    "inlineMarkupWithBr": {
+      "input": "前**太<br>字**と[リ<br>ンク](https://e.example)",
+      "expected": "前太\n字とリ\nンク"
+    },
+    "listWithSummaryAndBr": {
+      "input": "- <summary>a</summary>b\n1. <br>c",
+      "expected": "・a\nb\n1. c"
+    },
+    "detailsInList": {
+      "input": "- <details>\n  <summary>a</summary>\n\n  b\n  </details>\n- c",
+      "expected": "・a\nb\n・c"
+    },
+    "tableWithBr": {
+      "input": "項目 | 結果\nテスト | 成功<br>警告",
+      "expected": "項目 | 結果\nテスト | 成功 警告"
+    },
+    "quotedFenceThenHeading": {
+      "input": "> ```sh\n> a\n\n## 結果\n- b",
+      "expected": "a\n結果\n・b"
+    },
+    "brInTable": {
+      "input": "| a<br>b | c <br/> d |",
+      "expected": "a b / c d"
+    },
+    "quotedSummaryInTable": {
+      "input": "> | <summary>a</summary> | b |",
+      "expected": "a / b"
+    },
+    "imageAlt": {
+      "input": "![画面](shot.png)",
+      "expected": "画面"
+    },
+    "emptyImageAlt": {
+      "input": "![](a.png)",
+      "expected": "![](a.png)"
+    },
+    "quotedDiff": {
+      "input": "> ```diff\n> - old\n> + new\n> ```\n> - 次",
+      "expected": "- old\n+ new\n・次"
+    },
+    "quotedQuoteInFence": {
+      "input": "> ```\n> > prompt\n>   x\n> ```",
+      "expected": "> prompt\n  x"
+    },
+    "deeplyQuotedFence": {
+      "input": "> > ~~~\n> > > a\n> >\n> > ~~~\n**次**",
+      "expected": "> a\n\n次"
+    },
+    "literalQuoteInFence": {
+      "input": "```\n> - a\n> ```\n```",
+      "expected": "> - a\n> ```"
+    },
+    "inlineHtmlAsCode": {
+      "input": "`<details>` と `<br>`",
+      "expected": "<details> と <br>"
+    },
+    "htmlInFence": {
+      "input": "```html\n<details>\n a<br>b\n```",
+      "expected": "<details>\n a<br>b"
+    },
+    "unknownTags": {
+      "input": "Vec<T> と <path> と <detailsX> と <kbd>",
+      "expected": "Vec<T> と <path> と <detailsX> と <kbd>"
+    }
+  },
+  "preserved": [
+    "__init__ と __x__",
+    "2**10 = 1024、2**20 = 1048576",
+    "src/**/*.ts と tests/**/*.ts",
+    "a**x** と **y**B と 3**x** と **y**4",
+    "/**a** と **b**/",
+    "**a**b**c**",
+    "handlers[i](event) と f2[i](x) と _[a](b)"
+  ],
+  "fences": {
+    "openDiff": "\n- old\n+ new\n  ",
+    "afterFence": "  \n- 次",
+    "closedDiff": "- old\n+ new\n・次",
+    "formattedNext": "**次**",
+    "next": "次",
+    "sameLine": "```a`b```\n- 次",
+    "sameLineResult": "a`b\n・次"
+  },
+  "limits": {
+    "wideCharacter": "猫",
+    "emoji": "🐕",
+    "ellipsis": "…"
+  },
+  "statusPrefixes": {
+    "approvalCommand": {
+      "input": "approve Bash: touch a",
+      "expected": "Bash: touch a"
+    },
+    "answerCalledApprove": {
+      "input": "answer: approve `a`",
+      "expected": "approve `a`"
+    },
+    "fallbackApproval": {
+      "input": "Approval requested: **a**",
+      "expected": "**a**"
+    },
+    "strict": [
+      "approve ",
+      "answer:  ",
+      "X answer: a",
+      "Approval requested: X"
+    ],
+    "fallback": [
+      "answer: a",
+      "approve a",
+      "Approval requested: "
+    ],
+    "repeatQuestionHeading": {
+      "input": "Question: Question: X",
+      "expected": "Question: X"
+    },
+    "unrecognizedQuestion": [
+      "Question: ",
+      "X Question: a"
+    ]
+  }
+}

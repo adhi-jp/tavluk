@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { candidates, filter, isPath, type Place } from "../../src/lib/places";
+import fixture from "../fixtures/places.json";
 
 test.each(["~", "~/dev", "~\\dev", "/", "/home/me", "C:\\work", "c:/work", "\\\\server\\share"])("%s is a path", text => {
   expect(isPath(text)).toBe(true);
@@ -38,5 +39,5 @@ test("the filter ignores case, the kind of slash and a leading ~", () => {
   expect(filter(list, "~app")).toEqual([app]);
   expect(filter(list, "dev/site")).toEqual([site]);
   expect(filter(list, "me\\dev")).toEqual([app]);
-  expect(filter(list, "nothing")).toEqual([]);
+  expect(filter(list, fixture.candidates.unmatchedQuery)).toEqual([]);
 });

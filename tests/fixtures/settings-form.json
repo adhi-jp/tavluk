@@ -1,0 +1,49 @@
+{
+  "fonts": {
+    "rustAppDefaults": [
+      "Segoe UI",
+      "sans-serif"
+    ],
+    "appWithTypedFamily": [
+      "Segoe UI",
+      "sans-serif",
+      "Meiryo"
+    ]
+  },
+  "validation": {
+    "invalidValue": "この値は使えません。",
+    "missingName": "名前を入力してください。"
+  },
+  "changed": {
+    "fontSize": "設定ファイルの次の項目が、この画面を開いた後に変わりました: 文字の大きさ。もう一度保存すると、この画面の値に置き換えます。",
+    "addressAndModel": "接続先、モデル",
+    "conflict": "変わりました",
+    "profileName": "プロファイル。",
+    "replaceAllProfiles": "プロファイルは一覧ごと置き換えるので、ファイルで加えた変更は消えます。"
+  },
+  "save": {
+    "diskFull": "disk full",
+    "cannotStore": "cannot store",
+    "noRoom": "no room",
+    "lineNumber": "line 7"
+  },
+  "keySource": {
+    "fileDescription": "api_key_env か api_key_command から読みます"
+  },
+  "close": {
+    "unsavedSettings": "設定の変更は保存されていません"
+  },
+  "profiles": {
+    "devCommand": "pnpm run dev",
+    "builtInClaude": "Claude Code",
+    "web": "Web",
+    "notes": "Notes",
+    "paddedWeb": " Web ",
+    "added": "Added"
+  },
+  "shortcuts": {
+    "conflictsWithSearch": "「すべてのタブを検索」と同じキーです。",
+    "conflictsWithNewTab": "「新しいタブのダイアログを開く」と同じキーです。",
+    "defaultUsedByRename": "既定の Ctrl+Shift+T は「名前を変更」で使っています。"
+  }
+}

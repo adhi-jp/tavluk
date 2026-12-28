@@ -7,6 +7,7 @@ import { Git, description, fileName, upstream } from "../../src/lib/git.svelte";
 import { ipc, type GitReport, type Repository } from "../../src/lib/ipc";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { deferred } from "./deferred";
+import fixture from "../fixtures/git.json";
 
 const repo: Repository = {
   kind: "repository", root: "/a", branch: "main", detached: false, upstream: "origin/main",
@@ -71,7 +72,7 @@ test("polling a subdirectory rediscovers its root while state changes reuse it",
   git.show(false, false);
   git.show(true, false);
   await flush();
-  vi.mocked(ipc.git).mockResolvedValueOnce({ kind: "failed", reason: "failed" });
+  vi.mocked(ipc.git).mockResolvedValueOnce({ kind: "failed", reason: fixture.errors.failed });
   git.interval(true);
   await flush();
   git.stateChanged();
@@ -114,22 +115,22 @@ test("Git line distinguishes unavailable and stale results and omits only zero b
   const entry = { id: 1, name: "A", shell: "wsl" as const, directory: "/a" };
   const tab = new Tab(1, { id: 1, generation: 1 }, entry.shell, undefined, entry);
   const line = () => render(GitLine, { props: { tab, entry } }).body;
-  tab.git.reason = "failed";
-  expect(line()).toContain("Git 取得不可");
-  expect(line()).toContain("Git の情報を取得できません。");
-  expect(line()).not.toContain("古い情報");
+  tab.git.reason = fixture.errors.failed;
+  expect(line()).toContain(fixture.line.unavailable);
+  expect(line()).toContain(fixture.line.unavailableExplanation);
+  expect(line()).not.toContain(fixture.line.stale);
   tab.git.repo = { ...repo, staged: 0, unstaged: 0, conflicted: 0 };
   const html = line();
-  expect(html).toContain("古い情報");
-  expect(html).toContain("Git の情報が古くなっています。");
-  expect(html).toContain("ステージ済み 0　未ステージ 0　未追跡 4　競合 0");
+  expect(html).toContain(fixture.line.stale);
+  expect(html).toContain(fixture.line.staleExplanation);
+  expect(html).toContain(fixture.line.statusCounts);
   expect(html).toContain("?4");
   expect(html).not.toMatch(/S0|M0|!0/);
   tab.event({ cwd: "/a" });
   tab.event({ prompt: "C" });
-  expect(line()).not.toContain("前回");
+  expect(line()).not.toContain(fixture.line.previousPath);
   tab.exit(0);
-  expect(line()).toContain("前回");
+  expect(line()).toContain(fixture.line.previousPath);
 });
 
 test("discard a result after leaving even when back at the same path, then query once", async () => {
@@ -158,11 +159,11 @@ test("failures preserve status and a timeout waits for return or manual refresh"
   git.show(true, false);
   git.start();
   await flush();
-  vi.mocked(ipc.git).mockRejectedValueOnce("failure");
+  vi.mocked(ipc.git).mockRejectedValueOnce(fixture.errors.failure);
   git.request();
   await flush();
   expect(git.repo).toEqual(repo);
-  expect(git.reason).toBe("failure");
+  expect(git.reason).toBe(fixture.errors.failure);
   for (const manual of [true, false]) {
     vi.mocked(ipc.git).mockResolvedValueOnce({ kind: "timeout", reason: "timeout" });
     git.interval(true);
@@ -258,12 +259,12 @@ test("Git line offers a decision only while the tab runs", () => {
   const entry = { id: 1, name: "A", shell: "wsl" as const, directory: "/a" };
   const tab = new Tab(1, { id: 1, generation: 1 }, entry.shell, undefined, entry);
   const line = (locale: "ja" | "en" = "ja") => render(GitLine, { props: { tab, entry, locale } }).body;
-  expect(line()).not.toContain("Git 停止中");
+  expect(line()).not.toContain(fixture.line.gitOff);
   tab.git.untrusted = "/a";
-  expect(line()).toMatch(/<button tabindex="-1" title="[^"]*\n\/a">Git 停止中<\/button>/);
-  expect(line("en")).toContain(">Git off</button>");
+  expect(line()).toMatch(new RegExp(fixture.line.disabledButton));
+  expect(line("en")).toContain(fixture.line.gitOffEnglish);
   tab.exit(0);
-  expect(line()).not.toContain("Git 停止中");
+  expect(line()).not.toContain(fixture.line.gitOff);
 });
 
 test("no repository differs from a folder that was not read yet", async () => {
@@ -283,7 +284,7 @@ test("no repository differs from a folder that was not read yet", async () => {
 
 test("a path is divided into its last part and its folder", () => {
   expect(fileName("a.txt")).toEqual({ name: "a.txt", parent: "" });
-  expect(fileName("src/new name.ts")).toEqual({ name: "new name.ts", parent: "src" });
+  expect(fileName(fixture.path.withSpaces)).toEqual({ name: fixture.path.basenameWithSpaces, parent: "src" });
   expect(fileName("out/deep/")).toEqual({ name: "deep/", parent: "out" });
   expect(fileName("notes/")).toEqual({ name: "notes/", parent: "" });
   expect(fileName("a\\b/c")).toEqual({ name: "c", parent: "a\\b" });
@@ -293,64 +294,64 @@ test("the list of changes has its own text for each state", () => {
   vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null });
   const ws = new Workspace();
   const pane = () => render(Changes, { props: { ws } }).body.replace(/<!--.*?-->/g, "");
-  expect(pane()).toContain("このタブには Git の状態がありません。");
+  expect(pane()).toContain(fixture.changes.noTab);
   ws.openNotices();
-  expect(pane()).toContain("このタブには Git の状態がありません。");
+  expect(pane()).toContain(fixture.changes.noTab);
   ws.layout.groups[0]!.tabs.push({ id: 90, name: "A", shell: "wsl", directory: "/a" });
   ws.layout.active = 90;
-  expect(pane()).toContain("タブを開始すると、Git の状態を表示します。");
+  expect(pane()).toContain(fixture.changes.onStart);
   const tab = ws.sessions.get(ws.repeat()!)!;
   const { git } = tab;
-  expect(pane()).toContain("確認中…");
+  expect(pane()).toContain(fixture.changes.checking);
   git.outside = true;
-  expect(pane()).toContain("Git リポジトリではありません。");
-  git.reason = "why";
-  expect(pane()).toMatch(/Git の情報を取得できません。.*why/s);
+  expect(pane()).toContain(fixture.changes.noRepository);
+  git.reason = fixture.errors.details;
+  expect(pane()).toMatch(new RegExp(fixture.changes.failureWithDetails, "s"));
   git.untrusted = "/a";
-  expect(pane()).toMatch(/Git を動かしていません。.*>フォルダーを信頼…<\/button>/s);
-  expect(pane()).not.toContain("why");
+  expect(pane()).toMatch(new RegExp(fixture.changes.trustButton, "s"));
+  expect(pane()).not.toContain(fixture.errors.details);
   git.untrusted = undefined;
   git.repo = { ...repo, staged: 0, unstaged: 0, untracked: 0, conflicted: 0 };
-  expect(pane()).toMatch(/Git の情報が古くなっています。.*why.*変更はありません。/s);
+  expect(pane()).toMatch(new RegExp(fixture.changes.staleWithDetails, "s"));
   git.repo = {
     ...repo, staged: 1, unstaged: 0, untracked: 1234, conflicted: 1,
     files: {
-      conflicted: [{ path: "x/<b>\u202e\ny", state: "U" }],
+      conflicted: [{ path: fixture.path.bidiAndNewline, state: "U" }],
       staged: [{ path: "src/new.ts", from: "src/old.ts", state: "R" }],
       unstaged: [],
-      untracked: [{ path: "\ufffd", state: "?" }, { path: "\ufffd", state: "?" }],
+      untracked: [{ path: fixture.path.replacementCharacter, state: "?" }, { path: fixture.path.replacementCharacter, state: "?" }],
     },
   };
   git.reason = "";
   const html = pane();
   expect([...html.matchAll(/<h3>(.*?) <span class="count">(.*?)</g)].map(m => m.slice(1))).toEqual([
-    ["競合", "1"], ["ステージ済み", "1"], ["未追跡", "1,234"],
+    [fixture.changes.conflictedSection, "1"], [fixture.changes.stagedSection, "1"], [fixture.changes.untrackedSection, fixture.changes.formattedCount],
   ]);
-  expect(html).toContain('<li title="x/&lt;b>\u202e y">');
-  expect(html).toContain("&lt;b>\u202e y</bdi>");
+  expect(html).toContain(fixture.changes.conflictedPathTitle);
+  expect(html).toContain(fixture.changes.escapedConflictedPath);
   expect(html).toContain('<li title="src/new.ts\nsrc/old.ts">');
-  expect(html).toContain("← <bdi>src/old.ts</bdi>");
-  expect(html).toContain('aria-label="名前変更"');
+  expect(html).toContain(fixture.changes.previousPathArrow);
+  expect(html).toContain(fixture.changes.renameLabel);
   expect(html).not.toContain("<b>");
-  expect(html).toContain("先頭の 2 件を表示（全 1,234 件）");
-  expect(html).toContain('aria-label="Git の状態を更新"');
+  expect(html).toContain(fixture.changes.fileLimit);
+  expect(html).toContain(fixture.changes.refreshLabel);
   tab.exit(0);
-  expect(pane()).toContain("シェルが終了したため、最後に読み取った状態です。");
+  expect(pane()).toContain(fixture.changes.lastReadAfterExit);
   expect(pane()).toContain("src/old.ts");
-  expect(pane()).not.toContain('aria-label="Git の状態を更新"');
+  expect(pane()).not.toContain(fixture.changes.refreshLabel);
   git.repo = undefined;
-  git.reason = "why";
-  expect(pane()).toContain("Git リポジトリではありません。");
-  expect(pane()).not.toContain("why");
+  git.reason = fixture.errors.details;
+  expect(pane()).toContain(fixture.changes.noRepository);
+  expect(pane()).not.toContain(fixture.errors.details);
   git.outside = false;
-  expect(pane()).toContain("このタブには Git の状態がありません。");
+  expect(pane()).toContain(fixture.changes.noTab);
   ws.stop();
 });
 
 test("distinguish missing upstream, unknown difference and level", () => {
-  expect(upstream(repo)).toBe("↑2 ↓1");
-  expect(upstream({ ...repo, upstream: null })).toBe("Upstream なし");
-  expect(upstream({ ...repo, ahead: null })).toBe("差分不明");
-  expect(upstream({ ...repo, ahead: 0, behind: 0 })).toBe("差分なし");
-  expect(description(repo)).toContain("未追跡 4　競合 1");
+  expect(upstream(repo)).toBe(fixture.divergence.counts);
+  expect(upstream({ ...repo, upstream: null })).toBe(fixture.divergence.noUpstream);
+  expect(upstream({ ...repo, ahead: null })).toBe(fixture.divergence.unknown);
+  expect(upstream({ ...repo, ahead: 0, behind: 0 })).toBe(fixture.divergence.none);
+  expect(description(repo)).toContain(fixture.divergence.changedFileCounts);
 });

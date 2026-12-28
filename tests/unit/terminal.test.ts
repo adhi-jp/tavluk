@@ -8,6 +8,7 @@ import { deferred } from "./deferred";
 import { defaults } from "../../src/lib/settings";
 import { ipc } from "../../src/lib/ipc";
 import { createKeymap } from "../../src/lib/keys";
+import fixture from "../fixtures/terminal.json";
 
 const standard = () => createKeymap({});
 
@@ -81,7 +82,7 @@ test("terminal parses graphemes and answers DA1 without a renderer", async () =>
     expect(term.unicode.activeVersion).toBe("15-graphemes");
     expect(term.options.windowsPty).toMatchObject({ backend: "conpty", buildNumber: 21376 });
     expect(term.options.rescaleOverlappingGlyphs).toBe(true);
-    const text = "猫👩‍💻\x1b[?u\x1b[c";
+    const text = fixture.output.unicodeAndQueries;
     const bytes = new TextEncoder().encode(text);
     await new Promise<void>(resolve => {
       term.write(bytes.slice(0, 1));
@@ -104,7 +105,7 @@ test("a paste uses xterm newline conversion and the current bracketed paste mode
     // The headless test has no DOM. paste clears this field after sending the text.
     Object.assign(Reflect.get(term, "_core"), { textarea: { value: "" } });
     const handler = vi.spyOn(term, "attachCustomKeyEventHandler");
-    vi.spyOn(ipc, "paste").mockResolvedValue("one\r\ntwo\nthree");
+    vi.spyOn(ipc, "paste").mockResolvedValue(fixture.paste.clipboardText);
     bindInput(term, new InputQueue(2, key, send, report), report, async () => true, new EventTarget(), standard);
     const paste = () => handler.mock.calls[0]![0]({
       type: "keydown", key: "v", ctrlKey: true, preventDefault() {},
@@ -114,8 +115,8 @@ test("a paste uses xterm newline conversion and the current bracketed paste mode
       expect(paste()).toBe(false);
     }
     await vi.waitFor(() => expect(send.mock.calls).toEqual([
-      [2, key, "\x1b[200~one\rtwo\rthree\x1b[201~", false, 0],
-      [2, key, "one\rtwo\rthree", false, 0],
+      [2, key, fixture.paste.bracketedText, false, 0],
+      [2, key, fixture.paste.normalizedText, false, 0],
     ]));
     expect(report).not.toHaveBeenCalled();
   } finally {
@@ -259,20 +260,20 @@ test("without text in the clipboard only Ctrl+V reaches the program", async () =
 });
 
 test("a right click on a selection copies it, clears it and pastes nothing", () => {
-  const t = pasting("clipboard");
+  const t = pasting(fixture.clipboard.type);
   try {
-    t.select("chosen");
+    t.select(fixture.clipboard.chosenText);
     t.rightClick();
-    expect(t.copy).toHaveBeenCalledExactlyOnceWith("chosen");
+    expect(t.copy).toHaveBeenCalledExactlyOnceWith(fixture.clipboard.chosenText);
     expect(t.terminal.hasSelection()).toBe(false);
     expect(t.read).not.toHaveBeenCalled();
     expect(t.focus).toHaveBeenCalled();
     // Output can remove the selection while the button is down.
-    t.select("again");
+    t.select(fixture.clipboard.secondCopy);
     t.mouse("mousedown", 2);
     t.select("");
     t.mouse("contextmenu", 2);
-    expect(t.copy).toHaveBeenLastCalledWith("again");
+    expect(t.copy).toHaveBeenLastCalledWith(fixture.clipboard.secondCopy);
     expect(t.read).not.toHaveBeenCalled();
   } finally { t.close(); }
 });
@@ -293,9 +294,9 @@ test("a program that uses the mouse keeps the right click unless Shift or a sele
     expect(t.read).toHaveBeenCalledTimes(1);
     expect(t.rightClick(true)).toEqual([false, false]);
     expect(t.read).toHaveBeenCalledTimes(2);
-    t.select("chosen");
+    t.select(fixture.clipboard.chosenText);
     expect(t.rightClick()).toEqual([false, false]);
-    expect(t.copy).toHaveBeenCalledExactlyOnceWith("chosen");
+    expect(t.copy).toHaveBeenCalledExactlyOnceWith(fixture.clipboard.chosenText);
     expect(t.read).toHaveBeenCalledTimes(2);
   } finally { t.close(); }
 });
@@ -381,9 +382,9 @@ test("the keys of the terminal follow the settings while it is open", async () =
     expect(t.type("F6")).toEqual(taken);
     await vi.waitFor(() => expect(t.sent().join("")).toBe("\n\n\x16"));
     expect(t.read).toHaveBeenCalledTimes(2);
-    t.select("chosen");
+    t.select(fixture.clipboard.chosenText);
     expect(t.type("F8")).toEqual(taken);
-    expect(t.copy).toHaveBeenCalledExactlyOnceWith("chosen");
+    expect(t.copy).toHaveBeenCalledExactlyOnceWith(fixture.clipboard.chosenText);
     expect(t.type("F8")).toEqual(taken);
     expect(t.copy).toHaveBeenCalledOnce();
     t.keys({ paste: [], paste_text: [], line_break: [], copy: [] });
@@ -398,9 +399,9 @@ test.each<Record<string, string[]>>([{}, { copy: [] }, { copy: ["Ctrl+C"], paste
   const t = pasting("", written);
   try {
     expect(t.type("Ctrl+c")).toEqual(program);
-    t.select("chosen");
+    t.select(fixture.clipboard.chosenText);
     expect(t.type("Ctrl+c")).toEqual(taken);
-    expect(t.copy).toHaveBeenCalledExactlyOnceWith("chosen");
+    expect(t.copy).toHaveBeenCalledExactlyOnceWith(fixture.clipboard.chosenText);
     expect(t.type("Ctrl+c")).toEqual(program);
     expect(t.read).not.toHaveBeenCalled();
   } finally { t.close(); }

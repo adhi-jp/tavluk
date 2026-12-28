@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ipc, type PreviewImage } from "../../src/lib/ipc";
 import { pathInput, Previews } from "../../src/lib/preview.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
+import fixture from "../fixtures/preview.json";
 
 const location = (id: number) => ({ epoch: 1, key: { id, generation: 1 }, directory: "/" });
 const info = (id: string) => ({ id, width: 10, height: 20, size: 81, modified: 100 });
@@ -108,9 +109,9 @@ test("an image comes to the front only in its own tab and only when it opened", 
   ws.show("git");
   let refuse!: (reason: string) => void;
   vi.mocked(ipc.openImage).mockReturnValueOnce(new Promise((_, reject) => refuse = reject));
-  const late = ws.openImage(location(1), ["bad"]);
-  refuse("refused");
-  await expect(late).rejects.toBe("refused");
+  const late = ws.openImage(location(1), [fixture.openFailure.badPath]);
+  refuse(fixture.openFailure.rejected);
+  await expect(late).rejects.toBe(fixture.openFailure.rejected);
   expect(ws.view).toBe("git");
   expect(ws.picture?.info.id).toBe("one");
   let resolve!: (result: PreviewImage) => void;
@@ -177,7 +178,7 @@ test("Escape stays in the terminal unless focus is in the pane", async () => {
 });
 
 test("manual paths accept balanced quotes and preserve inner spaces", () => {
-  expect(pathInput('  "C:\\猫 1.png" ')).toBe("C:\\猫 1.png");
-  expect(pathInput("'dir/a b.png'")).toBe("dir/a b.png");
+  expect(pathInput(fixture.paths.quotedWindows)).toBe(fixture.paths.windows);
+  expect(pathInput(fixture.paths.quotedRelative)).toBe(fixture.paths.relative);
   expect(pathInput("a'b.png")).toBe("a'b.png");
 });

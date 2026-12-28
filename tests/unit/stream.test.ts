@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { decode, Stream } from "../../src/lib/stream";
+import fixture from "../fixtures/stream.json";
 
 function packet(batch: number, frames: [number, number[]][]) {
   const data = new ArrayBuffer(4 + frames.reduce((n, [, bytes]) => n + 13 + bytes.length, 0));
@@ -20,11 +21,11 @@ function packet(batch: number, frames: [number, number[]][]) {
 const key = { id: 300, generation: 2 };
 
 test("raw output, UTF-8 events and final exit decode in order", () => {
-  const json = [...new TextEncoder().encode('{"cwd":"猫"}')];
+  const json = [...new TextEncoder().encode(fixture.event.wireJson)];
   const data = packet(17, [[0, [255, 0]], [2, json], [1, [0, 0, 0, 0]]]);
   expect(decode(data)).toEqual({ batch: 17, frames: [
     { key, kind: "output", bytes: Uint8Array.of(255, 0) },
-    { key, kind: "event", value: { cwd: "猫" } },
+    { key, kind: "event", value: { cwd: fixture.event.directory } },
     { key, kind: "exit", code: 0 },
   ] });
   expect(() => decode(data.slice(0, -1))).toThrow();
@@ -37,13 +38,13 @@ test("a lost response repeats the batch number and lost acknowledgements ride th
   const tasks: (() => void)[] = [];
   const tab = { key, write: vi.fn((_bytes, done) => tasks.push(done)), event: vi.fn(), exit: vi.fn() };
   const channel = {
-    ack: vi.fn().mockRejectedValue("lost"),
-    poll: vi.fn().mockRejectedValueOnce("lost")
+    ack: vi.fn().mockRejectedValue(fixture.transport.lostResponse),
+    poll: vi.fn().mockRejectedValueOnce(fixture.transport.lostResponse)
       .mockResolvedValueOnce(packet(1, [[0, [1, 2]], [0, [3]]]))
       .mockResolvedValueOnce(packet(2, [[1, [0, 0, 0, 0]]])),
   };
   const stream = new Stream(5, () => tab, channel);
-  await expect(stream.poll()).rejects.toBe("lost");
+  await expect(stream.poll()).rejects.toBe(fixture.transport.lostResponse);
   await stream.poll();
   expect(channel.ack).not.toHaveBeenCalled();
   tasks.forEach(done => done());

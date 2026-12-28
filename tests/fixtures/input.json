@@ -1,0 +1,19 @@
+{
+  "queue": {
+    "terminalReply": "reply",
+    "heldTyping": "typed",
+    "multibyteTail": "🍵猫",
+    "blockedPaste": "paste"
+  },
+  "clipboard": {
+    "cancelledContents": "contents",
+    "firstReply": "one",
+    "secondReply": "two",
+    "acceptedText": "text",
+    "discardedText": "second",
+    "beforePrompt": "before",
+    "readFailure": "clipboard",
+    "afterPrompt": "after",
+    "earlierText": "earlier"
+  }
+}

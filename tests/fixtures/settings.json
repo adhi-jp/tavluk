@@ -1,0 +1,7 @@
+{
+  "defaultFontFamily": "\"Cascadia Mono\", Consolas, \"BIZ UDGothic\", \"MS Gothic\", \"Segoe UI Emoji\", monospace",
+  "appFontFamily": "\"Segoe UI\", \"Yu Gothic UI\", sans-serif",
+  "monospaceFontFamily": "\"Cascadia Mono\", Consolas, \"BIZ UDGothic\", monospace",
+  "fontWithComma": "One, Two",
+  "quotedFontFamily": "\"One, Two\", monospace"
+}

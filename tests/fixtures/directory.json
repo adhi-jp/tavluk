@@ -1,0 +1,10 @@
+{
+  "wslReport": {
+    "encodedPath": "file://host/home/%E7%8C%AB%20A",
+    "decodedPath": "/home/猫 A"
+  },
+  "powerShellReport": {
+    "firstChunk": "\u001b]9;9;\"C:\\old\"\u0007\u001b]9;9;\"D:\\新 ",
+    "directory": "D:\\新 1"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "paste": {
+    "clipboardText": "one\r\ntwo\nthree",
+    "bracketedText": "\u001b[200~one\rtwo\rthree\u001b[201~",
+    "normalizedText": "one\rtwo\rthree"
+  },
+  "output": {
+    "unicodeAndQueries": "猫👩‍💻\u001b[?u\u001b[c"
+  },
+  "clipboard": {
+    "type": "clipboard",
+    "chosenText": "chosen",
+    "secondCopy": "again"
+  }
+}

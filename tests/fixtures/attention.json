@@ -1,0 +1,10 @@
+{
+  "labels": {
+    "auth": "認証待ち",
+    "question": "質問"
+  },
+  "output": {
+    "wideCharacter": "猫",
+    "textAfterCursorMove": "text after the cursor move"
+  }
+}

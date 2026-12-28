@@ -10,6 +10,7 @@ import { initial, type Profile } from "../../src/lib/model";
 import { defaults } from "../../src/lib/settings";
 import { deferred } from "./deferred";
 import { open as openTab } from "./open";
+import fixture from "../fixtures/workspace.json";
 
 function stubDisplay() {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -36,10 +37,10 @@ test("link destinations are dispatched once with the directory of the printed li
   ws.follow(tab, location, ["https://example.invalid/file.png"], true);
   ws.follow(tab, location, ["unknown:a.png"], true);
   ws.follow(tab, location, ["file://server/file.png"], true);
-  expect(ws.messages.join("")).toContain("開けません");
+  expect(ws.messages.join("")).toContain(fixture.links.refused);
   expect(browser).toHaveBeenCalledExactlyOnceWith("https://example.invalid/file.png");
   expect(image).toHaveBeenCalledExactlyOnceWith(location, ["file://server/file.png"]);
-  const candidates = ["created output a.png", "output a.png", "a.png"];
+  const candidates = [fixture.links.terminalOutput, fixture.links.leadingCandidate, "a.png"];
   ws.follow(tab, location, candidates, false);
   expect(image).toHaveBeenLastCalledWith(location, candidates);
   expect(image).toHaveBeenCalledTimes(2);
@@ -146,7 +147,7 @@ test("a decision about trust sends the place of the question and asks again in e
   a!.event({ cwd: "/app" });
   const location = a!.git.location();
   ws.askTrust(a!);
-  expect(ws.confirm).toMatchObject({ message: "このフォルダーを信頼しますか？", action: "信頼する", place: "/app" });
+  expect(ws.confirm).toMatchObject({ message: fixture.trust.confirm, action: fixture.trust.confirmAction, place: "/app" });
   // Cancelling runs nothing of the question.
   ws.confirm = undefined;
   await flush();
@@ -198,9 +199,9 @@ test("withdrawing trust hides the state at once and reports a decision that was 
   expect(trust).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: a!.key, directory: "/app" }), "/app", false);
   expect([a, b, other].map(tab => tab!.git.repo?.root)).toEqual([undefined, undefined, "/other"]);
   git.mockResolvedValue({ kind: "untrusted", root: "/app" });
-  answer.reject("not stored");
+  answer.reject(fixture.trust.notStored);
   await flush();
-  expect(ws.messages).toEqual(["not stored"]);
+  expect(ws.messages).toEqual([fixture.trust.notStored]);
   expect([a, b].map(tab => tab!.git.untrusted)).toEqual(["/app", "/app"]);
 });
 
@@ -314,7 +315,7 @@ test("duplicating does nothing without a tab or on the notification list", () =>
 test("settings messages clear on repair and dismissed errors wait for recovery or a change", async () => {
   vi.useFakeTimers();
   const ws = new Workspace();
-  const settings = { app: { font_families: [] }, terminal: defaults, new_tab: ws.settings.new_tab, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, keys: {}, errors: ["syntax"] };
+  const settings = { ...ws.settings, errors: [fixture.settings.syntaxError] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: ws.language, layout: null, settings, warning: "layout", update: null, retained: { tab: 0, group: 0 },
@@ -325,7 +326,7 @@ test("settings messages clear on repair and dismissed errors wait for recovery o
   const check = () => vi.advanceTimersByTimeAsync(1000);
   try {
     await ws.attach();
-    expect(ws.messages).toEqual(["syntax", "layout"]);
+    expect(ws.messages).toEqual([fixture.settings.syntaxError, "layout"]);
     ws.messages = ["layout"];
     await check();
     expect(ws.messages).toEqual(["layout"]);
@@ -335,16 +336,16 @@ test("settings messages clear on repair and dismissed errors wait for recovery o
     read.mockResolvedValueOnce({ ...settings, errors: [] });
     await check();
     expect(ws.messages).toEqual(["layout"]);
-    read.mockRejectedValue("unreadable");
+    read.mockRejectedValue(fixture.settings.unreadable);
     await check();
-    expect(ws.messages).toEqual(["layout", "unreadable"]);
+    expect(ws.messages).toEqual(["layout", fixture.settings.unreadable]);
     ws.messages = ["layout"];
     await check();
     expect(ws.messages).toEqual(["layout"]);
     read.mockResolvedValueOnce(null);
     await check();
     await check();
-    expect(ws.messages).toEqual(["layout", "unreadable"]);
+    expect(ws.messages).toEqual(["layout", fixture.settings.unreadable]);
     read.mockResolvedValueOnce(null);
     await check();
     expect(ws.messages).toEqual(["layout"]);
@@ -355,7 +356,7 @@ test("problems of written keys join the messages about the settings and go away 
   vi.useFakeTimers();
   const ws = new Workspace();
   ws.language = { preference: "ja", locale: "ja" };
-  const settings = { ...ws.settings, keys: { new_tab: ["T"], search: ["F9"], paste: ["f9"], nothing: ["F8"] }, errors: ["syntax"] };
+  const settings = { ...ws.settings, keys: { new_tab: ["T"], search: ["F9"], paste: ["f9"], nothing: ["F8"] }, errors: [fixture.settings.syntaxError] };
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({
     language: ws.language, layout: null, settings, update: null, retained: { tab: 0, group: 0 },
@@ -364,12 +365,12 @@ test("problems of written keys join the messages about the settings and go away 
   vi.spyOn(ipc, "save").mockResolvedValue();
   const read = vi.spyOn(ipc, "settings").mockResolvedValue(null);
   const check = () => vi.advanceTimersByTimeAsync(1000);
-  const wrong = "tavluk.toml の keys.new_tab の書き方が違うか、使えないキーです。既定のキーが空いていれば、それを使います。";
-  const double = "tavluk.toml の keys.search と keys.paste が同じキーです（F9）。keys.paste には割り当てません。";
-  const unknown = "tavluk.toml の keys.nothing という操作はありません。";
+  const wrong = fixture.shortcuts.wrong;
+  const double = fixture.shortcuts.duplicate;
+  const unknown = fixture.shortcuts.unknown;
   try {
     await ws.attach();
-    expect(ws.messages).toEqual(["syntax", wrong, double, unknown]);
+    expect(ws.messages).toEqual([fixture.settings.syntaxError, wrong, double, unknown]);
     ws.messages = ws.messages.filter(message => message !== double);
     read.mockResolvedValueOnce({ ...settings, errors: [] });
     await check();
@@ -377,7 +378,7 @@ test("problems of written keys join the messages about the settings and go away 
     read.mockResolvedValueOnce({ ...settings, keys: { new_tab: ["Alt+T"] }, errors: [] });
     await check();
     expect(ws.messages).toEqual([]);
-    expect(ws.withKey("A", "new_tab")).toBe("A (Alt+T)");
+    expect(ws.withKey("A", "new_tab")).toBe(fixture.shortcuts.namedTitle);
   } finally { ws.stop(); }
 });
 
@@ -421,11 +422,11 @@ test("the titles of the sidebar show the first key of the settings, or none", ()
   ws.ready = true;
   const titles = () => [...render(TabStrip, { props: { ws } }).body.matchAll(/title="([^"]*)"/g)].map(match => match[1]);
   expect(titles()).toEqual(expect.arrayContaining([
-    "New tab (Ctrl+Shift+T)", "Next to review (Ctrl+Shift+A)", "Search all tabs (Ctrl+Shift+F)", "Open image (Ctrl+Shift+O)",
+    fixture.shortcuts.newTab, fixture.shortcuts.nextAttention, fixture.shortcuts.search, fixture.shortcuts.openImage,
   ]));
   ws.settings.keys = { new_tab: ["Alt+N", "F9"], search: [], rename: ["F4"] };
-  expect(titles()).toEqual(expect.arrayContaining(["New tab (Alt+N)", "Search all tabs"]));
-  expect(ws.withKey("Rename", "rename")).toBe("Rename (F4)");
+  expect(titles()).toEqual(expect.arrayContaining([fixture.shortcuts.remappedNewTab, fixture.shortcuts.searchWithoutKey]));
+  expect(ws.withKey(fixture.shortcuts.renameWithoutKey, "rename")).toBe(fixture.shortcuts.remappedRename);
 });
 
 test("the hint of a link names the key that copies", () => {
@@ -435,11 +436,11 @@ test("the hint of a link names the key that copies", () => {
   const tab = ws.sessions.tabs[0]!;
   expect(tab.targetHint).toBe("");
   Reflect.set(tab, "linkHint", "copyLinkHint");
-  expect(tab.targetHint).toBe("Ctrl+click to open · Ctrl+Shift+C to copy the target");
+  expect(tab.targetHint).toBe(fixture.links.defaultCopyHint);
   ws.settings.keys = { copy: ["F8"] };
-  expect(tab.targetHint).toBe("Ctrl+click to open · F8 to copy the target");
+  expect(tab.targetHint).toBe(fixture.links.remappedCopyHint);
   ws.settings.keys = { copy: [] };
-  expect(tab.targetHint).toBe("Ctrl+click to open");
+  expect(tab.targetHint).toBe(fixture.links.openHint);
 });
 
 test("the sidebar restores an update, replaces it on an event and follows the setting", async () => {
@@ -448,39 +449,39 @@ test("the sidebar restores an update, replaces it on an event and follows the se
   const sidebar = () => render(TabStrip, { props: { ws } }).body;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout: null, settings: ws.settings, retained: { tab: 0, group: 0 },
-    update: { version: "0.2.0", important: false, notes: "ordinary notes", problem: null } });
+    update: { version: "0.2.0", important: false, notes: fixture.update.ordinaryNotes, problem: null } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.spyOn(ipc, "save").mockResolvedValue();
   vi.spyOn(ipc, "settings").mockResolvedValueOnce({ ...ws.settings, auto_update: false })
     .mockResolvedValueOnce({ ...ws.settings, auto_update: true });
   try {
-    expect(sidebar()).not.toContain("再起動して更新");
+    expect(sidebar()).not.toContain(fixture.update.restart);
     await ws.attach();
     const ordinary = sidebar();
     expect(ordinary).toContain('aria-live="polite"');
-    expect(ordinary).toContain("0.2.0 に更新できます");
-    expect(ordinary).toContain("次の起動時に適用します");
-    expect(ordinary).toContain("再起動して更新");
-    expect(ordinary).not.toContain("ordinary notes");
-    ws.pendingUpdate = { version: "0.3.0", important: true, notes: "line one\n<b>two</b>", problem: null };
+    expect(ordinary).toContain(fixture.update.available);
+    expect(ordinary).toContain(fixture.update.applyOnRestart);
+    expect(ordinary).toContain(fixture.update.restart);
+    expect(ordinary).not.toContain(fixture.update.ordinaryNotes);
+    ws.pendingUpdate = { version: "0.3.0", important: true, notes: fixture.update.richNotes, problem: null };
     const important = sidebar();
     expect(important).not.toContain("0.2.0");
-    expect(important).toContain("重要な更新 0.3.0");
-    expect(important).toContain("line one\n&lt;b>two&lt;/b>");
-    expect(important).toContain("次の起動時に適用します");
+    expect(important).toContain(fixture.update.important);
+    expect(important).toContain(fixture.update.escapedNotes);
+    expect(important).toContain(fixture.update.applyOnRestart);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(sidebar()).not.toContain("再起動して更新");
+    expect(sidebar()).not.toContain(fixture.update.restart);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(sidebar()).toContain("重要な更新 0.3.0");
-    ws.pendingUpdate = { version: "0.3.0", important: true, notes: "repair", problem: "previousFailure" };
+    expect(sidebar()).toContain(fixture.update.important);
+    ws.pendingUpdate = { version: "0.3.0", important: true, notes: fixture.update.repairNotes, problem: "previousFailure" };
     const problem = sidebar();
-    expect(problem).toContain("自動では適用しません。");
+    expect(problem).toContain(fixture.update.previousFailure);
     ws.language = { preference: "en", locale: "en" };
-    expect(sidebar()).toContain("This update will not install automatically.");
+    expect(sidebar()).toContain(fixture.update.previousFailureEnglish);
     ws.pendingUpdate = { ...ws.pendingUpdate, problem: { inUse: ["a.exe", "b.exe"] } };
-    expect(sidebar()).toContain("Close a.exe, b.exe");
-    expect(problem).not.toContain("次の起動時に適用します");
-    expect(problem).toContain("再起動して更新");
+    expect(sidebar()).toContain(fixture.update.closeBlockingPrograms);
+    expect(problem).not.toContain(fixture.update.applyOnRestart);
+    expect(problem).toContain(fixture.update.restart);
   } finally { ws.stop(); }
 });
 
@@ -510,12 +511,12 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
     app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, keys: {}, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
-  vi.mocked(ipc.checkFolder).mockRejectedValue("bad path");
+  vi.mocked(ipc.checkFolder).mockRejectedValue(fixture.launch.badPath);
   try {
     await ws.attach();
     expect(ws.active?.command).toBe("dir");
     expect(ws.sessions.tabs).toHaveLength(0);
-    await expect(openTab(ws, saved)).rejects.toBe("bad path");
+    await expect(openTab(ws, saved)).rejects.toBe(fixture.launch.badPath);
     expect(ws.tabs).toHaveLength(1);
     expect(ws.sessions.tabs).toHaveLength(0);
   } finally { ws.stop(); }
@@ -547,13 +548,13 @@ test("the dialog starts and saves the folder that a path from home stands for", 
 test("no shell starts elsewhere if the folder disappears during the question", async () => {
   const ws = new Workspace();
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
-  vi.mocked(ipc.validate).mockRejectedValueOnce("gone");
+  vi.mocked(ipc.validate).mockRejectedValueOnce(fixture.profile.gone);
   stubDisplay();
   const checked = { shell: "wsl:Ubuntu" as const, directory: "/app", undecided: { path: "/app", repository: true } };
   const id = ws.open({ shell: "wsl", directory: "/app", command: "claude" }, checked, ws.current, true);
   const display = ws.sessions.get(id)!.mount(new EventTarget() as HTMLElement);
   try {
-    await vi.waitFor(() => expect(ws.messages.join()).toContain("gone"));
+    await vi.waitFor(() => expect(ws.messages.join()).toContain(fixture.profile.gone));
     expect(ipc.validate).toHaveBeenCalledExactlyOnceWith({ shell: "wsl", directory: "/app" }, undefined);
     expect(start).not.toHaveBeenCalled();
   } finally { display.dispose(); }
@@ -563,8 +564,8 @@ test.each(["quitting", "confirm"])("dialog open asks for a retry when %s starts 
   const ws = new Workspace();
   const opening = openTab(ws, ws.settings.new_tab);
   if (reason === "quitting") ws.quitting = true;
-  else ws.confirm = { message: "終了しますか？", action: "終了", accept() {} };
-  await expect(opening).rejects.toThrow("もう一度「開く」を押してください。");
+  else ws.confirm = { message: fixture.exit.exampleQuestion, action: fixture.exit.exampleAction, accept() {} };
+  await expect(opening).rejects.toThrow(fixture.profile.retryOpen);
   expect(ws.tabs).toHaveLength(0);
   expect(ws.sessions.tabs).toHaveLength(0);
 });
@@ -576,7 +577,7 @@ test("a group removed during the check gets no tab", async () => {
   const group = ws.layout.groups[1]!;
   const opening = openTab(ws, ws.settings.new_tab, group);
   ws.deleteGroup(group);
-  await expect(opening).rejects.toThrow("グループが削除されました。");
+  await expect(opening).rejects.toThrow(fixture.profile.groupRemoved);
   expect(ws.tabs).toHaveLength(0);
   expect(ipc.rememberFolder).not.toHaveBeenCalled();
 });
@@ -585,14 +586,14 @@ test("a decision is stored for the place of the question and asks Git again, als
   const { ws, tabs: [other], flush } = gitTabs(1);
   const git = vi.spyOn(ipc, "git").mockResolvedValue({ kind: "untrusted", root: "/app" });
   await flush();
-  const remember = vi.mocked(ipc.rememberFolder).mockRejectedValueOnce("not stored");
+  const remember = vi.mocked(ipc.rememberFolder).mockRejectedValueOnce(fixture.trust.notStored);
   const checked = { shell: "wsl:Ubuntu" as const, directory: "/app/web", undecided: { path: "/app", repository: true } };
   git.mockResolvedValue(repository);
   const id = ws.open({ shell: "wsl", directory: "~/web", command: "claude" }, checked, ws.current, true);
   expect(ws.active).toMatchObject({ id, shell: "wsl", directory: "/app/web", command: "claude", name: "WSL" });
   await flush();
   expect(remember).toHaveBeenCalledExactlyOnceWith("wsl:Ubuntu", "/app/web", { path: "/app", trusted: true });
-  expect(ws.messages).toEqual(["not stored"]);
+  expect(ws.messages).toEqual([fixture.trust.notStored]);
   expect(ws.tabs).toHaveLength(2);
   expect(other!.git.repo).toEqual(repository);
 });
@@ -640,7 +641,7 @@ test("a check of the default distribution names it", async () => {
   expect(ws.defaultWsl).toBe("wsl:Ubuntu");
 });
 
-const claude = { name: "Claude Code", command: "claude" };
+const claude = { name: fixture.profile.claude, command: "claude" };
 const ubuntu = { shell: "wsl:Ubuntu", directory: "/start" } as const;
 
 // A tab with the shell and start folder, in the state that the case names.
@@ -648,7 +649,7 @@ function profileTab(state: string, start: Profile = ubuntu) {
   const ws = new Workspace();
   ws.settings.new_tab = { ...start };
   if (state === "notices") ws.openNotices();
-  else if (state === "not started") {
+  else if (state === fixture.profile.notStarted) {
     ws.current.tabs.push({ id: 9, name: "A", ...start });
     ws.select(9);
   } else if (state !== "none") {
@@ -663,12 +664,12 @@ function profileTab(state: string, start: Profile = ubuntu) {
 
 const windows = { shell: "pwsh", directory: "C:\\start" } as const;
 test.each<[string, string, Profile | undefined, Partial<Profile>, Profile & { reported?: boolean }]>([
-  ["its own folder", "running", undefined, { shell: "wsl:Debian", directory: "~/dev" }, { shell: "wsl:Debian", directory: "~/dev" }],
-  ["its own folder without a tab", "none", undefined, { shell: "wsl", directory: "~" }, { shell: "wsl", directory: "~" }],
-  ["the reported folder", "running", undefined, {}, { shell: "wsl:Ubuntu", directory: "/now", reported: true }],
-  ["the start folder", "not started", undefined, {}, { shell: "wsl:Ubuntu", directory: "/start" }],
-  ["the same distribution", "running", undefined, { shell: "wsl:ubuntu" }, { shell: "wsl:ubuntu", directory: "/now", reported: true }],
-  ["the other PowerShell", "running", windows, { shell: "powershell" }, { shell: "powershell", directory: "C:\\now", reported: true }],
+  [fixture.profile.ownFolder, "running", undefined, { shell: "wsl:Debian", directory: "~/dev" }, { shell: "wsl:Debian", directory: "~/dev" }],
+  [fixture.profile.ownFolderNoTab, "none", undefined, { shell: "wsl", directory: "~" }, { shell: "wsl", directory: "~" }],
+  [fixture.profile.reportedFolder, "running", undefined, {}, { shell: "wsl:Ubuntu", directory: "/now", reported: true }],
+  [fixture.profile.startFolder, fixture.profile.notStarted, undefined, {}, { shell: "wsl:Ubuntu", directory: "/start" }],
+  [fixture.profile.sameDistribution, "running", undefined, { shell: "wsl:ubuntu" }, { shell: "wsl:ubuntu", directory: "/now", reported: true }],
+  [fixture.profile.otherPowerShell, "running", windows, { shell: "powershell" }, { shell: "powershell", directory: "C:\\now", reported: true }],
 ])("a profile opens at %s (%s)", async (_, state, start, fields, { shell, directory, reported }) => {
   const ws = profileTab(state, start);
   const count = ws.tabs.length;
@@ -676,7 +677,7 @@ test.each<[string, string, Profile | undefined, Partial<Profile>, Profile & { re
   expect(ipc.checkFolder).toHaveBeenCalledExactlyOnceWith({ shell, directory }, !!reported);
   expect(ws.creating).toBeUndefined();
   expect(ws.tabs).toHaveLength(count + 1);
-  expect(ws.active).toMatchObject({ shell, directory, command: "claude", name: "Claude Code" });
+  expect(ws.active).toMatchObject({ shell, directory, command: "claude", name: fixture.profile.claude });
   expect(ipc.rememberFolder).toHaveBeenCalledExactlyOnceWith(shell, directory, undefined);
   expect(ws.messages).toEqual([]);
 });
@@ -686,11 +687,11 @@ test.each<[string, Partial<Profile>, Profile & { reported?: boolean }, string | 
   ["none", { shell: "wsl" }, { shell: "wsl", directory: "~" }, undefined],
   ["notices", {}, { shell: "powershell", directory: "C:\\default" }, undefined],
   ["notices", { shell: "wsl" }, { shell: "wsl", directory: "~" }, undefined],
-  ["silent", {}, { shell: "wsl:Ubuntu", directory: "/start", reported: false }, "現在のフォルダーを確認できません"],
-  ["unknown", {}, { shell: "wsl:Ubuntu", directory: "/now", reported: true }, "現在のフォルダーを確認できません"],
-  ["running", { shell: "wsl:Debian" }, { shell: "wsl:Debian", directory: "~" }, "選択中のタブのフォルダーを使えません"],
-  ["running", { shell: "wsl" }, { shell: "wsl", directory: "~" }, "選択中のタブのフォルダーを使えません"],
-  ["not started", { shell: "pwsh" }, { shell: "pwsh", directory: "C:\\default" }, "選択中のタブのフォルダーを使えません"],
+  ["silent", {}, { shell: "wsl:Ubuntu", directory: "/start", reported: false }, fixture.profile.unknownFolder],
+  ["unknown", {}, { shell: "wsl:Ubuntu", directory: "/now", reported: true }, fixture.profile.unknownFolder],
+  ["running", { shell: "wsl:Debian" }, { shell: "wsl:Debian", directory: "~" }, fixture.profile.otherEnvironment],
+  ["running", { shell: "wsl" }, { shell: "wsl", directory: "~" }, fixture.profile.otherEnvironment],
+  [fixture.profile.notStarted, { shell: "pwsh" }, { shell: "pwsh", directory: "C:\\default" }, fixture.profile.otherEnvironment],
 ])("a profile without a usable folder asks for one (%s, %j)", async (state, fields, place, problem) => {
   const ws = profileTab(state);
   const count = ws.tabs.length;
@@ -728,7 +729,7 @@ test("two quick clicks on a profile open one tab", async () => {
   expect(ws.tabs).toHaveLength(3);
 });
 
-test.each(["group", "question", "dialog", "undecided while renaming"])("a profile gives way to what began during its check: %s", async reason => {
+test.each(["group", "question", "dialog", fixture.profile.renaming])("a profile gives way to what began during its check: %s", async reason => {
   const ws = profileTab("running");
   ws.newGroup();
   ws.editing = undefined;
@@ -736,7 +737,7 @@ test.each(["group", "question", "dialog", "undecided while renaming"])("a profil
   const answer = deferred<Checked>();
   vi.mocked(ipc.checkFolder).mockReturnValueOnce(answer.promise);
   const opening = ws.openProfile(claude);
-  const question = { message: "終了しますか？", action: "終了", accept() {} };
+  const question = { message: fixture.exit.exampleQuestion, action: fixture.exit.exampleAction, accept() {} };
   if (reason === "group") {
     ws.deleteGroup(group);
     ws.confirm!.accept();
@@ -750,8 +751,8 @@ test.each(["group", "question", "dialog", "undecided while renaming"])("a profil
   expect(ws.tabs).toHaveLength(1);
   expect(ws.creating).toBe(creating);
   expect(ws.messages).toEqual([reason === "group"
-    ? "グループが削除されました。移動先を選び直してください。"
-    : "別の操作が始まったため、開きませんでした。もう一度プロファイルを選んでください。"]);
+    ? fixture.profile.removedDestination
+    : fixture.profile.tryAgain]);
 });
 
 test("a failed list of distributions is asked for again", async () => {
@@ -789,17 +790,17 @@ test("attention starts at the manual selection, follows new waits and skips exit
   const start = () => ws.sessions.get(ws.repeat()!)!;
   const a = start(), b = start(), error = start(), result = start();
   ws.openNotices();
-  a.event({ state: "blocked", msg: "確認" });
-  b.event({ state: "blocked", msg: "質問" });
-  error.event({ state: "error", msg: "失敗" });
-  result.event({ state: "done", msg: "結果" });
+  a.event({ state: "blocked", msg: fixture.notice.reviewMessage });
+  b.event({ state: "blocked", msg: fixture.notice.question });
+  error.event({ state: "error", msg: fixture.notice.errorMessage });
+  result.event({ state: "done", msg: fixture.notice.resultMessage });
   ws.select(a.key.id);
   expect(ws.nextAttention?.id).toBe(b.key.id);
   ws.key({ key: "A", ctrlKey: true, shiftKey: true, preventDefault() {}, stopPropagation() {} } as KeyboardEvent);
   expect(ws.active?.id).toBe(b.key.id);
   expect(ws.nextAttention?.id).toBe(error.key.id);
   a.event({ state: "working" });
-  a.event({ state: "blocked", msg: "もう一度" });
+  a.event({ state: "blocked", msg: fixture.notice.repeatMessage });
   const jump = () => {
     const target = ws.nextAttention;
     ws.attention();
@@ -866,7 +867,7 @@ test("window close counts running sessions once and a prompt tab closes without 
   expect(ws.confirm).toBeUndefined();
   expect(ws.sessions.tabs).toHaveLength(1);
   await ws.requestExit(destroy);
-  expect(ws.confirm?.message).toContain("1 個");
+  expect(ws.confirm?.message).toContain(fixture.exit.singleTab);
   ws.confirm?.accept();
   await vi.waitFor(() => expect(destroy).toHaveBeenCalledOnce());
 });
@@ -899,8 +900,8 @@ test("cancelling a restart at an idle prompt keeps the session and saves nothing
   const save = vi.spyOn(ipc, "save").mockResolvedValue();
   const restart = vi.spyOn(ipc, "restartToUpdate").mockResolvedValue();
   await ws.restartToUpdate();
-  expect(ws.confirm?.message).toBe("開いているタブをすべて終了して更新しますか？");
-  expect(ws.confirm?.action).toBe("終了して更新");
+  expect(ws.confirm?.message).toBe(fixture.update.confirm);
+  expect(ws.confirm?.action).toBe(fixture.update.confirmAction);
   ws.confirm = undefined;
   expect(ws.quitting).toBe(false);
   expect(ws.sessions.get(tab.key.id)).toBe(tab);
@@ -920,8 +921,8 @@ test("restart counts foreground and background work once and waits for the layou
   let saved!: () => void;
   const save = vi.spyOn(ipc, "save").mockReturnValue(new Promise(resolve => saved = resolve));
   await ws.restartToUpdate();
-  expect(ws.confirm?.message).toBe("3 個のタブでプログラムが実行中です。開いているタブをすべて終了して更新しますか？");
-  expect(ws.confirm?.action).toBe("終了して更新");
+  expect(ws.confirm?.message).toBe(fixture.update.confirmWithThreeTabs);
+  expect(ws.confirm?.action).toBe(fixture.update.confirmAction);
   expect(save).not.toHaveBeenCalled();
   ws.confirm!.accept();
   await vi.waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ active: 4 }), true));
@@ -939,8 +940,8 @@ test("restart asks again before discarding unsaved changes", async () => {
   const restart = vi.spyOn(ipc, "restartToUpdate").mockResolvedValue();
   await ws.restartToUpdate();
   await ws.confirm!.accept();
-  expect(ws.confirm?.message).toBe("配置を保存できません。変更を保存せずに更新しますか？");
-  expect(ws.confirm?.action).toBe("保存せず更新");
+  expect(ws.confirm?.message).toBe(fixture.update.confirmUnsaved);
+  expect(ws.confirm?.action).toBe(fixture.update.confirmUnsavedAction);
   expect(restart).not.toHaveBeenCalled();
   ws.confirm!.accept();
   expect(restart).toHaveBeenCalledExactlyOnceWith();
@@ -950,10 +951,10 @@ test("a rejected restart reports the reason and leaves the page usable", async (
   const ws = new Workspace();
   const focus = vi.spyOn(ws, "focus");
   vi.spyOn(ipc, "background").mockResolvedValue([]);
-  vi.spyOn(ipc, "restartToUpdate").mockRejectedValue("更新ファイルを確認できません。");
+  vi.spyOn(ipc, "restartToUpdate").mockRejectedValue(fixture.update.filesUnavailable);
   await ws.restartToUpdate();
   await vi.waitFor(() => expect(ws.quitting).toBe(false));
-  expect(ws.messages).toEqual(["更新ファイルを確認できません。"]);
+  expect(ws.messages).toEqual([fixture.update.filesUnavailable]);
   expect(focus).toHaveBeenCalled();
   expect(ws.repeat()).toBe(1);
 });
@@ -982,11 +983,11 @@ test("window close keeps its questions for running programs and a failed save", 
   vi.spyOn(ipc, "save").mockRejectedValue("failed");
   const destroy = vi.fn().mockResolvedValue(undefined);
   await ws.requestExit(destroy);
-  expect(ws.confirm?.message).toBe("1 個のタブでプログラムが実行中です。すべて終了してウィンドウを閉じますか？");
-  expect(ws.confirm?.action).toBe("すべて終了");
+  expect(ws.confirm?.message).toBe(fixture.exit.confirmOneTab);
+  expect(ws.confirm?.action).toBe(fixture.exit.confirmAction);
   await ws.confirm!.accept();
-  expect(ws.confirm?.message).toBe("配置を保存できません。変更を保存せずに終了しますか？");
-  expect(ws.confirm?.action).toBe("保存せず終了");
+  expect(ws.confirm?.message).toBe(fixture.exit.confirmUnsaved);
+  expect(ws.confirm?.action).toBe(fixture.exit.confirmUnsavedAction);
   expect(destroy).not.toHaveBeenCalled();
   ws.confirm!.accept();
   expect(destroy).toHaveBeenCalledOnce();
@@ -1029,10 +1030,10 @@ test("closing two prompt tabs at once checks and closes each once", async () => 
 test.each([true, false])("concurrent checks keep the first question when the second tab has work=%s", async work => {
   const ws = new Workspace();
   const a = promptTab(ws), b = promptTab(ws);
-  ws.tabs[0]!.name = "first";
+  ws.tabs[0]!.name = fixture.exit.firstTabName;
   vi.spyOn(ipc, "background").mockResolvedValueOnce([a.key.id]).mockResolvedValueOnce(work ? [b.key.id] : []);
   await Promise.all([ws.close(ws.tabs[0]!), ws.close(ws.tabs[1]!)]);
-  expect(ws.confirm?.message).toContain("first");
+  expect(ws.confirm?.message).toContain(fixture.exit.firstTabName);
   expect(ws.sessions.get(a.key.id)).toBe(a);
   expect(ws.sessions.get(b.key.id)).toBe(work ? b : undefined);
 });
@@ -1047,7 +1048,7 @@ test.each([true, false])("exit supersedes a pending tab close with work=%s", asy
   expect(check).toHaveBeenCalledTimes(2);
   expect(close).not.toHaveBeenCalled();
   if (work) {
-    expect(ws.confirm?.message).toContain("1 個");
+    expect(ws.confirm?.message).toContain(fixture.exit.singleTab);
     expect(destroy).not.toHaveBeenCalled();
     ws.confirm!.accept();
   } else expect(ws.confirm).toBeUndefined();
@@ -1062,7 +1063,7 @@ test("a late tab check cannot close the tab after exit is cancelled", async () =
     .mockResolvedValueOnce([tab.key.id]);
   const pending = ws.close(ws.active!);
   await ws.requestExit(vi.fn());
-  expect(ws.confirm?.message).toContain("1 個");
+  expect(ws.confirm?.message).toContain(fixture.exit.singleTab);
   ws.confirm = undefined;
   finish([]);
   await pending;
@@ -1112,7 +1113,7 @@ test("exit checks all tabs together, counts current work once and blocks new sta
   c.event({ prompt: "C" });
   await pending;
   expect(check).toHaveBeenCalledExactlyOnceWith(0, [a.key, b.key, c.key, d.key]);
-  expect(ws.confirm?.message).toContain("2 個");
+  expect(ws.confirm?.message).toContain(fixture.exit.twoTabs);
   expect(ws.repeat()).toBeUndefined();
   expect(destroy).not.toHaveBeenCalled();
   ws.confirm!.accept();
@@ -1125,7 +1126,7 @@ test("exit asks after a failed check and closes once after a clean retry", async
   vi.spyOn(ipc, "background").mockRejectedValueOnce("failed").mockResolvedValue([]);
   const destroy = vi.fn().mockResolvedValue(undefined);
   await ws.requestExit(destroy);
-  expect(ws.confirm?.message).toContain("1 個");
+  expect(ws.confirm?.message).toContain(fixture.exit.singleTab);
   expect(destroy).not.toHaveBeenCalled();
   ws.confirm = undefined;
   await Promise.all([ws.requestExit(destroy), ws.requestExit(destroy)]);
@@ -1167,7 +1168,7 @@ test("removing a nonempty group waits for confirmation and does not end its sess
 function pasteTabs() {
   stubDisplay();
   vi.spyOn(ipc, "start").mockResolvedValue();
-  const read = vi.spyOn(ipc, "paste").mockResolvedValue("one\ntwo\n");
+  const read = vi.spyOn(ipc, "paste").mockResolvedValue(fixture.paste.linesWithTrailingNewline);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
   const make = () => {
@@ -1194,9 +1195,9 @@ test("an accepted paste goes to the tab of the click and a cancelled one nowhere
   try {
     ws.select(first.tab.key.id);
     await first.rightClick();
-    expect(ws.confirm?.message).toBe("2 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。");
-    expect(ws.confirm?.action).toBe("貼り付け");
-    expect(ws.confirm?.detail).toBe("one\ntwo");
+    expect(ws.confirm?.message).toBe(fixture.paste.confirmTwoLines);
+    expect(ws.confirm?.action).toBe(fixture.paste.confirmAction);
+    expect(ws.confirm?.detail).toBe(fixture.paste.lines);
     const { cancel } = ws.confirm!;
     ws.confirm = undefined;
     cancel!();
@@ -1209,36 +1210,36 @@ test("an accepted paste goes to the tab of the click and a cancelled one nowhere
     first.focus.mockClear();
     accept();
     await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(
-      ws.sessions.epoch, first.tab.key, "one\rtwo\r", false, 0));
+      ws.sessions.epoch, first.tab.key, fixture.paste.linesWithCarriageReturns, false, 0));
     await vi.waitFor(() => expect(first.focus).toHaveBeenCalled());
   } finally { close(); }
 });
 
-test.each(["another tab", "a dialog", "a question", "a name", "quitting", "exited"])(
+test.each([fixture.paste.interruptedByTab, fixture.paste.interruptedByDialog, fixture.paste.interruptedByQuestion, fixture.paste.interruptedByRename, "quitting", "exited"])(
   "a paste that needs a question is dropped during: %s", async reason => {
   const { ws, read, send, first, second, close } = pasteTabs();
   try {
     ws.select(first.tab.key.id);
-    const question = { message: "終了しますか？", action: "終了", accept() {} };
-    if (reason === "another tab") ws.select(second.tab.key.id);
-    else if (reason === "a dialog") ws.newTab();
-    else if (reason === "a question") ws.confirm = question;
-    else if (reason === "a name") ws.editing = ws.active;
+    const question = { message: fixture.exit.exampleQuestion, action: fixture.exit.exampleAction, accept() {} };
+    if (reason === fixture.paste.interruptedByTab) ws.select(second.tab.key.id);
+    else if (reason === fixture.paste.interruptedByDialog) ws.newTab();
+    else if (reason === fixture.paste.interruptedByQuestion) ws.confirm = question;
+    else if (reason === fixture.paste.interruptedByRename) ws.editing = ws.active;
     else if (reason === "quitting") ws.quitting = true;
     else first.tab.exit(0);
     await first.rightClick();
     expect(read).toHaveBeenCalledOnce();
-    expect(ws.confirm).toBe(reason === "a question" ? question : undefined);
+    expect(ws.confirm).toBe(reason === fixture.paste.interruptedByQuestion ? question : undefined);
     expect(send).not.toHaveBeenCalled();
     // Nothing is lost without a word, except in a tab that has ended.
-    expect(ws.alerts.some(alert => alert.text.includes("もう一度貼り付けて"))).toBe(!["quitting", "exited"].includes(reason));
+    expect(ws.alerts.some(alert => alert.text.includes(fixture.paste.retry))).toBe(!["quitting", "exited"].includes(reason));
   } finally { close(); }
 });
 
 test.each([
-  ["a\r\n", true, "改行で終わる 1 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。", "a"],
-  ["a\r\nb\rc\nd\n\n", false, "5 行を貼り付けますか？", "a\nb\nc\nd\n"],
-  ["1\n2\n3\n4\n5\n6", false, "6 行を貼り付けますか？", "1\n2\n3\n4\n5\n…"],
+  ["a\r\n", true, fixture.paste.confirmSingleLine, "a"],
+  ["a\r\nb\rc\nd\n\n", false, fixture.paste.confirmFiveLines, "a\nb\nc\nd\n"],
+  ["1\n2\n3\n4\n5\n6", false, fixture.paste.confirmSixLines, fixture.paste.truncatedPreview],
 ])("the paste question for %j counts lines and shows the first five", (text, runs, message, detail) => {
   const { ws, first, close } = pasteTabs();
   try {

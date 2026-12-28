@@ -2,9 +2,10 @@ import { test, expect } from "vitest";
 import { createTerminal } from "../../src/lib/terminal";
 import { DirectoryHistory, reported } from "../../src/lib/directory";
 import { linksOnLine } from "../../src/lib/links";
+import fixture from "../fixtures/directory.json";
 
 test("shell reports supply a local path and keep the WSL hostname separate", () => {
-  expect(reported("wsl", "file://host/home/%E7%8C%AB%20A")).toEqual({ directory: "/home/猫 A", hostname: "host" });
+  expect(reported("wsl", fixture.wslReport.encodedPath)).toEqual({ directory: fixture.wslReport.decodedPath, hostname: "host" });
   for (const value of ["file://host//server/share", "//server", "file://host/%2Fserver", "/a/../b", "/a\nb"]) {
     expect(reported("wsl:Test", value)).toBeUndefined();
   }
@@ -41,15 +42,15 @@ test("PowerShell quotes, split OSC, same-line replacement and alternate screen",
   const write = (text: string) => new Promise<void>(done => term.write(text, done));
   try {
     const history = new DirectoryHistory(term, "pwsh", { directory: "~" });
-    await write('\x1b]9;9;"C:\\old"\x07\x1b]9;9;"D:\\新 ');
+    await write(fixture.powerShellReport.firstChunk);
     await write('1"\x1b\\a.png');
     expect(term.markers).toHaveLength(1);
-    expect(history.at(1).directory).toBe("D:\\新 1");
+    expect(history.at(1).directory).toBe(fixture.powerShellReport.directory);
     await write('\r\n\x1b[?1049h\x1b]9;9;"D:\\other"\x07');
     expect(history.at(1).directory).toBe("D:\\other");
     await write("\x1b[H\x1b[2J\x1b[?1049l");
-    expect(history.at(1).directory).toBe("D:\\新 1");
-    expect(history.at(2).directory).toBe("D:\\新 1");
+    expect(history.at(1).directory).toBe(fixture.powerShellReport.directory);
+    expect(history.at(2).directory).toBe(fixture.powerShellReport.directory);
     await write('\x1b]9;9;"D:\\other"\x07new.png');
     expect(history.at(2).directory).toBe("D:\\other");
   } finally { term.dispose(); }

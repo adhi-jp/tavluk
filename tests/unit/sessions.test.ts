@@ -3,6 +3,7 @@ import { Tab } from "../../src/lib/sessions.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc } from "../../src/lib/ipc";
 import { open as openTab } from "./open";
+import fixture from "../fixtures/sessions.json";
 
 vi.mock("../../src/lib/terminal", async importOriginal => {
   const { createTerminal } = await importOriginal<typeof import("../../src/lib/terminal")>();
@@ -143,7 +144,7 @@ test("new tabs select immediately and drain their own input after independent ch
     expect(start).toHaveBeenCalledTimes(1);
     expect(start.mock.calls[0]![1]).toEqual(fast.key);
     release();
-    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(0, slow.key, "git status\r", false, 0));
+    await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(0, slow.key, fixture.launch.delayedCommand, false, 0));
     expect(start).toHaveBeenCalledTimes(2);
     expect(ws.active?.id).toBe(second);
   } finally { a.dispose(); b.dispose(); }
@@ -170,11 +171,11 @@ test.each(["validate", "start"] as const)("%s failure drops typing without focus
   const focus = vi.fn();
   vi.stubGlobal("document", { getElementById: (id: string) => id === "start" ? { focus } : null, querySelector: () => null });
   vi.mocked(ipc.validate).mockImplementationOnce(async profile => {
-    if (phase === "validate") throw "invalid";
+    if (phase === "validate") throw fixture.launch.invalidFolder;
     return profile.directory;
   });
   const start = vi.spyOn(ipc, "start").mockResolvedValue();
-  if (phase === "start") start.mockRejectedValueOnce("invalid");
+  if (phase === "start") start.mockRejectedValueOnce(fixture.launch.invalidFolder);
   vi.spyOn(ipc, "close").mockResolvedValue();
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
@@ -185,7 +186,7 @@ test.each(["validate", "start"] as const)("%s failure drops typing without focus
     tab.input.push("discard\r");
     await vi.waitFor(() => expect(ws.sessions.get(id)).toBeUndefined());
     expect(focus).not.toHaveBeenCalled();
-    expect(ws.messages[0]).toContain("invalid");
+    expect(ws.messages[0]).toContain(fixture.launch.invalidFolder);
     expect(start).toHaveBeenCalledTimes(phase === "validate" ? 0 : 1);
     const entry = ws.active!;
     ws.repeat();
@@ -207,7 +208,7 @@ test("a retry queues typing and ignores the old exit until the failed session cl
   const close = vi.spyOn(ipc, "close").mockReturnValue(new Promise(resolve => finish = resolve));
   const poll = vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}))
     .mockReturnValueOnce(new Promise(resolve => deliver = resolve));
-  const start = vi.spyOn(ipc, "start").mockRejectedValueOnce("failed").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockRejectedValueOnce(fixture.launch.startFailure).mockResolvedValue();
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
   await ws.sessions.connect();
@@ -288,7 +289,7 @@ test("the first keys wait for registration", async () => {
 test("closing waits for a retried start and releases the session even when it was refused", async () => {
   let refuse!: () => void;
   vi.spyOn(ipc, "start").mockReturnValue(new Promise((_, reject) => {
-    refuse = () => reject("session exists");
+    refuse = () => reject(fixture.launch.existingSessionFailure);
   }));
   const close = vi.spyOn(ipc, "close").mockResolvedValue();
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
@@ -311,7 +312,7 @@ test("closing waits for a retried start and releases the session even when it wa
 test("attach restores modes before output and replaces details on each state event", async () => {
   vi.spyOn(ipc, "resize").mockResolvedValue();
   const tab = new Tab(3, key, "wsl", {
-    key, shell: "wsl", exited: false, state: "blocked", kind: "auth", msg: "確認",
+    key, shell: "wsl", exited: false, state: "blocked", kind: "auth", msg: fixture.attach.waitingMessage,
     modes: "\x1b[?1;1002;1004;1006;1049;2004h\x1b[?25l",
   });
   const display = tab.mount(host);
@@ -324,7 +325,7 @@ test("attach restores modes before output and replaces details on each state eve
       applicationCursorKeysMode: true, mouseTrackingMode: "drag", sendFocusMode: true,
       bracketedPasteMode: true, showCursor: false,
     });
-    expect([tab.state, tab.kind, tab.msg]).toEqual(["blocked", "auth", "確認"]);
+    expect([tab.state, tab.kind, tab.msg]).toEqual(["blocked", "auth", fixture.attach.waitingMessage]);
     tab.event({ state: "blocked", kind: "question", msg: "ok?" });
     expect([tab.kind, tab.msg]).toEqual(["question", "ok?"]);
     tab.event({ state: "done" });
@@ -363,7 +364,7 @@ test("a delayed prompt does not execute the command or lose the user's input", a
     tab.input.push("typed");
     await vi.advanceTimersByTimeAsync(5100);
     tab.event({ prompt: "A" });
-    expect(tab.warning).toContain("実行しませんでした");
+    expect(tab.warning).toContain(fixture.warnings.commandNotRun);
     expect(send.mock.calls.map(c => c[2])).toEqual(["typed"]);
   } finally { vi.useRealTimers(); display.dispose(); }
 });
@@ -382,12 +383,12 @@ test("only unknown output counts, prompt redraws are quiet, exit shows a nonzero
     expect(tab.unread).toBe(false);
     tab.event({ prompt: "C" });
     tab.event({ state: "unknown" });
-    await write("日本語");
+    await write(fixture.exit.multibyteOutput);
     expect(tab.unread).toBe(true);
     expect(tab.busy).toBe(true);
     tab.exit(12);
     expect(tab.busy).toBe(false);
-    expect(tab.label).toBe("終了 (12)");
+    expect(tab.label).toBe(fixture.exit.label);
   } finally { display.dispose(); }
 });
 
@@ -402,7 +403,7 @@ test("a suspended page rejects a late prompt even before its timer can fire", as
     await Promise.resolve();
     clock.mockReturnValue(5100);
     tab.event({ prompt: "A" });
-    expect(tab.warning).toContain("実行しませんでした");
+    expect(tab.warning).toContain(fixture.warnings.commandNotRun);
     expect(send).not.toHaveBeenCalled();
   } finally { display.dispose(); }
 });

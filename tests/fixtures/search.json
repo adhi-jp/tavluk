@@ -1,0 +1,108 @@
+{
+  "unicode": {
+    "wrappedJapaneseLine": "123456789日本語の行です abc",
+    "pathEmojiAndError": "at C:\\work\\日本語\\file.ts 👩‍👩‍👧 error: 値が不正です。",
+    "trailingWord": "   end",
+    "decomposedLine": "éá が end"
+  },
+  "wrapping": {
+    "wideCellRows": "12345 日\r\n1234日本\r\n12345日",
+    "firstRow": "12345 日",
+    "secondRow": "1234日本",
+    "thirdRow": "12345日",
+    "firstLine": "first\r\n",
+    "splitFailure": "abcdefg failure x",
+    "failureQuery": "failure",
+    "failureFirstPart": "fa",
+    "failureLastPart": "ilure",
+    "japaneseText": "123456789日本語の行",
+    "japaneseQuery": "本語",
+    "crossRowQuery": "9日本",
+    "japaneseMatch": "日本"
+  },
+  "scrollback": {
+    "linePrefix": "line ",
+    "lastLine": "line 39",
+    "buildHeading": "build ",
+    "buildStep": "] step ",
+    "stepDescription": " 日本語 ",
+    "compiling": "compiling",
+    "failed": "error: failed",
+    "stopped": "stopped",
+    "buildQuery": "build ",
+    "cut": "cut",
+    "next": "next",
+    "end": "end",
+    "changed": "changed"
+  },
+  "matching": {
+    "invalidPattern": "(",
+    "invalidPatternReason": "Unterminated group",
+    "alternationWords": "ab abc cd bcd",
+    "japaneseSentence": "値が エラー です",
+    "japaneseError": "エラー",
+    "emojiSentence": "a 👩‍💻 b",
+    "emojiPart": "💻",
+    "emojiCluster": "👩‍💻",
+    "decomposedSentence": "café b",
+    "combiningMark": "́",
+    "accentedCluster": "é",
+    "fullWidth": "ＥＲＲＯＲ ｅｒｒｏｒ",
+    "error": "error",
+    "fullWidthLowercase": "ｅｒｒｏｒ",
+    "fullWidthUppercase": "ＥＲＲＯＲ",
+    "latinWordBoundaries": "error errors _error error2 (error)",
+    "japaneseWordBoundary": "エラー 終わり",
+    "japaneseWithinWord": "ここにエラーがあります",
+    "japanesePunctuation": "「エラー」、エラー。",
+    "accentedAndPlain": "café cafe",
+    "plainAccentQuery": "cafe",
+    "hit": "hit"
+  },
+  "regexp": {
+    "emojiPair": "😀😀"
+  },
+  "snippet": {
+    "sentence": "an error here",
+    "highlighted": "an <error> here",
+    "ellipsis": "…",
+    "highlightedError": "<error>",
+    "emoji": "😀",
+    "emojiSearchText": "xerror",
+    "truncatedEmojiPattern": "^…😀+x<error>😀+…$",
+    "endAndEllipsis": ">…"
+  },
+  "rendering": {
+    "clearAndRedraw": "\u001b[2J\u001b[3J\u001b[Han other line\r\nan error here",
+    "overwrittenLine": "\rAN ERROR",
+    "scrolledError": "\r\n\r\nan error here",
+    "clearedError": "\u001b[2J\u001b[Han error here",
+    "afterAlternateScreen": "\u001b[?1049lerror"
+  },
+  "results": {
+    "twoLines": "an error\r\nsecond Error",
+    "emptyQuery": "nothing",
+    "secondLine": "second Error",
+    "firstLine": "an error",
+    "initialSecondText": "second",
+    "errorAndSecondText": "error\r\nsecond",
+    "firstTabError": "error a",
+    "secondTabError": "error b",
+    "thirdTabError": "error c",
+    "twoLowercaseLines": "an error\r\nsecond error",
+    "numberedErrorPrefix": "error ",
+    "restartedText": "started again",
+    "fullscreenWithHistory": "error before\r\n\u001b[?1049h\u001b[Hfull screen error",
+    "fullscreenText": "full screen error",
+    "errorInBothScreens": "error\r\n\u001b[?1049h\u001b[Herror",
+    "otherText": "other",
+    "lineWithoutMatch": "line"
+  },
+  "counts": {
+    "jaFoundLines": "12 行（3 タブ）",
+    "enOneLine": "1 line in 1 tab",
+    "enManyLines": "1,234 lines in 1 tab",
+    "jaNewestLines": "新しい 100 行を表示（全 1,234 行）",
+    "enNewestLines": "Newest 100 of 1,234 lines"
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "links": {
+    "refused": "開けません",
+    "terminalOutput": "created output a.png",
+    "leadingCandidate": "output a.png",
+    "defaultCopyHint": "Ctrl+click to open · Ctrl+Shift+C to copy the target",
+    "remappedCopyHint": "Ctrl+click to open · F8 to copy the target",
+    "openHint": "Ctrl+click to open"
+  },
+  "trust": {
+    "confirm": "このフォルダーを信頼しますか？",
+    "confirmAction": "信頼する",
+    "notStored": "not stored"
+  },
+  "settings": {
+    "syntaxError": "syntax",
+    "unreadable": "unreadable"
+  },
+  "shortcuts": {
+    "wrong": "tavluk.toml の keys.new_tab の書き方が違うか、使えないキーです。既定のキーが空いていれば、それを使います。",
+    "duplicate": "tavluk.toml の keys.search と keys.paste が同じキーです（F9）。keys.paste には割り当てません。",
+    "unknown": "tavluk.toml の keys.nothing という操作はありません。",
+    "namedTitle": "A (Alt+T)",
+    "newTab": "New tab (Ctrl+Shift+T)",
+    "nextAttention": "Next to review (Ctrl+Shift+A)",
+    "search": "Search all tabs (Ctrl+Shift+F)",
+    "openImage": "Open image (Ctrl+Shift+O)",
+    "remappedNewTab": "New tab (Alt+N)",
+    "searchWithoutKey": "Search all tabs",
+    "renameWithoutKey": "Rename",
+    "remappedRename": "Rename (F4)"
+  },
+  "update": {
+    "ordinaryNotes": "ordinary notes",
+    "restart": "再起動して更新",
+    "available": "0.2.0 に更新できます",
+    "applyOnRestart": "次の起動時に適用します",
+    "richNotes": "line one\n<b>two</b>",
+    "important": "重要な更新 0.3.0",
+    "escapedNotes": "line one\n&lt;b>two&lt;/b>",
+    "repairNotes": "repair",
+    "previousFailure": "自動では適用しません。",
+    "previousFailureEnglish": "This update will not install automatically.",
+    "closeBlockingPrograms": "Close a.exe, b.exe",
+    "confirm": "開いているタブをすべて終了して更新しますか？",
+    "confirmAction": "終了して更新",
+    "confirmWithThreeTabs": "3 個のタブでプログラムが実行中です。開いているタブをすべて終了して更新しますか？",
+    "confirmUnsaved": "配置を保存できません。変更を保存せずに更新しますか？",
+    "confirmUnsavedAction": "保存せず更新",
+    "filesUnavailable": "更新ファイルを確認できません。"
+  },
+  "launch": {
+    "badPath": "bad path"
+  },
+  "profile": {
+    "claude": "Claude Code",
+    "gone": "gone",
+    "retryOpen": "もう一度「開く」を押してください。",
+    "groupRemoved": "グループが削除されました。",
+    "notStarted": "not started",
+    "ownFolder": "its own folder",
+    "ownFolderNoTab": "its own folder without a tab",
+    "reportedFolder": "the reported folder",
+    "startFolder": "the start folder",
+    "sameDistribution": "the same distribution",
+    "otherPowerShell": "the other PowerShell",
+    "unknownFolder": "現在のフォルダーを確認できません",
+    "otherEnvironment": "選択中のタブのフォルダーを使えません",
+    "renaming": "undecided while renaming",
+    "removedDestination": "グループが削除されました。移動先を選び直してください。",
+    "tryAgain": "別の操作が始まったため、開きませんでした。もう一度プロファイルを選んでください。"
+  },
+  "exit": {
+    "exampleQuestion": "終了しますか？",
+    "exampleAction": "終了",
+    "singleTab": "1 個",
+    "confirmOneTab": "1 個のタブでプログラムが実行中です。すべて終了してウィンドウを閉じますか？",
+    "confirmAction": "すべて終了",
+    "confirmUnsaved": "配置を保存できません。変更を保存せずに終了しますか？",
+    "confirmUnsavedAction": "保存せず終了",
+    "twoTabs": "2 個",
+    "firstTabName": "first"
+  },
+  "notice": {
+    "reviewMessage": "確認",
+    "question": "質問",
+    "errorMessage": "失敗",
+    "resultMessage": "結果",
+    "repeatMessage": "もう一度",
+    "done": "完了",
+    "signIn": "認証待ち"
+  },
+  "paste": {
+    "linesWithTrailingNewline": "one\ntwo\n",
+    "confirmTwoLines": "2 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。",
+    "confirmAction": "貼り付け",
+    "lines": "one\ntwo",
+    "linesWithCarriageReturns": "one\rtwo\r",
+    "interruptedByTab": "another tab",
+    "interruptedByDialog": "a dialog",
+    "interruptedByQuestion": "a question",
+    "interruptedByRename": "a name",
+    "retry": "もう一度貼り付けて",
+    "confirmSingleLine": "改行で終わる 1 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。",
+    "confirmFiveLines": "5 行を貼り付けますか？",
+    "confirmSixLines": "6 行を貼り付けますか？",
+    "truncatedPreview": "1\n2\n3\n4\n5\n…"
+  }
+}

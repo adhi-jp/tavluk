@@ -1,0 +1,52 @@
+{
+  "errors": {
+    "failed": "failed",
+    "failure": "failure",
+    "details": "why"
+  },
+  "line": {
+    "unavailable": "Git 取得不可",
+    "unavailableExplanation": "Git の情報を取得できません。",
+    "stale": "古い情報",
+    "staleExplanation": "Git の情報が古くなっています。",
+    "badges": ["S2", "M3", "?4", "!1"],
+    "statusCounts": "ステージ済み 0　未ステージ 0　未追跡 4　競合 0",
+    "previousPath": "前回",
+    "gitOff": "Git 停止中",
+    "disabledButton": "<button tabindex=\"-1\" title=\"[^\"]*\\n\\/a\">Git 停止中<\\/button>",
+    "gitOffEnglish": ">Git off</button>"
+  },
+  "path": {
+    "withSpaces": "src/new name.ts",
+    "basenameWithSpaces": "new name.ts",
+    "bidiAndNewline": "x/<b>‮\ny",
+    "replacementCharacter": "�"
+  },
+  "changes": {
+    "noTab": "このタブには Git の状態がありません。",
+    "onStart": "タブを開始すると、Git の状態を表示します。",
+    "checking": "確認中…",
+    "noRepository": "Git リポジトリではありません。",
+    "failureWithDetails": "Git の情報を取得できません。.*why",
+    "trustButton": "Git を動かしていません。.*>フォルダーを信頼…<\\/button>",
+    "staleWithDetails": "Git の情報が古くなっています。.*why.*変更はありません。",
+    "conflictedSection": "競合",
+    "stagedSection": "ステージ済み",
+    "untrackedSection": "未追跡",
+    "formattedCount": "1,234",
+    "conflictedPathTitle": "<li title=\"x/&lt;b>‮ y\">",
+    "escapedConflictedPath": "&lt;b>‮ y</bdi>",
+    "previousPathArrow": "← <bdi>src/old.ts</bdi>",
+    "renameLabel": "aria-label=\"名前変更\"",
+    "fileLimit": "先頭の 2 件を表示（全 1,234 件）",
+    "refreshLabel": "aria-label=\"Git の状態を更新\"",
+    "lastReadAfterExit": "シェルが終了したため、最後に読み取った状態です。"
+  },
+  "divergence": {
+    "counts": "↑2 ↓1",
+    "noUpstream": "Upstream なし",
+    "unknown": "差分不明",
+    "none": "差分なし",
+    "changedFileCounts": "未追跡 4　競合 1"
+  }
+}

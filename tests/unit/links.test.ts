@@ -4,6 +4,7 @@ import { bindLinks, cellLinks, classifyTarget, findLinks, linkProvider } from ".
 import { createTerminal } from "../../src/lib/terminal";
 import { ipc } from "../../src/lib/ipc";
 import { createKeymap } from "../../src/lib/keys";
+import fixture from "../fixtures/links.json";
 
 const hints = {
   link: "copyLinkHint",
@@ -69,7 +70,7 @@ test("only captured Ctrl+left clicks focus and open an OSC 8 destination once", 
   const { handler, show, open, focus, hover, range, send, close } = bound();
   try {
     expect(handler.allowNonHttpProtocols).toBe(true);
-    const uri = "file://host/home/u/猫%201.png";
+    const uri = fixture.osc.wslUriWithJapaneseName;
     hover(uri);
     expect(show).toHaveBeenCalledWith(uri, hints.link);
     expect(send("mousedown", false)).toBe(true);
@@ -91,7 +92,7 @@ test("only captured Ctrl+left clicks focus and open an OSC 8 destination once", 
 test("Ctrl+Shift+C copies the unchanged link target when nothing is selected", async () => {
   const { show, copy, press, hover, close } = bound();
   try {
-    const uri = "https://example.invalid/\u202egnp.a";
+    const uri = fixture.osc.bidiUri;
     hover(uri);
     expect(show).toHaveBeenLastCalledWith(uri, hints.link);
     expect(press()).toBe(false);
@@ -151,17 +152,17 @@ test("a selection is compared with a link over two rows cell by cell", () => {
 test("a link found in the text is copied only without a selection", async () => {
   const { terminal, provider, show, copy, select, press, close } = bound();
   try {
-    await new Promise<void>(done => terminal.write("saved a.png", done));
+    await new Promise<void>(done => terminal.write(fixture.copy.savedFileLine, done));
     const link = (await new Promise<ILink[] | undefined>(done => provider.provideLinks(1, done)))![0]!;
     link.hover!(mouse("mousemove"), link.text);
     select([6, 0], [11, 0]);
-    expect(show).toHaveBeenLastCalledWith("saved a.png", hints.selection);
+    expect(show).toHaveBeenLastCalledWith(fixture.copy.savedFileLine, hints.selection);
     expect(press()).toBe(true);
     expect(copy).not.toHaveBeenCalled();
     select();
-    expect(show).toHaveBeenLastCalledWith("saved a.png", hints.link);
+    expect(show).toHaveBeenLastCalledWith(fixture.copy.savedFileLine, hints.link);
     expect(press()).toBe(false);
-    expect(copy).toHaveBeenCalledExactlyOnceWith("saved a.png");
+    expect(copy).toHaveBeenCalledExactlyOnceWith(fixture.copy.savedFileLine);
   } finally { close(); }
 });
 
@@ -266,7 +267,7 @@ test("a copy that finishes after the pointer or the selection moved on shows not
 test("a failed copy of a link target is reported", async () => {
   const { show, copy, report, press, hover, close } = bound();
   try {
-    const failure = new Error("clipboard busy");
+    const failure = new Error(fixture.copy.clipboardBusy);
     copy.mockRejectedValueOnce(failure);
     hover("a.png");
     press();
@@ -289,7 +290,7 @@ test("unbinding stops following the keys and the selection", () => {
 test("a redraw can replace a text link between press and release", async () => {
   const { terminal, provider, hover, send, open, close } = bound();
   try {
-    await new Promise<void>(done => terminal.write("saved a.png\r\na.png", done));
+    await new Promise<void>(done => terminal.write(fixture.copy.twoLineSelection, done));
     const link = async (row = 1) =>
       (await new Promise<ILink[] | undefined>(done => provider.provideLinks(row, done)))![0]!;
     const first = await link();
@@ -300,7 +301,7 @@ test("a redraw can replace a text link between press and release", async () => {
     next.hover!(mouse("mousemove"), next.text);
     send("mouseup");
     next.activate(mouse("click"), next.text);
-    expect(open).toHaveBeenCalledExactlyOnceWith(["saved a.png", "a.png"], 1, false);
+    expect(open).toHaveBeenCalledExactlyOnceWith([fixture.copy.savedFileLine, "a.png"], 1, false);
     const plain = await link(2);
     plain.hover!(mouse("mousemove"), plain.text);
     send("mousedown");
@@ -344,39 +345,39 @@ test("web links refuse user names and passwords, including long disguised hosts"
 });
 
 test("OSC 8 destinations preserve raw and escaped local spelling", () => {
-  for (const path of ["画像 テスト/結果 1.png", "画像%20テスト/結果%201.png", "../a.txt", "file.png:12:3"]) {
+  for (const path of [fixture.candidates.multilingualPath, fixture.candidates.encodedSpaces, "../a.txt", "file.png:12:3"]) {
     expect(classifyTarget(path)).toBe("relative");
   }
-  for (const path of ["file:///C:/x", "file://host/home/u/猫", "/tmp/a.png", "C:\\tmp\\a.png", "~/a"]) {
+  for (const path of ["file:///C:/x", fixture.targets.wslUri, "/tmp/a.png", "C:\\tmp\\a.png", "~/a"]) {
     expect(classifyTarget(path)).toBe("file");
   }
-  expect(classifyTarget("https://例.jp/test")).toBe("web");
+  expect(classifyTarget(fixture.targets.internationalDomain)).toBe("web");
   for (const url of ["javascript:123", "javascript:alert(1)", "data:text/html,x", "ssh://host", "http://", "//server/share", "\n", ""]) {
     expect(classifyTarget(url)).toBe("refused");
   }
 });
 
 test("longest paths first with spaces and delimiters", () => {
-  expect(findLinks("created 画像 テスト/結果 1.png。")[0]?.candidates).toEqual([
-    "created 画像 テスト/結果 1.png", "画像 テスト/結果 1.png", "テスト/結果 1.png", "/結果 1.png", "1.png",
+  expect(findLinks(fixture.candidates.outputWithJapaneseTerminator)[0]?.candidates).toEqual([
+    fixture.candidates.longestCandidate, fixture.candidates.multilingualPath, fixture.candidates.lastFolderAndFile, fixture.candidates.fileFromRoot, "1.png",
   ]);
   for (const line of [
-    'saved "画像 テスト/結果 1.png"', "saved [画像 テスト/結果 1.png]",
-    "label (画像 テスト/結果 1.png).", "「画像 テスト/結果 1.png」",
-    "[画像](画像 テスト/結果 1.png)", "'画像 テスト/結果 1.png'",
+    fixture.candidates.quotedOutput, fixture.candidates.bracketedOutput,
+    fixture.candidates.parenthesizedOutput, fixture.candidates.cornerQuotes,
+    fixture.candidates.markdownLink, fixture.candidates.singleQuotes,
   ]) {
-    expect(findLinks(line)[0]?.candidates).toEqual(["画像 テスト/結果 1.png", "テスト/結果 1.png", "/結果 1.png", "1.png"]);
+    expect(findLinks(line)[0]?.candidates).toEqual([fixture.candidates.multilingualPath, fixture.candidates.lastFolderAndFile, fixture.candidates.fileFromRoot, "1.png"]);
   }
   expect(findLinks("x.png, y.gif; z.webp").map(l => l.text)).toEqual(["x.png", "y.gif", "z.webp"]);
-  expect(findLinks("label (画像 (1).png)")[0]?.text).toBe("画像 (1).png");
+  expect(findLinks(fixture.candidates.nestedParentheses)[0]?.text).toBe(fixture.candidates.nestedFileName);
 });
 
 test("commands and bracketed prose keep later path starts in order", () => {
   for (const [line, first, wanted] of [
-    ["Bash(python plot.py -o out.png)", "python plot.py -o out.png", "out.png"],
-    ["(see docs/img/a.png)", "see docs/img/a.png", "docs/img/a.png"],
+    [fixture.candidates.bashOutput, fixture.candidates.bashCommand, "out.png"],
+    [fixture.candidates.parenthesizedReference, fixture.candidates.referenceWithPrefix, "docs/img/a.png"],
     ["cp /tmp/src.txt /home/u/out.png", "/tmp/src.txt /home/u/out.png", "/home/u/out.png"],
-    ['"label with spaces.png"', "label with spaces.png", "spaces.png"],
+    [fixture.candidates.quotedSpacedFilename, fixture.candidates.spacedFilename, fixture.candidates.shortSpacedFilename],
     ["path:~/abc.png", "~/abc.png", "~/abc.png"],
     ["cmd(./out.gif)", "./out.gif", "./out.gif"],
     ["cmd:../out.webp", "../out.webp", "../out.webp"],
@@ -389,10 +390,10 @@ test("commands and bracketed prose keep later path starts in order", () => {
 });
 
 test("labels and digits cannot supply the letter of a drive", () => {
-  expect(findLinks("Saved:/tmp/a.png")[0]?.candidates).toEqual(["/tmp/a.png"]);
-  expect(findLinks("Wrote:/home/u/out.png")[0]?.candidates).toEqual(["/home/u/out.png"]);
+  expect(findLinks(fixture.conventions.savedAbsoluteFile)[0]?.candidates).toEqual(["/tmp/a.png"]);
+  expect(findLinks(fixture.conventions.wroteAbsoluteFile)[0]?.candidates).toEqual(["/home/u/out.png"]);
   expect(findLinks("1C:/tmp/a.png")[0]?.candidates).not.toContain("C:/tmp/a.png");
-  expect(findLinks("Saved:C:\\tmp\\a.png")[0]?.text).toBe("C:\\tmp\\a.png");
+  expect(findLinks(fixture.conventions.savedWindowsFile)[0]?.text).toBe("C:\\tmp\\a.png");
 });
 
 test("ASCII path components do not introduce new absolute or relative paths", () => {
@@ -402,11 +403,11 @@ test("ASCII path components do not introduce new absolute or relative paths", ()
   expect(findLinks("public|/a.png")[0]?.text).toBe("/a.png");
   for (const delimiter of [" ", ":", "=", "(", "[", "{", ",", ";", '"', "'", ">", "<", "|", "*", "@"]) {
     for (const path of ["/tmp/a.png", "./a.png", "../a.png", "~/a.png", "\\\\wsl$\\D\\a.png"]) {
-      expect(findLinks("label" + delimiter + path)[0]?.candidates).toContain(path);
+      expect(findLinks(fixture.conventions.label + delimiter + path)[0]?.candidates).toContain(path);
     }
   }
-  expect(findLinks("画像/a.png")[0]?.candidates).toEqual(["画像/a.png", "/a.png"]);
-  expect(findLinks("画像は/tmp/a.png")[0]?.candidates).toContain("/tmp/a.png");
+  expect(findLinks(fixture.conventions.japaneseFolder)[0]?.candidates).toEqual([fixture.conventions.japaneseFolder, "/a.png"]);
+  expect(findLinks(fixture.conventions.japaneseAbsoluteFile)[0]?.candidates).toContain("/tmp/a.png");
 });
 
 test("redirection, pipes and emphasis leave image paths clickable", () => {
@@ -418,23 +419,23 @@ test("redirection, pipes and emphasis leave image paths clickable", () => {
 
 test("file URLs keep Japanese punctuation inside names and end before prose", () => {
   for (const [line, url] of [
-    ["file:///tmp/絵（1）.png", "file:///tmp/絵（1）.png"],
-    ["file:///tmp/a.pngを開く", "file:///tmp/a.png"],
-    ["「file:///tmp/絵、写真 1.jpg:12:3」を開く", "file:///tmp/絵、写真 1.jpg:12:3"],
-    ["file:///tmp/a.png（参照）", "file:///tmp/a.png"],
-    ["file:///tmp/b.gif:4を表示", "file:///tmp/b.gif:4"],
+    [fixture.fileUris.japaneseParentheses, fixture.fileUris.japaneseParentheses],
+    [fixture.fileUris.followedByOpen, "file:///tmp/a.png"],
+    [fixture.fileUris.quotedWithLineAndColumn, fixture.fileUris.withLineAndColumn],
+    [fixture.fileUris.followedByReference, "file:///tmp/a.png"],
+    [fixture.fileUris.followedByShow, "file:///tmp/b.gif:4"],
     ["file:///tmp/a.png/b.jpg", "file:///tmp/a.png/b.jpg"],
   ] as const) {
     expect(findLinks(line).map(link => link.text)).toEqual([url]);
   }
-  expect(findLinks("file:///tmp/a.png、file:///tmp/b.png").map(link => link.text))
+  expect(findLinks(fixture.fileUris.commaSeparated).map(link => link.text))
     .toEqual(["file:///tmp/a.png", "file:///tmp/b.png"]);
 });
 
 test("compact labels offer the relative path after the whole name", () => {
   for (const [name, path] of [
-    ["Saved:out.png", "out.png"], ["output:plots/a.png", "plots/a.png"],
-    ["name:file.jpg", "file.jpg"], ["INFO:Saved:plots/a.png:12:3", "plots/a.png:12:3"],
+    [fixture.conventions.savedFile, "out.png"], [fixture.conventions.outputFile, "plots/a.png"],
+    ["name:file.jpg", "file.jpg"], [fixture.conventions.savedWithLineAndColumn, "plots/a.png:12:3"],
   ] as const) {
     expect(classifyTarget(name)).toBe("relative");
     expect(findLinks(name)[0]?.candidates).toEqual([name, path]);
@@ -450,53 +451,53 @@ test("bare timestamped images are relative while drives and URL schemes stay res
     expect(classifyTarget(name)).toBe("refused");
     expect(findLinks(name)).toEqual([]);
   }
-  expect(findLinks("INFO:root:Saved out.png")[0]?.candidates).toEqual(["out.png"]);
+  expect(findLinks(fixture.conventions.loggingOutput)[0]?.candidates).toEqual(["out.png"]);
 });
 
 test("Japanese prose leaves local paths and URL endpoints usable", () => {
   for (const [line, path] of [
-    ["out.pngに保存しました", "out.png"], ["画像は/tmp/a.png", "/tmp/a.png"],
-    ["保存先：/tmp/a.png", "/tmp/a.png"], ["保存先：C:\\絵\\a.png", "C:\\絵\\a.png"],
-    ["画像は~/a.png", "~/a.png"], ["画像はout.pngです", "out.png"],
-    ["保存先：%20out.png", "%20out.png"], ["画像は-plot.png", "-plot.png"],
+    [fixture.japaneseAdjacency.saved, "out.png"], [fixture.conventions.japaneseAbsoluteFile, "/tmp/a.png"],
+    [fixture.japaneseAdjacency.absolute, "/tmp/a.png"], [fixture.japaneseAdjacency.windows, fixture.japaneseAdjacency.windowsPath],
+    [fixture.japaneseAdjacency.home, "~/a.png"], [fixture.japaneseAdjacency.relative, "out.png"],
+    [fixture.japaneseAdjacency.encodedSpace, "%20out.png"], [fixture.japaneseAdjacency.leadingHyphen, "-plot.png"],
   ] as const) expect(findLinks(line)[0]?.candidates).toContain(path);
-  expect(findLinks("画像/a.png")[0]?.text).toBe("画像/a.png");
+  expect(findLinks(fixture.conventions.japaneseFolder)[0]?.text).toBe(fixture.conventions.japaneseFolder);
   for (const [line, url] of [
-    ["（https://example.com/a）を参照", "https://example.com/a"],
-    ["http://localhost:5173を開いて", "http://localhost:5173"],
-    ["https://example.comを参照", "https://example.com"],
-    ["「https://例.jp/猫」、次", "https://例.jp/猫"],
+    [fixture.web.japaneseParentheses, "https://example.com/a"],
+    [fixture.web.localhostFollowedByOpen, "http://localhost:5173"],
+    [fixture.web.followedByReference, "https://example.com"],
+    [fixture.web.quotedInternationalDomain, fixture.web.internationalUrl],
   ] as const) expect(findLinks(line).map(l => l.text)).toEqual([url]);
 });
 
 test("web hostnames keep Japanese letters mixed with ASCII", () => {
   for (const [line, url] of [
-    ["https://studio猫.example/path", "https://studio猫.example/path"],
-    ["https://東京2026案内.example/猫", "https://東京2026案内.example/猫"],
-    ["https://studio猫.example", "https://studio猫.example"],
-    ["https://studio猫.exampleを参照", "https://studio猫.example"],
+    [fixture.web.internationalSubdomainWithPath, fixture.web.internationalSubdomainWithPath],
+    [fixture.web.internationalDomainWithNumbers, fixture.web.internationalDomainWithNumbers],
+    [fixture.web.internationalBareDomain, fixture.web.internationalBareDomain],
+    [fixture.web.internationalFollowedByReference, fixture.web.internationalBareDomain],
   ] as const) expect(findLinks(line).map(link => link.text)).toEqual([url]);
 });
 
 test("Japanese prose after a web host can contain another dotted name", () => {
-  const links = findLinks("http://localhost:5173を開いてout.pngと比較");
+  const links = findLinks(fixture.web.localhostAndRelativeFile);
   expect(links.map(link => link.kind)).toEqual(["web", "relative"]);
   expect(links[0]?.text).toBe("http://localhost:5173");
   expect(links[1]?.candidates).toContain("out.png");
-  expect(findLinks("https://example.comからgithub.comへ移行").map(link => link.text))
+  expect(findLinks(fixture.web.destinationWithJapaneseConnector).map(link => link.text))
     .toEqual(["https://example.com"]);
-  expect(findLinks("https://example.comからname@example.invalid/")).toEqual([]);
-  expect(findLinks("https://example.comとhttps://example.orgを比較").map(link => link.text))
+  expect(findLinks(fixture.web.userInfoWithJapaneseConnector)).toEqual([]);
+  expect(findLinks(fixture.web.twoUrlsWithConnector).map(link => link.text))
     .toEqual(["https://example.com", "https://example.org"]);
   expect(findLinks("https://example.com/?next=https://example.org").map(link => link.text))
     .toEqual(["https://example.com/?next=https://example.org"]);
-  expect(findLinks("https://example.comのミラーhttps://example.org").map(link => link.text))
+  expect(findLinks(fixture.web.mirror).map(link => link.text))
     .toEqual(["https://example.com", "https://example.org"]);
   for (const url of ["http://localhost:5173", "https://example.com", "http://[::1]"]) {
-    expect(findLinks("[" + url + "]を開いて").map(link => link.text)).toEqual([url]);
+    expect(findLinks("[" + url + fixture.web.openAfterBracket).map(link => link.text)).toEqual([url]);
   }
   for (const path of ["/tmp/out.png", "C:/shots/a.png", "C:\\shots\\a.png"]) {
-    const links = findLinks("https://example.comから" + path + "を取得");
+    const links = findLinks(fixture.web.downloadPrefix + path + fixture.web.downloadSuffix);
     expect(links.map(link => link.kind)).toEqual(["web", "file"]);
     expect(links[0]?.text).toBe("https://example.com");
     expect(links[1]?.candidates).toContain(path);
@@ -505,30 +506,30 @@ test("Japanese prose after a web host can contain another dotted name", () => {
 
 test("absolute image paths keep punctuation inside the filename", () => {
   for (const [line, path] of [
-    ["C:/shots/図、表.png", "C:/shots/図、表.png"],
-    ["保存先：C:\\絵、写真\\結果 1.png。", "C:\\絵、写真\\結果 1.png"],
-    ["saved /tmp/pics/July's.png", "/tmp/pics/July's.png"],
+    [fixture.windows.japaneseSlashPath, fixture.windows.japaneseSlashPath],
+    [fixture.windows.japaneseSavedOutput, fixture.windows.japanesePath],
+    [fixture.windows.savedApostrophePath, fixture.windows.apostrophePath],
   ] as const) expect(findLinks(line)[0]?.candidates[0]).toBe(path);
-  for (const path of ["\\\\foreign\\share\\図、表.png", "//foreign/share/July's.png"]) {
+  for (const path of [fixture.windows.nonlocalJapaneseShare, fixture.windows.nonlocalApostropheShare]) {
     expect(findLinks(path)).toEqual([]);
   }
-  const local = "C:\\work\\memo.txt、結果.png";
-  expect(findLinks(local)[0]?.candidates).toEqual([local, "結果.png"]);
-  const wsl = "\\\\wsl.localhost\\Ubuntu\\work\\memo.txt、結果.png";
+  const local = fixture.windows.localTwoFiles;
+  expect(findLinks(local)[0]?.candidates).toEqual([local, fixture.windows.lastFile]);
+  const wsl = fixture.windows.wslTwoFiles;
   expect(findLinks(wsl)[0]?.candidates).toEqual([wsl]);
   for (const path of ["out.png", "/tmp/out.png"]) {
-    expect(findLinks("// 比較、" + path)[0]?.candidates).toContain(path);
+    expect(findLinks(fixture.windows.comparisonPrefix + path)[0]?.candidates).toContain(path);
   }
 });
 
 test("keeps short candidates under the cap and filters each spelling", () => {
-  const line = "log ".repeat(100) + "out.png";
+  const line = fixture.matching.logPrefix.repeat(100) + "out.png";
   const link = findLinks(line)[0]!;
   expect(link.candidates).toHaveLength(64);
   expect(link.text).toBe(line);
-  expect(link.candidates[1]).toBe("log ".repeat(62) + "out.png");
+  expect(link.candidates[1]).toBe(fixture.matching.logPrefix.repeat(62) + "out.png");
   expect(link.candidates.at(-1)).toBe("out.png");
-  for (const input of ["INFO:root:Saved out.png", "**out.png**", "|out.png|", "out.png…"]) {
+  for (const input of [fixture.conventions.loggingOutput, "**out.png**", "|out.png|", fixture.matching.followedByEllipsis]) {
     expect(findLinks(input)[0]?.candidates).toEqual(["out.png"]);
   }
   expect(findLinks("cp //foreign/share/src.txt out.png")[0]?.candidates).toEqual(["out.png"]);
@@ -536,10 +537,10 @@ test("keeps short candidates under the cap and filters each spelling", () => {
 
 test("absolute paths, position suffixes and punctuation", () => {
   for (const path of [
-    "D:\\絵 2\\結果 1.PNG:12:3", "\\\\wsl.localhost\\Ubuntu\\絵 1.jpg",
-    "\\\\wsl$\\Ubuntu\\x.gif", "/tmp/絵 2/結果.jpeg", "~/絵/結果 1.webp", "../img/1.png",
+    fixture.matching.windowsPathWithLineAndColumn, fixture.matching.wslLocalhostPath,
+    "\\\\wsl$\\Ubuntu\\x.gif", fixture.matching.linuxPath, fixture.matching.homePath, "../img/1.png",
   ]) {
-    expect(findLinks("created " + path + "。")[0]?.text).toBe(path);
+    expect(findLinks(fixture.matching.createdPrefix + path + fixture.matching.japaneseTerminator)[0]?.text).toBe(path);
   }
   for (const line of ["x.png.tmp", "x.pngabc", "readme.txt", "x.png/other", "\\\\foreign\\share\\x.png"]) {
     expect(findLinks(line)).toEqual([]);
@@ -547,18 +548,18 @@ test("absolute paths, position suffixes and punctuation", () => {
 });
 
 test("URLs are single targets, with balanced parentheses and no trailing prose", () => {
-  const urls = ["https://example.org/a(b).png?x=1", "http://example.com/", "file:///C:/絵%201.png:12", "file://host/home/u/絵.txt"];
+  const urls = ["https://example.org/a(b).png?x=1", "http://example.com/", fixture.columns.encodedDriveUri, fixture.columns.wslUri];
   const matches = findLinks(urls.map(url => "(" + url + ").").join(" "));
   expect(matches.map(l => l.text)).toEqual(urls);
-  expect(findLinks('open "file:///C:/test 1.png"')[0]?.text).toBe("file:///C:/test 1.png");
+  expect(findLinks(fixture.columns.openWithQuotedSpaces)[0]?.text).toBe(fixture.columns.fileUriWithSpaces);
 });
 
 test("inclusive cell ranges count wide graphemes across wrapped rows", () => {
-  const cells = (s: string) => Array.from(s, text => ({ text, width: text === "猫" ? 2 : 1 }));
+  const cells = (s: string) => Array.from(s, text => ({ text, width: text === fixture.wrapping.wideChar ? 2 : 1 }));
   const links = cellLinks([
-    [{text:"👩‍💻",width:2}, ...cells(" (猫")], cells("/猫.pn"), cells("g)"),
+    [{text:fixture.wrapping.emoji,width:2}, ...cells(fixture.wrapping.firstRow)], cells(fixture.wrapping.secondRow), cells("g)"),
   ], 7);
-  expect(links[0]?.text).toBe("猫/猫.png");
+  expect(links[0]?.text).toBe(fixture.wrapping.recoveredPath);
   expect(links[0]?.range).toEqual({ start: {x:5,y:7}, end:{x:1,y:9} });
 });
 
@@ -566,10 +567,10 @@ test("provider uses xterm's wrapped cells", async () => {
   const terminal = createTerminal();
   try {
     terminal.resize(8, 6);
-    await new Promise<void>(done => terminal.write("猫 (abc猫/結果 1.png)", done));
+    await new Promise<void>(done => terminal.write(fixture.wrapping.terminalOutput, done));
     const provider = linkProvider(terminal, {});
     const links = await new Promise<ILink[] | undefined>(done => provider.provideLinks(2, done));
-    expect(links?.[0]?.text).toBe("abc猫/結果 1.png");
+    expect(links?.[0]?.text).toBe(fixture.wrapping.embeddedPath);
     expect(links?.[0]?.range.start).toEqual({ x: 5, y: 1 });
   } finally {
     terminal.dispose();

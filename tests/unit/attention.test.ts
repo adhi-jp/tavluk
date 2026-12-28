@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { label, next, notifies, priority, Output } from "../../src/lib/attention";
 import type { Status } from "../../src/lib/ipc";
+import fixture from "../fixtures/attention.json";
 
 test("only blocked tabs and unread errors or completions need attention", () => {
   expect(priority({ state: "blocked" })).toBe(3);
@@ -38,18 +39,18 @@ test("a new detail of the same state never causes another notification or mark",
     expect(notifies("working", state, false)).toBe(true);
   }
   for (const state of ["unknown", "shell", "idle", "working"] as const) expect(notifies("done", state, false)).toBe(false);
-  expect(label({ state: "blocked", kind: "auth" })).toBe("認証待ち");
-  expect(label({ state: "blocked", kind: "question" })).toBe("質問");
+  expect(label({ state: "blocked", kind: "auth" })).toBe(fixture.labels.auth);
+  expect(label({ state: "blocked", kind: "question" })).toBe(fixture.labels.question);
 });
 
 test("split control strings and cursor repositioning do not count as printed text", () => {
   const output = new Output();
   const prints = (text: string) => output.printed(new TextEncoder().encode(text));
   for (const chunk of ["\x1b]7", "501;state=done", "\x1b", "\\", "\x1b[123;42H\r\n"]) expect(prints(chunk)).toBe(false);
-  expect(prints("猫")).toBe(true);
+  expect(prints(fixture.output.wideCharacter)).toBe(true);
   expect(prints("x".repeat(65530) + "\x1b]7501")).toBe(true);
   expect(prints(";state=working\x07")).toBe(false);
   expect(prints("x".repeat(100) + "\x1b[")).toBe(true);
   expect(prints("123;42H")).toBe(false);
-  expect(prints("text after the cursor move")).toBe(true);
+  expect(prints(fixture.output.textAfterCursorMove)).toBe(true);
 });

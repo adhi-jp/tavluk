@@ -1,0 +1,12 @@
+{
+  "openFailure": {
+    "badPath": "bad",
+    "rejected": "refused"
+  },
+  "paths": {
+    "quotedWindows": "  \"C:\\猫 1.png\" ",
+    "windows": "C:\\猫 1.png",
+    "quotedRelative": "'dir/a b.png'",
+    "relative": "dir/a b.png"
+  }
+}

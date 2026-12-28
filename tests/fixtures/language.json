@@ -1,0 +1,43 @@
+{
+  "fixed": {
+    "windowsPowerShell": "Windows PowerShell"
+  },
+  "en": {
+    "main": "Main",
+    "system": "Windows (system)",
+    "option": "value=\"en\" lang=\"en\"[^>]*>English",
+    "settingsLabel": "aria-label=\"Open settings\"",
+    "secondGroup": "Group 2",
+    "signIn": "Sign-in needed",
+    "thirdGroup": "Group 3",
+    "notices": "Notifications",
+    "endAndClose": "End and close",
+    "done": "Done",
+    "question": "Question",
+    "connectionFailure": "Could not connect to the terminal"
+  },
+  "ja": {
+    "option": "value=\"ja\" lang=\"ja\"[^>]*>日本語",
+    "settingsLabel": "aria-label=\"設定を開く\"",
+    "signIn": "認証待ち",
+    "main": "メイン",
+    "notices": "通知",
+    "secondGroup": "グループ 2",
+    "thirdGroup": "グループ 3",
+    "done": "完了",
+    "question": "質問"
+  },
+  "input": {
+    "tabName": "実装",
+    "externalMessage": "External message",
+    "paddedGroupName": " Group 2 ",
+    "renamedGroup": "仕事",
+    "renamedNotices": "Inbox",
+    "diskFull": "disk full",
+    "finishedTab": "作業",
+    "waitingTab": "確認",
+    "taskOutput": "Task output",
+    "externalQuestion": "External question",
+    "offline": "offline"
+  }
+}
