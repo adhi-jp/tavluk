@@ -26,7 +26,7 @@ export type Repository = {
   files: { conflicted: Change[]; staged: Change[]; unstaged: Change[]; untracked: Change[] };
 };
 export type GitReport = Repository | { kind: "untrusted"; root: string } |
-  { kind: "noRepository" | "failed" | "timeout"; reason: string };
+  { kind: "noRepository" | "failed"; reason: string } | { kind: "timeout"; seconds: number };
 // undecided: the user has not said yet whether Tavluk may work in this folder by itself.
 export type Checked = Profile & { undecided?: { path: string; repository: boolean } };
 export type ImageInfo = { id: string; width: number; height: number; size: number; modified: number };

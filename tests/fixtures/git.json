@@ -4,6 +4,11 @@
     "failure": "failure",
     "details": "why"
   },
+  "timeout": {
+    "seconds": 23,
+    "en": "Git did not finish within 23 seconds.",
+    "ja": "Git の処理が 23 秒以内に終了しませんでした"
+  },
   "line": {
     "unavailable": "Git 取得不可",
     "unavailableExplanation": "Git の情報を取得できません。",

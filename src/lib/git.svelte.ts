@@ -2,6 +2,12 @@ import { ipc, type Directory, type GitReport, type Key, type Location, type Repo
 
 import { messages, type Locale } from "./language";
 
+type GitReason = string | Extract<GitReport, { kind: "timeout" }>;
+
+export function gitReason(reason: GitReason | undefined, locale: Locale) {
+  return typeof reason === "object" ? messages[locale].gitTimeout(reason.seconds) : reason;
+}
+
 export function upstream(repo: Repository, locale: Locale = "ja") {
   const words = messages[locale];
   if (!repo.upstream) return words.noUpstream;
@@ -33,7 +39,7 @@ export function oneLine(path: string) {
 export class Git {
   directory = $state.raw<Directory>({ directory: "~" });
   repo = $state.raw<Repository>();
-  reason = $state("");
+  reason = $state.raw<GitReason>("");
   // The root of a repository in which Git does not run until the user trusts it.
   untrusted = $state<string>();
   // The folder was looked at and is in no repository.
@@ -148,7 +154,7 @@ export class Git {
         this.outside = report.kind === "noRepository";
         this.reason = "";
       } else {
-        this.reason = report.reason;
+        this.reason = report.kind === "timeout" ? report : report.reason;
         this.paused = report.kind === "timeout";
       }
     }

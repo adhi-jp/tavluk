@@ -2,6 +2,8 @@ import { afterEach, beforeEach, test, vi, expect } from "vitest";
 import { Window } from "@tauri-apps/api/window";
 import { Terminal } from "@xterm/xterm";
 import { render } from "svelte/server";
+import Changes from "../../src/components/Changes.svelte";
+import GitLine from "../../src/components/GitLine.svelte";
 import TabStrip from "../../src/components/TabStrip.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { ipc, type Checked, type GitReport, type Repository } from "../../src/lib/ipc";
@@ -11,6 +13,7 @@ import { defaults } from "../../src/lib/settings";
 import { deferred } from "./deferred";
 import { open as openTab } from "./open";
 import fixture from "../fixtures/workspace.json";
+import gitFixture from "../fixtures/git.json";
 
 function stubDisplay() {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -66,6 +69,7 @@ const repository: Repository = {
   staged: 0, unstaged: 0, untracked: 0, conflicted: 0,
   files: { conflicted: [], staged: [], unstaged: [], untracked: [] },
 };
+const gitTimeout = { kind: "timeout", seconds: gitFixture.timeout.seconds } as const;
 
 function gitTabs(count: number) {
   vi.useFakeTimers();
@@ -92,13 +96,73 @@ test("showing Git of a tab selects it and reads its state again, but not after a
   expect(git.mock.calls.map(([location]) => location.key.id)).toEqual([a!.key.id]);
   expect(a!.git.repo).toEqual(repository);
   expect(b!.git.repo).toBeUndefined();
-  git.mockClear().mockResolvedValue({ kind: "timeout", reason: "timeout" });
+  git.mockClear().mockResolvedValue(gitTimeout);
   ws.show("git");
   await flush();
   expect(git).toHaveBeenCalledOnce();
   ws.show("git");
   await flush();
   expect(git).toHaveBeenCalledOnce();
+});
+
+test("the Git timeout follows a live language change in both views", async () => {
+  const { ws, tabs: [tab], flush } = gitTabs(1);
+  const git = vi.spyOn(ipc, "git").mockResolvedValue(repository);
+  vi.spyOn(ipc, "setLanguage").mockImplementation(async preference => ({
+    preference, locale: preference === "ja" ? "ja" : "en",
+  }));
+  ws.ready = true;
+  const views = () => [
+    render(GitLine, { props: { tab, entry: ws.active!, locale: ws.locale } }).body,
+    render(Changes, { props: { ws } }).body,
+  ];
+  const checkReason = (reason: string) => {
+    for (const view of views()) expect(view).toContain(reason);
+  };
+  const clearReason = (reason: string) => {
+    for (const view of views()) expect(view).not.toContain(reason);
+  };
+
+  try {
+    await ws.setLanguage("en");
+    await flush();
+    git.mockResolvedValueOnce(gitTimeout);
+    tab!.git.request();
+    await flush();
+    checkReason(gitFixture.timeout.en);
+    expect(tab!.git.repo).toEqual(repository);
+    expect(git).toHaveBeenCalledTimes(2);
+
+    await ws.setLanguage("ja");
+    await flush();
+    expect(git).toHaveBeenCalledTimes(2);
+    checkReason(gitFixture.timeout.ja);
+    clearReason(gitFixture.timeout.en);
+
+    await ws.setLanguage("en");
+    await flush();
+    checkReason(gitFixture.timeout.en);
+    clearReason(gitFixture.timeout.ja);
+    expect(git).toHaveBeenCalledTimes(2);
+
+    git.mockResolvedValueOnce({ kind: "failed", reason: gitFixture.errors.details });
+    tab!.git.request(true);
+    await flush();
+    checkReason(gitFixture.errors.details);
+    clearReason(gitFixture.timeout.en);
+    expect(git).toHaveBeenCalledTimes(3);
+    await ws.setLanguage("ja");
+    await flush();
+    checkReason(gitFixture.errors.details);
+    clearReason(gitFixture.timeout.ja);
+    expect(git).toHaveBeenCalledTimes(3);
+
+    tab!.git.request();
+    await flush();
+    clearReason(gitFixture.errors.details);
+    expect(tab!.git.repo).toEqual(repository);
+    expect(git).toHaveBeenCalledTimes(4);
+  } finally { ws.stop(); }
 });
 
 test("search comes to the front without reading Git, also from behind an image", async () => {
@@ -140,10 +204,10 @@ test("search comes to the front without reading Git, also from behind an image",
 test("a decision about trust sends the place of the question and asks again in every tab", async () => {
   const { ws, tabs: [a, b], flush } = gitTabs(2);
   const git = vi.spyOn(ipc, "git").mockResolvedValueOnce({ kind: "untrusted", root: "/app" })
-    .mockResolvedValue({ kind: "timeout", reason: "timeout" });
+    .mockResolvedValue(gitTimeout);
   const trust = vi.spyOn(ipc, "trustFolder").mockResolvedValue();
   await flush();
-  expect(b!.git.reason).toBe("timeout");
+  expect(b!.git.reason).toEqual(gitTimeout);
   a!.event({ cwd: "/app" });
   const location = a!.git.location();
   ws.askTrust(a!);

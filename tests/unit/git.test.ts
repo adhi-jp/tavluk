@@ -15,6 +15,7 @@ const repo: Repository = {
   files: { conflicted: [], staged: [], unstaged: [], untracked: [] },
 };
 const make = () => new Git(3, { id: 1, generation: 2 }, { directory: "/a/sub" });
+const timeout = { kind: "timeout", seconds: fixture.timeout.seconds } as const;
 const flush = () => vi.advanceTimersByTimeAsync(100);
 beforeEach(() => {
   vi.useFakeTimers();
@@ -100,11 +101,11 @@ test("polling notices a new nested repository and then reuses that root", async 
 
 test("a new directory clears a timeout and looks up its own repository", async () => {
   const git = make();
-  vi.mocked(ipc.git).mockResolvedValueOnce({ kind: "timeout", reason: "timeout" });
+  vi.mocked(ipc.git).mockResolvedValueOnce(timeout);
   git.show(true, false);
   git.start();
   await flush();
-  expect(git.reason).toBe("timeout");
+  expect(git.reason).toEqual(timeout);
   git.change({ directory: "/b" });
   expect(git.reason).toBe("");
   await flush();
@@ -152,7 +153,7 @@ test("discard a result after leaving even when back at the same path, then query
   git.change({ directory: "/b" });
   git.change({ directory: "/a/sub" });
   git.request();
-  resolve({ kind: "timeout", reason: "late" });
+  resolve(timeout);
   await flush();
   expect(git.repo).toEqual(repo);
   expect(git.reason).toBe("");
@@ -174,7 +175,7 @@ test("failures preserve status and a timeout waits for return or manual refresh"
   expect(git.repo).toEqual(repo);
   expect(git.reason).toBe(fixture.errors.failure);
   for (const manual of [true, false]) {
-    vi.mocked(ipc.git).mockResolvedValueOnce({ kind: "timeout", reason: "timeout" });
+    vi.mocked(ipc.git).mockResolvedValueOnce(timeout);
     git.interval(true);
     await flush();
     const count = vi.mocked(ipc.git).mock.calls.length;
@@ -184,7 +185,7 @@ test("failures preserve status and a timeout waits for return or manual refresh"
     await flush();
     expect(ipc.git).toHaveBeenCalledTimes(count);
     expect(git.repo).toEqual(repo);
-    expect(git.reason).toBe("timeout");
+    expect(git.reason).toEqual(timeout);
     if (manual) git.request(true);
     else {
       git.show(false, false);

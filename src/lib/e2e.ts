@@ -2,7 +2,7 @@ import type { Workspace } from "./workspace.svelte";
 import type { Launch } from "./model";
 import { findLinks, linksOnLine } from "./links";
 import { noticeLabel } from "./notices.svelte";
-import { upstream } from "./git.svelte";
+import { gitReason, upstream } from "./git.svelte";
 
 function api(ws: Workspace) {
   return {
@@ -29,7 +29,7 @@ function api(ws: Workspace) {
             ...entry, state: entry.kind ?? tab?.state ?? "stopped", kind: entry.kind ?? tab?.kind, msg: tab?.msg,
             label: entry.kind ? String(ws.notices.unread) : tab?.label ?? ws.words.notStarted,
             unread: !!tab?.unread || ws.notices.has(entry.id), cwd: tab?.cwd, stale: tab?.stale,
-            git: tab?.git.repo, gitError: tab?.git.reason,
+            git: tab?.git.repo, gitError: gitReason(tab?.git.reason, ws.locale),
             upstream: tab?.git.repo && upstream(tab.git.repo, ws.locale),
             gitLine: document.querySelector("#tab-" + entry.id + " .directory")?.textContent,
             linkTarget: tab?.target,

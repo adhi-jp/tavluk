@@ -72,7 +72,7 @@ pub enum Report {
     NoRepository { reason: String },
     Untrusted { root: String },
     Failed { reason: String },
-    Timeout { reason: String },
+    Timeout { seconds: u64 },
 }
 
 fn failed(reason: impl ToString) -> Report {
@@ -89,7 +89,7 @@ pub(crate) fn no_repository() -> Report {
 
 fn timeout() -> Report {
     Report::Timeout {
-        reason: Text::GitTimeout.get().into(),
+        seconds: LIMIT.as_secs(),
     }
 }
 
@@ -680,6 +680,14 @@ static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat
 mod tests {
     use super::*;
     use crate::folders::Decision;
+
+    #[test]
+    fn timeout_serializes_the_limit_in_seconds() {
+        assert_eq!(
+            serde_json::to_value(timeout()).unwrap(),
+            serde_json::json!({ "kind": "timeout", "seconds": LIMIT.as_secs() })
+        );
+    }
 
     fn parsed(records: &[&[u8]]) -> Report {
         let head = b"# branch.head main".as_slice();

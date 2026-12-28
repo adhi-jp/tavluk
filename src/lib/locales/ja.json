@@ -252,6 +252,7 @@
       }
     },
     "templates": {
+      "gitTimeout": "Git の処理が {seconds} 秒以内に終了しませんでした",
       "stagedCount": "S{count}",
       "unstagedCount": "M{count}",
       "untrackedCount": "?{count}",

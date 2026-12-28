@@ -53,6 +53,7 @@ const argumentsByFeature = {
     confirmPaste: ["lines"],
   },
   git: {
+    gitTimeout: ["seconds"],
     stagedCount: ["count"],
     unstagedCount: ["count"],
     untrackedCount: ["count"],

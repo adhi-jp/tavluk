@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { fileName, oneLine, upstream } from "../lib/git.svelte";
+  import { fileName, gitReason, oneLine, upstream } from "../lib/git.svelte";
   import { folder } from "../lib/model";
   import type { Workspace } from "../lib/workspace.svelte";
   import Icon from "./Icon.svelte";
@@ -9,7 +9,7 @@
   const tab = $derived(ws.active && ws.sessions.get(ws.active.id));
   const repo = $derived(tab?.git.repo);
   const untrusted = $derived(tab && !tab.exited ? tab.git.untrusted : undefined);
-  const reason = $derived(untrusted ? "" : tab?.git.reason);
+  const reason = $derived(untrusted ? "" : gitReason(tab?.git.reason, ws.locale));
   const place = $derived(repo?.root ?? untrusted ?? tab?.cwd ?? "");
   const sections = $derived((["conflicted", "staged", "unstaged", "untracked"] as const).filter(kind => repo?.[kind]));
   const note = $derived.by(() => {

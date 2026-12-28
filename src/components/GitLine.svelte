@@ -2,14 +2,14 @@
   import { folder, type Entry } from "../lib/model";
   import type { Tab } from "../lib/sessions.svelte";
   import { messages, type Locale } from "../lib/language";
-  import { description, upstream } from "../lib/git.svelte";
+  import { description, gitReason, upstream } from "../lib/git.svelte";
 
   let { tab, entry, locale = "ja", trust }: {
     tab?: Tab; entry: Entry; locale?: Locale; trust?: () => void;
   } = $props();
   const words = $derived(messages[locale]);
   let repo = $derived(tab?.git.repo);
-  let reason = $derived(tab?.git.reason);
+  let reason = $derived(gitReason(tab?.git.reason, locale));
   let untrusted = $derived(tab && !tab.exited && tab.git.untrusted);
   let path = $derived(tab?.cwd || entry.directory);
   let stale = $derived(tab && (tab.stale || tab.exited));

@@ -61,7 +61,6 @@ define_messages! {
             GitOutsideWorktree,
             GitOutputTooLarge,
             GitInterrupted,
-            GitTimeout,
         }
         images {
             SupportedImage,

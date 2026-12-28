@@ -45,8 +45,7 @@
     "GitInvalidOutput": "Could not read Git output.",
     "GitOutputInterrupted": "Reading Git output was interrupted.",
     "GitOutputTooLarge": "Git output is too large.",
-    "GitOutsideWorktree": "This folder is outside a Git working tree.",
-    "GitTimeout": "Git did not finish within 15 seconds."
+    "GitOutsideWorktree": "This folder is outside a Git working tree."
   },
   "images": {
     "CannotList": "Could not list the files. Enter a path.",

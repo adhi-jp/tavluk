@@ -45,8 +45,7 @@
     "GitInvalidOutput": "Git の出力を読み取れません",
     "GitOutputInterrupted": "Git の出力の読み取りが中断されました",
     "GitOutputTooLarge": "Git の出力が大きすぎます",
-    "GitOutsideWorktree": "Git の作業ツリーではありません",
-    "GitTimeout": "Git の処理が 15 秒以内に終了しませんでした"
+    "GitOutsideWorktree": "Git の作業ツリーではありません"
   },
   "images": {
     "CannotList": "一覧を取得できません。パスを入力してください。",
