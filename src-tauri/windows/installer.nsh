@@ -4,12 +4,7 @@ AllowSkipFiles off
 Var TavlukAutomaticUpdate
 
 ; The hook is included before Tauri loads the English and Japanese language files.
-!define TAVLUK_LANG_ENGLISH 1033
-!define TAVLUK_LANG_JAPANESE 1041
-LangString tavlukReplaceFailed ${TAVLUK_LANG_ENGLISH} "Setup could not replace tavluk.exe. Close programs using it and check your free disk space. Close this window, then start Tavluk again."
-LangString tavlukReplaceFailed ${TAVLUK_LANG_JAPANESE} "tavluk.exe を置き換えられないため、中止しました。使用中のプログラムと空き容量を確認し、この画面を閉じてから Tavluk を起動し直してください。"
-LangString tavlukUpdateFailed ${TAVLUK_LANG_ENGLISH} "Tavluk could not finish updating. Close programs using Tavluk files and check your free disk space. Close this message, then open this installer manually:$\r$\n$\r$\n$EXEPATH"
-LangString tavlukUpdateFailed ${TAVLUK_LANG_JAPANESE} "Tavluk を更新できませんでした。Tavluk のファイルを使用中のプログラムを閉じ、空き容量を確認してください。このメッセージを閉じてから、次のインストーラーを手動で開いてください。$\r$\n$\r$\n$EXEPATH"
+!include "${__FILEDIR__}\i18n\strings.nsh"
 
 !macro TavlukUseWindowsLanguage
   System::Call 'kernel32::GetUserDefaultUILanguage() i .r0'
@@ -21,7 +16,7 @@ LangString tavlukUpdateFailed ${TAVLUK_LANG_JAPANESE} "Tavluk を更新できま
 !macroend
 
 !macro TavlukShowLanguageSelector
-  LangDLL::LangDialog "Installer language / 言語" "Select a language. / 言語を選択してください。" A ${MUI_LANGDLL_LANGUAGES} ""
+  LangDLL::LangDialog "${TAVLUK_LANGUAGE_TITLE}" "${TAVLUK_LANGUAGE_PROMPT}" A ${MUI_LANGDLL_LANGUAGES} ""
   Pop $LANGUAGE
   ${If} $LANGUAGE == "cancel"
     Abort
@@ -65,7 +60,7 @@ LangString tavlukUpdateFailed ${TAVLUK_LANG_JAPANESE} "Tavluk を更新できま
       ${EndIf}
     ${EndIf}
   !else
-    !error "MUI_LANGDLL_DISPLAY is expected in .onInit or un.onInit"
+    !error "${TAVLUK_WRONG_LANGUAGE_HOOK}"
   !endif
 !macroend
 
@@ -120,7 +115,7 @@ FunctionEnd
   ; A virus scanner reads the new tavluk.exe at once. The template's check that follows would take it for a
   ; running Tavluk that cannot be ended, and abort. RmGetList never returns -1, so that check finds nothing.
   !if "${ERROR_MORE_DATA}" != "234"
-    !error "CheckIfAppIsRunning no longer compares with ERROR_MORE_DATA = 234"
+    !error "${TAVLUK_WRONG_RUNNING_CHECK}"
   !endif
   !define /redef ERROR_MORE_DATA -1
 !macroend
@@ -133,6 +128,6 @@ FunctionEnd
 !macro NSIS_HOOK_PREUNINSTALL
   ; The uninstaller still needs its check.
   !if "${ERROR_MORE_DATA}" != "234"
-    !error "NSIS_HOOK_POSTINSTALL did not run before the uninstaller"
+    !error "${TAVLUK_POSTINSTALL_MISSING}"
   !endif
 !macroend
