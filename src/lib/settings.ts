@@ -4,15 +4,21 @@ import type { Profile } from "./model";
 
 export type Font = { scrollback: number; font_size: number; line_height: number; font_families: string[] };
 export type Preset = Partial<Profile> & { name: string; command?: string };
+export const soundKinds = ["question", "blocked", "done", "error", "message"] as const;
+export type SoundKind = typeof soundKinds[number];
+export const defaultSoundVolume = 40;
+export const maxSoundVolume = 100;
 export type SettingsWarning = DisplayText;
 export type Settings = {
   app: { font_families: string[] }; terminal: Font; new_tab: Profile; profiles: Preset[]; enabled: boolean; agent_text: boolean; auto_update: boolean;
+  sounds: Record<SoundKind, boolean>;
+  sound_volume: number;
   ai: { url: string; entered: boolean } | null; keys: Record<string, string[]>; errors: SettingsWarning[];
 };
 
 export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `new_tab.${keyof Profile}` | "update.auto" |
   `agents.${"messages" | "auto_send" | "claude_scroll_speed" | "codex_scroll_speed"}` |
-  `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout"}`;
+  `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout" | "sound_volume" | `sound_${SoundKind}`}`;
 export type SettingValue = string | number | boolean | string[] | null;
 // from: the place in the list of the file.
 export type OwnProfile = { from?: number; name: string; command?: string; shell?: string; directory?: string };

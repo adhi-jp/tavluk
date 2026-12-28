@@ -26,7 +26,7 @@ mod text;
 
 /// All that the page may change besides `keys.<action>` and the profiles.
 /// `api_key_command` starts a program: it must never come from the page.
-const KEYS: [&str; 17] = [
+const KEYS: [&str; 23] = [
     "app.font_families",
     "terminal.scrollback",
     "terminal.font_size",
@@ -41,6 +41,12 @@ const KEYS: [&str; 17] = [
     "agents.codex_scroll_speed",
     "notifications.enabled",
     "notifications.agent_text",
+    "notifications.sound_volume",
+    "notifications.sound_question",
+    "notifications.sound_blocked",
+    "notifications.sound_done",
+    "notifications.sound_error",
+    "notifications.sound_message",
     "notifications.ai.url",
     "notifications.ai.model",
     "notifications.ai.timeout",
@@ -226,6 +232,12 @@ fn values(settings: &Settings, table: &Table) -> BTreeMap<&'static str, Json> {
             json!(settings.codex_scroll_speed),
             json!(settings.enabled),
             json!(settings.agent_text),
+            json!(settings.sound_volume),
+            json!(settings.sounds.question),
+            json!(settings.sounds.blocked),
+            json!(settings.sounds.done),
+            json!(settings.sounds.error),
+            json!(settings.sounds.message),
             json!(ai("url").and_then(settings::ai_url)),
             json!(ai("model").and_then(settings::ai_model)),
             json!(ai("timeout").and_then(settings::ai_timeout).unwrap_or(10)),
@@ -336,6 +348,12 @@ fn written(key: &str, value: &Json) -> Option<Value> {
     ) {
         let n = value.as_i64()?;
         return settings::agent_scroll_speed(n).map(|_| Value::Integer(n));
+    }
+    if key == "notifications.sound_volume" {
+        let n = value.as_i64()?;
+        return settings::SOUND_VOLUME_RANGE
+            .contains(&n)
+            .then_some(Value::Integer(n));
     }
     match value {
         Json::Bool(b) => Some((*b).into()),

@@ -11,6 +11,7 @@ import { ipc, type Checked, type GitReport, type Repository } from "../../src/li
 import { Saver } from "../../src/lib/layout";
 import { initial, type Profile } from "../../src/lib/model";
 import { defaults, type Settings } from "../../src/lib/settings";
+import { noticeLabel } from "../../src/lib/notices.svelte";
 import { operationTabName } from "../../src/lib/operation-message";
 import { deferred } from "./deferred";
 import { open as openTab } from "./open";
@@ -31,6 +32,7 @@ beforeEach(() => {
   vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
   vi.spyOn(ipc, "checkFolder").mockImplementation(async profile => profile);
   vi.spyOn(ipc, "rememberFolder").mockResolvedValue();
+  vi.spyOn(ipc, "setExitAccepted").mockResolvedValue();
 });
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -717,7 +719,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   layout.active = saved.id;
   vi.spyOn(ipc, "attach").mockResolvedValue({ epoch: 1, sessions: [] });
   vi.spyOn(ipc, "desktop").mockResolvedValue({ language: ws.language, layout, update: null, retained: { tab: 0, group: 0 }, settings: {
-    app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], enabled: true, agent_text: true, auto_update: true, ai: null, keys: {}, errors: [],
+    app: { font_families: [] }, terminal: defaults, new_tab: saved, profiles: [], sounds: ws.settings.sounds, sound_volume: 40, enabled: true, agent_text: true, auto_update: true, ai: null, keys: {}, errors: [],
   } });
   vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
   vi.mocked(ipc.checkFolder).mockRejectedValue(fixture.launch.badPath);
@@ -1061,25 +1063,31 @@ test("focus and visibility control unread state, agent text can be disabled and 
   a.event({ state: "working" });
   a.event({ state: "done", msg: "hidden" });
   expect(a.unread).toBe(true);
-  await vi.waitFor(() => expect(notice.mock.calls).toEqual([[1, { lines: ["A", "完了"] }]]));
+  await vi.waitFor(() => expect(notice).toHaveBeenCalledExactlyOnceWith(
+    1, { lines: ["A", fixture.notice.done] },
+    { epoch: 0, owner: { generation: a.key.generation, status: "done", entry: a.stateNotice } },
+  ));
   ws.focused = true;
   ws.seen();
   expect(a.unread).toBe(false);
-  await vi.waitFor(() => expect(notice).toHaveBeenLastCalledWith(1, null));
+  await vi.waitFor(() => expect(notice).toHaveBeenLastCalledWith(1, null, { epoch: 0 }));
   ws.newGroup();
   ws.editing = undefined;
   await openTab(ws, { shell: "pwsh", directory: "~" }, ws.layout.groups[1]!);
   a.event({ state: "blocked", kind: "auth" });
   a.event({ state: "blocked", kind: "question" });
   await vi.advanceTimersByTimeAsync(300);
-  expect(notice).toHaveBeenLastCalledWith(1, { lines: ["A", "質問"] });
+  expect(ws.notices.cards).toMatchObject([{ kind: "question", entry: { tab: 1 } }]);
+  expect(noticeLabel(ws.notices.cards[0]!.entry, ws.locale)).toBe(fixture.notice.question);
+  expect(notice).toHaveBeenCalledTimes(2);
   expect(ws.notices.list[0]).toMatchObject({ label: fixture.notice.question, kind: "question", unread: true });
   ws.layout.groups[0]!.collapsed = true;
   ws.attention();
   expect(ws.active?.id).toBe(1);
   expect(a.state).toBe("blocked");
   expect(ws.layout.groups[0]!.collapsed).toBe(false);
-  await vi.waitFor(() => expect(notice).toHaveBeenCalledTimes(4));
+  expect(ws.notices.cards).toHaveLength(0);
+  expect(notice).toHaveBeenCalledTimes(2);
 });
 
 test("window close counts running sessions once and a prompt tab closes without a question", async () => {
@@ -1152,8 +1160,11 @@ test("restart counts foreground and background work once and waits for the layou
   expect(ws.confirm?.message).toBe(fixture.update.confirmWithThreeTabs);
   expect(ws.confirm?.action).toBe(fixture.update.confirmAction);
   expect(save).not.toHaveBeenCalled();
+  expect(ipc.setExitAccepted).not.toHaveBeenCalled();
   ws.confirm!.accept();
   await vi.waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(1, expect.objectContaining({ active: 4 }), true));
+  expect(ipc.setExitAccepted).toHaveBeenCalledExactlyOnceWith(ws.sessions.epoch, 1, true);
+  expect(vi.mocked(ipc.setExitAccepted).mock.invocationCallOrder[0]).toBeLessThan(save.mock.invocationCallOrder[0]!);
   expect(restart).not.toHaveBeenCalled();
   saved();
   await vi.waitFor(() => expect(restart).toHaveBeenCalledExactlyOnceWith());
@@ -1171,8 +1182,28 @@ test("restart asks again before discarding unsaved changes", async () => {
   expect(ws.confirm?.message).toBe(fixture.update.confirmUnsaved);
   expect(ws.confirm?.action).toBe(fixture.update.confirmUnsavedAction);
   expect(restart).not.toHaveBeenCalled();
-  ws.confirm!.accept();
+  expect(ws.acceptsNotifications).toBe(true);
+  expect(vi.mocked(ipc.setExitAccepted).mock.calls).toEqual([[0, 1, true], [0, 2, false]]);
+  await ws.confirm!.accept();
+  expect(ipc.setExitAccepted).toHaveBeenLastCalledWith(0, 3, true);
   expect(restart).toHaveBeenCalledExactlyOnceWith();
+});
+
+test("an unanswered notification command cannot hold up exit", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const accepted = deferred<void>();
+  vi.mocked(ipc.setExitAccepted).mockReturnValueOnce(accepted.promise);
+  const destroy = vi.fn().mockResolvedValue(undefined);
+  const exiting = ws.requestExit(destroy);
+  await vi.advanceTimersByTimeAsync(999);
+  expect(ws.acceptsNotifications).toBe(false);
+  expect(ipc.setExitAccepted).toHaveBeenCalledExactlyOnceWith(0, 1, true);
+  expect(destroy).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await exiting;
+  expect(destroy).toHaveBeenCalledOnce();
+  accepted.resolve();
 });
 
 test("a rejected restart reports the reason and leaves the page usable", async () => {
@@ -1200,6 +1231,12 @@ test("a close during reattachment waits for restored tabs or leaves the native q
   await ws.windowClose(2, restored, destroy);
   expect(ack).toHaveBeenCalledExactlyOnceWith(2);
   expect(ws.confirm).toBeDefined();
+  ws.confirm = undefined;
+  ack.mockResolvedValue(false);
+  await ws.windowClose(3, restored, destroy);
+  expect(ack).toHaveBeenLastCalledWith(3);
+  expect(ws.confirm).toBeUndefined();
+  expect(ipc.setExitAccepted).not.toHaveBeenCalled();
   expect(destroy).not.toHaveBeenCalled();
 });
 
@@ -1217,7 +1254,7 @@ test("window close keeps its questions for running programs and a failed save", 
   expect(ws.confirm?.message).toBe(fixture.exit.confirmUnsaved);
   expect(ws.confirm?.action).toBe(fixture.exit.confirmUnsavedAction);
   expect(destroy).not.toHaveBeenCalled();
-  ws.confirm!.accept();
+  await ws.confirm!.accept();
   expect(destroy).toHaveBeenCalledOnce();
 });
 

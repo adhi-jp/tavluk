@@ -141,8 +141,23 @@ impl Lane {
 }
 
 #[derive(Default)]
+struct NoticePublication {
+    sequence: u32,
+    page_exit: bool,
+    native_exit: bool,
+    generation: u64,
+}
+
+impl NoticePublication {
+    fn allowed(&self) -> bool {
+        !self.page_exit && !self.native_exit
+    }
+}
+
+#[derive(Default)]
 struct Inner {
     epoch: u32,
+    notices: NoticePublication,
     lanes: BTreeMap<u32, Lane>,
     turn: u32,
     last: u32,
@@ -239,6 +254,9 @@ impl Transport {
     pub fn attach(&self) -> (u32, BTreeMap<u32, Screen>) {
         let mut inner = self.inner.lock().unwrap();
         inner.epoch += 1;
+        inner.notices.sequence = 0;
+        inner.notices.page_exit = false;
+        inner.notices.generation += 1;
         inner.kept.clear();
         inner.last = 0;
         inner.last_answer = None;
@@ -272,6 +290,48 @@ impl Transport {
 
     pub(crate) fn check_epoch(&self, epoch: u32) -> Result<(), Text> {
         self.inner.lock().unwrap().check_epoch(epoch)
+    }
+
+    pub(crate) fn set_page_exit(&self, epoch: u32, sequence: u32, accepted: bool) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        // A page can time out while the command is still waiting to run.
+        if inner.epoch != epoch || sequence < inner.notices.sequence {
+            return false;
+        }
+        if sequence == inner.notices.sequence {
+            return inner.notices.page_exit == accepted;
+        }
+        inner.notices.sequence = sequence;
+        inner.notices.page_exit = accepted;
+        // A release can arrive before the timed-out acceptance. Invalidate
+        // pending publications even if native delivery never observed the pause.
+        inner.notices.generation += 1;
+        true
+    }
+
+    pub(crate) fn set_native_exit(&self, accepted: bool) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.notices.native_exit = accepted;
+        if accepted {
+            inner.notices.generation += 1;
+        }
+    }
+
+    pub(crate) fn page_notice_ticket(&self, epoch: u32, sequence: u32) -> Option<u64> {
+        let inner = self.inner.lock().unwrap();
+        (inner.epoch == epoch && inner.notices.sequence == sequence && inner.notices.allowed())
+            .then_some(inner.notices.generation)
+    }
+
+    pub(crate) fn notice_ticket(&self) -> Option<u64> {
+        let inner = self.inner.lock().unwrap();
+        // A queued native publication must still belong to the current period
+        // of delivery when it reaches Windows, even if a failed exit has reset the gate.
+        inner.notices.allowed().then_some(inner.notices.generation)
+    }
+
+    pub(crate) fn can_publish_notice(&self, ticket: u64) -> bool {
+        self.notice_ticket() == Some(ticket)
     }
 
     pub(super) fn detach(&self) {
@@ -638,6 +698,76 @@ mod tests {
                 "tab {id}"
             );
         }
+    }
+
+    #[test]
+    fn exit_publication_resumes_only_for_the_current_page_and_sequence() {
+        let t = Transport::default();
+        let (epoch, _) = t.attach();
+        let original_ticket = t.notice_ticket().unwrap();
+        assert!(t.page_notice_ticket(epoch, 0).is_some());
+
+        t.set_page_exit(epoch, 1, true);
+        assert!(t.page_notice_ticket(epoch, 0).is_none());
+        assert!(t.notice_ticket().is_none());
+
+        t.set_page_exit(epoch, 2, false);
+        let resumed_ticket = t.page_notice_ticket(epoch, 2).unwrap();
+        t.set_page_exit(epoch, 2, false);
+        t.set_page_exit(epoch, 1, true);
+        assert_eq!(t.page_notice_ticket(epoch, 2), Some(resumed_ticket));
+        assert!(t.page_notice_ticket(epoch, 0).is_none());
+        assert!(!t.can_publish_notice(original_ticket));
+        assert!(t.can_publish_notice(t.notice_ticket().unwrap()));
+
+        t.set_page_exit(epoch, 3, true);
+        let (next_epoch, _) = t.attach();
+        t.set_page_exit(epoch, 4, true);
+        assert!(t.page_notice_ticket(next_epoch, 0).is_some());
+        assert!(t.page_notice_ticket(epoch, 3).is_none());
+
+        t.set_page_exit(next_epoch, 1, true);
+        t.set_page_exit(epoch, 5, false);
+        assert!(t.page_notice_ticket(next_epoch, 1).is_none());
+        assert!(t.notice_ticket().is_none());
+        t.set_page_exit(next_epoch, 0, false);
+        assert!(t.notice_ticket().is_none());
+    }
+
+    #[test]
+    fn native_exit_suppression_survives_page_changes_and_resumes_after_a_failed_destroy() {
+        let t = Transport::default();
+        let (epoch, _) = t.attach();
+        let original_ticket = t.notice_ticket().unwrap();
+        t.set_native_exit(true);
+        t.set_page_exit(epoch, 1, false);
+        let (next_epoch, _) = t.attach();
+        assert!(t.page_notice_ticket(next_epoch, 0).is_none());
+        assert!(t.notice_ticket().is_none());
+
+        t.set_native_exit(false);
+        assert!(t.page_notice_ticket(next_epoch, 0).is_some());
+        assert!(!t.can_publish_notice(original_ticket));
+    }
+
+    #[test]
+    fn release_before_late_acceptance_invalidates_pending_native_publications() {
+        let t = Transport::default();
+        let (epoch, _) = t.attach();
+        let original_ticket = t.notice_ticket().unwrap();
+        assert!(t.set_page_exit(epoch, 2, false));
+        assert!(!t.can_publish_notice(original_ticket));
+        let released = t.page_notice_ticket(epoch, 2).unwrap();
+        assert!(t.set_page_exit(epoch, 2, false));
+        assert!(!t.set_page_exit(epoch, 2, true));
+        assert!(!t.set_page_exit(epoch, 1, true));
+        assert_eq!(t.page_notice_ticket(epoch, 2), Some(released));
+        assert!(t.set_page_exit(epoch, 3, true));
+        assert!(!t.set_page_exit(epoch, 2, false));
+        assert!(t.page_notice_ticket(epoch, 3).is_none());
+        let (next, _) = t.attach();
+        assert!(!t.set_page_exit(epoch, 2, false));
+        assert!(t.page_notice_ticket(next, 0).is_some());
     }
 
     #[test]

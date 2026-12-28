@@ -28,7 +28,7 @@ mod window;
 use pty::Sessions;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, TryLockError},
 };
 use tauri::{Emitter, Manager, WebviewWindowBuilder, webview::NewWindowResponse};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
@@ -41,6 +41,74 @@ struct Desktop {
     toasts: Mutex<notify::Notifications>,
     notices: Mutex<serde_json::Value>,
     update: Option<update::Service>,
+}
+
+type PublicationLocks<'a, T, S> = (Option<MutexGuard<'a, T>>, MutexGuard<'a, S>);
+type PublicationResult<'a, T, S, F> = Result<Option<(F, PublicationLocks<'a, T, S>)>, String>;
+
+enum PublicationAttempt<'a, T, S> {
+    Locked(PublicationLocks<'a, T, S>),
+    PublisherBusy(&'a Mutex<T>),
+    SettingsBusy(&'a Mutex<S>),
+}
+
+fn try_publication_locks<'a, T, S>(
+    publisher: Option<&'a Mutex<T>>,
+    settings: &'a Mutex<S>,
+) -> Result<PublicationAttempt<'a, T, S>, String> {
+    let publisher = if let Some(publisher) = publisher {
+        match publisher.try_lock() {
+            Ok(guard) => Some(guard),
+            Err(TryLockError::WouldBlock) => {
+                return Ok(PublicationAttempt::PublisherBusy(publisher));
+            }
+            Err(TryLockError::Poisoned(error)) => return Err(error.to_string()),
+        }
+    } else {
+        None
+    };
+    match settings.try_lock() {
+        Ok(settings) => Ok(PublicationAttempt::Locked((publisher, settings))),
+        Err(TryLockError::WouldBlock) => Ok(PublicationAttempt::SettingsBusy(settings)),
+        Err(TryLockError::Poisoned(error)) => Err(error.to_string()),
+    }
+}
+
+fn publisher_after_focus<'a, T, S, F>(
+    publisher: Option<&'a Mutex<T>>,
+    settings: &'a Mutex<S>,
+    may_publish: impl Fn() -> bool,
+    focus: impl FnMut() -> F,
+) -> PublicationResult<'a, T, S, F> {
+    lock_after_focus(may_publish, focus, || {
+        // On contention try_publication_locks has already released any guard.
+        match try_publication_locks(publisher, settings)? {
+            PublicationAttempt::Locked(locks) => return Ok(Some(locks)),
+            PublicationAttempt::PublisherBusy(publisher) => {
+                drop(publisher.lock().map_err(|e| e.to_string())?)
+            }
+            PublicationAttempt::SettingsBusy(settings) => {
+                drop(settings.lock().map_err(|e| e.to_string())?)
+            }
+        }
+        Ok(None)
+    })
+}
+
+fn lock_after_focus<F, G>(
+    may_publish: impl Fn() -> bool,
+    mut focus: impl FnMut() -> F,
+    mut acquire: impl FnMut() -> Result<Option<G>, String>,
+) -> Result<Option<(F, G)>, String> {
+    while may_publish() {
+        // The native focus query can wait for the main thread, which takes the
+        // publisher lock at exit. Waiting for either lock invalidates this sample.
+        let focused = focus();
+        if let Some(guards) = acquire()? {
+            return Ok(may_publish().then_some((focused, guards)));
+        }
+    }
+    Ok(None)
 }
 
 impl Desktop {
@@ -91,24 +159,69 @@ impl Desktop {
     fn notify(
         &self,
         app: tauri::AppHandle,
+        transport: &Arc<pty::transport::Transport>,
+        epoch: u32,
         id: u32,
+        group: notify::ToastGroup,
         notice: Option<commands::Notice>,
-    ) -> Result<(), String> {
-        let mut toasts = self.toasts.lock().unwrap();
-        let error = app.clone();
+    ) -> Result<Option<&'static str>, String> {
         if let Some(n) = notice {
-            toasts.show(
+            let sequence = n.exit_sequence;
+            let Some(ticket) = transport.page_notice_ticket(epoch, sequence) else {
+                return Ok(Some("suppressed"));
+            };
+            let may_publish = || transport.page_notice_ticket(epoch, sequence) == Some(ticket);
+            let attempt =
+                publisher_after_focus(Some(&self.toasts), &self.settings, may_publish, || {
+                    window_focused(&app)
+                });
+            let (focused, mut toasts, watcher) = match attempt {
+                Ok(Some((focused, (Some(toasts), watcher)))) => (focused, toasts, watcher),
+                _ if !may_publish() => return Ok(Some("suppressed")),
+                Ok(_) => return Ok(Some("suppressed")),
+                Err(error) => return Err(error),
+            };
+            let settings = watcher.current();
+            if !settings.enabled || !may_publish() {
+                return Ok(Some("suppressed"));
+            }
+            if n.agent_text && !settings.agent_text {
+                return Ok(Some("content-hidden"));
+            }
+            if focused.unwrap_or(false) {
+                return Ok(Some("foreground"));
+            }
+            let error = app.clone();
+            let gate = transport.clone();
+            let outcome = toasts.show(
                 id,
                 &n.lines,
+                Some(n.owner),
                 move |tab| window::activate(&app, tab),
                 move || {
-                    let _ = error.emit("notification-failed", ());
+                    if gate.page_notice_ticket(epoch, sequence) == Some(ticket) {
+                        let _ = error.emit("notification-failed", ());
+                    }
                 },
-            )
-        } else {
-            toasts.remove(id).map_err(|e| e.to_string())
+                may_publish,
+            );
+            return Ok(match outcome {
+                Ok(true) => None,
+                Ok(false) => Some("suppressed"),
+                Err(_) if !may_publish() => Some("suppressed"),
+                // The publisher changes its active entry only after Show succeeds.
+                Err(_) => Some("failed"),
+            });
         }
+        let mut toasts = self.toasts.lock().unwrap_or_else(|e| e.into_inner());
+        transport.check(epoch)?;
+        toasts.remove(id, group).map_err(|e| e.to_string())?;
+        Ok(None)
     }
+}
+
+fn window_focused(app: &tauri::AppHandle) -> Option<bool> {
+    app.get_webview_window("main")?.is_focused().ok()
 }
 
 fn recovery(view: tauri::webview::PlatformWebview) -> windows::core::Result<()> {
@@ -289,12 +402,16 @@ pub fn run() {
             commands::write_notice,
             commands::notify_tab,
             commands::tab_selected,
-            commands::acknowledge_close
+            commands::acknowledge_close,
+            commands::set_exit_accepted
         ])
         .build(context)
         .unwrap_or_else(|e| panic!("{} ({e})", Text::StartupFailed.get()))
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                if let Some(sessions) = app.try_state::<Arc<Sessions>>() {
+                    sessions.transport.set_native_exit(true);
+                }
                 if let Some(messages) = app.try_state::<Option<Arc<messages::Messages>>>()
                     && let Some(messages) = messages.inner()
                 {
@@ -305,7 +422,7 @@ pub fn run() {
                     if let Err(e) = app.layout.lock().unwrap().flush(None) {
                         eprintln!("{e}");
                     }
-                    app.toasts.lock().unwrap().clear();
+                    app.toasts.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 }
                 if let Some(sessions) = app.try_state::<Arc<Sessions>>()
                     && let Err(e) = sessions.shutdown()
@@ -314,4 +431,143 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod notification_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn notification_focus_is_read_without_the_publisher_lock() {
+        let publisher = Mutex::new(());
+        let settings = Mutex::new(());
+        let (focused, _guards) = publisher_after_focus(
+            Some(&publisher),
+            &settings,
+            || true,
+            || {
+                assert!(publisher.try_lock().is_ok());
+                assert!(settings.try_lock().is_ok());
+                true
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert!(focused);
+    }
+
+    #[test]
+    fn notification_focus_is_measured_again_after_publisher_contention() {
+        for settings_busy in [false, true] {
+            let publisher = Mutex::new(());
+            let settings = Mutex::new(());
+            let mut held = Some(if settings_busy {
+                settings.lock().unwrap()
+            } else {
+                publisher.lock().unwrap()
+            });
+            let samples = Cell::new(0);
+            let (focused, _guards) = lock_after_focus(
+                || true,
+                || {
+                    samples.set(samples.get() + 1);
+                    samples.get() > 1
+                },
+                || match try_publication_locks(Some(&publisher), &settings)? {
+                    PublicationAttempt::Locked(guards) => Ok(Some(guards)),
+                    attempt => {
+                        assert!(held.is_some());
+                        if settings_busy {
+                            assert!(matches!(attempt, PublicationAttempt::SettingsBusy(_)));
+                            assert!(publisher.try_lock().is_ok());
+                        } else {
+                            assert!(matches!(attempt, PublicationAttempt::PublisherBusy(_)));
+                            assert!(settings.try_lock().is_ok());
+                        }
+                        drop(held.take());
+                        Ok(None)
+                    }
+                },
+            )
+            .unwrap()
+            .unwrap();
+            assert!(focused);
+            assert_eq!(samples.get(), 2);
+        }
+    }
+
+    #[test]
+    fn notification_focus_result_is_discarded_when_exit_or_attach_precedes_the_lock() {
+        for attach in [false, true] {
+            let transport = pty::transport::Transport::default();
+            let (epoch, _) = transport.attach();
+            let ticket = transport.notice_ticket().unwrap();
+            let publisher = Mutex::new(());
+            let settings = Mutex::new(());
+            let may_publish = || transport.page_notice_ticket(epoch, 0) == Some(ticket);
+            let result = publisher_after_focus(Some(&publisher), &settings, may_publish, || {
+                if attach {
+                    let _ = transport.attach();
+                } else {
+                    transport.set_native_exit(true);
+                }
+                false
+            });
+            assert!(result.unwrap().is_none());
+            assert!(!transport.can_publish_notice(ticket));
+        }
+    }
+
+    #[test]
+    fn notification_wait_for_settings_stops_when_the_ticket_expires() {
+        let transport = pty::transport::Transport::default();
+        let ticket = transport.notice_ticket().unwrap();
+        let publisher = Mutex::new(());
+        let settings = Mutex::new(());
+        let mut held = Some(settings.lock().unwrap());
+        let samples = Cell::new(0);
+        let result = lock_after_focus(
+            || transport.can_publish_notice(ticket),
+            || samples.set(samples.get() + 1),
+            || {
+                assert!(matches!(
+                    try_publication_locks(Some(&publisher), &settings)?,
+                    PublicationAttempt::SettingsBusy(_)
+                ));
+                assert!(publisher.try_lock().is_ok());
+                transport.set_native_exit(true);
+                drop(held.take());
+                Ok::<Option<()>, String>(None)
+            },
+        );
+        assert!(result.unwrap().is_none());
+        assert_eq!(samples.get(), 1);
+    }
+
+    #[test]
+    fn poisoned_notification_publisher_returns_an_error_without_retrying() {
+        for settings_poisoned in [false, true] {
+            let publisher = Mutex::new(());
+            let settings = Mutex::new(());
+            let poisoned = if settings_poisoned {
+                &settings
+            } else {
+                &publisher
+            };
+            let _ = std::panic::catch_unwind(|| {
+                let _guard = poisoned.lock().unwrap();
+                panic!();
+            });
+            let samples = Cell::new(0);
+            let result = publisher_after_focus(
+                Some(&publisher),
+                &settings,
+                || true,
+                || samples.set(samples.get() + 1),
+            );
+            assert!(result.is_err());
+            assert_eq!(samples.get(), 1);
+        }
+    }
 }

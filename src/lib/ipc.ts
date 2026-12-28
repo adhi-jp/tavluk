@@ -13,6 +13,9 @@ export type Details = { state: Status; kind?: "permission" | "question" | "auth"
 export type Existing = Details & { key: Key; shell: Shell; modes: string; exited: boolean; code?: number; running?: boolean; cwd?: string };
 export type Total = { key: Key; bytes: number };
 export type Toast = { lines: string[] };
+type NoticeRoute = "foreground" | "failed" | "suppressed" | "content-hidden" | null;
+export type ToastGroup = "tabs" | "waits";
+export type ToastOwner = { id: number; generation: number; entry: number; status?: Status };
 export type UpdateProblem = "previousFailure" | "checkFailed" | { inUse: string[] };
 export type Update = { version: string; notes: string; important: boolean; problem: UpdateProblem | null };
 export type Directory = { directory: string; hostname?: string };
@@ -59,6 +62,8 @@ export const ipc = {
   openWeb: (url: string) => invoke<void>("open_web", { url }),
   openFolder: (location: Location) => invoke<void>("open_folder", { location }),
   acknowledgeClose: (id: number) => invoke<boolean>("acknowledge_close", { id }),
+  setExitAccepted: (epoch: number, sequence: number, accepted: boolean) =>
+    invoke<void>("set_exit_accepted", { epoch, sequence, accepted }),
   selected: (id?: number) => invoke<void>("tab_selected", { id }),
   desktop: () => invoke<{
     language: Language; settings: Settings; layout: Layout | null; warning?: DisplayText | null; notices?: Notice[] | null; update: Update | null;
@@ -83,17 +88,24 @@ export const ipc = {
   letters: (known: number[]) => invoke<{ on: boolean; list: LetterRow[] }>("letters", { known }),
   keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
   writeNotice: (answer: string) => invoke<string | null>("write_notice", { answer }),
-  notice: (id: number, notice: Toast | null) =>
-    invoke<void>("notify_tab", { id, notice }),
-  attach: () => invoke<{ epoch: number; sessions: Existing[] }>("pty_attach"),
+  notice: (id: number, notice: Toast | null, context: {
+    epoch: number; exitSequence?: number; group?: ToastGroup; owner?: Omit<ToastOwner, "id">; agentText?: boolean;
+    resumeExitSequence?: number;
+  }) =>
+    invoke<NoticeRoute | void | { route: NoticeRoute; resumed: boolean }>("notify_tab", {
+      id, epoch: context.epoch, group: context.group ?? "tabs",
+      notice: notice && { ...notice, owner: context.owner, exitSequence: context.exitSequence ?? 0, agentText: context.agentText,
+        resumeExitSequence: context.resumeExitSequence },
+    }),
+  attach: () => invoke<{ epoch: number; sessions: Existing[]; toastOwners?: ToastOwner[] }>("pty_attach"),
   start: (epoch: number, key: Key, profile: Profile, size: Size) =>
     invoke<void>("pty_start", { epoch, key, profile, ...size }),
   resize: (epoch: number, key: Key, size: Size) =>
     invoke<void>("pty_resize", { epoch, key, ...size }),
   input: (epoch: number, key: Key, data: string | number[], reply: boolean, remaining = 0) =>
     invoke<boolean>("pty_input", { epoch, key, data, reply, remaining }),
-  poll: (epoch: number, lastBatch: number, totals: Total[]) =>
-    invoke<ArrayBuffer>("pty_poll", { epoch, lastBatch, totals }),
+  poll: (epoch: number, lastBatch: number, totals: Total[], resumeExitSequence?: number) =>
+    invoke<ArrayBuffer>("pty_poll", { epoch, lastBatch, totals, resumeExitSequence }),
   ack: (epoch: number, totals: Total[]) => invoke<void>("pty_ack", { epoch, totals }),
   background: (epoch: number, keys: Key[]) => invoke<number[]>("pty_background", { epoch, keys }),
   close: (epoch: number, key: Key) => invoke<void>("pty_close", { epoch, key }),

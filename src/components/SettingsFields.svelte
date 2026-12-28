@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ipc, type Shell } from "../lib/ipc";
   import type { LanguagePreference } from "../lib/language";
-  import { fontFamily, type SettingKey } from "../lib/settings";
+  import { fontFamily, soundKinds, type SettingKey } from "../lib/settings";
   import { ranges, settingNames, type NumberKey, type SettingsForm } from "../lib/settings-form.svelte";
   import type { Workspace } from "../lib/workspace.svelte";
   import Hint, { described } from "./Hint.svelte";
@@ -21,6 +21,14 @@
   const windows = $derived(!!form.form && !String(form.value("new_tab.shell")).startsWith("wsl"));
   const otherKey = $derived(!!form.form?.hasKey && (!form.form.keyFits || !!form.newAddress));
   const keyNote = $derived(otherKey && !form.key && !form.forgetKey ? words.keyOfAddress : undefined);
+  const soundVolume = $derived(form.validNumber("notifications.sound_volume"));
+
+  function previewSound(event: MouseEvent & { currentTarget: HTMLButtonElement }) {
+    const button = event.currentTarget;
+    const volume = soundVolume;
+    void ws.previewNoticeSound(event, volume, () => button.isConnected && !button.matches(":disabled") &&
+      !form.question && soundVolume === volume);
+  }
 
   async function pick() {
     try {
@@ -45,7 +53,11 @@
 {#snippet toggle(key: SettingKey, note?: string, disabled = false)}
   <div class="field">
     <label class="switch"><input type="checkbox" checked={form.value(key) as boolean} {disabled} {...described(key, note, form.wrong[key])}
-      onchange={e => form.set(key, e.currentTarget.checked)}/>{names[key]}</label>
+      onchange={event => {
+        const checked = event.currentTarget.checked;
+        form.set(key, checked);
+        if (checked && key.startsWith("notifications.sound_")) ws.unlockNoticeSound(event, true);
+      }}/>{names[key]}</label>
     <Hint id={key} {note} problem={form.wrong[key]}/>
   </div>
 {/snippet}
@@ -123,6 +135,12 @@
     {:else if form.section === "notifications"}
       {@render toggle("notifications.enabled")}
       {@render toggle("notifications.agent_text", words.agentTextNote)}
+      <h3>{words.foregroundSounds}</h3>
+      {@render number("notifications.sound_volume", ` ${words.zeroSoundVolume}`)}
+      <button type="button" class="sound-sample" disabled={!soundVolume} onclick={previewSound}>{words.playSoundSample}</button>
+      {#each soundKinds as kind (kind)}
+        {@render toggle(`notifications.sound_${kind}`)}
+      {/each}
       <h3>{words.aiNotice}</h3>
       <p class="hint">{words.aiNoticeNote}</p>
       {@render text("notifications.ai.url", "http://127.0.0.1:11434/v1")}
@@ -158,3 +176,7 @@
     {/if}
   </fieldset>
 {/if}
+
+<style>
+  .sound-sample { justify-self: start; }
+</style>

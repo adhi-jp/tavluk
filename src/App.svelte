@@ -13,6 +13,7 @@
   import TerminalView from "./components/TerminalView.svelte";
   import StartPane from "./components/StartPane.svelte";
   import Notices from "./components/Notices.svelte";
+  import ForegroundNotices from "./components/ForegroundNotices.svelte";
   import NewTab from "./components/NewTab.svelte";
   import Settings from "./components/Settings.svelte";
   import Confirm from "./components/Confirm.svelte";
@@ -49,6 +50,8 @@
       ...off.map(listener => listener.catch(ws.report)),
       ws.letters.listenForChanges(change => listen("letters", change)),
     ]);
+    window.addEventListener("keydown", ws.unlockNoticeSound, true);
+    window.addEventListener("pointerup", ws.unlockNoticeSound, true);
     window.addEventListener("keydown", ws.key, true);
     focus();
     const connected = registered.then(() => { if (mounted) return ws.attach(); });
@@ -64,6 +67,8 @@
     return () => {
       mounted = false;
       for (const listener of off) void listener.then(unlisten => unlisten()).catch(ws.report);
+      window.removeEventListener("keydown", ws.unlockNoticeSound, true);
+      window.removeEventListener("pointerup", ws.unlockNoticeSound, true);
       window.removeEventListener("keydown", ws.key, true);
       ws.stop();
     };
@@ -94,32 +99,37 @@
       {/if}
     </div>
   {/if}
-  <aside class="messages" aria-live="polite">
-    {#each ws.alerts as alert (alert.id)}
-      <div role="alert">{alert.text}
-        <button aria-label={ws.words.closeMessage} onclick={() => {
-          ws.dismissAlert(alert);
-          ws.focus();
-        }}>
-          <Icon name="close"/>
-        </button>
-      </div>
-    {/each}
-    {#if ws.sessions.streamError}
-      <div role="alert">{ws.words.retryingOutput} {ws.sessions.streamError}</div>
-    {/if}
-    {#if current?.warning}
-      <div role="alert">{current.warning}
-        <button aria-label={ws.words.closeMessage} onclick={() => { current?.dismissWarning(); ws.focus(); }}><Icon name="close"/></button>
-      </div>
-    {/if}
-    {#if current?.error}
-      <div role="alert">{current.error}
-        <button aria-label={ws.words.closeMessage} onclick={() => { current?.dismissError(); ws.focus(); }}><Icon name="close"/></button>
-      </div>
-    {/if}
-  </aside>
-  {#if current?.target}<LinkTarget target={current.target} hint={ws.words.linkTargetHint(current.targetHint)}/>{/if}
+  <div class="overlays">
+    <div class="bottom-cards">
+      <aside class="messages" aria-live="polite">
+        {#each ws.alerts as alert (alert.id)}
+          <div role="alert">{alert.text}
+            <button aria-label={ws.words.closeMessage} onclick={() => {
+              ws.dismissAlert(alert);
+              ws.focus();
+            }}>
+              <Icon name="close"/>
+            </button>
+          </div>
+        {/each}
+        {#if ws.sessions.streamError}
+          <div role="alert">{ws.words.retryingOutput} {ws.sessions.streamError}</div>
+        {/if}
+        {#if current?.warning}
+          <div role="alert">{current.warning}
+            <button aria-label={ws.words.closeMessage} onclick={() => { current?.dismissWarning(); ws.focus(); }}><Icon name="close"/></button>
+          </div>
+        {/if}
+        {#if current?.error}
+          <div role="alert">{current.error}
+            <button aria-label={ws.words.closeMessage} onclick={() => { current?.dismissError(); ws.focus(); }}><Icon name="close"/></button>
+          </div>
+        {/if}
+      </aside>
+      <ForegroundNotices {ws}/>
+    </div>
+    {#if current?.target}<LinkTarget target={current.target} hint={ws.words.linkTargetHint(current.targetHint)}/>{/if}
+  </div>
 </main>
 {#if ws.view}<Pane {ws}/>{/if}
 {#if ws.openingImage}<OpenImage {ws} tab={ws.openingImage}/>{/if}

@@ -534,16 +534,20 @@ impl Service {
         if !first_notice(seen, card.threshold) {
             return;
         }
-        let Ok(settings) = data.settings.lock().map(|s| s.settings()) else {
+        let sessions = app.state::<Arc<crate::pty::Sessions>>();
+        let transport = &sessions.transport;
+        let Some(ticket) = transport.notice_ticket() else {
             return;
         };
-        if settings.auto_update
-            && settings.enabled
-            && app
-                .get_webview_window("main")
-                .is_some_and(|w| matches!(w.is_focused(), Ok(false)))
-            && let Ok(mut toasts) = data.toasts.lock()
-        {
+        let may_publish = || transport.can_publish_notice(ticket);
+        let Ok(Some((Some(false), (Some(mut toasts), watcher)))) =
+            crate::publisher_after_focus(Some(&data.toasts), &data.settings, may_publish, || {
+                crate::window_focused(app)
+            })
+        else {
+            return;
+        };
+        if watcher.current().auto_update && watcher.current().enabled {
             let app = app.clone();
             let locale = Locale::current();
             let _ = toasts.show(
@@ -552,8 +556,10 @@ impl Service {
                     text::important_update(locale, &card.version),
                     Text::RestartToApply.in_locale(locale).into(),
                 ],
+                None,
                 move |_| window::show(&app),
                 || {},
+                may_publish,
             );
         }
     }

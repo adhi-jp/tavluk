@@ -9,6 +9,8 @@ export function settingsForm({ values = {}, ...more }: Partial<Omit<Form, "value
     "agents.messages": "off", "agents.auto_send": true,
     "agents.claude_scroll_speed": 0, "agents.codex_scroll_speed": 0,
     "notifications.enabled": true, "notifications.agent_text": true,
+    "notifications.sound_volume": 40, "notifications.sound_question": false, "notifications.sound_blocked": false, "notifications.sound_done": false,
+    "notifications.sound_error": false, "notifications.sound_message": false,
     "notifications.ai.url": null, "notifications.ai.model": null, "notifications.ai.timeout": 10,
   };
   return {

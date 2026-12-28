@@ -17,9 +17,11 @@ import { createKeymap, type Keymap } from "./keys";
 const standardKeys = createKeymap({});
 const noticePairMs = 300;
 
+export type NoticeReceipt = { sequence: number; allowed: boolean };
+
 export type Notification = {
   state: boolean; label: string; text?: string; agentText?: string; answer?: string;
-  seen?: boolean; focused?: boolean;
+  seen?: boolean; focused?: boolean; receipt?: NoticeReceipt;
   status?: Status; kind?: Details["kind"]; heading?: "question";
 };
 
@@ -39,6 +41,7 @@ function canPair(message: Pick<Notification, "heading" | "text">, status: Status
 export interface Actions {
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true): void;
   focused: boolean;
+  readonly noticeReceipt?: NoticeReceipt;
   readonly locale?: Locale;
   readonly keymap: Keymap;
   looking(id: number): boolean;
@@ -93,9 +96,9 @@ export class Tab implements Receiver {
   private deadline?: number;
   private timer?: ReturnType<typeof setTimeout>;
   private output = new Output();
-  private answer?: { text: string };
+  private answer?: { text: string; receipt?: NoticeReceipt };
   private waiting?: { notice: Notification; pairOnly: boolean; timer: ReturnType<typeof setTimeout>; questions: Notification[] };
-  private watchedWait?: { focused: true; until: number };
+  private watchedWait?: { focused: true; receipt?: NoticeReceipt; until: number };
 
   constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
               private readonly entry?: Entry, private readonly actions?: Actions,
@@ -262,21 +265,22 @@ export class Tab implements Receiver {
 
   event(value: SessionEvent) {
     if ("state" in value) {
+      const receipt = this.actions?.noticeReceipt;
       const answer = this.answer?.text ? this.answer : undefined;
       const changed = value.state !== this.state;
       const questionWait = value.state === "blocked" && value.kind === "question";
       const upgraded = questionWait && canBecomeQuestion(this.state, this.kind);
-      const notify = upgraded || notifies(this.state, value.state, !!this.actions?.looking(this.key.id));
+      const notify = upgraded || notifies(this.state, value.state, !questionWait && !!this.actions?.looking(this.key.id));
       const splitAnswer = changed && value.state === "done" && !value.msg && !answer;
       const watchedEnd = !notify && !splitAnswer && (value.state === "done" || value.state === "error");
       const watched = this.watchedWait;
-      let firstWait: Pick<Notification, "focused"> | undefined =
+      let firstWait: Pick<Notification, "focused" | "receipt"> | undefined =
         upgraded && watched && performance.now() < watched.until ? watched : undefined;
       if (changed || upgraded) {
         this.watchedWait = undefined;
         if (!notify && canBecomeQuestion(value.state, value.kind)) {
           // A wait already visible in the terminal has no notification to pair.
-          this.watchedWait = { focused: true, until: performance.now() + noticePairMs };
+          this.watchedWait = { focused: true, receipt, until: performance.now() + noticePairMs };
         }
         this.stateNotice = undefined;
         const question = notify && questionWait && !value.msg ? this.waiting?.questions.pop() : undefined;
@@ -303,6 +307,7 @@ export class Tab implements Receiver {
         const pending = this.takeNotice();
         const message = pending?.notice;
         const notice: Notification = { state: true, label: label(value, this.locale), status: value.state, kind: value.kind,
+          receipt: firstWait ? firstWait.receipt : receipt,
           focused: firstWait?.focused || message?.focused || this.actions?.focused,
           seen: !notify || (splitAnswer && message?.seen) };
         if (pending && message?.text) this.join(notice, message.text, pending.questions, answer?.text);
@@ -310,17 +315,19 @@ export class Tab implements Receiver {
           const agentText = value.state === "blocked" ? blocked(value.msg, false) : value.msg;
           this.actions?.notify(this, { ...notice, agentText });
         } else if (value.state === "done" && answer) {
+          const mayWrite = !answer.receipt || (answer.receipt.allowed && answer.receipt.sequence === receipt?.sequence);
           this.actions?.notify(this, { ...notice,
-            answer: answer.text, agentText: tidy(answer.text, this.locale) || undefined });
+            answer: mayWrite ? answer.text : undefined, agentText: tidy(answer.text, this.locale) || undefined });
         } else this.waitForPair(notice);
       }
       if (changed || upgraded) this.actions?.stateChanged(this);
       this.git.stateChanged();
     } else if ("notice" in value) {
       const message = value.notice;
+      const receipt = this.actions?.noticeReceipt;
       const focused = this.actions?.focused;
       if (message.answer) {
-        this.answer = { text: message.text };
+        this.answer = { text: message.text, receipt };
         return;
       }
       if (!message.title) {
@@ -330,7 +337,7 @@ export class Tab implements Receiver {
         if (content.heading && !matches) {
           // Let a pending wait acquire the question kind. Otherwise
           // publish in arrival order so the older event cannot replace the newer toast.
-          const question = { state: false, label: "", focused, ...content };
+          const question = { state: false, label: "", focused, receipt, ...content };
           if (prior && !prior.notice.heading && (!prior.notice.state || prior.notice.status === "done"
             || canBecomeQuestion(prior.notice.status, prior.notice.kind))) {
             if (prior.questions.length === noticeLimit) prior.questions.shift();
@@ -349,7 +356,7 @@ export class Tab implements Receiver {
         }
       }
       this.flushNotice();
-      const notice = { state: false, label: message.title ?? "", text: message.text, focused };
+      const notice = { state: false, label: message.title ?? "", text: message.text, focused, receipt };
       if (message.title) this.actions?.notify(this, notice);
       else this.waitForPair(notice);
     } else if ("cwd" in value) {
@@ -423,11 +430,11 @@ export class Sessions {
       this.closing.get(entry.id), inherited));
   }
 
-  async connect() {
+  async connect(poll = ipc.poll) {
     await tick();
     // A retry shares the previous session's key until the page is reloaded.
     this.stream = new Stream(this.epoch, id => this.closing.has(id) ? undefined : this.get(id),
-      ipc, () => this.actions.locale ?? "ja");
+      { poll, ack: ipc.ack }, () => this.actions.locale ?? "ja");
     void this.stream.run(message => { this.streamFailure = message; });
   }
 

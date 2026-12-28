@@ -18,6 +18,8 @@ use std::{
 };
 use toml::Value;
 
+pub(crate) const SOUND_VOLUME_RANGE: std::ops::RangeInclusive<i64> = 0..=100;
+
 const FONTS: [&str; 6] = [
     fonts::CASCADIA_MONO,
     fonts::CONSOLAS,
@@ -55,6 +57,15 @@ pub struct Preset {
     pub directory: Option<String>,
 }
 
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct Sounds {
+    pub question: bool,
+    pub blocked: bool,
+    pub done: bool,
+    pub error: bool,
+    pub message: bool,
+}
+
 #[derive(Serialize, Debug, Clone)]
 pub struct Settings {
     pub app: App,
@@ -64,6 +75,8 @@ pub struct Settings {
     pub keys: BTreeMap<String, Vec<String>>,
     pub enabled: bool,
     pub agent_text: bool,
+    pub sounds: Sounds,
+    pub sound_volume: u8,
     #[serde(skip)]
     pub messages: Setting,
     #[serde(skip)]
@@ -219,6 +232,8 @@ impl Default for Settings {
             keys: BTreeMap::new(),
             enabled: true,
             agent_text: true,
+            sounds: Sounds::default(),
+            sound_volume: 40,
             messages: Setting::Off,
             auto_send: true,
             claude_scroll_speed: 0,
@@ -272,6 +287,12 @@ fn template_for(locale: Locale) -> String {
 [notifications]
 # enabled = true
 # agent_text = true   # {agent_text}
+# sound_volume = 40
+# sound_question = false
+# sound_blocked = false
+# sound_done = false
+# sound_error = false
+# sound_message = false
 
 # [notifications.ai]   # {ai}
 # url = "http://127.0.0.1:11434/v1"
@@ -574,6 +595,16 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                 }
                 ("notifications.enabled", Value::Boolean(b)) => result.enabled = *b,
                 ("notifications.agent_text", Value::Boolean(b)) => result.agent_text = *b,
+                ("notifications.sound_volume", Value::Integer(n))
+                    if SOUND_VOLUME_RANGE.contains(n) =>
+                {
+                    result.sound_volume = *n as u8
+                }
+                ("notifications.sound_question", Value::Boolean(b)) => result.sounds.question = *b,
+                ("notifications.sound_blocked", Value::Boolean(b)) => result.sounds.blocked = *b,
+                ("notifications.sound_done", Value::Boolean(b)) => result.sounds.done = *b,
+                ("notifications.sound_error", Value::Boolean(b)) => result.sounds.error = *b,
+                ("notifications.sound_message", Value::Boolean(b)) => result.sounds.message = *b,
                 ("agents.messages", Value::String(s)) => match s.as_str() {
                     "off" => result.messages = Setting::Off,
                     "group" => result.messages = Setting::Group,
@@ -732,6 +763,10 @@ impl Watcher {
 
     pub fn settings(&self) -> Settings {
         self.settings.clone()
+    }
+
+    pub(crate) fn current(&self) -> &Settings {
+        &self.settings
     }
 
     /// What the settings are with this text in the file.

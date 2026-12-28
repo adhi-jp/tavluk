@@ -2,7 +2,7 @@ import { agents } from "../../src-tauri/i18n/fixed.json";
 import { ipc } from "./ipc";
 import { displayText, isLocalizedText, type DisplayText, type LanguagePreference, type Messages } from "./language";
 import { actions, allowedKey, createKeymap, defaultKeys, keyName, readKey, type Action } from "./keys";
-import type { Change, Form, InstalledFont, OwnProfile, SettingKey, SettingValue } from "./settings";
+import { maxSoundVolume, soundKinds, type Change, type Form, type InstalledFont, type OwnProfile, type SettingKey, type SettingValue } from "./settings";
 import type { Workspace } from "./workspace.svelte";
 
 export const sections = ["general", "terminal", "newTab", "profiles", "notifications", "agents", "keys"] as const;
@@ -14,15 +14,18 @@ const settingKeys: SettingKey[] = [
   "notifications.ai.url", "notifications.ai.model", "notifications.ai.timeout", "agents.messages", "agents.auto_send",
   "agents.claude_scroll_speed", "agents.codex_scroll_speed",
   "update.auto",
+  "notifications.sound_volume",
+  ...soundKinds.map(kind => `notifications.sound_${kind}` as const),
 ];
 export type FontKey = "app.font_families" | "terminal.font_families";
 const fontKeys: FontKey[] = ["app.font_families", "terminal.font_families"];
-export type NumberKey = "terminal.font_size" | "terminal.line_height" | "terminal.scrollback" | "notifications.ai.timeout";
+export type NumberKey = "terminal.font_size" | "terminal.line_height" | "terminal.scrollback" | "notifications.ai.timeout" | "notifications.sound_volume";
 export const ranges: Record<NumberKey, { from: number; to: number; digits: 0 | 1 }> = {
   "terminal.font_size": { from: 6, to: 96, digits: 0 },
   "terminal.line_height": { from: 1, to: 3, digits: 1 },
   "terminal.scrollback": { from: 0, to: 1_000_000, digits: 0 },
   "notifications.ai.timeout": { from: 1, to: 120, digits: 0 },
+  "notifications.sound_volume": { from: 0, to: maxSoundVolume, digits: 0 },
 };
 const numbers = Object.keys(ranges) as NumberKey[];
 const isNumber = (key: string): key is NumberKey => key in ranges;
@@ -145,7 +148,11 @@ export class SettingsForm {
 
   // For the sample: a number that cannot be used does not count.
   number(key: NumberKey) {
-    return Number(this.wrongNumber(key) ? this.form!.values[key] : this.value(key));
+    return this.validNumber(key) ?? Number(this.form!.values[key]);
+  }
+
+  validNumber(key: NumberKey) {
+    if (this.form && !this.wrongNumber(key) && !this.wrong[key]) return Number(this.value(key));
   }
 
   set(key: SettingKey, value: SettingValue) {

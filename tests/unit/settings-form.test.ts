@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { render } from "svelte/server";
 import en from "../../src-tauri/i18n/en.json";
 import ja from "../../src-tauri/i18n/ja.json";
+import SettingsFields from "../../src/components/SettingsFields.svelte";
 import { ipc } from "../../src/lib/ipc";
 import { defaultKeys } from "../../src/lib/keys";
 import type { Form, Outcome } from "../../src/lib/settings";
@@ -119,6 +121,7 @@ test.each([
   ["terminal.line_height", ["", "0.9", "3.1"], ["1.25", "3"]],
   ["terminal.scrollback", ["", "-1", "1000001", "0.5"], ["0", "1000000"]],
   ["notifications.ai.timeout", ["", "0", "121"], ["1", "120"]],
+  ["notifications.sound_volume", ["", "-1", "101", "40.5"], ["0", "100"]],
 ] as const)("%s is checked before anything is sent", async (key, wrong, right) => {
   const t = await open();
   for (const value of wrong) {
@@ -135,6 +138,39 @@ test.each([
     t.answer();
     await t.form.save();
     expect(t.sent().values).toEqual({ [key]: Number(value) });
+  }
+});
+
+test("the draft sound volume can be read for a preview before it takes effect on save", async () => {
+  const key = "notifications.sound_volume";
+  const t = await open(settingsForm({ stamps: { [key]: "1" } }));
+  expect(t.form.validNumber(key)).toBe(40);
+  t.form.set(key, "");
+  expect(t.form.validNumber(key)).toBeUndefined();
+  t.form.set(key, "58");
+  expect(t.form.validNumber(key)).toBe(58);
+  expect(t.ws.settings.sound_volume).toBe(40);
+  t.answer({ saved: { ...t.ws.settings, sound_volume: 58 } });
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: { [key]: 58 }, stamps: t.stamps });
+  expect(t.ws.settings.sound_volume).toBe(58);
+});
+
+test.each(["en", "ja"] as const)("the %s notification volume control offers one preview only for a positive volume", async locale => {
+  const { form, ws } = await open();
+  ws.language = { locale, preference: locale };
+  form.section = "notifications";
+  const preview = () => render(SettingsFields, { props: { form, ws } }).body;
+  const buttons = (body: string) => body.match(/<button\b[^>]*class="sound-sample\b[^>]*>/g);
+  const body = preview();
+  expect(body).toContain(ws.words.settingNames["notifications.sound_volume"]);
+  expect(body).toContain(ws.words.zeroSoundVolume);
+  expect(body).toContain(ws.words.playSoundSample);
+  expect(buttons(body)).toHaveLength(1);
+  expect(buttons(body)?.[0]).not.toContain("disabled");
+  for (const value of ["", "0", "1.5", "101"]) {
+    form.set("notifications.sound_volume", value);
+    expect(buttons(preview())?.[0], value).toContain("disabled");
   }
 });
 

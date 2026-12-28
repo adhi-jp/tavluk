@@ -1,6 +1,11 @@
 use crate::language::{Locale, Text, text};
 use crate::layout::Bounds;
-use std::{sync::Mutex, thread, time::Duration};
+use crate::pty::Sessions;
+use std::{
+    sync::{Arc, Mutex},
+    thread,
+    time::Duration,
+};
 use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, WebviewWindow,
     Window, WindowEvent,
@@ -67,7 +72,11 @@ pub fn on_event(window: &Window, event: &WindowEvent) {
                 ))
                 .show(move |exit| {
                     if exit {
-                        let _ = window.destroy();
+                        let sessions = window.state::<Arc<Sessions>>();
+                        sessions.transport.set_native_exit(true);
+                        if window.destroy().is_err() {
+                            sessions.transport.set_native_exit(false);
+                        }
                     }
                     window.state::<Mutex<Requests>>().lock().unwrap().asking = false;
                 });

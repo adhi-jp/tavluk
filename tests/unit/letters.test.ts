@@ -328,7 +328,8 @@ test.each([false, true])("incoming letters leave notifications and attention unc
   expect(ws.notices.unread).toBe(Number(waiting));
   expect(ws.sessions.tabs.map(t => t.unread)).toEqual([waiting, false]);
   expect(ws.nextAttention?.id).toBe(next);
-  expect(ipc.notice).toHaveBeenCalledTimes(Number(waiting));
+  expect(ipc.notice).not.toHaveBeenCalled();
+  expect(ws.notices.cards.map(card => card.kind)).toEqual(waiting ? ["blocked"] : []);
   expect(ipc.keepNotices).toHaveBeenCalledTimes(Number(waiting));
 });
 

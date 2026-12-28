@@ -23,16 +23,35 @@ async fn blocking<T: Send + 'static>(
     spawn_blocking(task).await.map_err(|e| e.to_string())?
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    #[serde(flatten)]
+    attached: Attached,
+    toast_owners: Vec<crate::notify::AttachedToastOwner>,
+}
+
 #[tauri::command]
-pub async fn pty_attach(app: App<'_>, projects: ProjectState<'_>) -> Result<Attached, String> {
+pub async fn pty_attach(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    data: Data<'_>,
+) -> Result<Attachment, String> {
     let app = app.inner().clone();
     let projects = projects.inner().clone();
+    let data = data.inner().clone();
     blocking(move || {
         let attached = app.attach();
         if let Some(images) = projects.images.get() {
             images.clear();
         }
-        Ok(attached)
+        // Snapshot after advancing the epoch and releasing the transport lock.
+        let toasts = data.toasts.lock().unwrap();
+        app.transport.check(attached.epoch)?;
+        Ok(Attachment {
+            attached,
+            toast_owners: toasts.owners(),
+        })
     })
     .await
 }
@@ -112,9 +131,13 @@ pub async fn pty_poll(
     epoch: u32,
     last_batch: u32,
     totals: Vec<Total>,
+    resume_exit_sequence: Option<u32>,
 ) -> Result<Response, InvokeError> {
     let transport = app.transport.clone();
     spawn_blocking(move || {
+        if let Some(sequence) = resume_exit_sequence {
+            transport.set_page_exit(epoch, sequence, false);
+        }
         transport
             .poll_text(epoch, last_batch, &totals)
             .map(Response::new)
@@ -192,6 +215,11 @@ pub fn acknowledge_close(
     id: u32,
 ) -> bool {
     state.lock().unwrap().acknowledge_close(id)
+}
+
+#[tauri::command]
+pub fn set_exit_accepted(app: App<'_>, epoch: u32, sequence: u32, accepted: bool) {
+    app.transport.set_page_exit(epoch, sequence, accepted);
 }
 
 #[tauri::command]
@@ -553,8 +581,24 @@ pub async fn open_web(url: String) -> Result<(), String> {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Notice {
     pub lines: Vec<String>,
+    pub owner: crate::notify::ToastOwner,
+    pub exit_sequence: u32,
+    pub resume_exit_sequence: Option<u32>,
+    #[serde(default)]
+    pub agent_text: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum NoticeReply {
+    Route(Option<&'static str>),
+    Resync {
+        route: Option<&'static str>,
+        resumed: bool,
+    },
 }
 
 #[tauri::command]
@@ -570,10 +614,28 @@ pub async fn write_notice(data: Data<'_>, answer: String) -> Result<Option<Strin
 #[tauri::command]
 pub async fn notify_tab(
     app: AppHandle,
+    sessions: App<'_>,
     data: Data<'_>,
+    epoch: u32,
     id: u32,
+    group: crate::notify::ToastGroup,
     notice: Option<Notice>,
-) -> Result<(), String> {
+) -> Result<NoticeReply, String> {
     let data = data.inner().clone();
-    blocking(move || data.notify(app, id, notice)).await
+    let transport = sessions.transport.clone();
+    blocking(move || {
+        let resumed = notice.as_ref().and_then(|n| {
+            n.resume_exit_sequence.map(|sequence| {
+                sequence == n.exit_sequence && transport.set_page_exit(epoch, sequence, false)
+            })
+        });
+        let route = data.notify(app, &transport, epoch, id, group, notice)?;
+        Ok(
+            resumed.map_or(NoticeReply::Route(route), |resumed| NoticeReply::Resync {
+                route,
+                resumed,
+            }),
+        )
+    })
+    .await
 }

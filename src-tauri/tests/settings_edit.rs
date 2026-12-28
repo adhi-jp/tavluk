@@ -282,6 +282,12 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
         "agents.codex_scroll_speed": 3,
         "notifications.enabled": false,
         "notifications.agent_text": false,
+        "notifications.sound_volume": 73,
+        "notifications.sound_question": true,
+        "notifications.sound_blocked": true,
+        "notifications.sound_done": true,
+        "notifications.sound_error": true,
+        "notifications.sound_message": true,
         "notifications.ai.url": "https://example.invalid/v1",
         "notifications.ai.model": "qwen",
         "notifications.ai.timeout": 30,
@@ -303,7 +309,10 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
             "[agents]",
             "messages = \"group\"\nauto_send = false\nclaude_scroll_speed = 5\ncodex_scroll_speed = 3\n",
         ),
-        ("[notifications]", "enabled = false\nagent_text = false\n"),
+        (
+            "[notifications]",
+            "enabled = false\nagent_text = false\nsound_volume = 73\nsound_question = true\nsound_blocked = true\nsound_done = true\nsound_error = true\nsound_message = true\n",
+        ),
     ] {
         expected = below(&expected, header, lines);
     }
@@ -311,7 +320,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     let ai = "url = \"https://example.invalid/v1\"\nmodel = \"qwen\"\ntimeout = 30\n";
     assert_eq!(screen.text(), format!("{expected}{section}{ai}"));
     assert_eq!(json!(outcome.form.values), all);
-    assert_eq!(outcome.form.set.len(), 17);
+    assert_eq!(outcome.form.set.len(), 23);
 
     let mut nothing = all;
     nothing

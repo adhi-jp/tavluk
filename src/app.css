@@ -218,16 +218,36 @@ nav .language select {
 }
 @keyframes turn { to { transform: rotate(360deg); } }
 main { min-width: 0; flex: 1; position: relative; display: grid; place-items: center; }
-section { position: absolute; inset: 8px 0 6px 10px; }
+main > section { position: absolute; inset: 8px 0 6px 10px; }
 .hidden { visibility: hidden; pointer-events: none; }
 .host { width: 100%; height: 100%; }
 .empty { display: grid; place-items: center; color: var(--secondary); gap: 10px; }
 .empty button { color: var(--text); }
-#notices { inset: 0; overflow-y: auto; scrollbar-gutter: stable; container-type: inline-size; padding: 18px 16px; }
+/* Keep the last history actions reachable even while a reply is open. */
+main:has(> #notices) {
+  min-height: 0;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  place-items: stretch;
+}
+#notices {
+  position: relative;
+  inset: 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  container-type: inline-size;
+  padding: 18px 16px;
+}
+#notices + .overlays:has(.bottom-cards > * > *) {
+  position: static;
+  margin: 6px 6px 6px 10px;
+  min-height: 0;
+  max-height: 60vh;
+}
 #notices > * { max-width: 860px; margin-inline: auto; }
 #notices header { padding: 0 0 10px; flex-wrap: wrap; }
 #notices h2 { margin: 0; }
-#notices .notice-group { position: static; margin-top: 16px; }
+#notices .notice-group { margin-top: 16px; }
 #notices h3 { margin: 0; font-size: 14px; font-weight: 600; }
 #notices .notice-empty { margin: 8px 0; color: var(--secondary); font-size: 12px; }
 #notices .waiting {
@@ -372,11 +392,29 @@ input, select {
 .menu hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--line); }
 .menu button { display: block; width: 100%; text-align: left; padding: 5px 12px; }
 .problem { margin-top: 10px; color: var(--error); }
-.messages {
-  position: absolute; inset: auto 12px 10px;
-  z-index: 2; max-height: 40vh; overflow: auto;
+.overlays {
+  --hint-max: 35vh;
+  position: absolute; inset: 6px 6px 6px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  pointer-events: none;
 }
-.messages:has([role="alert"]) + .link-target { top: 6px; bottom: auto; }
+.bottom-cards {
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 6px 6px 6px 2px;
+  gap: 6px;
+}
+/* Leave room for a wrapped hint so a card cannot move under the pointer
+   and cancel the hover. The terminal itself always keeps its full height. */
+main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-max) - 12px); }
+.messages { min-height: 34px; max-height: 40vh; overflow: auto; pointer-events: auto; }
+/* The alert blocks leave whitespace even when no elements are present. */
+.messages:not(:has(> *)) { display: none; }
+.bottom-cards:has(> * > *) + .link-target { order: -1; }
 .messages [role="alert"] {
   gap: 10px;
   justify-content: space-between;
@@ -389,12 +427,11 @@ input, select {
   overflow-wrap: anywhere;
 }
 .link-target {
-  position: absolute;
-  bottom: 6px;
-  left: 10px;
+  flex: none;
+  align-self: flex-start;
   z-index: 3;
-  max-width: calc(100% - 16px);
-  max-height: 35vh;
+  max-width: 100%;
+  max-height: var(--hint-max);
   overflow: hidden;
   overflow-wrap: anywhere;
   pointer-events: none;

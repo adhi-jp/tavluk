@@ -1,16 +1,17 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { ipc, type Checked, type CommitReport, type Directory, type Location,
-  type Shell, type Status, type Toast, type Update } from "./ipc";
+  type Shell, type Status, type Toast, type ToastGroup, type ToastOwner as WindowsToastOwner, type Update } from "./ipc";
 import { Letters, type Letter, type LetterSide } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
-import { tidy } from "./notice-text";
+import { NoticeSound } from "./notice-sound";
+import { isQuestion, tidy } from "./notice-text";
 import { classifyTarget, isCommitToken } from "./links";
 import { Previews } from "./preview.svelte";
 import { Search } from "./search.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
-import { label, next } from "./attention";
-import { defaults, type Preset, type Settings, type SettingsWarning } from "./settings";
+import { next } from "./attention";
+import { defaultSoundVolume, defaults, soundKinds, type Preset, type Settings, type SettingsWarning, type SoundKind } from "./settings";
 import type { Section } from "./settings-form.svelte";
 import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
@@ -36,6 +37,23 @@ export type View = Tool | "image";
 type Alert = { id: string; text: string };
 type AlertMessage = { id: string; contents: DisplayText } | { id: string; operation: OperationMessage };
 type AlertSource = "message" | "startup" | "layout" | "language";
+type ToastOwner = { status: Status | "message" | "unknown"; entry?: number };
+type QueuedToast = { value: Toast; entry: Notice; fallback?: Notice; agentText: boolean };
+type TabToasts = {
+  // One serial sender per tab. A null item withdraws only its own group.
+  queue: Map<ToastGroup, QueuedToast | null>;
+  sending?: { group: ToastGroup; entry?: Notice };
+  delivered: Map<ToastGroup, ToastOwner>;
+};
+
+function toastGroup(status?: Status): ToastGroup {
+  return status === "blocked" || status === "error" ? "waits" : "tabs";
+}
+
+function queuedQuestion(queued?: QueuedToast | null) {
+  return queued && isQuestion(queued.entry) ? queued.entry : queued?.fallback;
+}
+
 const lettersAlertId = "letters";
 const emptyAiReply = Symbol();
 
@@ -56,6 +74,8 @@ export class Workspace implements Actions {
   layout = $state<Layout>(initial(this.locale));
   settings = $state<Settings>({
     app: { font_families: [] }, terminal: defaults, new_tab: { shell: "powershell", directory: "~" }, profiles: [], enabled: true, agent_text: true,
+    sounds: { question: false, blocked: false, done: false, error: false, message: false },
+    sound_volume: defaultSoundVolume,
     auto_update: true, ai: null, keys: {}, errors: [],
   });
   keymap = $derived(createKeymap(this.settings.keys));
@@ -63,6 +83,7 @@ export class Workspace implements Actions {
   font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
   sessions = new Sessions(this);
   notices = new Notices();
+  private noticeSound = new NoticeSound();
   tabs = $derived(entries(this.layout));
   active = $derived(this.tabs.find(t => t.id === this.layout.active));
   private visited = new SvelteSet<number>();
@@ -71,7 +92,14 @@ export class Workspace implements Actions {
   ready = $state(false);
   pendingUpdate = $state.raw<Update | null>(null);
   update = $derived(this.ready && this.settings.auto_update ? this.pendingUpdate : null);
-  quitting = $state(false);
+  private checkingExit = $state(false);
+  private exitAccepted = $state(false);
+  private exitSequence = 0;
+  private exitRelease?: { epoch: number; sequence: number };
+  get quitting() { return this.checkingExit || this.exitAccepted; }
+  set quitting(value: boolean) { this.exitAccepted = value; }
+  get acceptsNotifications() { return !this.exitAccepted && !this.stopped; }
+  get noticeReceipt() { return { sequence: this.exitSequence, allowed: this.acceptsNotifications && this.settings.enabled }; }
   focused = $state(false);
   private alertMessages = $state.raw<AlertMessage[]>([]);
   private messageAlerts = $derived(this.alertMessages.map(alert => ({
@@ -99,10 +127,7 @@ export class Workspace implements Actions {
   private noticeFailed = false;
   private writing = new Set<number>();
   private writingState = { failed: false };
-  private toasts = new Map<number, Toast | null>();
-  // If a queued state is cancelled, only an unseen message may stay in Windows.
-  private sending = new Map<number, "message" | "remove" | "empty">();
-  private notified = new Map<number, Status | "message">();
+  private toasts = new Map<number, TabToasts>();
   private readError: SettingsWarning | null = null;
   private stopped = false;
 
@@ -327,7 +352,10 @@ export class Workspace implements Actions {
   private apply(settings: Settings, readError = this.readError) {
     this.writingState = { failed: false };
     if (settings.terminal.font_size !== this.settings.terminal.font_size) this.size = undefined;
-    if (!settings.enabled) for (const id of this.notified.keys()) this.dismiss(id);
+    if (!settings.enabled) {
+      this.notices.clearCards();
+      this.dismissNotices();
+    }
     const keyWarnings = createKeymap(settings.keys).problems.map(problem => ({
       en: keyProblem(problem, messages.en), ja: keyProblem(problem, messages.ja),
     }));
@@ -370,6 +398,9 @@ export class Workspace implements Actions {
     try {
       const attached = await ipc.attach();
       if (this.stopped) return;
+      this.exitRelease = undefined;
+      this.exitSequence = 0;
+      this.exitAccepted = false;
       this.sessions.epoch = attached.epoch;
       const [data] = await Promise.all([ipc.desktop(), this.letters.refresh()]);
       if (this.stopped) return;
@@ -383,23 +414,23 @@ export class Workspace implements Actions {
       this.nextGroup = Math.max(this.nextGroup, data.retained.group + 1);
       for (const g of this.layout.groups) this.nextGroup = Math.max(this.nextGroup, g.id + 1);
       for (const t of this.tabs) this.nextId = Math.max(this.nextId, t.id + 1);
-      this.notices.restore(attached.epoch, data.notices);
+      const toastOwners = attached.toastOwners ?? [];
+      const lastToastId = Math.max(0, ...toastOwners.map(owner => owner.entry));
+      this.notices.restore(attached.epoch, data.notices, lastToastId);
       for (const old of attached.sessions) {
         const id = old.key.id;
         this.sessions.start(this.tabs.find(t => t.id === id)!, old);
-        const state = this.notices.list.find(n => n.tab === id && n.state);
-        const latest = this.notices.list.find(n => n.tab === id);
-        // A later message can replace a completion, but never a request or error.
-        this.notified.set(id, "message");
+        const state = this.notices.list.find(n => n.tab === id && n.state &&
+          (n.generation === undefined || n.generation === old.key.generation));
         if (state?.unread && state.status === old.state && !(old.exited && old.state === "blocked")) {
           this.sessions.get(id)!.stateNotice = state.id;
-          if (old.state !== "done" || latest === state) this.notified.set(id, old.state);
         }
       }
+      this.restoreToastOwners(toastOwners);
       for (const n of this.notices.list) this.nextId = Math.max(this.nextId, n.tab + 1);
       this.saver = new Saver(attached.epoch, error => this.reportWarning(error, "layout"));
       this.seen();
-      await this.sessions.connect();
+      await this.sessions.connect(this.poll);
       this.ready = true;
       this.interval = setInterval(() => { void this.check(); }, 1000);
       this.gitInterval = setInterval(() => {
@@ -425,10 +456,13 @@ export class Workspace implements Actions {
 
   stop() {
     this.stopped = true;
+    this.exitRelease = undefined;
     clearInterval(this.interval);
     clearInterval(this.gitInterval);
     this.letters.stop();
     this.clearCommit();
+    this.notices.clearCards();
+    this.noticeSound.stop();
     this.search.close();
     this.previews.stop();
     this.saver?.stop();
@@ -442,9 +476,33 @@ export class Workspace implements Actions {
   seen(explicit = false) {
     const id = this.layout.active;
     if (id === null || !this.looking(id)) return;
-    this.sessions.get(id)?.seen(explicit);
+    const tab = this.sessions.get(id);
+    const queued = !explicit && tab && !tab.exited ? this.toasts.get(id)?.queue : undefined;
+    const questions = queued ? Array.from(queued.values(), queuedQuestion) : [];
+    tab?.seen(explicit);
     this.notices.read(id, explicit);
     this.dismiss(id);
+    for (const question of questions) {
+      if (question && this.canDeliverQuestion(question)) this.showForeground(question);
+    }
+  }
+
+  unlockNoticeSound = (event: Event, enabling = false) => {
+    if (!event.isTrusted) return;
+    if (enabling || (this.settings.enabled && soundKinds.some(kind => this.settings.sounds[kind]))) {
+      this.noticeSound.unlock();
+    }
+  };
+
+  previewNoticeSound(event: Event, volume: number | undefined, current: () => boolean) {
+    if (event.isTrusted) {
+      return this.noticeSound.preview(volume, () => this.focused && !this.quitting && !this.stopped && current());
+    }
+  }
+
+  private playNoticeSound(kind: SoundKind) {
+    const { enabled, sounds, sound_volume } = this.settings;
+    if (this.focused && enabled && sounds[kind] && sound_volume > 0) this.noticeSound.play(kind, sound_volume);
   }
 
   readAllNotices() {
@@ -452,75 +510,215 @@ export class Workspace implements Actions {
     for (const tab of this.sessions.tabs) {
       if (typeof tab.stateNotice === "number") tab.stateNotice = undefined;
     }
-    for (const id of this.notified.keys()) this.dismiss(id);
+    this.dismissNotices();
     this.notices.read();
   }
 
   stateChanged(tab: Tab) {
     const id = tab.key.id;
     this.visited.delete(id);
-    const owner = this.notified.get(id);
-    if (owner && owner !== "message" && (owner !== tab.state || tab.exited)) this.cancelState(id);
+    if (tab.state === "working") this.notices.startTurn(id);
+    // A watched end can leave no history row. A joined end can publish earlier questions after its row.
+    else if ((tab.state === "done" || tab.state === "error") && tab.stateNotice !== "pending") {
+      this.notices.startTurn(id, tab.stateNotice);
+    }
+    this.notices.withdrawCards(id, tab.exited ? undefined : tab);
+    const toasts = this.toasts.get(id);
+    if (!toasts) return;
+    for (const [group, queued] of toasts.queue) {
+      if (!queued?.entry.state || queued.entry.id === tab.stateNotice) continue;
+      toasts.queue.delete(group);
+      // A completion cancelled before dispatch never replaced this question.
+      if (queued.fallback && this.canDeliverQuestion(queued.fallback)) this.showNotice(queued.fallback);
+    }
+    void this.sendNotices(id, toasts);
+  }
+
+  private tabToasts(id: number): TabToasts {
+    let toasts = this.toasts.get(id);
+    if (!toasts) {
+      toasts = { queue: new Map(), delivered: new Map() };
+      this.toasts.set(id, toasts);
+    }
+    return toasts;
+  }
+
+  private restoreToastOwners(owners: WindowsToastOwner[]) {
+    for (const { id, generation, entry, status } of owners) {
+      this.nextId = Math.max(this.nextId, id + 1);
+      const tab = this.sessions.get(id);
+      const row = this.notices.list.find(n => n.id === entry && n.tab === id && n.generation === generation &&
+        n.state === (status !== undefined) && n.status === status);
+      // An accepted state notification can outlive its saved history row.
+      const mark = typeof tab?.stateNotice === "number" ? tab.stateNotice : undefined;
+      const owner = status ? { status, entry: row?.id ?? mark } : { status: "message" as const };
+      const toasts = this.tabToasts(id);
+      const group = toastGroup(status);
+      toasts.delivered.set(group, owner);
+      if (!this.settings.enabled || row?.unread === false || (status && tab?.key.generation !== generation)) {
+        toasts.queue.set(group, null);
+      }
+    }
+    for (const [id, toasts] of this.toasts) void this.sendNotices(id, toasts);
   }
 
   notificationError = () => {
-    if (this.noticeFailed) return;
+    if (!this.acceptsNotifications || this.noticeFailed) return;
     this.noticeFailed = true;
     this.reportOperation({ key: "noticesFailed" });
   };
 
-  private notice(id: number, value: Toast | null) {
-    // A fast producer can change state faster than Windows displays toasts.
-    this.toasts.set(id, value);
-    if (!this.sending.has(id)) void this.sendNotices(id);
+  private hasUrgentToast(id: number) {
+    const toasts = this.toasts.get(id);
+    const tab = this.sessions.get(id);
+    if (!toasts || !tab || toastGroup(tab.state) !== "waits" || (tab.state === "blocked" && tab.exited)) return false;
+    const queued = toasts.queue.get("waits");
+    if (queued !== undefined) return !!queued;
+    if (toasts.sending?.group === "waits") return !!toasts.sending.entry;
+    const owner = toasts.delivered.get("waits");
+    return !!owner && owner.status !== "unknown";
   }
 
-  private async sendNotices(id: number) {
-    while (this.toasts.has(id)) {
-      const value = this.toasts.get(id) ?? null;
-      this.toasts.delete(id);
-      const owner = this.notified.get(id);
-      if (value && owner === "done" && this.focused) {
-        this.cancelState(id);
+  private obsoleteToast(owner: ToastOwner, tab: Tab | undefined) {
+    return owner.status !== "message" && owner.status !== "unknown" &&
+      (!tab || owner.status !== tab.state || owner.entry !== tab.stateNotice ||
+        (owner.status === "blocked" && tab.exited));
+  }
+
+  private async sendNotices(id: number, toasts: TabToasts) {
+    if (toasts.sending) return;
+    const { queue, delivered } = toasts;
+    while (true) {
+      // A foreground route, or an obsolete queued alert, can leave the previous
+      // Windows toast untouched. Only withdraw it if it is a stale state.
+      const stale = Array.from(delivered).find(([key, owner]) =>
+        !queue.has(key) && this.obsoleteToast(owner, this.sessions.get(id)));
+      const group = stale?.[0] ?? queue.keys().next().value;
+      if (!group) break;
+      const { value, entry, fallback, agentText } = queue.get(group) ?? { value: null };
+      queue.delete(group);
+      if (entry && (!this.acceptsNotifications || !this.settings.enabled)) continue;
+      const epoch = this.sessions.epoch;
+      const exitSequence = this.exitSequence;
+      toasts.sending = { group, entry };
+      const restoreQuestion = () => {
+        if (!fallback || !this.canDeliverQuestion(fallback)) return;
+        const next = queue.get(group);
+        if (next === undefined) this.showNotice(fallback);
+        else if (next?.entry.status === "done") next.fallback ??= fallback;
+      };
+      if (agentText && !this.settings.agent_text) {
+        restoreQuestion();
         continue;
       }
-      this.sending.set(id, !value ? "empty" : owner === "message" ? "message" : "remove");
-      try { await ipc.notice(id, value); }
-      catch {
-        this.sending.set(id, "empty");
-        if (!this.toasts.has(id)) this.notified.delete(id);
-        this.notificationError();
+      if (entry && this.focused) {
+        if (fallback && this.canDeliverQuestion(fallback)) this.showForeground(fallback);
+        this.showForeground(entry);
+        continue;
+      }
+      try {
+        if (entry?.heading === "question") {
+          const stored = await this.notices.recorded(entry);
+          if (epoch !== this.sessions.epoch || exitSequence !== this.exitSequence || !this.canDeliverQuestion(entry)) continue;
+          if (!stored) this.notificationError();
+          if (this.focused) {
+            this.showForeground(entry);
+            continue;
+          }
+        }
+        const owner = entry?.generation === undefined ? undefined : {
+          generation: entry.generation,
+          entry: entry.id,
+          status: entry.state ? entry.status : undefined,
+        };
+        const pendingRelease = this.exitRelease;
+        const release = entry && pendingRelease?.epoch === epoch && pendingRelease.sequence === exitSequence
+          ? pendingRelease : undefined;
+        const reply = await ipc.notice(id, value, {
+          epoch, owner, group: group === "tabs" ? undefined : group,
+          ...(entry && exitSequence ? { exitSequence } : {}),
+          ...(agentText ? { agentText } : {}),
+          ...(release && { resumeExitSequence: release.sequence }),
+        });
+        let route;
+        if (reply && typeof reply === "object") {
+          if (reply.resumed && this.exitRelease === release) this.exitRelease = undefined;
+          route = reply.route;
+        } else route = reply;
+        if (route === "suppressed" || epoch !== this.sessions.epoch) continue;
+        if (entry && (route === "foreground" || route === "content-hidden")) {
+          if (exitSequence !== this.exitSequence) continue;
+          if (route === "content-hidden" || (agentText && !this.settings.agent_text)) {
+            restoreQuestion();
+            continue;
+          }
+          if (fallback && this.canDeliverQuestion(fallback)) this.showForeground(fallback);
+          this.showForeground(entry);
+          continue;
+        }
+        if (route !== "failed") {
+          if (entry) delivered.set(group, { status: entry.status ?? "message", entry: entry.id });
+          else delivered.delete(group);
+          continue;
+        }
+        // Only a failed display guarantees that the previous Windows owner is intact.
+        if (!value) delivered.set(group, { status: "unknown" });
+      } catch {
+        if (epoch !== this.sessions.epoch || (entry && exitSequence !== this.exitSequence)) continue;
+        delivered.set(group, { status: "unknown" });
+      }
+      if (entry && exitSequence !== this.exitSequence) continue;
+      this.notificationError();
+      if (fallback && exitSequence === this.exitSequence && !queue.has(group) && this.canDeliverQuestion(fallback)) {
+        this.showNotice(fallback);
       }
     }
-    this.sending.delete(id);
+    toasts.sending = undefined;
+    if (!delivered.size) this.toasts.delete(id);
   }
 
   notify(tab: Tab, notice: Notification) {
     const entry = this.tabs.find(t => t.id === tab.key.id);
     if (!entry) return;
     const { state, status, kind, heading } = notice;
-    const unread = !notice.seen && !this.looking(entry.id);
+    const unread = !notice.seen && (isQuestion(notice) || !this.looking(entry.id));
     const text = notice.text ?? (this.settings.agent_text ? notice.agentText : undefined);
     const added = this.notices.add({
-      tab: entry.id, name: entry.name, label: notice.label,
+      tab: entry.id, generation: tab.key.generation, name: entry.name, label: notice.label,
       text: text ?? "", unread, state, status, kind, heading,
     });
     if (state) {
       if (tab.stateNotice !== "pending") return;
       tab.stateNotice = unread ? added.id : undefined;
     }
-    if (!unread || !this.settings.enabled || this.quitting) return;
-    const owner = this.notified.get(entry.id);
-    if (!state && (owner === "blocked" || owner === "error")) return;
-    const quiet = state && tab.state === "done" && (notice.focused || this.focused);
+    if (!unread || !this.settings.enabled || !this.acceptsNotifications ||
+        (notice.receipt && (!notice.receipt.allowed || notice.receipt.sequence !== this.exitSequence))) return;
+    // Preserve the original event in history. During pairing a live wait can
+    // acquire a more specific kind without starting a second wait.
+    const alert = status === "blocked" && tab.state === status && tab.kind !== kind
+      ? { ...added, kind: tab.kind } : added;
+    const foreground = !!notice.focused || this.focused;
+    if (foreground) this.showForeground(alert);
     if (text && notice.answer && this.settings.ai && this.settings.agent_text && !this.writing.has(entry.id)) {
-      void this.writeNotice(added, notice.answer, quiet);
-    } else if (!quiet) this.showNotice(tab, added);
+      void this.writeNotice(added, notice.answer, foreground);
+    } else if (!foreground) this.showNotice(alert, undefined, notice.text === undefined && !!notice.agentText && !!text);
   }
 
-  private async writeNotice(entry: Notice, answer: string, quiet: boolean) {
+  private showForeground(entry: Notice) {
+    if (!this.settings.enabled || !this.acceptsNotifications) return;
+    const tab = this.sessions.get(entry.tab);
+    if (!tab || tab.key.generation !== entry.generation || (entry.state && tab.stateNotice !== entry.id)) return;
+    if (!entry.state && entry.heading !== "question") {
+      if (this.hasUrgentToast(entry.tab) || this.notices.hasUrgentCard(entry.tab)) return;
+    }
+    const kind = this.notices.showCard(entry);
+    if (kind) this.playNoticeSound(kind);
+  }
+
+  private async writeNotice(entry: Notice, answer: string, foreground: boolean) {
     this.writing.add(entry.tab);
     const state = this.writingState;
+    const exitSequence = this.exitSequence;
     let generated = "";
     try {
       const result = await ipc.writeNotice(answer);
@@ -539,32 +737,47 @@ export class Workspace implements Actions {
     } finally {
       this.writing.delete(entry.tab);
     }
-    if (quiet || this.focused || !this.settings.enabled || this.quitting || this.stopped) return;
+    if (foreground || !this.settings.enabled || !this.acceptsNotifications || exitSequence !== this.exitSequence) return;
     const tab = this.sessions.get(entry.tab);
-    if (tab?.stateNotice === entry.id && this.notices.list.find(n => n.tab === entry.tab)?.id === entry.id) {
-      this.showNotice(tab, entry, generated);
+    if (tab?.stateNotice === entry.id && this.notices.latestTabNotice(entry.tab)?.id === entry.id) {
+      this.showNotice(entry, generated, true);
     }
   }
 
-  private showNotice(tab: Tab, entry: Notice, generated?: string) {
-    const title = generated ? this.words.generatedNotice : entry.state ? label(tab, this.locale) : noticeLabel(entry, this.locale);
-    const body = generated || entry.text || this.notices.latestText(entry.tab);
-    this.notified.set(entry.tab, entry.state ? tab.state : "message");
-    this.notice(entry.tab, { lines: [entry.name, title, body ?? ""].filter(Boolean) });
+  private showNotice(entry: Notice, generated?: string, agentText = false) {
+    if (agentText && !this.settings.agent_text) return;
+    if (this.focused) return this.showForeground(entry);
+    if (!entry.state && entry.heading !== "question" && this.hasUrgentToast(entry.tab)) return;
+    const title = generated ? this.words.generatedNotice : noticeLabel(entry, this.locale);
+    const body = generated || entry.text || this.notices.latestText(entry);
+    const value = { lines: [entry.name, title, body ?? ""].filter(Boolean) };
+    const toasts = this.tabToasts(entry.tab);
+    const group = toastGroup(entry.status);
+    const fallback = entry.status === "done" ? queuedQuestion(toasts.queue.get(group)) : undefined;
+    toasts.queue.set(group, { value, entry, fallback, agentText });
+    void this.sendNotices(entry.tab, toasts);
   }
 
-  private cancelState(id: number) {
-    if (this.sending.get(id) !== "message") return this.dismiss(id);
-    this.toasts.delete(id);
-    this.notified.set(id, "message");
+  private canDeliverQuestion(entry: Notice) {
+    return this.acceptsNotifications && this.settings.enabled &&
+      this.sessions.get(entry.tab)?.key.generation === entry.generation &&
+      this.notices.list.some(n => n.id === entry.id && n.unread);
   }
 
   private dismiss(id: number) {
-    if (!this.notified.delete(id)) return;
-    const prior = this.sending.get(id);
-    if (prior === "message") this.sending.set(id, "remove");
-    if (prior === "empty") this.toasts.delete(id);
-    else this.notice(id, null);
+    const toasts = this.toasts.get(id);
+    if (!toasts) return;
+    const { queue, delivered, sending } = toasts;
+    queue.clear();
+    for (const group of delivered.keys()) {
+      if (sending?.group !== group) queue.set(group, null);
+    }
+    if (sending?.entry) queue.set(sending.group, null);
+    void this.sendNotices(id, toasts);
+  }
+
+  private dismissNotices() {
+    for (const id of this.toasts.keys()) this.dismiss(id);
   }
 
   failed(tab: Tab, error: unknown, droppedInput: boolean) {
@@ -876,7 +1089,7 @@ export class Workspace implements Actions {
     const current = () => this.tabs.some(t => t.id === entry.id) && this.sessions.get(entry.id) === tab;
     const accept = () => {
       if (!current()) return;
-      this.notices.read(entry.id);
+      this.notices.closeTab(entry.id);
       this.dismiss(entry.id);
       this.previews.forget(entry.id);
       this.visited.delete(entry.id);
@@ -921,35 +1134,76 @@ export class Workspace implements Actions {
     if (this.ready && !this.stopped && await ipc.acknowledgeClose(id)) await this.requestExit(destroy);
   }
 
+  private poll: typeof ipc.poll = async (epoch, lastBatch, totals) => {
+    const release = this.exitRelease;
+    if (release?.epoch !== epoch) return ipc.poll(epoch, lastBatch, totals);
+    // A response means Rust handled the idempotent release before reading output.
+    const buffer = await ipc.poll(epoch, lastBatch, totals, release.sequence);
+    if (this.exitRelease === release) this.exitRelease = undefined;
+    return buffer;
+  };
+
+  private async setExitAccepted(accepted: boolean) {
+    const change = { epoch: this.sessions.epoch, sequence: ++this.exitSequence };
+    this.exitRelease = accepted ? undefined : change;
+    if (accepted) {
+      this.exitAccepted = true;
+      for (const { queue } of this.toasts.values()) {
+        for (const [group, queued] of queue) if (queued) queue.delete(group);
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        ipc.setExitAccepted(change.epoch, change.sequence, accepted).then(() => {
+          if (this.exitRelease === change) this.exitRelease = undefined;
+        }),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, 1000); }),
+      ]);
+    } catch {
+      // Saving and exiting must still work if the notification command is unavailable.
+    } finally { clearTimeout(timer); }
+    const current = !this.stopped && change.epoch === this.sessions.epoch && change.sequence === this.exitSequence;
+    if (!accepted && current) {
+      this.exitAccepted = false;
+      if (this.exitRelease === change) this.notificationError();
+    }
+    return current;
+  }
+
   async requestExit(finish: () => Promise<void>, update = false) {
     if (this.quitting || this.confirm) return;
+    const epoch = this.sessions.epoch;
+    const current = () => !this.stopped && epoch === this.sessions.epoch;
     // Exit covers these tabs even if the user cancels before their checks finish.
     this.checkingClose.clear();
     const exit = () => {
-      this.quitting = true;
+      if (!current()) return;
       void finish().catch(async e => {
-        this.quitting = false;
+        if (!current() || !await this.setExitAccepted(false)) return;
         this.report(e);
         await tick();
         this.focus();
       });
     };
     const accept = async () => {
-      this.quitting = true;
+      if (!current() || !await this.setExitAccepted(true)) return;
       try { await this.saver?.flush(this.layout); exit(); }
       catch {
-        this.quitting = false;
+        if (!current() || !await this.setExitAccepted(false)) return;
         this.confirm = this.confirmation(
           words => update ? words.confirmUnsavedUpdate : words.confirmUnsavedExit,
-          words => update ? words.updateWithoutSaving : words.exitWithoutSaving, exit,
+          words => update ? words.updateWithoutSaving : words.exitWithoutSaving,
+          async () => { if (current() && await this.setExitAccepted(true)) exit(); },
         );
       }
     };
     const tabs = this.sessions.tabs.filter(tab => !tab.exited);
-    this.quitting = true;
-    const work = await this.background(tabs);
-    this.quitting = false;
-    if (this.confirm) return;
+    this.checkingExit = true;
+    let work: Set<number>;
+    try { work = await this.background(tabs); }
+    finally { this.checkingExit = false; }
+    if (this.confirm || !current()) return;
     const open = this.sessions.tabs.filter(tab => !tab.exited);
     const count = open.filter(tab => tab.busy || !tabs.includes(tab) || work.has(tab.key.id)).length;
     const unsaved = !!this.configuring?.unsaved?.();
@@ -958,7 +1212,7 @@ export class Workspace implements Actions {
         words => (unsaved ? words.settingsLost : "") + (count ? words.runningTabs(count) : "") + (update ? words.confirmUpdate : words.confirmExit),
         words => update ? words.closeAndUpdate : words.closeAll, accept,
       );
-    } else void accept();
+    } else await accept();
   }
 
   key = (e: KeyboardEvent) => {
