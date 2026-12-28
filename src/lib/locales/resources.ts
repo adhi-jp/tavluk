@@ -110,6 +110,7 @@ const argumentsByFeature = {
     agentLabel: ["agent"],
     letterCountOne: [],
     lettersCount: ["count"],
+    replyToLetter: ["id"],
   },
   settings: {
     range: ["from", "to", "usual"],

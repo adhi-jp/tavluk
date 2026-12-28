@@ -315,6 +315,16 @@ main:has(> #notices) {
 #notices strong { font-weight: 600; }
 :where(#notices, .letter-pane) .text { line-height: 1.65; }
 :where(#notices, .letter-pane) .folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.letter .letter-parent {
+  min-height: 24px;
+  justify-content: start;
+  border-color: var(--line);
+  white-space: normal;
+  text-align: start;
+}
+.letter-priority { color: var(--text); font-weight: 600; }
+.letter-priority[data-priority="important"] { color: var(--accent); }
+.letter-priority[data-priority="urgent"] { color: var(--error); }
 .letter-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 12px; scrollbar-gutter: stable; }
 .letter-pane article.letter { grid-template-columns: minmax(0, 1fr); padding: 7px 8px; contain-intrinsic-block-size: auto 150px; }
 .letter-pane .notice-meta { white-space: normal; }

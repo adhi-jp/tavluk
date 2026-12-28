@@ -53,6 +53,8 @@ const UNREACHABLE: &str = wording::HOST_UNREACHABLE;
 const UNCONFIRMED: &str = wording::REQUEST_UNCONFIRMED;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const SEND: &str = "send_tab_message";
+const REVISE: &str = "revise_tab_message";
+const CLAUDE_TOOL_PREFIX: &str = "mcp__plugin_tavluk-messages_tavluk__";
 static QUEUE: Mutex<Option<Child>> = Mutex::new(None);
 
 fn end(code: u32) -> ! {
@@ -569,6 +571,13 @@ fn wakes(receive: mpsc::Receiver<(u64, Option<Value>)>, codex: Option<Arc<Codex>
 
 fn tools() -> Value {
     let timing = wording::DELIVERY_ESTIMATE;
+    let priority = json!({
+        "type": "string",
+        "enum": ["normal", "important", "urgent"],
+        "description": include_str!("../../i18n/messages/priority.txt").trim(),
+    });
+    let mut send_priority = priority.clone();
+    send_priority["default"] = "normal".into();
     let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
         json!({
             "name": name, "description": description,
@@ -591,9 +600,22 @@ fn tools() -> Value {
             &wording::send_description(timing),
             json!({
                 "to":{"type":"string","description":wording::RECIPIENT_DESCRIPTION},
-                "text":{"type":"string","description":wording::MESSAGE_TEXT_DESCRIPTION}
+                "text":{"type":"string","description":wording::MESSAGE_TEXT_DESCRIPTION},
+                "priority": send_priority,
             }),
             &["to", "text"]
+        ),
+        tool(
+            REVISE,
+            include_str!("../../i18n/messages/revise-tool.txt").trim(),
+            json!({
+                "id": {
+                    "type":"string","pattern":"^m[1-9][0-9]{0,19}-[0-9a-f]{16}$",
+                    "description":include_str!("../../i18n/messages/revision-id.txt").trim(),
+                },
+                "priority": priority,
+            }),
+            &["id", "priority"]
         ),
         tool(
             "read_tab_messages",
@@ -706,6 +728,7 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
     let read = tool == Some("read_tab_messages");
     let interrupted = match tool {
         Some(SEND) => UNCONFIRMED,
+        Some(REVISE) => include_str!("../../i18n/messages/revision-unconfirmed.txt").trim(),
         Some("read_tab_messages") => wording::READ_UNCONFIRMED,
         Some("list_tab_agents") => wording::LIST_UNCONFIRMED,
         _ => UNREACHABLE,
@@ -793,7 +816,9 @@ fn controls(agent: &str, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
                 if agent != "none" {
                     let exchange = AgentText::Exchange.in_locale(Locale::from_tab());
                     let when = if asked() { ASKED } else { AUTO };
-                    result["instructions"] = format!("{exchange} {when}\n{INSTRUCTIONS}").into();
+                    let boundary = include_str!("../../i18n/messages/check-at-boundary.txt").trim();
+                    result["instructions"] =
+                        format!("{exchange} {when}\n{INSTRUCTIONS}\n{boundary}").into();
                 }
                 answer(&id, result)
             }
@@ -962,6 +987,12 @@ fn hook(mode: &str) {
     if mode == "use" {
         let mut request = json!({"op":"use","session":session});
         tool_use_id(&mut request, &event["tool_use_id"]);
+        if let Some(name @ (SEND | REVISE)) = event["tool_name"]
+            .as_str()
+            .and_then(|name| name.strip_prefix(CLAUDE_TOOL_PREFIX))
+        {
+            request["tool_name"] = name.into();
+        }
         if let Ok(mut pipe) = connect(request)
             && let Ok(reply) = line(&mut pipe)
         {

@@ -9,7 +9,9 @@ use crate::{
     settings::Watcher,
     status::State,
 };
-use desk::{Caller, Desk, Kind, PageLetter, Reply, Source, Stamp, Target, Tool, Wake};
+use desk::{
+    Caller, Desk, Kind, PageLetter, Priority, PriorityUse, Reply, Source, Stamp, Target, Tool, Wake,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -44,6 +46,8 @@ const SWEEP: Duration = Duration::from_millis(500);
 const TICK: Duration = Duration::from_millis(10);
 const EVENT: Duration = Duration::from_millis(100);
 const INVALID: &str = wording::INVALID_TOOL;
+const REVISE: &str = "revise_tab_message";
+const SEND: &str = "send_tab_message";
 
 fn stamp() -> Stamp {
     let millis = SystemTime::now()
@@ -638,8 +642,14 @@ impl Service {
             }
             "use" => {
                 let tool_use_id = field(request, "tool_use_id").ok();
+                let operation = match request["tool_name"].as_str() {
+                    Some(SEND) => Some(PriorityUse::Send),
+                    Some(REVISE) => Some(PriorityUse::Revise),
+                    _ => None,
+                };
                 self.change(|room, now| {
-                    room.desk.use_session(token, session()?, tool_use_id, now)
+                    room.desk
+                        .use_tool_session(token, session()?, tool_use_id, operation, now)
                 })?;
                 json!({})
             }
@@ -744,7 +754,11 @@ impl Service {
                     let link = client.and_then(|client| room.links.get(&client).copied());
                     let caller = caller(request, started, link)?;
                     // Even a malformed tool call can identify who is working in the tab.
-                    let tool = tool(request).unwrap_or_else(Tool::Invalid);
+                    let tool = match tool(request) {
+                        Ok(tool) => tool,
+                        Err(reason) if request["tool"] == REVISE => return Err(reason.into()),
+                        Err(reason) => Tool::Invalid(reason),
+                    };
                     let send = matches!(tool, Tool::Send { .. });
                     let reply = room.desk.call_with_client(token, caller, tool, client, now);
                     if send && matches!(reply, Ok(Reply::Result(_))) {
@@ -824,15 +838,29 @@ fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
     if !args.is_object() {
         return Err(INVALID);
     }
+    let priority = |value| {
+        Priority::parse(value)
+            .ok_or(include_str!("../../i18n/messages/invalid-priority.txt").trim())
+    };
     match field(request, "tool")? {
         "list_tab_agents" => match &args["after"] {
             Value::Null => Ok(Tool::List),
             after => after.as_str().map(Tool::ListAfter).ok_or(desk::AFTER),
         },
-        "send_tab_message" => Ok(Tool::Send {
+        SEND => Ok(Tool::Send {
             to: field(args, "to")?,
             text: args["text"].as_str().ok_or(INVALID)?,
             time: stamp(),
+            priority: args
+                .get("priority")
+                .map(priority)
+                .transpose()?
+                .unwrap_or_default(),
+        }),
+        REVISE => Ok(Tool::Revise {
+            id: field(args, "id")
+                .map_err(|_| include_str!("../../i18n/messages/revision-invalid-id.txt").trim())?,
+            priority: priority(&args["priority"])?,
         }),
         "read_tab_messages" => {
             let wait_seconds = match args.get("wait_seconds") {
@@ -884,6 +912,7 @@ fn a_hook_checks_for_work_when_its_pipe_is_ready() {
                 millis: 0,
                 clock: String::new(),
             },
+            priority: Priority::Normal,
         };
         let caller = || Caller::Claude {
             link: None,
@@ -979,6 +1008,7 @@ mod layout_saves {
                 to: "a2",
                 text: STRINGS.get("payload.hello"),
                 time: stamp(),
+                priority: Priority::Normal,
             };
             room.desk.call("1", caller(), send, now).unwrap();
             receipt.map(|got| {

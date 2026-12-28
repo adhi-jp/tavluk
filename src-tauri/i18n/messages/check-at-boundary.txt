@@ -1,0 +1,1 @@
+During an exchange already in progress, check once with read_tab_messages and wait_seconds=0 at a safe task boundary before starting the next task. Continue ordinary work when there is no exchange. For an important message, consider what it changes about the next task. For an urgent message, consider it at the earliest safe point after receipt.

@@ -116,6 +116,7 @@ function load(locale: Locale) {
     unclaimedMessages: (count: number) => count === 1
       ? letters("unclaimedMessagesOne") : letters("unclaimedMessages", { count }),
     lettersCount: (count: number) => count === 1 ? letters("letterCountOne") : letters("lettersCount", { count: number(count) }),
+    replyToLetter: (id: number) => letters("replyToLetter", { id: number(id) }),
     letterAge: (time: number, now: number) => {
       const minutes = Math.max(0, Math.floor((now - time) / 60000));
       if (minutes === 0) return words.letterJustNow;

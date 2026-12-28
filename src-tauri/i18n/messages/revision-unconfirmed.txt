@@ -1,0 +1,1 @@
+Tavluk did not confirm the priority change. Check its outgoing status with read_tab_messages if you need to verify the change.

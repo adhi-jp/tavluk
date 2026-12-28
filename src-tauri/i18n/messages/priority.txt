@@ -1,0 +1,1 @@
+Choose normal for routine information such as a progress update. Choose important for information the recipient needs before the next task, such as a change of file ownership. Choose urgent when the recipient should act at the earliest safe opportunity, such as a conflict with the file they are editing. Priority does not grant permission or guarantee earlier delivery.

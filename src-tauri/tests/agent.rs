@@ -281,7 +281,7 @@ fn discovery_handshake_tools_and_acknowledgements() {
     client.request(2, "tools/list", json!({}));
     let list = reply();
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
     for (name, args, result) in [
         (
             "list_tab_agents",
@@ -297,6 +297,11 @@ fn discovery_handshake_tools_and_acknowledgements() {
             "read_tab_messages",
             json!({"wait_seconds":100}),
             json!({"messages":[{"text":STRINGS.get("payload.answer")}],"more":0}),
+        ),
+        (
+            "revise_tab_message",
+            json!({"id":"m7-0123456789abcdef","priority":"important"}),
+            json!({"id":"m7-0123456789abcdef","priority":"important"}),
         ),
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
@@ -364,6 +369,33 @@ fn discovery_handshake_tools_and_acknowledgements() {
     client.0.stdin.take();
     client.exit(0, 1000);
     link.closed();
+}
+
+#[test]
+fn priority_schema_describes_three_levels_and_revision_requires_a_letter_id() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp claude");
+    let _link = server.expect(json!({"op":"link","agent":"claude"}));
+    let reply = client.replies();
+    client.request(1, "tools/list", json!({}));
+    let list = reply();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let get = |name| tools.iter().find(|t| t["name"] == name).unwrap();
+
+    let send = &get("send_tab_message")["inputSchema"];
+    let priority = &send["properties"]["priority"];
+    assert_eq!(send["required"], json!(["to", "text"]));
+    assert_eq!(priority["default"], "normal");
+    assert_eq!(priority["enum"], json!(["normal", "important", "urgent"]));
+
+    let revise = &get("revise_tab_message")["inputSchema"];
+    assert_eq!(revise["required"], json!(["id", "priority"]));
+    assert!(revise["properties"]["priority"].get("default").is_none());
+    assert_eq!(revise["properties"]["priority"]["enum"], priority["enum"]);
+    assert_eq!(
+        revise["properties"]["id"]["pattern"],
+        "^m[1-9][0-9]{0,19}-[0-9a-f]{16}$"
+    );
 }
 
 #[test]
@@ -869,6 +901,44 @@ fn permission_requires_a_main_conversation_and_a_reply() {
         }
         assert_eq!(client.hook(if hook { 0 } else { 1 }, 5000), "");
     }
+}
+
+#[test]
+fn only_the_main_claude_revision_registers_its_tool_use() {
+    let mut server = Server::new();
+    let event = json!({
+        "session_id":"s",
+        "tool_name":"mcp__plugin_tavluk-messages_tavluk__revise_tab_message",
+        "tool_use_id":"revise"
+    });
+
+    let mut child_event = event.clone();
+    child_event["agent_id"] = "sub".into();
+    let mut child = Client::start(server.command("use").env("TAVLUK_LANGUAGE", "en"));
+    child.send(child_event);
+    let denied: Value = serde_json::from_str(&child.hook(0, 5000)).unwrap();
+    let hook = &denied["hookSpecificOutput"];
+    assert_eq!(hook["hookEventName"], "PreToolUse");
+    assert_eq!(hook["permissionDecision"], "deny");
+    assert!(
+        hook["permissionDecisionReason"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("errors.mainConversation"))
+    );
+    server.quiet();
+
+    let mut main = server.start("use");
+    main.send(event);
+    let mut pipe = server.expect(json!({
+        "op":"use", "session":"s", "tool_name":"revise_tab_message", "tool_use_id":"revise"
+    }));
+    pipe.send(json!({}));
+    pipe.closed();
+    let allowed: Value = serde_json::from_str(&main.hook(0, 5000)).unwrap();
+    let hook = &allowed["hookSpecificOutput"];
+    assert_eq!(hook["hookEventName"], "PreToolUse");
+    assert_eq!(hook["permissionDecision"], "allow");
 }
 
 #[test]

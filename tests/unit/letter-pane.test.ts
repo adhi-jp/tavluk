@@ -31,7 +31,7 @@ test.each(["en", "ja"] as const)("letters.shared-pane.%s", async locale => {
   ws.letters.selected = true;
   const { text: _text, ...knownReply } = reply;
   const read = vi.spyOn(ipc, "letters").mockResolvedValueOnce({ on: true, list: [reply, original] })
-    .mockResolvedValueOnce({ on: true, list: [{ ...knownReply }] })
+    .mockResolvedValueOnce({ on: true, list: [{ ...knownReply, arrives: "needs_user" }] })
     .mockResolvedValueOnce({ on: true, list: [{ ...knownReply, state: "read" }] });
   await ws.letters.refresh();
   ws.letters.expand(reply.id, true, "pane");
@@ -45,23 +45,30 @@ test.each(["en", "ja"] as const)("letters.shared-pane.%s", async locale => {
   expect(right.indexOf('id="pane-letter-3-row"')).toBeLessThan(right.indexOf('id="pane-letter-2-row"'));
   expect(notices.indexOf('id="letter-3-row"')).toBeLessThan(notices.indexOf('id="letter-2-row"'));
   for (const html of [right, notices]) {
+    for (const label of [expected.reply, expected.opportunity, ...expected.priority]) expect(html).toContain(label);
     expect(html).toContain("&lt;check");
     expect(html).toContain('datetime="1970-01-01T00:02:00.000Z"');
   }
   expect(ws.words.letterAge(reply.time, reply.time + 120000)).toBe(expected.age);
   expect(right).toContain('aria-expanded="true" aria-controls="pane-letter-3"');
   expect(notices).not.toContain('aria-expanded="true" aria-controls="letter-3"');
+  expect(ws.letters.parent(reply)?.id).toBe(2);
 
   ws.show("git");
   ws.show("letters");
   expect(ws.letters.paneScroll).toBe(37);
   await ws.letters.refresh();
   expect(ws.letters.list[0]?.text).toBe(reply.text);
+  expect(ws.letters.parent(reply)).toBeUndefined();
+  expect(pane(ws)).toContain(expected.originalUnavailable);
+  expect(pane(ws)).not.toContain(expected.reply);
+  expect(pane(ws)).toContain(expected.needsUser);
   expect(ws.letters.unread(1)).toBe(1);
 
   await ws.letters.refresh();
   expect(ws.letters.unread(1)).toBe(0);
   expect(pane(ws)).toContain(expected.claimed);
+  expect(pane(ws)).not.toContain(expected.needsUser);
   expect(read.mock.calls).toEqual([[[]], [[3, 2]], [[3]]]);
   ws.stop();
 });

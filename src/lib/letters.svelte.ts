@@ -4,6 +4,9 @@ import { ipc, type LetterRow } from "./ipc";
 type Party = { tab: number; name: string; agent: "claude" | "codex" };
 export type Letter = {
   id: number; time: number; from: Party; to: Party; text: string; state: "unread" | "read" | "undelivered";
+  priority?: "normal" | "important" | "urgent";
+  answers?: number;
+  arrives?: "now" | "after_turn" | "needs_user";
 };
 export type LetterSurface = "notices" | "pane";
 export type LetterSide = "from" | "to";
@@ -61,6 +64,12 @@ export class Letters {
     const expanded = this.expanded[surface];
     if (open) expanded.add(id);
     else expanded.delete(id);
+  }
+
+  parent(letter: Letter) {
+    if (letter.answers !== undefined && letter.answers < letter.id) {
+      return this.list.find(row => row.id === letter.answers);
+    }
   }
 
   rememberReturn(position: LetterPosition) {

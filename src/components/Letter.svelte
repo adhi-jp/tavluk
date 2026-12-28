@@ -9,8 +9,17 @@
   const agentNames = { claude: agents.CLAUDE_DISPLAY_NAME, codex: agents.CODEX_DISPLAY_NAME };
   const prefix = $derived(surface === "pane" ? "pane-letter-" : "letter-");
   const id = $derived(prefix + letter.id);
+  const parent = $derived(ws.letters.parent(letter));
   const from = $derived(ws.tabs.find(t => t.id === letter.from.tab));
   const to = $derived(ws.tabs.find(t => t.id === letter.to.tab));
+
+  function showParent() {
+    const current = ws.letters.parent(letter);
+    if (!current) return;
+    const row = document.getElementById(prefix + current.id + "-row");
+    row?.scrollIntoView({ block: "nearest" });
+    row?.focus({ preventScroll: true });
+  }
 </script>
 
 {#snippet party(name: string, agent: keyof typeof agentNames)}
@@ -34,7 +43,14 @@
     <span>{ws.words.letterAge(letter.time, now)}</span>
     {@render party(from?.name ?? letter.from.name, letter.from.agent)} →
     {@render party(to?.name ?? letter.to.name, letter.to.agent)}
+    <span class="letter-priority" data-priority={letter.priority ?? "normal"}>{ws.words.letterPriority[letter.priority ?? "normal"]}</span>
     <span class="state">{ws.words.letter[letter.state]}</span>
+    {#if letter.state === "unread"}<span>{ws.words.letterOpportunity[letter.arrives ?? "unknown"]}</span>{/if}
+    {#if parent}
+      <button class="letter-parent" onclick={showParent}>{ws.words.replyToLetter(parent.id)}</button>
+    {:else if letter.answers !== undefined}
+      <span>{ws.words.letterParentUnavailable}</span>
+    {/if}
   </div>
   <Folded {id} words={ws.words} text={letter.text} actions={from || to ? go : undefined}
     bind:open={() => ws.letters.isExpanded(letter.id, surface), open => ws.letters.expand(letter.id, open, surface)}/>

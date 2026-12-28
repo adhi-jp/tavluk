@@ -4,7 +4,7 @@
     "reply": {
       "id": 3, "time": 120000, "from": { "tab": 2, "name": "Build log", "agent": "codex" },
       "to": { "tab": 1, "name": "検索タブ", "agent": "claude" },
-      "text": "確認しました。 <check>", "state": "unread"
+      "text": "確認しました。 <check>", "state": "unread", "priority": "urgent", "answers": 2, "arrives": "after_turn"
     },
     "original": {
       "id": 2, "time": 60000, "from": { "tab": 1, "name": "検索タブ", "agent": "claude" },
@@ -18,6 +18,11 @@
       "counts": ["Working 2", "Question 1", "Idle 1", "Unknown 1", "Exited 1", "Not started 1"],
       "attention": "1 tab needs attention",
       "age": "2 minutes ago",
+      "reply": "Reply to #2",
+      "priority": ["Urgent", "Normal"],
+      "opportunity": "Likely after the turn",
+      "originalUnavailable": "Original message unavailable",
+      "needsUser": "Waiting for user action",
       "claimed": "Claimed",
       "recovery": {
         "connecting": "Connecting…",
@@ -31,6 +36,11 @@
       "counts": ["作業中 2 件", "質問 1 件", "待機 1 件", "不明 1 件", "終了 1 件", "未起動 1 件"],
       "attention": "1 件の要確認",
       "age": "2 分前",
+      "reply": "伝言 #2 への返信",
+      "priority": ["至急", "通常"],
+      "opportunity": "ターン終了後の見込み",
+      "originalUnavailable": "返信元の伝言は表示できません",
+      "needsUser": "ユーザー操作待ち",
       "claimed": "取得済み",
       "recovery": {
         "connecting": "接続中…",

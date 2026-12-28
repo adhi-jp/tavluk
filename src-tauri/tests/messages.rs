@@ -43,6 +43,7 @@ const SECOND: Duration = Duration::from_secs(1);
 const LIST: &str = "list_tab_agents";
 const SEND: &str = "send_tab_message";
 const READ: &str = "read_tab_messages";
+const REVISE: &str = "revise_tab_message";
 
 #[track_caller]
 fn until(mut ready: impl FnMut() -> bool) {
@@ -320,6 +321,134 @@ impl Drop for Client {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+#[test]
+fn priority_and_revision_use_the_same_letter_through_pipe_and_history() {
+    let tabs = Tabs::new();
+    let a = tabs.open(1);
+    let b = tabs.open(2);
+    let _b = link(&b);
+    agents(&b);
+    let to = agents(&a)[0]["to"].clone();
+    let old_client = send(&a, &to, STRINGS.get("payload.ordinary"));
+    assert_eq!(old_client["priority"], "normal");
+
+    let mut agent = Client::new(&a, "mcp claude");
+    let replies = agent.replies();
+    agent.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}));
+    assert_eq!(replies(1)["serverInfo"]["name"], "tavluk");
+
+    let use_tool = |name, session, id| {
+        let mut hook = Client::new(&a, "use");
+        hook.send(json!({
+            "tool_name":format!("mcp__plugin_tavluk-messages_tavluk__{name}"),
+            "session_id":session, "tool_use_id":id
+        }));
+        hook.exit(0, TIMEOUT);
+    };
+
+    let mut n = 1;
+    let mut invoke = |name, args, tool_use_id| {
+        n += 1;
+        agent.send(json!({
+            "jsonrpc":"2.0","id":n,"method":"tools/call","params":{
+                "name":name,"arguments":args,"_meta":{"claudecode/toolUseId":tool_use_id}
+            }
+        }));
+        let reply = replies(n);
+        let body = reply["content"][0]["text"].as_str().unwrap();
+        if reply["isError"] == true {
+            json!({"error":body})
+        } else {
+            json!({"result":serde_json::from_str::<Value>(body).unwrap()})
+        }
+    };
+
+    let bad = invoke(
+        SEND,
+        json!({"to":to, "text":STRINGS.get("payload.invalid"), "priority":"high"}),
+        "invalid",
+    );
+    assert_eq!(bad["error"], STRINGS.get("errors.invalidPriority"));
+
+    let invalid_revision_id = invoke(
+        REVISE,
+        json!({"id":"m2", "priority":"important"}),
+        "invalid-id",
+    );
+    assert_eq!(
+        invalid_revision_id["error"],
+        STRINGS.get("errors.invalidRevisionId")
+    );
+
+    use_tool(SEND, "original", "send");
+    let sent = invoke(
+        SEND,
+        json!({"to":to, "text":STRINGS.get("payload.important"), "priority":"important"}),
+        "send",
+    );
+    assert_eq!(sent["result"]["priority"], "important");
+    let id = sent["result"]["id"].clone();
+    let bad_priority = invoke(REVISE, json!({"id":id,"priority":"high"}), "bad-priority");
+    assert_eq!(bad_priority["error"], STRINGS.get("errors.invalidPriority"));
+    let mut revise =
+        |priority, tool_use_id| invoke(REVISE, json!({"id":id,"priority":priority}), tool_use_id);
+
+    use_tool(REVISE, "original", "urgent");
+    assert_eq!(
+        revise("urgent", "urgent")["result"],
+        json!({"id":id, "priority":"urgent"})
+    );
+    let snapshot = serde_json::to_value(tabs.service.snapshot(&[2])).unwrap();
+    let row = &snapshot["list"][0];
+    assert_eq!(row["id"], 2);
+    assert_eq!(row["state"], "unread");
+    assert_eq!(row["priority"], "urgent");
+    assert!(row.get("text").is_none());
+
+    use_tool(REVISE, "original", "same-priority");
+    assert_eq!(
+        revise("urgent", "same-priority")["error"],
+        STRINGS.get("errors.revisionAlreadyApplied")
+    );
+    assert!(revise("normal", "unregistered")["error"].is_string());
+    use_tool(REVISE, "another", "other");
+    assert!(revise("normal", "other")["error"].is_string());
+    use_tool(LIST, "another", "switched");
+    use_tool(REVISE, "original", "wrong-conversation");
+    assert!(revise("normal", "wrong-conversation")["error"].is_string());
+    use_tool(LIST, "original", "returned");
+    use_tool(REVISE, "original", "duplicate");
+    use_tool(REVISE, "original", "duplicate");
+    assert!(revise("normal", "duplicate")["error"].is_string());
+
+    let mut in_flight = tool(&b, READ, json!({}));
+    let incoming = line(&mut in_flight);
+    assert_eq!(incoming["result"]["messages"][1]["priority"], "urgent");
+    use_tool(REVISE, "original", "in-flight");
+    assert!(revise("normal", "in-flight")["error"].is_string());
+    drop(in_flight);
+    until(|| tabs.service.page()["list"][0]["state"] == "unread");
+
+    use_tool(REVISE, "original", "downgrade");
+    assert_eq!(
+        revise("normal", "downgrade")["result"],
+        json!({"id":id, "priority":"normal"})
+    );
+    let messages = call(&b, READ, json!({}));
+    assert_eq!(messages["messages"][1]["id"], id);
+    assert_eq!(messages["messages"][1]["priority"], "normal");
+    use_tool(REVISE, "original", "settled");
+    assert!(revise("important", "settled")["error"].is_string());
+
+    let reply = send(&b, &id, STRINGS.get("payload.reply"));
+    assert_eq!(reply["priority"], "normal");
+    let page = tabs.service.page();
+    assert_eq!(page["list"][0]["answers"], 2);
+    assert_eq!(page["list"][1]["text"], STRINGS.get("payload.important"));
+    assert_eq!(page["list"][1]["state"], "read");
+    assert_eq!(page["list"].as_array().unwrap().len(), 3);
 }
 
 #[test]
@@ -1245,8 +1374,8 @@ fn cancel_blocked_read(read_first: bool) {
         assert_eq!(list["id"], "list");
         assert_eq!(list["jsonrpc"], "2.0");
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 3);
-        for name in [LIST, SEND, READ] {
+        assert_eq!(tools.len(), 4);
+        for name in [LIST, SEND, READ, REVISE] {
             assert!(tools.iter().any(|tool| tool["name"] == name));
         }
         assert_eq!(

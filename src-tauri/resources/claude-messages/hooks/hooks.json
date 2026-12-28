@@ -31,7 +31,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^mcp__plugin_tavluk-messages_tavluk__(list_tab_agents|send_tab_message|read_tab_messages)$",
+        "matcher": "^mcp__plugin_tavluk-messages_tavluk__(list_tab_agents|send_tab_message|read_tab_messages|revise_tab_message)$",
         "hooks": [
           {
             "type": "command",

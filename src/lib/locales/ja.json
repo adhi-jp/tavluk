@@ -429,7 +429,19 @@
       "lettersDisabled": "エージェント間の伝言は無効です。",
       "lettersPaneFailed": "伝言を更新できませんでした。",
       "retryLetters": "再試行",
+      "letterParentUnavailable": "返信元の伝言は表示できません",
       "letterJustNow": "たった今",
+      "letterPriority": {
+        "normal": "通常",
+        "important": "重要",
+        "urgent": "至急"
+      },
+      "letterOpportunity": {
+        "now": "まもなく取得できる見込み",
+        "after_turn": "ターン終了後の見込み",
+        "needs_user": "ユーザー操作待ち",
+        "unknown": "取得可能になる時期は不明"
+      },
       "letter": {
         "unread": "未取得",
         "read": "取得済み",
@@ -441,6 +453,7 @@
     "templates": {
       "letterCountOne": "伝言 1 件",
       "lettersCount": "伝言 {count} 件",
+      "replyToLetter": "伝言 #{id} への返信",
       "unclaimedCount": "未取得 {count} 件",
       "unclaimedMessagesOne": "未取得の伝言 1 件",
       "unclaimedMessages": "未取得の伝言 {count} 件",

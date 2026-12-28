@@ -83,6 +83,7 @@ pub enum Source {
     Stop,
 }
 
+#[derive(Clone, Copy)]
 pub enum Caller<'a> {
     Claude {
         link: Option<u64>,
@@ -104,6 +105,11 @@ pub enum Tool<'a> {
         to: &'a str,
         text: &'a str,
         time: Stamp,
+        priority: Priority,
+    },
+    Revise {
+        id: &'a str,
+        priority: Priority,
     },
     Read {
         wait_seconds: u64,
@@ -173,6 +179,38 @@ enum Delivery {
     Undelivered,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    #[default]
+    Normal,
+    Important,
+    Urgent,
+}
+
+impl Priority {
+    pub(super) fn parse(value: &Value) -> Option<Self> {
+        match value.as_str()? {
+            "normal" => Some(Self::Normal),
+            "important" => Some(Self::Important),
+            "urgent" => Some(Self::Urgent),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PriorityUse {
+    Send,
+    Revise,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    Claude(u64),
+    Codex(CodexParent),
+}
+
 struct Letter {
     id: u64,
     from: Side,
@@ -180,6 +218,7 @@ struct Letter {
     time: Stamp,
     answers: Option<u64>,
     text: String,
+    priority: Priority,
     state: Delivery,
     arrives: Option<&'static str>,
 }
@@ -192,6 +231,7 @@ pub(super) struct PageLetter {
     to: PageSide,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    priority: Priority,
     #[serde(skip_serializing_if = "Option::is_none")]
     answers: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -238,6 +278,7 @@ enum Told {
 struct Message {
     letter: Letter,
     session: Option<String>,
+    origin: Option<Origin>,
     bound: Option<String>,
     called: Option<Called>,
     read: Option<u64>,
@@ -258,6 +299,7 @@ struct Receipt {
 // Keep the sender's outstanding notice when the letter leaves the page.
 struct FailedDelivery {
     id: u64,
+    priority: Priority,
     session: Option<String>,
     to: Side,
     told: Told,
@@ -654,6 +696,7 @@ struct ToolUse {
     id: String,
     // Reuse across conversations makes the id inconclusive.
     session: Option<String>,
+    priority: Option<PriorityUse>,
 }
 
 struct Wait {
@@ -1353,11 +1396,12 @@ impl Tab {
         }
     }
 
-    fn remember_use(&mut self, id: &str, session: &str) {
+    fn remember_use(&mut self, id: &str, session: &str, priority: Option<PriorityUse>) {
         if let Some(i) = self.tool_uses.iter().position(|u| u.id == id) {
             if self.tool_uses[i].session.as_deref() != Some(session) {
                 self.tool_uses[i].session = None;
             }
+            self.tool_uses[i].priority = None;
             self.tool_uses[i..].rotate_left(1);
             return;
         }
@@ -1367,7 +1411,67 @@ impl Tab {
         self.tool_uses.push(ToolUse {
             id: id.into(),
             session: Some(session.into()),
+            priority,
         });
+    }
+
+    fn priority_origin(
+        &mut self,
+        caller: Caller,
+        operation: PriorityUse,
+        now: Instant,
+    ) -> Option<Origin> {
+        let (kind, link) = match caller {
+            Caller::Claude { link, .. } => (Kind::Claude, link?),
+            Caller::Codex { link, .. } => (Kind::Codex, link?),
+        };
+        let session = self.session.as_deref()?;
+        if self.paused || self.agent.as_ref()?.kind != kind {
+            return None;
+        }
+        let (ready, registration) = self.ready_link(kind)?;
+        let parent = registration.parent(ready);
+        if ready != link
+            || self.links.iter().any(|&(id, kind_of_link, other)| {
+                other.state != LinkState::Suspended
+                    && (kind_of_link != kind || other.parent(id) != parent)
+            })
+        {
+            return None;
+        }
+        match caller {
+            Caller::Claude { tool_use_id, .. } => {
+                let use_id = tool_use_id?;
+                let used = self.tool_uses.iter_mut().find(|used| {
+                    used.id == use_id
+                        && used.session.as_deref() == Some(session)
+                        && used.priority == Some(operation)
+                })?;
+                // A registration can authorize only the matching MCP call.
+                used.priority = None;
+                Some(Origin::Claude(link))
+            }
+            Caller::Codex {
+                thread, started, ..
+            } => {
+                // Revision cannot identify a new foreground thread or account
+                // for a queued turn. It requires the existing screen binding.
+                if thread != session
+                    || self.mixed_parents
+                    || self.different_parent(self.refusals(now).parent())
+                    || now >= started + Duration::from_secs(5)
+                    || started < self.screen_reset
+                    || self.screen_since.is_none_or(|at| started < at)
+                    || self
+                        .screen_thread
+                        .as_ref()
+                        .is_none_or(|(name, at)| name != thread || started < *at)
+                {
+                    return None;
+                }
+                Some(Origin::Codex(parent))
+            }
+        }
     }
 
     fn attempt(&mut self) -> Option<&mut Attempt> {
@@ -1624,6 +1728,7 @@ impl Desk {
                 from: l.from.page(),
                 to: l.to.page(),
                 text: (!known.contains(&l.id)).then(|| l.text.clone()),
+                priority: l.priority,
                 answers: l.answers,
                 arrives: (l.state == Delivery::Unread).then_some(l.arrives).flatten(),
                 state: l.state,
@@ -1920,12 +2025,30 @@ impl Desk {
         tool_use_id: Option<&str>,
         now: Instant,
     ) -> Result<(), String> {
+        self.use_tool_session(token, session, tool_use_id, None, now)
+    }
+
+    pub(super) fn use_tool_session(
+        &mut self,
+        token: &str,
+        session: &str,
+        tool_use_id: Option<&str>,
+        operation: Option<PriorityUse>,
+        now: Instant,
+    ) -> Result<(), String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
+        if operation == Some(PriorityUse::Revise) {
+            // A delayed revision hook cannot bring another session into view.
+            if let Some(id) = tool_use_id {
+                tab.remember_use(id, session, operation);
+            }
+            return Ok(());
+        }
         tab.make_room(Kind::Claude)?;
         tab.change_session(session);
         if let Some(id) = tool_use_id {
-            tab.remember_use(id, session);
+            tab.remember_use(id, session, operation);
         }
         self.refresh(now);
         Ok(())
@@ -2127,8 +2250,16 @@ fn read_frame(
     result
 }
 
+struct Outgoing<'a> {
+    to: &'a str,
+    text: &'a str,
+    time: Stamp,
+    priority: Priority,
+}
+
 struct SendReport<'a> {
     id: u64,
+    priority: Priority,
     to: &'a Side,
     way: Option<Way>,
     dropped: bool,
@@ -2149,8 +2280,10 @@ impl SendReport<'_> {
             .get(&self.to.key.id)
             .filter(|p| setting == Setting::All || Some(p.group_id) == group);
         let tab = tool_label(place.map_or(&self.to.tab, |p| &p.tab));
-        let mut item =
-            json!({ "id": ids.message(self.id), "to": ids.address(self.to.address), "tab": tab });
+        let mut item = json!({
+            "id": ids.message(self.id), "to": ids.address(self.to.address), "tab": tab,
+            "priority": self.priority,
+        });
         if let Some(way) = &self.way {
             item["state"] = json!(Delivery::Unread);
             way.describe(&mut item, &tab);
@@ -2184,6 +2317,10 @@ impl Desk {
     ) -> Result<Reply, String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
+        if let Tool::Revise { id, priority } = tool {
+            let result = self.revise(&key, caller, id, priority, now);
+            return result.map(Reply::Result);
+        }
         let (kind, link, session) = match caller {
             Caller::Claude { link, tool_use_id } => {
                 if let Some(id) = tool_use_id
@@ -2361,9 +2498,27 @@ impl Desk {
                 let after = self.ids.number(after, 'a').ok_or(AFTER)?;
                 return Ok(Reply::Result(self.list(&key, after, now)));
             }
-            Tool::Send { to, text, time } => {
-                return self.send(&key, to, text, time, now).map(Reply::Result);
+            Tool::Send {
+                to,
+                text,
+                time,
+                priority,
+            } => {
+                let outgoing = Outgoing {
+                    to,
+                    text,
+                    time,
+                    priority,
+                };
+                let origin = self.tabs.get_mut(&key).unwrap().priority_origin(
+                    caller,
+                    PriorityUse::Send,
+                    now,
+                );
+                let result = self.send(&key, outgoing, origin, now);
+                return result.map(Reply::Result);
             }
+            Tool::Revise { .. } => unreachable!(),
             Tool::Read { wait_seconds } => {
                 if wait_seconds > 100 {
                     return Err(wording::WAIT_RANGE.into());
@@ -2500,11 +2655,16 @@ impl Desk {
     fn send(
         &mut self,
         key: &Key,
-        to: &str,
-        text: &str,
-        time: Stamp,
+        outgoing: Outgoing,
+        origin: Option<Origin>,
         now: Instant,
     ) -> Result<Value, String> {
+        let Outgoing {
+            to,
+            text,
+            time,
+            priority,
+        } = outgoing;
         let text = clean(text)?;
         let from = self.side(key)?;
         let answer = if to.starts_with('m') {
@@ -2581,7 +2741,7 @@ impl Desk {
         let to = self.side(other)?;
         self.letters += 1;
         let id = self.letters;
-        let mut result = json!({ "id": self.ids.message(id) });
+        let mut result = json!({ "id": self.ids.message(id), "priority": priority });
         target
             .way(None, now)
             .describe(&mut result, &tool_label(&to.tab));
@@ -2604,10 +2764,12 @@ impl Desk {
                 time,
                 answers: answer.as_ref().map(|r| r.id),
                 text,
+                priority,
                 state: Delivery::Unread,
                 arrives: None,
             },
             session: tab.session.clone(),
+            origin,
             bound: answer.and_then(|r| r.session),
             called: None,
             read: None,
@@ -2618,6 +2780,63 @@ impl Desk {
         self.changed = true;
         self.refresh(now);
         Ok(result)
+    }
+
+    fn revise(
+        &mut self,
+        key: &Key,
+        caller: Caller,
+        id: &str,
+        priority: Priority,
+        now: Instant,
+    ) -> Result<Value, String> {
+        let id = self
+            .ids
+            .number(id, 'm')
+            .ok_or(include_str!("../../i18n/messages/revision-invalid-id.txt").trim())?;
+        let tab = self.tabs.get_mut(key).unwrap();
+        let origin = tab
+            .priority_origin(caller, PriorityUse::Revise, now)
+            .ok_or(include_str!("../../i18n/messages/revision-unverified.txt").trim())?;
+        let address = tab.agent.as_ref().unwrap().address;
+        let not_original = include_str!("../../i18n/messages/revision-not-original.txt").trim();
+        let index = self
+            .messages
+            .iter()
+            .position(|m| {
+                m.letter.id == id && m.letter.from.key == *key && m.mine(address, &tab.session)
+            })
+            .ok_or(not_original)?;
+        let m = &self.messages[index];
+        let sent_from = m
+            .origin
+            .ok_or(include_str!("../../i18n/messages/revision-sender-unverified.txt").trim())?;
+        if sent_from != origin {
+            return Err(not_original.into());
+        }
+        if !self.in_range(key, &m.letter.to.key) || m.letter.state == Delivery::Undelivered {
+            return Err(include_str!("../../i18n/messages/revision-unavailable.txt")
+                .trim()
+                .into());
+        }
+        if m.letter.state == Delivery::Read {
+            let text = if m.read.is_some() {
+                include_str!("../../i18n/messages/revision-in-flight.txt")
+            } else {
+                include_str!("../../i18n/messages/revision-handed-off.txt")
+            };
+            return Err(text.trim().into());
+        }
+        if m.letter.priority == priority {
+            return Err(
+                include_str!("../../i18n/messages/revision-same-priority.txt")
+                    .trim()
+                    .into(),
+            );
+        }
+        self.messages[index].letter.priority = priority;
+        self.changed = true;
+        Ok(json!({ "id": self.ids.message(id), "priority": priority }))
     }
 
     pub fn poll(&mut self, token: &str, id: u64, now: Instant) -> Result<Reply, String> {
@@ -2683,6 +2902,7 @@ impl Desk {
                 }
                 reports.push(SendReport {
                     id: letter.id,
+                    priority: letter.priority,
                     to: &letter.to,
                     way,
                     dropped: false,
@@ -2697,7 +2917,8 @@ impl Desk {
                 }
                 let mut item = json!({
                     "id": self.ids.message(letter.id), "from": self.ids.address(letter.from.address), "tab": tool_label(&letter.from.tab),
-                    "agent": letter.from.agent.name(), "time": letter.time.clock, "text": letter.text
+                    "agent": letter.from.agent.name(), "time": letter.time.clock, "text": letter.text,
+                    "priority": letter.priority,
                 });
                 if let Some(answers) = letter.answers {
                     item["answers"] = self.ids.message(answers).into();
@@ -2720,6 +2941,7 @@ impl Desk {
             if f.ready(&tab.session) {
                 reports.push(SendReport {
                     id: f.id,
+                    priority: f.priority,
                     to: &f.to,
                     way: None,
                     dropped: f.dropped,
@@ -2935,6 +3157,7 @@ impl Desk {
             {
                 agent.failures.push(FailedDelivery {
                     id: letter.id,
+                    priority: letter.priority,
                     session: m.session,
                     to: letter.to,
                     told: Told::No,

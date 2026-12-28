@@ -1,0 +1,1 @@
+Change the priority of one pending message you sent from the same confirmed conversation. Use the full message id. The change keeps the original message and cannot recall or repeat a delivery signal. If the recipient is reading the message or has already received it, priority cannot be changed.

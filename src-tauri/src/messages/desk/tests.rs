@@ -130,6 +130,7 @@ impl Pair {
                 to,
                 text,
                 time: stamp(),
+                priority: Priority::Normal,
             },
         )?
         else {
@@ -200,11 +201,14 @@ fn tools_and_page() {
         }]})
     );
     assert!(!p.d.take_changed());
-    assert_eq!(p.post(A, "a2"), json!({"id":"m1","arrives":"after_turn"}));
+    assert_eq!(
+        p.post(A, "a2"),
+        json!({"id":"m1","arrives":"after_turn","priority":"normal"})
+    );
     assert!(p.d.take_changed());
     let mut page = json!({
         "id": 1, "time": 1798167780000u64, "text": STRINGS.get("payload.hello"), "state": "unread",
-        "arrives": "after_turn",
+        "priority": "normal", "arrives": "after_turn",
         "from": {"tab": 1, "name": STRINGS.get("place.firstTab"), "agent": "claude"},
         "to": {"tab": 2, "name": STRINGS.get("place.secondTab"), "agent": "codex"}
     });
@@ -212,7 +216,7 @@ fn tools_and_page() {
     assert!(!p.d.take_changed());
     assert_eq!(
         p.take(A)["sent"],
-        json!([{"id":"m1","to":"a2","tab":STRINGS.get("place.secondTab"),"state":"unread","arrives":"after_turn"}])
+        json!([{"id":"m1","to":"a2","tab":STRINGS.get("place.secondTab"),"state":"unread","arrives":"after_turn","priority":"normal"}])
     );
     let v = p.take(B);
     assert!(
@@ -223,7 +227,7 @@ fn tools_and_page() {
     );
     assert_eq!(
         v["messages"],
-        json!([{"id":"m1","from":"a1","tab":STRINGS.get("place.firstTab"),"agent":STRINGS.get("agent.claude"),"time":STRINGS.get("place.clock"),"text":STRINGS.get("payload.hello")}])
+        json!([{"id":"m1","from":"a1","tab":STRINGS.get("place.firstTab"),"agent":STRINGS.get("agent.claude"),"time":STRINGS.get("place.clock"),"text":STRINGS.get("payload.hello"),"priority":"normal"}])
     );
     assert!(p.d.take_changed());
     page["state"] = "read".into();
@@ -238,6 +242,388 @@ fn tools_and_page() {
             .contains(STRINGS.get("guidance.firstTab"))
     );
     assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
+}
+
+#[test]
+fn revision_preserves_the_original_signal_and_send_budget() {
+    let mut p = Pair::with_desk(Claude, Claude, Desk::new(0xab));
+    let to = p.d.ids.address(2);
+    let link = p.d.tabs[&key(A)].link(Claude);
+    p.state(B, Working);
+    p.d.use_tool_session(A, A, Some("send"), Some(PriorityUse::Send), p.now)
+        .unwrap();
+    let Reply::Result(sent) =
+        p.d.call(
+            A,
+            claude(link, Some("send")),
+            Tool::Send {
+                to: &to,
+                text: STRINGS.get("payload.first"),
+                time: stamp(),
+                priority: Priority::Important,
+            },
+            p.now,
+        )
+        .unwrap()
+    else {
+        panic!();
+    };
+    let id = sent["id"].as_str().unwrap();
+    for _ in 1..BUDGET {
+        p.post(A, &to);
+    }
+    p.rest(B, Source::Stop);
+    let wake = p.wake();
+    let call = p.d.messages[0].called.unwrap();
+    assert_eq!(call.attempt, wake.id);
+    let serial = p.d.serial;
+
+    let revise = |p: &mut Pair, t, use_id, selected| {
+        p.d.use_tool_session(A, t, Some(use_id), Some(PriorityUse::Revise), p.now)
+            .unwrap();
+        let tool = Tool::Revise {
+            id,
+            priority: selected,
+        };
+        p.d.call(A, claude(link, Some(use_id)), tool, p.now)
+    };
+    assert!(p.d.take_changed());
+    let after = serde_json::to_value(p.d.snapshot(&HashSet::from([1]))).unwrap();
+    assert_eq!(after[9]["priority"], "important");
+    assert!(after[9].get("text").is_none());
+    assert!(
+        revise(
+            &mut p,
+            "other",
+            STRINGS.get("payload.wrong"),
+            Priority::Urgent
+        )
+        .is_err()
+    );
+    let updated = revise(&mut p, A, STRINGS.get("payload.escalate"), Priority::Urgent).unwrap();
+    assert_eq!(updated, Reply::Result(json!({"id":id,"priority":"urgent"})));
+    assert!(p.d.take_changed());
+    assert_eq!(p.d.serial, serial);
+    assert_eq!(p.d.messages[0].called.unwrap().at, call.at);
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, call.attempt);
+    assert_eq!(p.d.tabs[&key(A)].sent, BUDGET);
+    assert!(p.calls().is_empty());
+
+    p.state(B, Working);
+    let (read, body) = p.read(B);
+    assert_eq!(body["messages"][0]["priority"], "urgent");
+    assert!(
+        revise(
+            &mut p,
+            A,
+            STRINGS.get("payload.duringRead"),
+            Priority::Normal
+        )
+        .is_err()
+    );
+    p.d.undo(read, p.now);
+    assert!(
+        revise(
+            &mut p,
+            A,
+            STRINGS.get("payload.downgrade"),
+            Priority::Normal
+        )
+        .is_ok()
+    );
+    assert!(
+        revise(
+            &mut p,
+            A,
+            STRINGS.get("payload.downgrade"),
+            Priority::Important
+        )
+        .is_err()
+    );
+    assert_eq!(p.take(B)["messages"][0]["priority"], "normal");
+    assert!(
+        revise(
+            &mut p,
+            A,
+            STRINGS.get("payload.afterRead"),
+            Priority::Important
+        )
+        .is_err()
+    );
+    assert!(p.send(A, &to, STRINGS.get("payload.overBudget")).is_err());
+}
+
+#[test]
+fn codex_revision_keeps_the_original_thread_and_waiting_read() {
+    let mut p = Pair::new(Codex, Claude);
+    p.state(A, Working);
+    let wait = p.wait(B);
+    let Reply::Result(sent) = p
+        .call(
+            A,
+            Tool::Send {
+                to: "a2",
+                text: STRINGS.get("payload.urgent"),
+                time: stamp(),
+                priority: Priority::Important,
+            },
+        )
+        .unwrap()
+    else {
+        panic!();
+    };
+    let id = sent["id"].as_str().unwrap();
+    let link = p.d.tabs[&key(A)].link(Codex);
+    let wrong = Caller::Codex {
+        thread: "other",
+        started: p.now,
+        link,
+        user_turn: false,
+    };
+    let tool = || Tool::Revise {
+        id,
+        priority: Priority::Urgent,
+    };
+    assert!(p.d.call(A, wrong, tool(), p.now).is_err());
+    assert_eq!(p.d.tabs[&key(A)].session.as_deref(), Some(A));
+    assert!(p.call(A, tool()).is_ok());
+    assert!(p.calls().is_empty());
+    let Reply::Read(receipt, result) = p.poll(B, wait) else {
+        panic!();
+    };
+    assert_eq!(result["messages"][0]["id"], id);
+    assert_eq!(result["messages"][0]["priority"], "urgent");
+    p.d.settle(receipt);
+    assert!(p.call(A, tool()).is_err());
+}
+
+#[test]
+fn codex_revision_explains_a_send_started_before_working() {
+    let mut p = Pair::with_desk(Codex, Claude, Desk::new(0xab));
+    p.state(A, Idle);
+    let link = p.d.tabs[&key(A)].link(Codex);
+    let caller = codex(A, link, p.now);
+    let to = p.d.ids.address(2);
+    let send = || Tool::Send {
+        to: &to,
+        text: STRINGS.get("payload.first"),
+        time: stamp(),
+        priority: Priority::Important,
+    };
+    assert_eq!(p.d.call(A, caller, send(), p.now).unwrap(), Reply::Retry);
+    p.advance(1);
+    p.state(A, Working);
+    let Reply::Result(sent) = p.d.call(A, caller, send(), p.now).unwrap() else {
+        panic!();
+    };
+    let id = sent["id"].as_str().unwrap();
+    assert!(p.d.messages[0].origin.is_none());
+
+    let revise = || Tool::Revise {
+        id,
+        priority: Priority::Urgent,
+    };
+    assert_eq!(
+        p.call(A, revise()).unwrap_err(),
+        STRINGS.get("errors.revisionSenderUnverified")
+    );
+
+    let recipient_link = p.d.tabs[&key(B)].link(Claude);
+    p.d.use_tool_session(B, B, Some("other-tab"), Some(PriorityUse::Revise), p.now)
+        .unwrap();
+    assert_eq!(
+        p.d.call(
+            B,
+            claude(recipient_link, Some("other-tab")),
+            revise(),
+            p.now
+        )
+        .unwrap_err(),
+        STRINGS.get("errors.revisionNotOriginal")
+    );
+    p.d.call(A, codex("other", link, p.now), Tool::List, p.now)
+        .unwrap();
+    assert_eq!(
+        p.call(A, revise()).unwrap_err(),
+        STRINGS.get("errors.revisionNotOriginal")
+    );
+    assert_eq!(p.d.page()[0]["priority"], "important");
+    assert_eq!(p.take(B)["messages"][0]["id"], id);
+}
+
+#[test]
+fn revision_before_and_after_waiting_handoff() {
+    for (initial, changed) in [
+        (Priority::Normal, Priority::Urgent),
+        (Priority::Urgent, Priority::Normal),
+    ] {
+        let mut p = Pair::new(Codex, Claude);
+        p.state(A, Working);
+        let cancelled = p.wait(B);
+        let pending = p.wait(B);
+        let text = STRINGS.get("payload.urgent");
+        let Reply::Result(sent) = p
+            .call(
+                A,
+                Tool::Send {
+                    to: "a2",
+                    text,
+                    time: stamp(),
+                    priority: initial,
+                },
+            )
+            .unwrap()
+        else {
+            panic!();
+        };
+        assert_eq!(sent["priority"], json!(initial));
+        assert_eq!(sent["arrives"], "now");
+        p.d.cancel(cancelled, p.now);
+        assert_eq!(p.d.poll(B, cancelled, p.now).unwrap_err(), ENDED);
+        let id = sent["id"].as_str().unwrap();
+        let revise = |priority| Tool::Revise { id, priority };
+        p.advance(1);
+        let before = p.d.page()[0].clone();
+        assert!(p.d.take_changed());
+        let serial = p.d.serial;
+        assert_eq!(
+            p.call(A, revise(changed)).unwrap(),
+            Reply::Result(json!({"id":id,"priority":changed}))
+        );
+        let mut expected = before;
+        expected["priority"] = json!(changed);
+        assert_eq!(p.d.page(), [expected]);
+        assert!(p.d.take_changed());
+        assert!(p.calls().is_empty());
+        assert_eq!(p.d.tabs[&key(A)].sent, 1);
+        assert!(p.d.tabs[&key(B)].agent.as_ref().unwrap().attempt.is_none());
+        assert_eq!(p.d.serial, serial);
+
+        p.advance(1);
+        let Reply::Read(receipt, incoming) = p.poll(B, pending) else {
+            panic!();
+        };
+        let messages = incoming["messages"].as_array().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["id"], id);
+        assert_eq!(messages[0]["text"], text);
+        assert_eq!(messages[0]["priority"], json!(changed));
+        assert_eq!(
+            p.call(A, revise(initial)).unwrap_err(),
+            STRINGS.get("errors.revisionInFlight")
+        );
+        p.d.settle(receipt);
+        assert_eq!(
+            p.call(A, revise(initial)).unwrap_err(),
+            STRINGS.get("errors.revisionHandedOff")
+        );
+        assert_eq!(p.d.page()[0]["priority"], json!(changed));
+        assert_eq!(p.take(B)["messages"], json!([]));
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn revision_respects_regroup_disconnect_and_off() {
+    let mut p = Pair::new(Codex, Claude);
+    p.state(A, Working);
+    let sent = p.post(A, "a2");
+    let link = p.d.tabs[&key(A)].link(Codex);
+    let caller = codex(A, link, p.now);
+    let revise = || Tool::Revise {
+        id: sent["id"].as_str().unwrap(),
+        priority: Priority::Urgent,
+    };
+
+    assert!(p.call(A, revise()).is_ok());
+    p.sweep(Setting::Group, "different");
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    let downgrade = || Tool::Revise {
+        id: sent["id"].as_str().unwrap(),
+        priority: Priority::Normal,
+    };
+    assert_eq!(
+        p.d.call(A, caller, downgrade(), p.now).unwrap_err(),
+        STRINGS.get("errors.revisionUnavailable")
+    );
+    p.sweep(Setting::Group, "same");
+    assert_eq!(
+        p.d.call(A, caller, downgrade(), p.now).unwrap_err(),
+        STRINGS.get("errors.revisionUnavailable")
+    );
+
+    let pending = p.post(A, "a2");
+    let pending_revision = || Tool::Revise {
+        id: pending["id"].as_str().unwrap(),
+        priority: Priority::Important,
+    };
+    p.d.unlink(link.unwrap(), p.now);
+    assert_eq!(
+        p.d.call(A, caller, pending_revision(), p.now).unwrap_err(),
+        STRINGS.get("errors.revisionRequestUnverified")
+    );
+    assert_eq!(p.delivery(1), Delivery::Unread);
+
+    p.advance(1);
+    p.state(A, Idle);
+    let successor = p.d.link(A, Codex, p.now).unwrap();
+    p.state(A, Working);
+    p.list(A);
+    let tab = &p.d.tabs[&key(A)];
+    assert!(p.d.messages[1].mine(tab.agent.as_ref().unwrap().address, &tab.session));
+    let caller = codex(A, Some(successor), p.now);
+    assert_eq!(
+        p.d.call(A, caller, pending_revision(), p.now).unwrap_err(),
+        STRINGS.get("errors.revisionNotOriginal")
+    );
+    assert_eq!(p.d.messages[1].letter.priority, Priority::Normal);
+    p.sweep(Setting::Off, "same");
+    assert_eq!(
+        p.d.call(A, caller, pending_revision(), p.now).unwrap_err(),
+        "off"
+    );
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn free_reply_can_be_revised_in_a_full_inbox_with_no_budget_left() {
+    let mut p = Pair::new(Codex, Claude);
+    p.state(A, Working);
+    p.state(B, Working);
+    let question = p.post(B, "a1");
+    let parent = question["id"].as_str().unwrap();
+    assert_eq!(p.take(A)["messages"][0]["id"], parent);
+
+    for _ in 0..(INBOX - BUDGET - 1) {
+        p.post(A, "a2");
+    }
+    p.d.enter(&key(A));
+    for _ in 0..BUDGET {
+        p.post(A, "a2");
+    }
+    assert_eq!(p.d.tabs[&key(A)].sent, BUDGET);
+    let sent = p.post(A, parent);
+    let id = sent["id"].as_str().unwrap();
+    assert_eq!(p.d.tabs[&key(A)].sent, BUDGET);
+    assert_eq!(p.d.messages.iter().filter(|m| m.pending()).count(), INBOX);
+    let tool = Tool::Revise {
+        id,
+        priority: Priority::Important,
+    };
+    assert_eq!(
+        p.call(A, tool).unwrap(),
+        Reply::Result(json!({"id":id,"priority":"important"}))
+    );
+    assert_eq!(p.d.tabs[&key(A)].sent, BUDGET);
+    assert!(p.calls().is_empty());
+
+    let result = p.take(B);
+    let messages = result["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), INBOX);
+    assert_eq!(messages[INBOX - 1]["id"], id);
+    assert_eq!(messages[INBOX - 1]["answers"], parent);
+    assert_eq!(messages[INBOX - 1]["priority"], "important");
+    assert!(p.send(A, parent, STRINGS.get("payload.reply")).is_err());
 }
 
 #[test]
@@ -2656,6 +3042,7 @@ fn sweep_between_send_lookup_go_and_result() {
                                 to: "a2",
                                 text: "x",
                                 time: stamp(),
+                                priority: Priority::Normal,
                             },
                             p.now,
                         );
@@ -3091,6 +3478,7 @@ fn codex_queued_turn_cannot_use_any_tool_after_a_reset() {
                     to: "a1",
                     text: STRINGS.get("payload.old"),
                     time: stamp(),
+                    priority: Priority::Normal,
                 },
                 Tool::List,
             ] {
@@ -3348,6 +3736,7 @@ fn codex_wait_a_late_registration_blocks_older_unregistered_tools() {
                 to: "a1",
                 text: STRINGS.get("payload.late"),
                 time: stamp(),
+                priority: Priority::Normal,
             },
             Tool::List,
             Tool::ListAfter("a1"),
@@ -3602,6 +3991,7 @@ fn codex_wait_a_late_parent_still_blocks_older_tools_after_delivery() {
             to: "a1",
             text: STRINGS.get("payload.late"),
             time: stamp(),
+            priority: Priority::Normal,
         },
     ] {
         let caller = codex("main", Some(old), early);
@@ -4700,6 +5090,7 @@ fn codex_unlinked_tools_can_exchange_messages_without_waking_a_suspended_program
         to: "m1",
         text: STRINGS.get("payload.reply"),
         time: stamp(),
+        priority: Priority::Normal,
     };
     p.d.call(B, caller(p.now), answer, p.now).unwrap();
     assert_eq!(
@@ -5141,6 +5532,7 @@ fn codex_ambiguous_parent_cannot_read_or_send_for_a_guarded_thread() {
             to: "a1",
             text: STRINGS.get("payload.early"),
             time: stamp(),
+            priority: Priority::Normal,
         };
         assert_eq!(main_call(&mut p, new, send).unwrap_err(), error);
         let user = user_main(Some(new), p.now);
@@ -5615,6 +6007,7 @@ fn codex_evidence_a_new_main_tool_can_overtake_an_older_send() {
                 to: "a1",
                 text: STRINGS.get("payload.early"),
                 time: stamp(),
+                priority: Priority::Normal,
             };
             p.d.call(B, codex("main", old, started), tool, p.now)
         };
@@ -5641,6 +6034,7 @@ fn retry_send(p: &mut Pair, link: Option<u64>, started: Instant) -> Result<Reply
         to: "a1",
         text: STRINGS.get("payload.old"),
         time: stamp(),
+        priority: Priority::Normal,
     };
     p.d.call(B, codex("old", link, started), tool, p.now)
 }
@@ -7730,6 +8124,7 @@ fn codex_that_called_last_is_called_instead_of_a_newer_suspended_one() {
         to: "a0",
         text: STRINGS.get("payload.hi"),
         time: stamp(),
+        priority: Priority::Normal,
     };
     p.d.call(B, caller, nobody, p.now).unwrap_err();
     p.post(A, "a2");
@@ -8986,6 +9381,7 @@ fn sequence(seed: u64) {
                     to: &to,
                     text: STRINGS.get("payload.hi"),
                     time: stamp(),
+                    priority: Priority::Normal,
                 };
                 if let Ok(Reply::Result(_)) = p.d.call(t, caller, tool, p.now) {
                     trace.sent(&p.d, side);

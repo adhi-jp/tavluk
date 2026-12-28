@@ -429,7 +429,19 @@
       "lettersDisabled": "Agent messages are disabled.",
       "lettersPaneFailed": "Could not refresh messages.",
       "retryLetters": "Retry",
+      "letterParentUnavailable": "Original message unavailable",
       "letterJustNow": "Just now",
+      "letterPriority": {
+        "normal": "Normal",
+        "important": "Important",
+        "urgent": "Urgent"
+      },
+      "letterOpportunity": {
+        "now": "Expected soon",
+        "after_turn": "Likely after the turn",
+        "needs_user": "Waiting for user action",
+        "unknown": "Next opportunity unknown"
+      },
       "letter": {
         "unread": "Unclaimed",
         "read": "Claimed",
@@ -441,6 +453,7 @@
     "templates": {
       "letterCountOne": "1 message",
       "lettersCount": "{count} messages",
+      "replyToLetter": "Reply to #{id}",
       "unclaimedCount": "{count} unclaimed",
       "unclaimedMessagesOne": "1 unclaimed message",
       "unclaimedMessages": "{count} unclaimed messages",
