@@ -1,3 +1,8 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/folders.json"));
+
 use serde_json::{Value, json};
 use std::fs;
 use tavluk_lib::{
@@ -40,12 +45,16 @@ fn decisions_and_recent_folders_survive_a_restart() {
     let store = Store::load(tmp.path());
     assert!(store.warning.is_none() && store.recent().is_empty());
     assert_eq!(
-        store.decision(&Environment::Windows, r"C:\Dev\Äpp 猫"),
+        store.decision(&Environment::Windows, STRINGS.get("trusted_unicode_path")),
         None
     );
     assert!(!path.exists());
     store
-        .decide(decision(Environment::Windows, r"C:\Dev\Äpp 猫", true))
+        .decide(decision(
+            Environment::Windows,
+            STRINGS.get("trusted_unicode_path"),
+            true,
+        ))
         .unwrap();
     store
         .remember(
@@ -61,7 +70,7 @@ fn decisions_and_recent_folders_survive_a_restart() {
         saved,
         json!({
             "decisions": [
-                {"environment": "windows", "path": r"C:\Dev\Äpp 猫", "trusted": true},
+                {"environment": "windows", "path": STRINGS.get("trusted_unicode_path"), "trusted": true},
                 {"environment": {"wsl": "Ubuntu"}, "path": "/home/u/dev/app", "trusted": true},
                 {"environment": {"wsl": "Ubuntu"}, "path": "/home/u/other", "trusted": false},
             ],
@@ -71,10 +80,22 @@ fn decisions_and_recent_folders_survive_a_restart() {
     let store = Store::load(tmp.path());
     assert!(store.warning.is_none());
     for (environment, path, expected) in [
-        (Environment::Windows, r"C:\Dev\Äpp 猫", Some(true)),
-        (Environment::Windows, r"C:\dev\Äpp 猫", None),
+        (
+            Environment::Windows,
+            STRINGS.get("trusted_unicode_path"),
+            Some(true),
+        ),
+        (
+            Environment::Windows,
+            STRINGS.get("differently_cased_unicode_path"),
+            None,
+        ),
         (Environment::Windows, r"C:\Dev", None),
-        (Environment::Windows, r"C:\Dev\Äpp 猫\sub", None),
+        (
+            Environment::Windows,
+            STRINGS.get("unicode_subdirectory"),
+            None,
+        ),
         (wsl("ubuntu"), "/home/u/dev/app", Some(true)),
         (wsl("Ubuntu"), "/home/u/dev/App", None),
         (wsl("Ubuntu"), "/home/u/other", Some(false)),
@@ -198,7 +219,7 @@ fn a_decision_holds_until_the_end_if_the_file_cannot_be_written() {
     for (dir, warned, file) in [
         (tmp.path(), true, "folders.json"),
         // Nothing to keep here: only the write fails.
-        (&missing, false, "フォルダーの記録を保存できません"),
+        (&missing, false, STRINGS.get("save_failed_fragment")),
     ] {
         let store = Store::load(dir);
         assert_eq!(store.warning.is_some(), warned);

@@ -1,0 +1,5 @@
+terminal = { # mine
+  font_size = 15, # big, very
+  # lines
+  scrollback = 5 # few
+}

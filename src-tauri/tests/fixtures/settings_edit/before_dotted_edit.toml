@@ -1,0 +1,5 @@
+terminal.font_size = 15 # big
+notifications.enabled = true
+
+[agents]
+auto_send = true

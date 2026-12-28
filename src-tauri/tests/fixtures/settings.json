@@ -1,0 +1,15 @@
+{
+  "user_supplied_font_name": "Not installed",
+  "defaults_fragment": "既定値",
+  "retain_settings_fragment": "現在の設定",
+  "claude_default_profile_name": "Claude Code",
+  "codex_default_profile_name": "Codex",
+  "user_codex_profile_name": "CODEX",
+  "user_web_profile_name": "Web",
+  "user_logs_profile_name": "Logs",
+  "user_tools_profile_name": "Tools",
+  "enabled_user_profile_name": "Good",
+  "final_user_profile_name": "Last",
+  "default_terminal_emoji_font": "Segoe UI Emoji",
+  "default_app_font": "Segoe UI"
+}

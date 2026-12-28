@@ -1,0 +1,7 @@
+{
+  "key": "sample",
+  "privateDetail": "private detail",
+  "multipleLines": "sample\nreplacement",
+  "otherKey": "replacement",
+  "paddedKey": "  sample  "
+}

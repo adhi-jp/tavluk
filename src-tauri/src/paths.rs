@@ -657,6 +657,18 @@ fn linux_to_windows(distro: &str, full: &str) -> io::Result<String> {
 mod tests {
     use super::*;
 
+    mod test_data {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/strings.rs"
+        ));
+    }
+
+    static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/unit-paths.json"
+    )));
+
     #[test]
     fn windows_home_paths_accept_both_separators_without_a_base() {
         let mut ctx = Context {
@@ -704,10 +716,10 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
         static CALLS: AtomicUsize = AtomicUsize::new(0);
         let mut files = LocalFiles::with_list(|| match CALLS.fetch_add(1, Ordering::Relaxed) {
-            0 | 2 => Err("failed".into()),
+            0 | 2 => Err(STRINGS.get("distribution_unavailable").into()),
             1 => Ok(vec!["First".into()]),
             3 => Ok(vec!["First".into(), "New".into()]),
-            _ => panic!("unexpected distribution lookup"),
+            _ => panic!("{}", STRINGS.get("unexpected_distribution_lookup")),
         });
         files.local_drive = |letter| letter == 'C';
         let git = files.clone();

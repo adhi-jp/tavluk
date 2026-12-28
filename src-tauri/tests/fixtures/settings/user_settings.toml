@@ -1,0 +1,9 @@
+# user
+[terminal]
+font_families = ["Not installed", "MS Gothic", "monospace"]
+line_height = 1.4
+[new_tab]
+shell = 'wsl:Ubuntu'
+directory = '/home'
+[notifications]
+enabled = false

@@ -1,0 +1,5 @@
+terminal = { # mine
+  # lines
+  scrollback = 5, # few
+  line_height = 1.5
+}

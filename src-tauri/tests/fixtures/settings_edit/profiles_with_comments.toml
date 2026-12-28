@@ -1,0 +1,30 @@
+# mine
+
+# about A
+[[profiles]] # first
+name = "A" # a
+# note
+command = 'x'
+# shell = "wsl"
+
+# apart
+
+# faulty
+[[profiles]]
+name = "S"
+color = "red" # nobody knows this
+[profiles.more]
+x = 1
+
+# about B
+[[profiles]]
+name = "B"
+
+[terminal]
+font_size = 15
+
+[[profiles]]
+name = "C"
+shell = 'wsl'
+
+# end

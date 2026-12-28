@@ -1,0 +1,12 @@
+{
+  "original_unknown_setting": "size = 9 # nobody knows this\n",
+  "updated_unknown_setting": "size = 9 # nobody knows this\nscrollback = 5\n",
+  "invalid_settings_line": "4 行目",
+  "config_destination_error": "tavluk.toml を保存できません",
+  "claude_default_profile_name": "Claude Code",
+  "codex_default_profile_name": "Codex",
+  "user_web_profile_name": "Web",
+  "endpoint_changed_fragment": "接続先",
+  "key_control_character_fragment": "制御文字",
+  "save_failed_fragment": "保存できません"
+}

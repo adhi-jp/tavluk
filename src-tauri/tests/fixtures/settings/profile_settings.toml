@@ -1,0 +1,17 @@
+
+        [[profiles]]
+        name = "Web"
+        command = ""
+        directory = "/home/u/web"
+        [[profiles]]
+        name = "CODEX"
+        command = "codex resume"
+        shell = "wsl"
+        [[profiles]]
+        name = "Logs"
+        [[profiles]]
+        name = "Tools"
+        shell = "powershell"
+        directory = 'C:\Tools'
+        [new_tab]
+        shell = "wsl:Ubuntu"

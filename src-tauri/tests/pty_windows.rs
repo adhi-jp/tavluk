@@ -1,5 +1,11 @@
 #![cfg(windows)]
 
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings =
+    test_data::Strings::new(include_str!("fixtures/pty_windows.json"));
+
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, Write},
@@ -107,8 +113,9 @@ impl Page {
         {
             assert!(
                 !self.exit && start.elapsed() < TIMEOUT,
-                "missing {needle:?} in {:?}",
-                String::from_utf8_lossy(&self.data[..self.data.len().min(1500)])
+                include_str!("fixtures/pty_windows/output_missing_needle.txt"),
+                needle = needle,
+                output = String::from_utf8_lossy(&self.data[..self.data.len().min(1500)])
             );
             self.next();
         }
@@ -116,7 +123,7 @@ impl Page {
     fn eof(&mut self) {
         let start = Instant::now();
         while !self.exit {
-            assert!(start.elapsed() < TIMEOUT, "missing exit");
+            assert!(start.elapsed() < TIMEOUT, "{}", STRINGS.get("missing_exit"));
             self.next();
             self.app
                 .transport
@@ -184,7 +191,7 @@ impl Drop for Held {
 fn hidden(exe: &str, own_exit: bool) {
     let script = [
         include_str!("../resources/shell/integration.ps1"),
-        r#"
+        /* language:machine(PowerShell harness for parent and child lifecycle) */ r#"
         prompt
         [Console]::ReadLine() | Out-Null
         $p=Start-Process powershell.exe -WindowStyle Hidden -PassThru -ArgumentList '-NoProfile -NonInteractive -Command Start-Sleep 45'
@@ -258,7 +265,7 @@ fn profile(exe: &str) {
         include_str!("../resources/shell/integration.ps1"),
         r#"
         $global:LASTEXITCODE=37
-        Write-Error 'expected' -ErrorAction SilentlyContinue
+        Write-Error $env:TAVLUK_TEST_ERROR -ErrorAction SilentlyContinue
         $text=prompt
         [Console]::Write("$text,$LASTEXITCODE;")
         $line=PSConsoleHostReadLine
@@ -266,10 +273,15 @@ fn profile(exe: &str) {
         "#,
     ]
     .join("\n");
-    let mut page = Page::start(command(format!(
+    let mut launch = command(format!(
         "{exe} -NoProfile -EncodedCommand {}",
         encoded(&script)
-    )));
+    ));
+    launch.env.push((
+        "TAVLUK_TEST_ERROR".into(),
+        STRINGS.get("profile_error").into(),
+    ));
+    let mut page = Page::start(launch);
     page.eof();
     page.until("\x1b]133;D;1\x1b\\\x1b]133;A\x1b\\\x1b]9;9;");
     page.until("PROFILE=False,37,37;");
@@ -286,7 +298,13 @@ fn typed(page: &mut Page, line: &str, expected: &[&str]) {
     for part in expected {
         rest = rest
             .split_once(part)
-            .unwrap_or_else(|| panic!("missing {part:?} in {output:?}"))
+            .unwrap_or_else(|| {
+                panic!(
+                    include_str!("fixtures/pty_windows/output_missing_part.txt"),
+                    part = part,
+                    output = output
+                )
+            })
             .1;
     }
 }
@@ -356,7 +374,13 @@ fn compare_powershell_codex_args(page: &mut Page, line: &str, options: &str) {
                 let (args, _) = args.rsplit_once('!')?;
                 Some(args.to_owned())
             })
-            .unwrap_or_else(|| panic!("missing complete ARGS output for {line:?} in {output:?}"))
+            .unwrap_or_else(|| {
+                panic!(
+                    include_str!("fixtures/pty_windows/incomplete_args_output.txt"),
+                    line = line,
+                    output = output
+                )
+            })
     };
     let user_args = line.strip_prefix("codex").unwrap();
     let direct = args(page, &format!(r".\codex.cmd{user_args}"));
@@ -374,9 +398,9 @@ fn check_powershell_codex_line(page: &mut Page, line: &str, expected: &str) {
 
 fn powershell_codex_angle_brackets(page: &mut Page, direct: bool) {
     for (line, direct_messages) in [
-        (r#"codex 'Fix <Button type="submit">'"#, true),
-        (r#"codex 'Please review "<path>"'"#, true),
-        (r#"codex 'Please review "<two words>"'"#, false),
+        (STRINGS.get("codex_html_fix_prompt"), true),
+        (STRINGS.get("codex_angle_path_review"), true),
+        (STRINGS.get("codex_angle_multiword_review"), false),
     ] {
         let expected = if direct && direct_messages {
             "MCP=True!"
@@ -409,8 +433,12 @@ fn codex_messages(page: &mut Page, bash: bool) {
     codex_arguments(page, bash, &with_messages);
     typed(
         page,
-        r#"codex "explain exec please""#,
-        &[&format!("{text}{messages}[explain exec please]!")],
+        STRINGS.get("codex_exec_mentioned_in_prompt"),
+        &[&format!(
+            include_str!("fixtures/pty_windows/echo_exec_mentioned_in_prompt.txt"),
+            text = text,
+            messages = messages
+        )],
     );
     for (line, args) in [
         ("codex exec", "[exec]"),
@@ -425,7 +453,11 @@ fn codex_messages(page: &mut Page, bash: bool) {
         for (line, args, options) in [
             ("codex -C Queue", "[-C][Queue]", with_messages.as_str()),
             ("codex -C E", "[-C][E]", with_messages.as_str()),
-            ("codex Queue x", "[Queue][x]", with_messages.as_str()),
+            (
+                STRINGS.get("mixed_case_queue_command"),
+                "[Queue][x]",
+                with_messages.as_str(),
+            ),
             (
                 "codex --Remote=host",
                 "[--Remote=host]",
@@ -459,23 +491,23 @@ fn codex_messages(page: &mut Page, bash: bool) {
         );
         for line in [
             r#"codex 'a"b'"#,
-            r#"codex 'README の "setup" を確認'"#,
-            r#"codex -m x 'README の "setup" を確認'"#,
-            r#"codex 'Please review "README.md" for errors'"#,
-            r#"codex 'Please review "src\main.rs" for errors'"#,
-            r#"codex -c 'model="test"' 'Please review one thing'"#,
-            r#"codex -c 'projects."C:\repo".example="x"' 'Please review one thing'"#,
+            STRINGS.get("codex_japanese_readme_review"),
+            STRINGS.get("codex_japanese_readme_review_with_model"),
+            STRINGS.get("codex_english_readme_review"),
+            STRINGS.get("codex_english_windows_path_review"),
+            STRINGS.get("codex_review_prompt_with_model_config"),
+            STRINGS.get("codex_review_prompt_with_project_config"),
             "codex '50%' to '80%'",
         ] {
             compare_powershell_codex_args(page, line, &with_messages);
         }
         for line in [
             r#"codex 'see C:\dir\"a" review b'"#,
-            r#"codex 'Please review "C:\dir\" now'"#,
-            r#"codex 'Please review "two words" now'"#,
+            STRINGS.get("codex_review_prompt_with_trailing_backslash"),
+            STRINGS.get("codex_review_prompt_with_quoted_phrase"),
             r#"codex '"e"'"#,
-            r#"codex 'see "x" now exec y',z"#,
-            "codex 'see x now exec y',z",
+            STRINGS.get("codex_quoted_exec_prompt"),
+            STRINGS.get("codex_unquoted_exec_prompt"),
         ] {
             compare_powershell_codex_args(page, line, TEXT);
         }
@@ -489,8 +521,14 @@ fn codex_messages(page: &mut Page, bash: bool) {
             ("codex -m $x, queue", "MCP=False! SAME=True!"),
             ("codex -m a, <# queue #>b", "MCP=False! SAME=True!"),
             ("codex 'a, queue'", "MCP=True! SAME=False!"),
-            (r#"codex 'Fix "job queue" bug'"#, "MCP=True! SAME=False!"),
-            ("codex 'explain --no-daemon flag'", "MCP=True! SAME=False!"),
+            (
+                STRINGS.get("codex_queue_in_prompt"),
+                "MCP=True! SAME=False!",
+            ),
+            (
+                STRINGS.get("codex_no_daemon_in_prompt"),
+                "MCP=True! SAME=False!",
+            ),
         ] {
             check_powershell_codex_line(page, line, expected);
         }
@@ -502,7 +540,7 @@ fn codex_messages(page: &mut Page, bash: bool) {
             "codex -m: --no-daemon",
             "codex -m:queue",
             r#"codex 'Explain "codex --no-daemon"'"#,
-            r#"codex '"foo' --no-daemon 'bar baz'"#,
+            STRINGS.get("codex_mixed_quote_prompt"),
             r#"codex 'x" -- "y' --no-daemon"#,
             r#"codex 'foo " -- " now' --no-daemon"#,
             "codex -m a, ' -- ' --no-daemon",
@@ -537,7 +575,7 @@ fn codex_messages(page: &mut Page, bash: bool) {
             r#"codex 'a"' 'b exec c'"#,
             r#"codex 'b review c' 'a"'"#,
             r#"codex -m:'a " exec " b'"#,
-            r#"codex 'a ^ b' 'README の "setup" を確認'"#,
+            STRINGS.get("codex_japanese_readme_review_with_caret"),
             r#"codex "a`nb""#,
             "codex ''",
         ] {
@@ -569,13 +607,17 @@ fn codex_messages(page: &mut Page, bash: bool) {
     typed(page, disable_text, &[]);
     let options = format!("[--no-daemon]{messages}");
     codex_arguments(page, bash, &options);
-    typed(page, "codex hello", &[&format!("ARGS{options}[hello]!")]);
+    typed(
+        page,
+        STRINGS.get("codex_greeting"),
+        &[&format!("ARGS{options}[hello]!")],
+    );
     typed(page, "codex review", &["ARGS[review]!"]);
     if !bash {
         typed(page, "$verb = 'exec'; codex $verb", &["ARGS[exec]!"]);
     }
     typed(page, disable_messages, &[]);
-    typed(page, "codex plain", &["ARGS[plain]!"]);
+    typed(page, STRINGS.get("codex_plain_prompt"), &["ARGS[plain]!"]);
 }
 
 fn powershell_codex(shell: Shell) {
@@ -597,38 +639,7 @@ fn powershell_codex(shell: Shell) {
     launch.cwd = dir.path().to_owned();
     let (exe, _) = launch.command.split_once(" -NoLogo").unwrap();
     let script = [
-        r#"
-        $env:TEST_NODE = (Get-Command node.exe -ErrorAction Stop).Path
-        $env:Path = $PWD.Path
-        if ((Get-Command codex).Path -ne "$PWD\codex.cmd") { exit 1 }
-        $env:TAVLUK_AGENT_TEXT = '1'
-        $env:TAVLUK_MESSAGES = $null
-        function global:prompt { 'TEST> ' }
-        function global:PSConsoleHostReadLine { [Console]::ReadLine() }
-        function Test-TavlukReadLineStatus {
-            $savedReadLine = $global:TavlukReadLine
-            try {
-                $global:TavlukReadLine = { $global:seenStatus = $?; 'fixture-line' }
-                Write-Error 'fixture' -ErrorAction SilentlyContinue
-                $value = PSConsoleHostReadLine
-                [Console]::WriteLine("READLINE=$global:seenStatus,$value!")
-                $value = PSConsoleHostReadLine
-                [Console]::WriteLine("READLINE=$global:seenStatus,$value!")
-            } finally {
-                $global:TavlukReadLine = $savedReadLine
-            }
-        }
-        function Test-CodexMessageOption($inputLine) {
-            $savedReadLine = $global:TavlukReadLine
-            try {
-                $global:TavlukReadLine = { $inputLine }.GetNewClosure()
-                $edited = PSConsoleHostReadLine
-                [Console]::WriteLine("MCP=$($edited.Contains('mcp_servers.tavluk='))! SAME=$($edited -ceq $inputLine)!")
-            } finally {
-                $global:TavlukReadLine = $savedReadLine
-            }
-        }
-        "#,
+        ". ([scriptblock]::Create($env:TAVLUK_TEST_SHELL_SETUP))",
         include_str!("../resources/shell/integration.ps1"),
     ]
     .join("\n");
@@ -636,6 +647,17 @@ fn powershell_codex(shell: Shell) {
         "{exe} -NoProfile -NoLogo -NoExit -EncodedCommand {}",
         encoded(&script)
     );
+    assert!(launch.command.encode_utf16().count() < 32_767);
+    // The test setup travels in the environment so only the app's integration
+    // and the setup call count against CreateProcess's command-line limit.
+    launch.env.push((
+        "TAVLUK_TEST_SHELL_SETUP".into(),
+        include_str!("fixtures/shell/powershell_codex_pty.ps1").into(),
+    ));
+    launch.env.push((
+        "TAVLUK_TEST_ERROR".into(),
+        STRINGS.get("readline_error").into(),
+    ));
     let mut page = Page::start_sized(shell, launch, (400, 30));
     page.until("TEST>");
     typed(
@@ -658,7 +680,11 @@ fn powershell_codex(shell: Shell) {
         &["ARGS[-c][tui.notification_method=osc9][--remote=host]!"],
     );
     typed(&mut page, "Remove-Item Env:TAVLUK_AGENT_TEXT", &[]);
-    typed(&mut page, "codex plain", &["ARGS[plain]!"]);
+    typed(
+        &mut page,
+        STRINGS.get("codex_plain_prompt"),
+        &["ARGS[plain]!"],
+    );
     typed(&mut page, "$env:TAVLUK_AGENT_TEXT = '1'", &[]);
     for line in ["codex --% --no-daemon", "codex -m:queue"] {
         check_powershell_codex_line(&mut page, line, "MCP=False! SAME=True!");
@@ -680,7 +706,10 @@ fn powershell_codex(shell: Shell) {
         &[&format!("ARGS{TEXT}[-mx][exec]!")],
     );
     typed(&mut page, "Set-Item 'Env:TV TEST SPACE' 'exec'", &[]);
-    for line in ["codex '%TV TEST SPACE%'", "codex %TV TEST SPACE%"] {
+    for line in [
+        STRINGS.get("quoted_env_var_command"),
+        STRINGS.get("unquoted_env_var_command"),
+    ] {
         typed(&mut page, line, &[&format!("ARGS{TEXT}[exec]!")]);
     }
     typed(&mut page, "codex -m^x", &[&format!("ARGS{TEXT}[-mx]!")]);
@@ -691,8 +720,14 @@ fn powershell_codex(shell: Shell) {
             &[&format!("ARGS{TEXT}[exec]!")],
         );
         for (line, args) in [
-            (r#"codex "`u{25}TV" TEST SPACE% hello"#, "[exec][hello]"),
-            (r#"codex %TV TEST "SPACE`u{25}" hello"#, "[exec][hello]"),
+            (
+                STRINGS.get("codex_environment_piecewise_quoted_prompt"),
+                "[exec][hello]",
+            ),
+            (
+                STRINGS.get("codex_environment_end_quoted_prompt"),
+                "[exec][hello]",
+            ),
             (
                 r#"codex "`u{25}TV" TEST "SPACE`u{25}" hello"#,
                 "[exec][hello]",
@@ -701,7 +736,10 @@ fn powershell_codex(shell: Shell) {
                 r#"codex -c:"`u{25}TV" TEST "SPACE`u{25}" hello"#,
                 "[-c:exec][hello]",
             ),
-            (r#"codex -m%TV TEST "SPACE`u{25}" hello"#, "[-mexec][hello]"),
+            (
+                STRINGS.get("codex_environment_with_model_prefix_prompt"),
+                "[-mexec][hello]",
+            ),
         ] {
             typed(&mut page, line, &[&format!("ARGS{TEXT}{args}!")]);
         }
@@ -718,7 +756,7 @@ fn powershell_codex(shell: Shell) {
     if matches!(shell, Shell::PowerShell) {
         check_powershell_codex_line(
             &mut page,
-            r"codex -C 'C:\my repo\' --no-daemon 'fix bug'",
+            STRINGS.get("codex_prompt_after_windows_directory"),
             "MCP=False! SAME=True!",
         );
         typed(
@@ -770,13 +808,13 @@ fn powershell_codex(shell: Shell) {
         r#"function Mine { "ALIAS[$($args -join ',')]!" }; Set-Alias codex Mine"#,
         &[],
     );
-    typed(&mut page, "codex hello", &["ALIAS[hello]!"]);
+    typed(&mut page, STRINGS.get("codex_greeting"), &["ALIAS[hello]!"]);
     typed(
         &mut page,
         r#"Remove-Item Alias:codex; function codex { "FUNC[$($args -join ',')]!" }"#,
         &[],
     );
-    typed(&mut page, "codex hello", &["FUNC[hello]!"]);
+    typed(&mut page, STRINGS.get("codex_greeting"), &["FUNC[hello]!"]);
     page.send(b"exit\r", false);
     page.eof();
 }
@@ -835,7 +873,7 @@ exit 37
     let mut page = Page::start_sized(Shell::Wsl, launch, (320, 30));
     page.until("TEST>");
     if let Some(expected) = expected {
-        typed(&mut page, "codex hello", &[expected]);
+        typed(&mut page, STRINGS.get("codex_greeting"), &[expected]);
         if profile.starts_with("alias ") {
             typed(
                 &mut page,
@@ -863,15 +901,21 @@ fn wsl_bash_codex_arguments_and_pipeline_survive() {
 
 #[test]
 fn wsl_bash_leaves_the_users_own_alias_and_function_untouched() {
-    bash_codex("alias codex='echo ALIAS'", Some("ALIAS hello"));
-    bash_codex(r#"function codex { echo FUNC "$@"; }"#, Some("FUNC hello"));
     bash_codex(
-        "alias codex='echo ALIAS'; export TAVLUK_MESSAGES=1",
-        Some("ALIAS hello"),
+        STRINGS.get("codex_bash_alias"),
+        Some(STRINGS.get("alias_greeting")),
+    );
+    bash_codex(
+        r#"function codex { echo FUNC "$@"; }"#,
+        Some(STRINGS.get("function_greeting")),
+    );
+    bash_codex(
+        STRINGS.get("codex_bash_alias_with_agent_messages"),
+        Some(STRINGS.get("alias_greeting")),
     );
     bash_codex(
         r#"function codex { echo FUNC "$@"; }; export TAVLUK_MESSAGES=1"#,
-        Some("FUNC hello"),
+        Some(STRINGS.get("function_greeting")),
     );
 }
 
@@ -928,7 +972,16 @@ fn query() {
     let mut chars = String::new();
     let start = Instant::now();
     let mut resized = false;
-    while start.elapsed() < TIMEOUT && (!resized || !chars.ends_with('犬')) {
+    while start.elapsed() < TIMEOUT
+        && (!resized
+            || !chars.ends_with(
+                STRINGS
+                    .get("input_second_character")
+                    .chars()
+                    .next()
+                    .unwrap(),
+            ))
+    {
         // Read only when console input is available.
         if unsafe { WaitForSingleObject(input, 25) } != WAIT_OBJECT_0 {
             continue;
@@ -955,7 +1008,9 @@ fn query() {
                     let c = unsafe { key.uChar.UnicodeChar };
                     if c != 0 {
                         chars.push(char::from_u32(c as u32).unwrap());
-                        if chars.ends_with('猫') {
+                        if chars
+                            .ends_with(STRINGS.get("input_first_character").chars().next().unwrap())
+                        {
                             println!("RECEIVED");
                         }
                     }
@@ -968,9 +1023,17 @@ fn query() {
     unsafe {
         GetConsoleScreenBufferInfo(output, &mut size).unwrap();
     }
-    let expected = [REPLY, b"\x1b[?1;2c", "猫犬".as_bytes()].concat();
+    let expected = [
+        REPLY,
+        b"\x1b[?1;2c",
+        STRINGS.get("input_sequence").as_bytes(),
+    ]
+    .concat();
     assert_eq!(chars.as_bytes(), expected);
-    println!("ECHO=猫;{}x{};OK", size.dwSize.X, size.dwSize.Y);
+    println!(
+        include_str!("fixtures/pty_windows/echo_first_input_character.txt"),
+        size.dwSize.X, size.dwSize.Y
+    );
 }
 
 #[test]
@@ -986,17 +1049,17 @@ fn query_order_echo_resize_and_eof() {
     page.send(b"go\r", false);
     page.until("\x1b]7501;?\x07\x1b[c");
     page.send(b"\x1b[?1;2c", true);
-    page.send("猫".as_bytes(), false);
+    page.send(STRINGS.get("input_first_character").as_bytes(), false);
     page.until("RECEIVED");
     page.app.resize(1, TAB, 83, 22).unwrap();
     page.until("RESIZED");
     if page.data.windows(4).any(|w| w == b"\x1b[6n") {
         page.send(b"\x1b[1;1R", true);
     }
-    page.send("犬".as_bytes(), false);
+    page.send(STRINGS.get("input_second_character").as_bytes(), false);
     let start = Instant::now();
     page.eof();
-    page.until("ECHO=猫;83x22;OK");
+    page.until(STRINGS.get("expected_echo_after_resize"));
     assert!(start.elapsed() < Duration::from_secs(2));
     let epoch = page.app.attach().epoch;
     assert!(page.app.input(1, TAB, vec![1], false).is_err());
@@ -1163,7 +1226,7 @@ fn visible_window_breakaway_and_other_tab_survive() {
                 CreateWindowExW(
                     WINDOW_EX_STYLE::default(),
                     w!("STATIC"),
-                    w!("Tavluk test"),
+                    &windows::core::HSTRING::from(STRINGS.get("synthetic_window_title")),
                     WS_VISIBLE | WS_OVERLAPPEDWINDOW,
                     20,
                     20,

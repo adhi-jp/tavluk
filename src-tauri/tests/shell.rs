@@ -1,3 +1,10 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/shell.json"));
+static AGENT_STRINGS: test_data::Strings =
+    test_data::Strings::new(include_str!("fixtures/agent.json"));
+
 use std::{path::Path, process::Command};
 use tavluk_lib::paths::LocalFiles;
 use tavluk_lib::shell::{Profile, Shell, parse_shell};
@@ -43,7 +50,10 @@ fn repeat_checks_directory_link_targets_before_validation() {
     std::fs::create_dir(&target).unwrap();
     if let Err(e) = symlink_dir(&target, &link) {
         if e.raw_os_error() == Some(1314) {
-            eprintln!("Skipped directory symbolic links: {e}");
+            eprintln!(
+                include_str!("fixtures/strings/skipped_symbolic_links.txt"),
+                error = e
+            );
             return;
         }
         panic!("{e}");
@@ -95,13 +105,13 @@ fn distribution_and_directory_are_separate_arguments() {
     }
     let profile = Profile {
         shell: "wsl:Ubuntu-24.04".into(),
-        directory: "/home/猫 x/\"a".into(),
+        directory: STRINGS.get("quoted_wsl_directory").into(),
     };
     let (_, launch) = profile.launch(Path::new("resources"), 12).unwrap();
     assert!(
         launch
             .command
-            .contains(r#" -d Ubuntu-24.04 --cd "/home/猫 x/\"a" --exec /bin/sh "#)
+            .contains(STRINGS.get("command_line_with_quoted_wsl_directory"))
     );
     assert!(launch.command.contains("--init-file"));
 }
@@ -125,7 +135,12 @@ fn relative_start_directories_are_rejected_before_probing() {
             shell: shell.into(),
             directory: directory.into(),
         };
-        assert!(profile.validate().unwrap_err().contains("絶対パス"));
+        assert!(
+            profile
+                .validate()
+                .unwrap_err()
+                .contains(STRINGS.get("absolute_path_fragment"))
+        );
     }
 }
 
@@ -170,7 +185,13 @@ fn wsl_checks_a_real_directory_before_launch_below_home() {
     impl Drop for Folder {
         fn drop(&mut self) {
             // rmdir removes only empty folders.
-            for path in [format!("{}/-猫 x", self.0), self.0.clone()] {
+            for path in [
+                format!(
+                    include_str!("fixtures/shell/unicode_path_from_temporary_home.txt"),
+                    self.0
+                ),
+                self.0.clone(),
+            ] {
                 let _ = Command::new("wsl.exe")
                     .args(["--cd", "~", "--exec", "rmdir", "--", &path])
                     .status();
@@ -180,13 +201,30 @@ fn wsl_checks_a_real_directory_before_launch_below_home() {
     let home = wsl(&["pwd"]);
     let folder = Folder(wsl(&["mktemp", "-d", "./.tavluk-test-XXXXXX"]));
     let name = folder.0.strip_prefix("./").unwrap();
-    wsl(&["mkdir", "--", &format!("{}/-猫 x", folder.0)]);
+    wsl(&[
+        "mkdir",
+        "--",
+        &format!(
+            include_str!("fixtures/shell/unicode_path_from_temporary_home.txt"),
+            folder.0
+        ),
+    ]);
     let mut profile = Profile {
         shell: "wsl".into(),
-        directory: format!("~/{name}/-猫 x"),
+        directory: format!(
+            include_str!("fixtures/shell/unicode_profile_directory.txt"),
+            name = name
+        ),
     };
     let directory = profile.validate().unwrap();
-    assert_eq!(directory, format!("{home}/{name}/-猫 x"));
+    assert_eq!(
+        directory,
+        format!(
+            include_str!("fixtures/shell/unicode_expanded_profile_directory.txt"),
+            home = home,
+            name = name
+        )
+    );
     profile.directory = directory.clone();
     assert_eq!(profile.validate().unwrap(), directory);
     profile.directory = format!("~/{name}/missing");
@@ -244,6 +282,8 @@ dir=$(mktemp -d)
 cd "$dir"
 trap 'cd /; find "$dir" -depth -delete' EXIT
 export TAVLUK_BIN="$dir/with space" CODEX_HOME="$dir/home"
+export TAVLUK_TEST_NOTICE="$3"
+readonly timeout_waiting=$4 expected_line=$5 unexpected_line=$6 still_running=$7 startup_failed=$8 startup_invalid_flag=$9
 sessions=$CODEX_HOME/sessions/2026/01/02
 mkdir -p "$TAVLUK_BIN" "$sessions"
 ln -s "$BASH" "$TAVLUK_BIN/tavluk-agent.exe"
@@ -271,7 +311,7 @@ read -r reply < replies
 EOF
 cat > go <<'EOF'
 echo "go $*" > events
-echo "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions."
+echo "$TAVLUK_TEST_NOTICE"
 case $1 in
     6) exit 1 ;;
     7) exec sleep 30 ;;
@@ -280,7 +320,7 @@ case $1 in
 esac
 EOF
 cat > queue <<'EOF'
-[[ $# == 4 && $1 == --thread && $3 == --message && $4 == '[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.' ]] || exit 1
+[[ $# == 4 && $1 == --thread && $3 == --message && $4 == "$TAVLUK_TEST_NOTICE" ]] || exit 1
 echo ignored
 echo "queue $2 $$" > events
 case $2 in
@@ -302,12 +342,12 @@ send() {
     [[ $line == "sent $1" ]]
 }
 expect() {
-    read -r -t 13 line <&8 || { echo "timeout waiting for $*" >&2; exit 1; }
-    [[ $line == "$*" ]] || { echo "expected $*, got $line" >&2; exit 1; }
+    read -r -t 13 line <&8 || { printf "$timeout_waiting" "$*" >&2; exit 1; }
+    [[ $line == "$*" ]] || { printf "$expected_line" "$*" "$line" >&2; exit 1; }
 }
 quiet() {
     if read -r -t "${1:-0.5}" line <&8; then
-        echo "unexpected $line" >&2
+        printf "$unexpected_line" "$line" >&2
         exit 1
     fi
 }
@@ -328,7 +368,7 @@ stopped() {
         fi
         sleep 0.01
     done
-    echo "still running $1" >&2
+    printf "$still_running" "$1" >&2
     exit 1
 }
 meta() {
@@ -341,10 +381,10 @@ startup() {
     local ended=${EPOCHREALTIME:-$SECONDS.000000}
     local elapsed=$(( (${ended/./} - ${started/./}) / 1000 ))
     if (( status != 0 )); then
-        printf 'startup exited with status %d after %d ms\n' "$status" "$elapsed" >&2
+        printf "$startup_failed" "$status" "$elapsed" >&2
     else
         [[ $clear == [01] ]] || clear=invalid
-        printf 'expected startup flag %s, got %s after %d ms\n' "$1" "$clear" "$elapsed" >&2
+        printf "$startup_invalid_flag" "$1" "$clear" "$elapsed" >&2
     fi
     exit 1
 }
@@ -528,6 +568,13 @@ echo passed
             "test",
             include_str!("../resources/shell/codex-mcp.bash"),
             env!("CARGO_BIN_EXE_tavluk-agent"),
+            AGENT_STRINGS.get("queue_notice.english"),
+            STRINGS.get("timeout_waiting"),
+            STRINGS.get("expected_line"),
+            STRINGS.get("unexpected_line"),
+            STRINGS.get("still_running"),
+            STRINGS.get("startup_failed"),
+            STRINGS.get("startup_invalid_flag"),
         ])
         .output()
         .unwrap();

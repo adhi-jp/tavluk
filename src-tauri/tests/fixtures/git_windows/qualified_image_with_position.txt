@@ -1,0 +1,1 @@
+file://host{path}/画像%201.png:12:3

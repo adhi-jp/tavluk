@@ -1,0 +1,1 @@
+file://wsl.localhost/{}{path}/画像%201.png

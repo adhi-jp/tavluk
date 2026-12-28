@@ -1,3 +1,9 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings =
+    test_data::Strings::new(include_str!("fixtures/settings_edit.json"));
+
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -266,30 +272,15 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     assert!(outcome.form.set.is_empty());
 }
 
-const HAND: &str = r#"# mine
-[terminal] # the terminal
-# large enough
-font_size = 15   # points
-    line_height = 1.4
-size = 9 # nobody knows this
-
-[other]
-x = 1
-[notifications.ai]
-options = { reasoning_effort = "none" } # keep
-url = 'http://127.0.0.1:1/v1' # local
-api_key_command = ["op", "read"]
-model = "a"
-timeout = 0
-"#;
+const HAND: &str = include_str!("fixtures/settings_edit/settings_with_user_comments.toml");
 
 #[test]
 fn a_section_by_hand_keeps_its_comments_marks_and_line_ends() {
     let expected = HAND
         .replace("font_size = 15   #", "font_size = 18   #")
         .replace(
-            "size = 9 # nobody knows this\n",
-            "size = 9 # nobody knows this\nscrollback = 5\n",
+            STRINGS.get("original_unknown_setting"),
+            STRINGS.get("updated_unknown_setting"),
         )
         .replace("'http://127.0.0.1:1/v1' #", "\"http://127.0.0.1:2/v1\" #")
         .replace("model = \"a\"", "model = \"b\"")
@@ -336,23 +327,21 @@ fn a_section_by_hand_keeps_its_comments_marks_and_line_ends() {
     changes(
         "[terminal]\nfont_families = [\n  \"a\", # first\n  \"b\",\n] # both\n# next\n",
         json!({"terminal.font_size": 9, "terminal.font_families": ["c"]}),
-        "[terminal]\nfont_families = [\"c\"] # both\nfont_size = 9\n# next\n",
+        include_str!("fixtures/settings_edit/font_settings_with_comments.toml"),
     );
 }
 
 #[test]
 fn dotted_keys_stay_dotted() {
     changes(
-        "terminal.font_size = 15 # big\nnotifications.enabled = true\n\n[agents]\nauto_send = true\n",
+        include_str!("fixtures/settings_edit/before_dotted_edit.toml"),
         json!({
             "terminal.font_size": 18,
             "terminal.scrollback": 5,
             "notifications.ai.url": "http://localhost",
             "notifications.ai.model": "m",
         }),
-        "terminal.font_size = 18 # big\nterminal.scrollback = 5\nnotifications.enabled = true\n\
-         notifications.ai.url = \"http://localhost\"\nnotifications.ai.model = \"m\"\n\n\
-         [agents]\nauto_send = true\n",
+        include_str!("fixtures/settings_edit/after_dotted_edit.toml"),
     );
     changes(
         "[notifications]\n  \"ai\" . url = \"http://a\" # x\n  ai.model = \"m\"\n# end\n",
@@ -360,7 +349,7 @@ fn dotted_keys_stay_dotted() {
         "[notifications]\n  \"ai\" . url = \"http://b\" # x\n  ai.model = \"m\"\n  \"ai\" . timeout = 5\n# end\n",
     );
     changes(
-        "terminal.font_size = 15 # big\nupdate.auto = false\n",
+        include_str!("fixtures/settings_edit/dotted_edit_without_section.toml"),
         json!({"terminal.font_size": null}),
         "update.auto = false\n",
     );
@@ -369,13 +358,13 @@ fn dotted_keys_stay_dotted() {
 #[test]
 fn inline_tables_stay_inline() {
     changes(
-        "[notifications]\nai = { url = \"http://a\", model = \"m\" } # local\nenabled = true\n",
+        include_str!("fixtures/settings_edit/before_inline_table_edit.toml"),
         json!({
             "notifications.ai.url": "http://b",
             "notifications.ai.model": "n",
             "notifications.ai.timeout": 5,
         }),
-        "[notifications]\nai = { url = \"http://b\", model = \"n\", timeout = 5 } # local\nenabled = true\n",
+        include_str!("fixtures/settings_edit/after_inline_table_edit.toml"),
     );
     changes(
         "terminal = {}\nnotifications = {enabled = true}\nagents = { messages = \"all\" }\n",
@@ -392,9 +381,9 @@ fn inline_tables_stay_inline() {
         "notifications = { ai.url = \"http://a\", ai.model = \"m\", ai.timeout = 5 }\n",
     );
     changes(
-        "terminal = { # mine\n  font_size = 15, # big, very\n  # lines\n  scrollback = 5 # few\n}\n",
+        include_str!("fixtures/settings_edit/before_inline_multiline_edit.toml"),
         json!({"terminal.line_height": 1.5, "terminal.font_size": null}),
-        "terminal = { # mine\n  # lines\n  scrollback = 5, # few\n  line_height = 1.5\n}\n",
+        include_str!("fixtures/settings_edit/after_inline_multiline_edit.toml"),
     );
 }
 
@@ -688,7 +677,7 @@ fn a_broken_file_shows_the_defaults_and_is_left_alone() {
     let mut screen = Screen::new(text);
     let form = screen.form();
     let error = form.error.clone().unwrap();
-    assert!(error.contains("4 行目") && !error.contains("secret"));
+    assert!(error.contains(STRINGS.get("invalid_settings_line")) && !error.contains("secret"));
     assert_eq!(form.values, form.defaults);
     assert!(form.set.is_empty() && form.profiles.is_empty() && form.keys.is_empty());
     let refused = screen.try_save(json!({"values": {"terminal.font_size": 9}}));
@@ -732,7 +721,10 @@ fn a_link_stays_a_link_and_its_file_is_changed() {
     fs::write(&real, "[terminal]\nfont_size = 15\n").unwrap();
     fs::remove_file(&screen.path).unwrap();
     if let Err(e) = symlink_file(&real, &screen.path) {
-        println!("skipped: this PC may not create a link ({e})");
+        println!(
+            include_str!("fixtures/settings_edit/skipped_symbolic_link.txt"),
+            error = e
+        );
         return;
     }
     let outcome = screen.values(json!({"terminal.font_size": 18}));
@@ -799,7 +791,10 @@ fn a_file_that_cannot_be_replaced_stays_as_it_was() {
     let change = json!({"values": {"terminal.font_size": 18}, "aiKey": ""});
     let refused = |screen: &mut Screen| {
         let error = screen.try_save(change.clone()).unwrap_err();
-        assert!(error.contains("tavluk.toml を保存できません"), "{error}");
+        assert!(
+            error.contains(STRINGS.get("config_destination_error")),
+            "{error}"
+        );
         assert_eq!(screen.text(), text);
         assert_eq!(files(&screen.dir), 1);
         assert_eq!(screen.watcher.settings().terminal.font_size, 15);
@@ -914,38 +909,7 @@ fn a_list_of_profiles_in_one_line_stays_in_one_line() {
     );
 }
 
-const PROFILES: &str = "\
-# mine
-
-# about A
-[[profiles]] # first
-name = \"A\" # a
-# note
-command = 'x'
-# shell = \"wsl\"
-
-# apart
-
-# faulty
-[[profiles]]
-name = \"S\"
-color = \"red\" # nobody knows this
-[profiles.more]
-x = 1
-
-# about B
-[[profiles]]
-name = \"B\"
-
-[terminal]
-font_size = 15
-
-[[profiles]]
-name = \"C\"
-shell = 'wsl'
-
-# end
-";
+const PROFILES: &str = include_str!("fixtures/settings_edit/profiles_with_comments.toml");
 
 #[test]
 fn profiles_are_changed_in_place_with_only_the_fields_that_differ() {
@@ -982,8 +946,8 @@ fn profiles_move_with_their_comments_and_a_faulty_one_follows_its_neighbour() {
     let a = json!({"from": 0, "name": "A", "command": "x"});
     let b = json!({"from": 2, "name": "B"});
     let c = json!({"from": 3, "name": "C", "shell": "wsl"});
-    let block_a = "# about A\n[[profiles]] # first\nname = \"A\" # a\n# note\ncommand = 'x'\n# shell = \"wsl\"\n";
-    let faulty = "# faulty\n[[profiles]]\nname = \"S\"\ncolor = \"red\" # nobody knows this\n[profiles.more]\nx = 1\n";
+    let block_a = include_str!("fixtures/settings_edit/original_first_profile.toml");
+    let faulty = include_str!("fixtures/settings_edit/original_invalid_profile.toml");
     let block_b = "# about B\n[[profiles]]\nname = \"B\"\n";
     let block_c = "[[profiles]]\nname = \"C\"\nshell = 'wsl'\n";
     let terminal = "[terminal]\nfont_size = 15\n";
@@ -1033,7 +997,16 @@ fn profiles_move_with_their_comments_and_a_faulty_one_follows_its_neighbour() {
         .into_iter()
         .map(|p| p.name)
         .collect();
-    assert_eq!(saved, ["Claude Code", "Codex", "C", "B", "A"]);
+    assert_eq!(
+        saved,
+        [
+            STRINGS.get("claude_default_profile_name"),
+            STRINGS.get("codex_default_profile_name"),
+            "C",
+            "B",
+            "A"
+        ]
+    );
 }
 
 #[test]
@@ -1055,7 +1028,7 @@ fn a_profile_takes_nothing_of_another_table_along() {
 
 #[test]
 fn profiles_come_and_go_without_a_trace() {
-    let new = json!([{"name": "Web", "command": "claude", "shell": "wsl:Ubuntu", "directory": "~/dev"}, {"name": "B"}]);
+    let new = json!([{"name": STRINGS.get("user_web_profile_name"), "command": "claude", "shell": "wsl:Ubuntu", "directory": "~/dev"}, {"name": "B"}]);
     let web = "[[profiles]]\nname = \"Web\"\ncommand = \"claude\"\nshell = \"wsl:Ubuntu\"\ndirectory = \"~/dev\"\n";
     let mut screen = Screen::new(&template());
     screen.profiles(new.clone());
@@ -1064,7 +1037,7 @@ fn profiles_come_and_go_without_a_trace() {
         &format!("\n{web}\n[[profiles]]\nname = \"B\"\n\n[keys]\n"),
     );
     assert_eq!(screen.text(), expected);
-    screen.profiles(json!([{"from": 0, "name": "Web", "command": "claude", "shell": "wsl:Ubuntu", "directory": "~/dev"}]));
+    screen.profiles(json!([{"from": 0, "name": STRINGS.get("user_web_profile_name"), "command": "claude", "shell": "wsl:Ubuntu", "directory": "~/dev"}]));
     assert_eq!(
         screen.text(),
         template().replace("\n[keys]\n", &format!("\n{web}\n[keys]\n"))
@@ -1167,7 +1140,12 @@ fn the_key_follows_the_address_that_is_valid_after_the_change() {
 
     // Without an address there is nothing that the key could belong to.
     let outcome = screen.save(json!({ "aiKey": KEY }));
-    assert!(outcome.key_error.unwrap().contains("接続先"));
+    assert!(
+        outcome
+            .key_error
+            .unwrap()
+            .contains(STRINGS.get("endpoint_changed_fragment"))
+    );
     assert!(stored(&screen).is_none());
 
     let outcome = screen.save(json!({"values": a, "aiKey": KEY}));
@@ -1190,7 +1168,7 @@ fn the_key_follows_the_address_that_is_valid_after_the_change() {
     let error = outcome.key_error.unwrap();
     assert!(outcome.saved.is_some() && outcome.form.has_key);
     assert!(!outcome.form.key_fits);
-    assert!(error.contains("制御文字"));
+    assert!(error.contains(STRINGS.get("key_control_character_fragment")));
     assert_eq!(
         outcome.form.values["notifications.ai.url"],
         b["notifications.ai.url"]
@@ -1219,6 +1197,6 @@ fn the_key_follows_the_address_that_is_valid_after_the_change() {
     let outcome = screen.try_save(json!({"values": a, "aiKey": KEY})).unwrap();
     assert_eq!(outcome.saved.unwrap().ai.unwrap().model, "m");
     let error = outcome.key_error.unwrap();
-    assert!(error.contains("保存できません") && !error.contains(KEY));
+    assert!(error.contains(STRINGS.get("save_failed_fragment")) && !error.contains(KEY));
     assert!(!outcome.form.has_key);
 }

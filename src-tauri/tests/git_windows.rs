@@ -1,3 +1,9 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings =
+    test_data::Strings::new(include_str!("fixtures/git_windows.json"));
+
 use std::{
     fs,
     os::windows::process::CommandExt,
@@ -48,7 +54,7 @@ fn repo(path: &Path) {
     git(path, &["init", "-b", "main"]);
     git(path, &["config", "user.name", "Test"]);
     git(path, &["config", "user.email", "test@example.invalid"]);
-    fs::write(path.join("猫.txt"), "base\n").unwrap();
+    fs::write(path.join(STRINGS.get("tracked_unicode_file")), "base\n").unwrap();
     git(path, &["add", "."]);
     git(path, &["commit", "-m", "base"]);
 }
@@ -82,7 +88,7 @@ impl Drop for RepositoryDir {
                     let mut permissions = meta.permissions();
                     #[expect(
                         clippy::permissions_set_readonly_false,
-                        reason = "Windows read-only attribute on a temporary Git object"
+                        reason = "FILE_ATTRIBUTE_READONLY"
                     )]
                     permissions.set_readonly(false);
                     let _ = fs::set_permissions(item.path(), permissions);
@@ -154,7 +160,7 @@ fn add_filter(path: &Path) {
         &["config", "filter.mark.clean", "cat > filter.called"],
     );
     fs::write(path.join(".gitattributes"), "*.txt filter=mark\n").unwrap();
-    edit(&path.join("猫.txt"));
+    edit(&path.join(STRINGS.get("tracked_unicode_file")));
 }
 
 // Git compares the content only if the size is the same and the time is not.
@@ -188,7 +194,7 @@ fn only_a_trusted_root_starts_git() {
     }
     let tmp = RepositoryDir::new();
     let base = std::env::current_dir().unwrap().join(tmp.path());
-    let outer = base.join("outer 絵");
+    let outer = base.join(STRINGS.get("outer_unicode_directory"));
     let nested = outer.join("nested");
     let worktree = base.join("worktree");
     repo(&outer);
@@ -317,7 +323,7 @@ fn a_trusted_repository_starts_no_git_in_its_submodules() {
     assert!(filtered(&sub));
     git(&sub, &["commit", "-am", "new"]);
     fs::remove_file(sub.join("filter.called")).unwrap();
-    edit(&sub.join("猫.txt"));
+    edit(&sub.join(STRINGS.get("tracked_unicode_file")));
     assert_eq!(get(&outer).unstaged, 1);
     assert!(!filtered(&sub));
 }
@@ -344,7 +350,7 @@ fn the_nearest_git_entry_is_the_root_and_a_link_is_not_followed() {
     fs::create_dir(&plain).unwrap();
     assert_eq!(locate(&plain).unwrap().root, above);
 
-    let outer = base.join("outer 絵");
+    let outer = base.join(STRINGS.get("outer_unicode_directory"));
     fs::create_dir_all(outer.join(".git")).unwrap();
     assert_eq!(locate(&outer).unwrap().root, above);
     fs::write(outer.join(".git/HEAD"), []).unwrap();
@@ -371,7 +377,7 @@ fn the_nearest_git_entry_is_the_root_and_a_link_is_not_followed() {
     );
     // A decision counts for the name on the disk, not for the one that was typed.
     assert_eq!(
-        locate(&base.join(r"OUTER 絵\File\SUB")),
+        locate(&base.join(STRINGS.get("outer_mixed_case_subpath"))),
         place(&outer.join(r"file\sub"), &outer.join("file"))
     );
     for path in [base.join("missing"), outer.join("file/.git")] {
@@ -438,7 +444,7 @@ fn worktrees_divergence_conflict_rename_and_detached_head() {
     }
     let tmp = RepositoryDir::new();
     let base = std::env::current_dir().unwrap().join(tmp.path());
-    let path = base.join("repo 絵");
+    let path = base.join(STRINGS.get("unicode_checkout_name"));
     let second = base.join("other");
     let service = Git::new(files());
     let get = |dir: &Path| status(&service, &Environment::Windows, dir.to_str().unwrap());
@@ -462,9 +468,20 @@ fn worktrees_divergence_conflict_rename_and_detached_head() {
     git(&path, &["branch", "--set-upstream-to=other"]);
     let level = get(&path);
     assert_eq!((level.ahead, level.behind), (Some(0), Some(0)));
-    git(&second, &["mv", "猫.txt", "新 1.txt"]);
-    fs::create_dir(second.join("次 1")).unwrap();
-    for name in ["次 1/a.txt", "次 1/b.txt", "twice.txt"] {
+    git(
+        &second,
+        &[
+            "mv",
+            STRINGS.get("tracked_unicode_file"),
+            STRINGS.get("renamed_unicode_file"),
+        ],
+    );
+    fs::create_dir(second.join(STRINGS.get("untracked_unicode_directory"))).unwrap();
+    for name in [
+        STRINGS.get("untracked_first_file"),
+        STRINGS.get("untracked_second_file"),
+        "twice.txt",
+    ] {
         fs::write(second.join(name), "new").unwrap();
     }
     git(&second, &["add", "twice.txt"]);
@@ -474,21 +491,38 @@ fn worktrees_divergence_conflict_rename_and_detached_head() {
     assert_eq!((other.staged, other.unstaged, other.untracked), (2, 1, 1));
     assert_eq!(
         names(&other.files.staged),
-        [('A', "twice.txt", None), ('R', "新 1.txt", Some("猫.txt"))]
+        [
+            ('A', "twice.txt", None),
+            (
+                'R',
+                STRINGS.get("renamed_unicode_file"),
+                Some(STRINGS.get("tracked_unicode_file"))
+            )
+        ]
     );
     assert_eq!(names(&other.files.unstaged), [('M', "twice.txt", None)]);
-    assert_eq!(names(&other.files.untracked), [('?', "次 1/", None)]);
+    assert_eq!(
+        names(&other.files.untracked),
+        [('?', STRINGS.get("untracked_directory_status"), None)]
+    );
     git(&second, &["rm", "-f", "twice.txt"]);
-    fs::remove_file(second.join("新 1.txt")).unwrap();
+    fs::remove_file(second.join(STRINGS.get("renamed_unicode_file"))).unwrap();
     assert_eq!(
         names(&get(&second).files.unstaged),
-        [('D', "新 1.txt", None)]
+        [('D', STRINGS.get("renamed_unicode_file"), None)]
     );
-    fs::write(second.join("新 1.txt"), "base\n").unwrap();
+    fs::write(second.join(STRINGS.get("renamed_unicode_file")), "base\n").unwrap();
     assert_eq!(get(&path).staged, 0);
-    git(&second, &["mv", "新 1.txt", "猫.txt"]);
+    git(
+        &second,
+        &[
+            "mv",
+            STRINGS.get("renamed_unicode_file"),
+            STRINGS.get("tracked_unicode_file"),
+        ],
+    );
     for (dir, content) in [(&path, "here"), (&second, "there")] {
-        fs::write(dir.join("猫.txt"), content).unwrap();
+        fs::write(dir.join(STRINGS.get("tracked_unicode_file")), content).unwrap();
         assert_eq!(get(dir).unstaged, 1);
         git(dir, &["commit", "-am", content]);
     }
@@ -506,7 +540,10 @@ fn worktrees_divergence_conflict_rename_and_detached_head() {
         (conflict.conflicted, conflict.staged, conflict.unstaged),
         (1, 0, 0)
     );
-    assert_eq!(names(&conflict.files.conflicted), [('U', "猫.txt", None)]);
+    assert_eq!(
+        names(&conflict.files.conflicted),
+        [('U', STRINGS.get("tracked_unicode_file"), None)]
+    );
     git(&second, &["switch", "--detach"]);
     let detached = get(&second);
     assert!(detached.detached && detached.branch.len() == 8);
@@ -589,10 +626,10 @@ fn stalled_git_and_its_helper_end() {
     git(&path, &["config", "filter.stall.clean", "./.git/stall.exe"]);
     git(&path, &["config", "filter.stall.required", "true"]);
     fs::write(path.join(".gitattributes"), "*.txt filter=stall\n").unwrap();
-    fs::write(path.join("猫.txt"), "edit\n").unwrap();
+    fs::write(path.join(STRINGS.get("tracked_unicode_file")), "edit\n").unwrap();
     fs::File::options()
         .write(true)
-        .open(path.join("猫.txt"))
+        .open(path.join(STRINGS.get("tracked_unicode_file")))
         .unwrap()
         .set_modified(std::time::SystemTime::now() - Duration::from_secs(30))
         .unwrap();
@@ -623,6 +660,29 @@ struct WslTemp {
     path: String,
 }
 impl WslTemp {
+    fn new() -> Self {
+        let distro = run(
+            Command::new("wsl.exe").args(["--exec", "printenv", "WSL_DISTRO_NAME"]),
+            true,
+        );
+        let path = run(
+            Command::new("wsl.exe").args([
+                "-d",
+                &distro,
+                "--exec",
+                "mktemp",
+                "-d",
+                "/tmp/tavluk.XXXXXXXXXX",
+            ]),
+            true,
+        );
+        assert!(
+            path.strip_prefix("/tmp/tavluk.")
+                .is_some_and(|s| s.len() == 10 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        );
+        Self { distro, path }
+    }
+
     fn shell(&self, script: &str) -> String {
         run(
             Command::new("wsl.exe").args([
@@ -634,6 +694,12 @@ impl WslTemp {
                 "sh",
                 "-ec",
                 script,
+                "sh",
+                STRINGS.get("tracked_unicode_file"),
+                STRINGS.get("renamed_unicode_file"),
+                STRINGS.get("untracked_unicode_image"),
+                STRINGS.get("nested_directory_without_git"),
+                STRINGS.get("nested_checkout"),
             ]),
             true,
         )
@@ -655,7 +721,10 @@ impl Drop for WslTemp {
             ])
             .output();
         if !result.is_ok_and(|r| r.status.success()) {
-            eprintln!("Could not remove {}", self.path);
+            eprintln!(
+                include_str!("fixtures/git_windows/temporary_checkout_cleanup_failed.txt"),
+                path = self.path
+            );
         }
     }
 }
@@ -665,46 +734,13 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     if running_as_filter() {
         return;
     }
-    let distro = run(
-        Command::new("wsl.exe").args(["--exec", "printenv", "WSL_DISTRO_NAME"]),
-        true,
-    );
-    let path = run(
-        Command::new("wsl.exe").args([
-            "-d",
-            &distro,
-            "--exec",
-            "mktemp",
-            "-d",
-            "/tmp/tavluk.XXXXXXXXXX",
-        ]),
-        true,
-    );
-    assert!(
-        path.strip_prefix("/tmp/tavluk.")
-            .is_some_and(|s| s.len() == 10 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
-    );
-    let temp = WslTemp {
-        distro: distro.clone(),
-        path: path.clone(),
-    };
+    let temp = WslTemp::new();
+    let distro = temp.distro.clone();
+    let path = temp.path.clone();
     let env = Environment::Wsl(distro.clone());
     let files = LocalFiles::new(vec![distro]);
     let service = Git::new(files.clone());
-    temp.shell(
-        r#"
-        git init -b main
-        git config user.name Test
-        git config user.email test@example.invalid
-        echo base > 猫.txt
-        git add .
-        git commit -m base
-        mkdir child target
-        touch '画像 1.png' target/skip.jpeg
-        ln -s '画像 1.png' link.png
-        git mv 猫.txt '新 1.txt'
-    "#,
-    );
+    temp.shell(include_str!("fixtures/git_windows/wsl_rename_checkout.sh"));
     let untrusted = |root: &str| Report::Untrusted { root: root.into() };
     assert_eq!(
         service.query(&env, &format!("{path}/child")),
@@ -713,33 +749,43 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     let s = status(&service, &env, &format!("{path}/child"));
     assert_eq!(s.root, path);
     assert_eq!((s.staged, s.untracked, s.upstream), (1, 3, None));
-    assert_eq!(names(&s.files.staged), [('R', "新 1.txt", Some("猫.txt"))]);
+    assert_eq!(
+        names(&s.files.staged),
+        [(
+            'R',
+            STRINGS.get("renamed_unicode_file"),
+            Some(STRINGS.get("tracked_unicode_file"))
+        )]
+    );
     assert_eq!(
         names(&s.files.untracked),
         [
             ('?', "link.png", None),
             ('?', "target/", None),
-            ('?', "画像 1.png", None)
+            ('?', STRINGS.get("untracked_unicode_image"), None)
         ]
     );
-    temp.shell(
-        r#"
-        mkdir -p 'サブ 1/a' empty/.git/x dangling head/.git
-        git init 'サブ 1/repo 猫'
-        mkdir 'サブ 1/repo 猫/b'
-        ln -s missing dangling/.git
-        ln -s missing head/.git/HEAD
-        ln -s 'サブ 1/repo 猫/b' to-nested
-        ln -s "$PWD/サブ 1/a" to-sub
-        ln -s /mnt/c/Windows to-drive
-    "#,
-    );
+    temp.shell(include_str!(
+        "fixtures/git_windows/wsl_nested_repositories.sh"
+    ));
     for (dir, directory, root) in [
         ("", "", ""),
-        ("/サブ 1/a", "/サブ 1/a", ""),
-        ("/to-sub", "/サブ 1/a", ""),
-        ("/サブ 1/repo 猫/b", "/サブ 1/repo 猫/b", "/サブ 1/repo 猫"),
-        ("/to-nested", "/サブ 1/repo 猫/b", "/サブ 1/repo 猫"),
+        (
+            STRINGS.get("nested_directory_without_git"),
+            STRINGS.get("nested_directory_without_git"),
+            "",
+        ),
+        ("/to-sub", STRINGS.get("nested_directory_without_git"), ""),
+        (
+            STRINGS.get("nested_checkout_child"),
+            STRINGS.get("nested_checkout_child"),
+            STRINGS.get("nested_checkout"),
+        ),
+        (
+            "/to-nested",
+            STRINGS.get("nested_checkout_child"),
+            STRINGS.get("nested_checkout"),
+        ),
         ("/empty/.git/x", "/empty/.git/x", ""),
         ("/dangling", "/dangling", "/dangling"),
         ("/head", "/head", "/head"),
@@ -772,7 +818,10 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     match service.refresh(&windows, &root) {
         Report::Repository(state) => assert_eq!(state.root, root),
         // Git for Windows can refuse the folder of a Linux user, but it has to find it.
-        Report::Failed { reason } => assert!(reason.contains("dubious ownership"), "{reason}"),
+        Report::Failed { reason } => assert!(
+            reason.contains(STRINGS.get("git_ownership_error")),
+            "{reason}"
+        ),
         report => panic!("{report:?}"),
     }
     // A trusted root became a link to another repository, or an ordinary folder in one.
@@ -818,7 +867,7 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         network.locate(&env, &drive),
         Err(Report::Failed { .. })
     ));
-    for missing in ["/missing", "/新 1.txt"] {
+    for missing in ["/missing", STRINGS.get("missing_unicode_path")] {
         assert!(matches!(
             service.locate(&env, &format!("{path}{missing}")),
             Err(Report::Failed { .. })
@@ -832,14 +881,21 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         root: None,
     };
     let expected = format!(
-        r"\\wsl.localhost\{}{}\画像 1.png",
+        include_str!("fixtures/git_windows/windows_wsl_unc_image.txt"),
         temp.distro,
         path.replace('/', "\\")
     );
     for target in [
-        "画像%201.png".to_owned(),
-        format!("file://host{path}/画像%201.png:12:3"),
-        format!("file://wsl.localhost/{}{path}/画像%201.png", temp.distro),
+        STRINGS.get("encoded_image_name").to_owned(),
+        format!(
+            include_str!("fixtures/git_windows/qualified_image_with_position.txt"),
+            path = path
+        ),
+        format!(
+            include_str!("fixtures/git_windows/wsl_localhost_image_url.txt"),
+            temp.distro,
+            path = path
+        ),
     ] {
         assert_eq!(files.resolve(&target, &ctx).unwrap(), Path::new(&expected));
     }
@@ -848,7 +904,10 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     assert_eq!(list.images.len(), 1);
     assert_eq!(
         list.images[0].path,
-        Path::new(&format!("{path}/画像 1.png"))
+        Path::new(&format!(
+            include_str!("fixtures/git_windows/wsl_image_path.txt"),
+            path = path
+        ))
     );
     temp.shell(
         r#"
@@ -877,7 +936,11 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     }
     files
         .resolve(
-            &format!("file://wsl$/{}{path}/画像%201.png", temp.distro),
+            &format!(
+                include_str!("fixtures/git_windows/wsl_dollar_image_url.txt"),
+                temp.distro,
+                path = path
+            ),
             &ctx,
         )
         .unwrap();
@@ -908,7 +971,7 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         files.resolve("alias/../picture.png", &ctx).unwrap(),
         files.resolve("real/picture.png", &ctx).unwrap()
     );
-    temp.shell("touch regular-file real/regular-file; ln -s real/regular-file link-to-file");
+    temp.shell(STRINGS.get("create_regular_file_fixtures"));
     for prefix in ["regular-file", "link-to-file", "missing"] {
         let result = files.resolve(&format!("{prefix}/../picture.png"), &ctx);
         assert!(result.is_err(), "{prefix}: {result:?}");
@@ -922,24 +985,14 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         service.refresh(&env, &format!("{path}/child")),
         Report::NoRepository { .. }
     ));
-    temp.shell(
-        r#"
-        git mv '新 1.txt' 猫.txt
-        git branch other
-        git branch --set-upstream-to=other
-    "#,
-    );
+    temp.shell(include_str!(
+        "fixtures/git_windows/wsl_rename_and_branch.sh"
+    ));
     let s = status(&service, &env, &path);
     assert_eq!((s.ahead, s.behind), (Some(0), Some(0)));
-    temp.shell(
-        r#"
-        git worktree add other
-        echo here > 猫.txt
-        git commit -am here
-        echo there > other/猫.txt
-        git -C other commit -am there
-    "#,
-    );
+    temp.shell(include_str!(
+        "fixtures/git_windows/wsl_divergent_worktree.sh"
+    ));
     assert_eq!(
         status(&service, &env, &format!("{path}/other")).branch,
         "other"
@@ -960,16 +1013,7 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         status(&service, &env, &format!("{path}/other")).branch,
         "other"
     );
-    temp.shell(r#"
-        cd other
-        test ! -e monitor.called
-        git config --unset core.fsmonitor
-        printf '%s\n' '#!/bin/sh' 'echo $$ > helper.pid; echo $PPID > git.pid; exec sleep 60' > stall
-        chmod +x stall
-        git config filter.stall.clean ./stall
-        echo '*.txt filter=stall' > .gitattributes
-        echo edits > 猫.txt
-    "#);
+    temp.shell(include_str!("fixtures/git_windows/wsl_stalled_worktree.sh"));
     let other = format!("{path}/other");
     service.trust(&env, &other, false);
     assert_eq!(service.refresh(&env, &other), untrusted(&other));

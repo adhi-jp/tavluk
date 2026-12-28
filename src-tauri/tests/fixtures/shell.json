@@ -1,0 +1,11 @@
+{
+  "quoted_wsl_directory": "/home/猫 x/\"a",
+  "command_line_with_quoted_wsl_directory": " -d Ubuntu-24.04 --cd \"/home/猫 x/\\\"a\" --exec /bin/sh ",
+  "absolute_path_fragment": "絶対パス",
+  "timeout_waiting": "timeout waiting for %s\\n",
+  "expected_line": "expected %s, got %s\\n",
+  "unexpected_line": "unexpected %s\\n",
+  "still_running": "still running %s\\n",
+  "startup_failed": "startup exited with status %d after %d ms\\n",
+  "startup_invalid_flag": "expected startup flag %s, got %s after %d ms\\n"
+}

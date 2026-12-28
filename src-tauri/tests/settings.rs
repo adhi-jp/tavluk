@@ -1,3 +1,9 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings =
+    test_data::Strings::new(include_str!("fixtures/settings.json"));
+
 use serde_json::json;
 use std::fs;
 use tavluk_lib::{
@@ -61,7 +67,10 @@ key = "not-a-key"
     let text = "[notifications.ai]\nmodel = 'my-model' ?";
     let broken = parse(text);
     let reason = text.parse::<toml::Table>().unwrap_err();
-    assert!(broken.errors[0].contains(&format!("2 行目（{}）", reason.message())));
+    assert!(broken.errors[0].contains(&format!(
+        include_str!("fixtures/settings/parse_error_line.txt"),
+        reason.message()
+    )));
     assert!(!serde_json::to_string(&broken).unwrap().contains("my-model"));
 }
 
@@ -265,9 +274,12 @@ fn invalid_settings_fall_back_independently_and_name_the_key() {
     assert_eq!(s.terminal.font_size, 19);
     assert_eq!(s.terminal.scrollback, 1000);
     assert_eq!(s.terminal.line_height, 1.);
-    assert_eq!(s.terminal.font_families[4], "Segoe UI Emoji");
+    assert_eq!(
+        s.terminal.font_families[4],
+        STRINGS.get("default_terminal_emoji_font")
+    );
     assert!(s.enabled);
-    assert_eq!(s.app.font_families[0], "Segoe UI");
+    assert_eq!(s.app.font_families[0], STRINGS.get("default_app_font"));
     assert_eq!(s.errors.len(), 9);
     for name in [
         "terminal.scrollback",
@@ -345,22 +357,16 @@ fn creation_is_exclusive_and_live_reload_leaves_user_text_intact() {
     assert_eq!(fs::read_to_string(&watcher.path).unwrap(), template());
     assert!(watcher.settings().errors.is_empty());
     assert!(watcher.refresh().unwrap().is_none());
-    let text = r#"# user
-[terminal]
-font_families = ["Not installed", "MS Gothic", "monospace"]
-line_height = 1.4
-[new_tab]
-shell = 'wsl:Ubuntu'
-directory = '/home'
-[notifications]
-enabled = false
-"#;
+    let text = include_str!("fixtures/settings/user_settings.toml");
     fs::write(&watcher.path, text).unwrap();
     let s = watcher.refresh().unwrap().unwrap();
     assert!(s.errors.is_empty());
     assert_eq!(s.new_tab.shell, "wsl:Ubuntu");
     assert_eq!(s.new_tab.directory, "/home");
-    assert_eq!(s.terminal.font_families[0], "Not installed");
+    assert_eq!(
+        s.terminal.font_families[0],
+        STRINGS.get("user_supplied_font_name")
+    );
     assert!(!s.enabled);
     assert!(Watcher::new(tmp.path()).settings().errors.is_empty());
     assert_eq!(fs::read_to_string(watcher.path).unwrap(), text);
@@ -453,7 +459,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
     let initial = watcher.settings();
     assert!(!initial.auto_update);
     assert_eq!(initial.terminal.scrollback, 1000);
-    assert!(initial.errors[0].contains("既定値"));
+    assert!(initial.errors[0].contains(STRINGS.get("defaults_fragment")));
     stable_file(
         &path,
         "[terminal]\nscrollback = 5000\n[notifications]\nenabled = false\n[agents]\nmessages = 'group'",
@@ -467,7 +473,7 @@ fn syntax_errors_keep_live_settings_but_use_defaults_at_startup() {
         assert_eq!(s.messages, Setting::Group);
         assert!(!s.enabled);
         assert_eq!(s.errors.len(), 1);
-        assert!(s.errors[0].contains("現在の設定"));
+        assert!(s.errors[0].contains(STRINGS.get("retain_settings_fragment")));
     }
     stable_file(&path, "[terminal]\nscrollback = 1");
     let s = watcher.refresh().unwrap().unwrap();
@@ -521,39 +527,20 @@ fn profiles_follow_the_built_in_ones_and_can_replace_them() {
         assert!(settings.errors.is_empty(), "{:?}", settings.errors);
         serde_json::to_value(settings).unwrap()["profiles"].take()
     };
-    let claude = json!({"name": "Claude Code", "command": "claude"});
-    let codex = json!({"name": "Codex", "command": "codex"});
+    let claude = json!({"name": STRINGS.get("claude_default_profile_name"), "command": "claude"});
+    let codex = json!({"name": STRINGS.get("codex_default_profile_name"), "command": "codex"});
     for text in ["", &template(), "profiles = []"] {
         assert_eq!(profiles(text), json!([claude, codex]));
     }
-    let list = profiles(
-        r#"
-        [[profiles]]
-        name = "Web"
-        command = ""
-        directory = "/home/u/web"
-        [[profiles]]
-        name = "CODEX"
-        command = "codex resume"
-        shell = "wsl"
-        [[profiles]]
-        name = "Logs"
-        [[profiles]]
-        name = "Tools"
-        shell = "powershell"
-        directory = 'C:\Tools'
-        [new_tab]
-        shell = "wsl:Ubuntu"
-    "#,
-    );
+    let list = profiles(include_str!("fixtures/settings/profile_settings.toml"));
     assert_eq!(
         list,
         json!([
             claude,
-            {"name": "CODEX", "command": "codex resume", "shell": "wsl"},
-            {"name": "Web", "shell": "wsl:Ubuntu", "directory": "/home/u/web"},
-            {"name": "Logs"},
-            {"name": "Tools", "shell": "powershell", "directory": r"C:\Tools"},
+            {"name": STRINGS.get("user_codex_profile_name"), "command": "codex resume", "shell": "wsl"},
+            {"name": STRINGS.get("user_web_profile_name"), "shell": "wsl:Ubuntu", "directory": "/home/u/web"},
+            {"name": STRINGS.get("user_logs_profile_name")},
+            {"name": STRINGS.get("user_tools_profile_name"), "shell": "powershell", "directory": r"C:\Tools"},
         ])
     );
     let example = template()
@@ -609,10 +596,18 @@ fn a_faulty_profile_is_skipped_and_named_and_the_rest_stays() {
                 "[[profiles]]\nname = 'Good'\n[[profiles]]\n{fields}\n[[profiles]]\nname = 'Last'"
             ),
             &format!("profiles[2].{field}"),
-            &["Claude Code", "Codex", "Good", "Last"],
+            &[
+                STRINGS.get("claude_default_profile_name"),
+                STRINGS.get("codex_default_profile_name"),
+                STRINGS.get("enabled_user_profile_name"),
+                STRINGS.get("final_user_profile_name"),
+            ],
         );
     }
-    let built_in = ["Claude Code", "Codex"];
+    let built_in = [
+        STRINGS.get("claude_default_profile_name"),
+        STRINGS.get("codex_default_profile_name"),
+    ];
     check("profiles = ['x']", "profiles[1]", &built_in);
     check("profiles = 1", "profiles", &built_in);
     check("[profiles]\nname = 'x'", "profiles", &built_in);

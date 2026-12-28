@@ -1,0 +1,6 @@
+# faulty
+[[profiles]]
+name = "S"
+color = "red" # nobody knows this
+[profiles.more]
+x = 1

@@ -1,0 +1,3 @@
+[notifications]
+ai = { url = "http://a", model = "m" } # local
+enabled = true

@@ -1,3 +1,8 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/update.json"));
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use semver::Version;
 use serde_json::{Value, json};
@@ -43,7 +48,7 @@ fn updater() -> Updater {
         .build(context)
         .unwrap();
     app.updater_builder()
-        .configure_client(|_| panic!("unexpected network request"))
+        .configure_client(|_| panic!("{}", STRINGS.get("unexpected_network_request")))
         .build()
         .unwrap()
 }
@@ -150,12 +155,12 @@ fn replacement_keeps_the_attempt_only_for_the_same_version() {
         json!({"release": release(), "tried": true}).to_string(),
     )
     .unwrap();
-    manifest["notes"] = json!("new notes");
+    manifest["notes"] = json!(STRINGS.get("updated_release_notes"));
     Stage::replace(dir, &manifest, None).unwrap();
     assert_eq!(fs::read(dir.join("setup.exe")).unwrap(), b"first");
     let saved = Stage::read(dir).unwrap();
     assert!(saved.tried);
-    assert_eq!(saved.release["notes"], "new notes");
+    assert_eq!(saved.release["notes"], STRINGS.get("updated_release_notes"));
     Stage::replace(dir, &manifest, Some(b"repaired")).unwrap();
     assert!(Stage::read(dir).unwrap().tried);
     manifest["version"] = json!("3.0.0");

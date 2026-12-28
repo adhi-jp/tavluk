@@ -1,3 +1,8 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/paths.json"));
+
 use std::{fs, os::windows::process::CommandExt, path::PathBuf, process::Command};
 use tavluk_lib::{
     images::recent,
@@ -9,9 +14,9 @@ fn context(environment: &Environment) -> Context<'_> {
     Context {
         environment,
         hostname: Some("host"),
-        home: Some("/home/猫"),
+        home: Some(STRINGS.get("wsl_home")),
         directory: "file://host/home/%E7%8C%AB/work",
-        root: Some("/home/猫"),
+        root: Some(STRINGS.get("wsl_home")),
     }
 }
 
@@ -19,15 +24,27 @@ fn context(environment: &Environment) -> Context<'_> {
 fn wsl_host_home_and_mounts() {
     let env = Environment::Wsl("Ubuntu".into());
     let ctx = context(&env);
-    assert_eq!(ctx.directory_path().unwrap(), "/home/猫/work");
+    assert_eq!(
+        ctx.directory_path().unwrap(),
+        STRINGS.get("wsl_working_directory")
+    );
     for (value, expected) in [
-        ("~/絵 1.png", r"\\wsl.localhost\Ubuntu\home\猫\絵 1.png"),
-        ("../絵.png", r"\\wsl.localhost\Ubuntu\home\猫\絵.png"),
-        ("/mnt/c/絵.png", r"C:\絵.png"),
+        (
+            STRINGS.get("home_relative_image"),
+            STRINGS.get("windows_home_relative_image"),
+        ),
+        (
+            STRINGS.get("parent_relative_image"),
+            STRINGS.get("windows_parent_relative_image"),
+        ),
+        (
+            STRINGS.get("wsl_mounted_drive_image"),
+            STRINGS.get("windows_mounted_drive_image"),
+        ),
         ("/mnt/c/../d/image.gif", r"D:\image.gif"),
         (
             r#"/tmp/<>:"|?*\.png"#,
-            "\\\\wsl.localhost\\Ubuntu\\tmp\\\u{f03c}\u{f03e}\u{f03a}\u{f022}\u{f07c}\u{f03f}\u{f02a}\u{f05c}.png",
+            STRINGS.get("windows_mapped_reserved_path"),
         ),
     ] {
         assert_eq!(ctx.windows_path(value, ctx.directory).unwrap(), expected);
@@ -42,7 +59,7 @@ fn wsl_host_home_and_mounts() {
 fn printed_directory_precedes_root_and_literal_percent_precedes_decoding() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let root = std::env::current_dir().unwrap().join(tmp.path());
-    let sub = root.join("画像 テスト");
+    let sub = root.join(STRINGS.get("unicode_image_folder"));
     fs::create_dir(&sub).unwrap();
     let files = LocalFiles {
         local_drive: |letter| letter == 'C',
@@ -54,13 +71,23 @@ fn printed_directory_precedes_root_and_literal_percent_precedes_decoding() {
         root: root.to_str(),
         ..context(&Environment::Windows)
     };
-    let file = sub.join("結果 1.png");
+    let file = sub.join(STRINGS.get("image_name"));
     fs::write(&file, []).unwrap();
-    fs::write(root.join("結果 1.png"), []).unwrap();
-    let encoded = sub.join("結果%201.png");
+    fs::write(root.join(STRINGS.get("image_name")), []).unwrap();
+    let encoded = sub.join(STRINGS.get("encoded_image_name"));
     fs::write(&encoded, []).unwrap();
-    assert_eq!(files.resolve("結果%201.png", &ctx).unwrap(), encoded);
-    assert_eq!(files.resolve("結果 1.png:12:3", &ctx).unwrap(), file);
+    assert_eq!(
+        files
+            .resolve(STRINGS.get("encoded_image_name"), &ctx)
+            .unwrap(),
+        encoded
+    );
+    assert_eq!(
+        files
+            .resolve(STRINGS.get("image_with_source_position"), &ctx)
+            .unwrap(),
+        file
+    );
     let url = format!(
         "file://localhost/{}:12",
         file.to_str()
@@ -77,11 +104,16 @@ fn printed_directory_precedes_root_and_literal_percent_precedes_decoding() {
         file
     );
     fs::remove_file(&encoded).unwrap();
-    assert_eq!(files.resolve("結果%201.png", &ctx).unwrap(), file);
+    assert_eq!(
+        files
+            .resolve(STRINGS.get("encoded_image_name"), &ctx)
+            .unwrap(),
+        file
+    );
     fs::remove_file(&file).unwrap();
     assert_eq!(
-        files.resolve("結果 1.png", &ctx).unwrap(),
-        root.join("結果 1.png")
+        files.resolve(STRINGS.get("image_name"), &ctx).unwrap(),
+        root.join(STRINGS.get("image_name"))
     );
     assert!(
         matches!(files.resolve("none.gif", &ctx), Err(ResolveError::NotFound(paths))
@@ -122,7 +154,7 @@ fn refuses_nonlocal_and_special_paths() {
         "NUL.png",
         "con .png",
         "aux",
-        "lpt².gif",
+        STRINGS.get("superscript_reserved_device"),
         "c:relative.png",
         "x.jpg:stream",
         "file:///C:/a.jpg%3Astream",

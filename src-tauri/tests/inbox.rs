@@ -1,3 +1,8 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/inbox.json"));
+
 use serde_json::{Value, json};
 use std::{
     fs::{File, OpenOptions},
@@ -91,7 +96,7 @@ impl Tab {
         let batch = self.app.transport.poll(1, self.last, &[]).unwrap();
         self.last += 1;
         let mut frames = &batch[4..];
-        assert!(!frames.is_empty(), "no output from tab");
+        assert!(!frames.is_empty(), "{}", STRINGS.get("tab_output_missing"));
         while !frames.is_empty() {
             let read = |i| u32::from_le_bytes(frames[i..i + 4].try_into().unwrap());
             assert_eq!((read(0), read(4)), (TAB.id, TAB.generation));
@@ -128,20 +133,23 @@ impl Tab {
     fn check_shell(mut self, detached: bool) {
         self.wait_for_exit();
         assert!(
-            self.notices.contains(&json!({"text":"猫"})),
+            self.notices
+                .contains(&json!({"text":STRINGS.get("first_message")})),
             "{:?}",
             self.notices
         );
         assert!(
             self.notices
-                .contains(&json!({"title":"題", "text":"犬;鳥"}))
+                .contains(&json!({"title":STRINGS.get("osc_title"), "text":STRINGS.get("osc_body_with_separator")}))
         );
-        assert!(
-            self.notices
-                .contains(&json!({"title":"完了", "text":"本文"}))
-        );
+        assert!(self.notices.contains(
+            &json!({"title":STRINGS.get("completed_title"), "text":STRINGS.get("completed_body")})
+        ));
         if detached {
-            assert!(self.notices.contains(&json!({"text":"別端末"})));
+            assert!(
+                self.notices
+                    .contains(&json!({"text":STRINGS.get("detached_message")}))
+            );
         }
         assert_eq!(self.notices.len(), if detached { 4 } else { 3 });
     }
@@ -150,15 +158,16 @@ impl Tab {
 fn powershell(shell: Shell) {
     let mut launch = shell.launch(&resources(), TAB.id).unwrap();
     let (exe, _) = launch.command.split_once(" -NoLogo").unwrap();
-    let script = concat!(
+    let script = [
         "$plugin = ($env:CLAUDE_CODE_PLUGIN_DIRS -split ';')[-1]\n",
         "if (![IO.File]::Exists(\"$plugin/../../tavluk-notify.exe\")) { exit 1 }\n",
         // The console of an English Windows cannot write Japanese by default.
         "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n",
-        "[Console]::Write('\x1b]9;猫\x07\x1b]777;notify;題;犬;鳥\x1b\\')\n",
-        "tavluk-notify.exe --title 完了 本文",
-    );
-    launch.command = format!("{exe} -NoProfile -EncodedCommand {}", encoded(script));
+        STRINGS.get("windows_osc_notifications"),
+        STRINGS.get("windows_cli_notification"),
+    ]
+    .concat();
+    launch.command = format!("{exe} -NoProfile -EncodedCommand {}", encoded(&script));
     Tab::start(shell, launch).check_shell(false);
 }
 
@@ -177,7 +186,8 @@ fn wsl_bash_sends_both_sequences_and_the_command_with_or_without_a_terminal() {
     let mut launch = Shell::Wsl.launch(&resources(), TAB.id).unwrap();
     let (exe, _) = launch.command.split_once(" --exec").unwrap();
     launch.command = format!(
-        r#"{exe} --exec /bin/bash -c "source \"$TAVLUK_INIT\"; test -f \"$CLAUDE_CODE_PLUGIN_DIRS/../../tavluk-notify.exe\" || exit 1; printf '\e]9;猫\a\e]777;notify;題;犬;鳥\e\\'; tavluk-notify.exe --title 完了 本文; setsid -w tavluk-notify.exe 別端末 </dev/null >/dev/null 2>&1""#
+        include_str!("fixtures/inbox/wsl_notifications_command.txt"),
+        exe = exe
     );
     Tab::start(Shell::Wsl, launch).check_shell(true);
 }
@@ -192,16 +202,24 @@ fn help_and_missing_arguments_or_environment_need_no_pipe() {
         .unwrap();
     assert!(help.status.success() && help.stderr.is_empty());
     let help = String::from_utf8(help.stdout).unwrap();
-    assert!(help.contains("使い方"));
+    assert!(help.contains(STRINGS.get("japanese_usage_fragment")));
     assert!(!help.contains("--claude-stop"));
     let missing = Command::new(EXE)
         .env_remove("TAVLUK_NOTIFY")
         .env("TAVLUK_LANGUAGE", "ja")
-        .arg("猫")
+        .arg(STRINGS.get("first_message"))
         .output()
         .unwrap();
-    assert!(failure(missing).contains("タブ"));
-    assert!(failure(client("").args(["--title", "題"]).output().unwrap()).contains("本文"));
+    assert!(failure(missing).contains(STRINGS.get("japanese_missing_tab_fragment")));
+    assert!(
+        failure(
+            client("")
+                .args(["--title", STRINGS.get("osc_title")])
+                .output()
+                .unwrap()
+        )
+        .contains(STRINGS.get("japanese_missing_body_fragment"))
+    );
 }
 
 #[test]
@@ -214,14 +232,17 @@ fn help_and_command_errors_follow_the_tab_language() {
     assert!(output.status.success() && output.stderr.is_empty());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap().trim_end(),
-        "Usage: tavluk-notify.exe [--title TITLE] [--] MESSAGE..."
+        STRINGS.get("english_usage")
     );
     let output = client("")
         .env("TAVLUK_LANGUAGE", "en")
         .arg("--title")
         .output()
         .unwrap();
-    assert_eq!(failure(output), "Enter a title and a message.");
+    assert_eq!(
+        failure(output),
+        STRINGS.get("english_missing_title_and_body")
+    );
 }
 
 fn stop(address: Option<&str>, entry: &str, input: &str) {
@@ -255,17 +276,17 @@ fn only_an_interactive_stop_with_text_sends_one_silent_bounded_answer() {
     let address = tab.address(TAB);
     let here = Some(address.as_str());
     let input =
-        json!({"last_assistant_message": "答え「\"猫\"」\n犬".to_owned() + &"鳥".repeat(35000)})
+        json!({"last_assistant_message": STRINGS.get("multiline_answer").to_owned() + &STRINGS.get("repeated_answer_character").repeat(35000)})
             .to_string();
     for bad in [
         "",
         "{",
         "{}",
-        r#"["本文"]"#,
+        STRINGS.get("malformed_array_payload"),
         r#"{"last_assistant_message":null}"#,
         r#"{"last_assistant_message":""}"#,
         r#"{"last_assistant_message":" \n "}"#,
-        r#"{"last_assistant_message":"本文"} trailing"#,
+        STRINGS.get("malformed_trailing_payload"),
     ] {
         stop(here, "cli", bad);
     }
@@ -274,23 +295,30 @@ fn only_an_interactive_stop_with_text_sends_one_silent_bounded_answer() {
     stop(Some(&format!("{address}-absent")), "cli", &input);
     stop(here, "cli", &input);
     tab.next();
-    let prefix = "答え「\"猫\"」\n犬";
-    let expected = prefix.to_owned() + &"鳥".repeat(3999 - prefix.chars().count()) + "…";
+    let prefix = STRINGS.get("multiline_answer");
+    let expected = prefix.to_owned()
+        + &STRINGS
+            .get("repeated_answer_character")
+            .repeat(3999 - prefix.chars().count())
+        + STRINGS.get("ellipsis");
     assert_eq!(tab.notices, [json!({"text":expected, "answer":true})]);
     success(
         client(&address)
-            .args(["--claude-stop", "本文"])
+            .args(["--claude-stop", STRINGS.get("completed_body")])
             .output()
             .unwrap(),
     );
     tab.next();
-    assert_eq!(tab.notices[1], json!({"text":"--claude-stop 本文"}));
-    let emoji = json!({"last_assistant_message": "🐕".repeat(4001)});
+    assert_eq!(
+        tab.notices[1],
+        json!({"text":STRINGS.get("non_hook_message")})
+    );
+    let emoji = json!({"last_assistant_message": STRINGS.get("answer_emoji").repeat(4001)});
     stop(here, "cli", &emoji.to_string());
     tab.next();
     assert_eq!(
         tab.notices[2],
-        json!({"text":"🐕".repeat(3999) + "…", "answer":true})
+        json!({"text":STRINGS.get("answer_emoji").repeat(3999) + STRINGS.get("ellipsis"), "answer":true})
     );
     let controls = json!({"last_assistant_message": format!("A\r\r\n{}B", "\0".repeat(3996))});
     stop(here, "cli", &controls.to_string());
@@ -318,12 +346,17 @@ fn simultaneous_clients_pass_a_silent_client_even_after_the_shell_exits() {
     thread::scope(|scope| {
         let first = scope.spawn(|| {
             client(&address)
-                .args(["--title", "題 \"猫\"", "本文", "<&>"])
+                .args([
+                    "--title",
+                    STRINGS.get("quoted_title"),
+                    STRINGS.get("completed_body"),
+                    "<&>",
+                ])
                 .output()
                 .unwrap()
         });
         let second = client(&address)
-            .args(["--", "--help", "犬\n鳥"])
+            .args(["--", "--help", STRINGS.get("multiline_other_body")])
             .output()
             .unwrap();
         success(first.join().unwrap());
@@ -331,12 +364,14 @@ fn simultaneous_clients_pass_a_silent_client_even_after_the_shell_exits() {
     });
     tab.next();
     assert_eq!(tab.notices.len(), 2);
+    assert!(tab.notices.contains(
+        &json!({"title":STRINGS.get("quoted_title"), "text":STRINGS.get("body_with_xml")})
+    ));
     assert!(
         tab.notices
-            .contains(&json!({"title":"題 \"猫\"", "text":"本文 <&>"}))
+            .contains(&json!({"text":STRINGS.get("normalized_help_message")}))
     );
-    assert!(tab.notices.contains(&json!({"text":"--help 犬 鳥"})));
-    let closed = "タブは閉じられています。";
+    let closed = STRINGS.get("japanese_closed_tab");
     for key in [
         Key {
             generation: 2,
@@ -345,13 +380,23 @@ fn simultaneous_clients_pass_a_silent_client_even_after_the_shell_exits() {
         Key { id: 28, ..TAB },
     ] {
         assert_eq!(
-            failure(client(&tab.address(key)).arg("猫").output().unwrap()),
+            failure(
+                client(&tab.address(key))
+                    .arg(STRINGS.get("first_message"))
+                    .output()
+                    .unwrap()
+            ),
             closed
         );
     }
     tab.app.close(1, TAB).unwrap();
     assert_eq!(
-        failure(client(&address).arg("猫").output().unwrap()),
+        failure(
+            client(&address)
+                .arg(STRINGS.get("first_message"))
+                .output()
+                .unwrap()
+        ),
         closed
     );
     tab.app.shutdown().unwrap();
@@ -368,9 +413,14 @@ fn a_paused_reader_does_not_delay_the_reply_or_lose_the_notice() {
         assert!(!tab.exited);
         tab.next();
     }
-    success(client(&tab.address(TAB)).arg("猫").output().unwrap());
+    success(
+        client(&tab.address(TAB))
+            .arg(STRINGS.get("first_message"))
+            .output()
+            .unwrap(),
+    );
     tab.next();
-    assert_eq!(tab.notices, [json!({"text":"猫"})]);
+    assert_eq!(tab.notices, [json!({"text":STRINGS.get("first_message")})]);
 }
 
 #[test]
@@ -380,16 +430,16 @@ fn only_a_complete_json_message_within_the_limit_is_accepted() {
     tab.wait_for_exit();
     let address = tab.address(TAB);
     let name = address.rsplit_once(',').unwrap().1;
-    let mut full = json!({"id":TAB.id, "generation":TAB.generation, "title":"", "text":"猫"})
+    let mut full = json!({"id":TAB.id, "generation":TAB.generation, "title":"", "text":STRINGS.get("first_message")})
         .to_string()
         .into_bytes();
     full.resize(16 * 1024, b' ');
     let mut oversized = full.clone();
     oversized.push(b' ');
     for (data, expected) in [
-        (b"{".to_vec(), "通知の形式を確認してください。"),
+        (b"{".to_vec(), STRINGS.get("malformed_notice_error")),
         (full, "ok"),
-        (oversized, "通知を短くしてください。"),
+        (oversized, STRINGS.get("oversized_notice_error")),
     ] {
         let mut pipe = OpenOptions::new()
             .read(true)
@@ -428,7 +478,7 @@ fn the_client_times_out_while_busy_and_while_waiting_for_an_answer() {
     let start = Instant::now();
     let spawn = || {
         client(&format!("1,1,{name}"))
-            .arg("猫")
+            .arg(STRINGS.get("first_message"))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

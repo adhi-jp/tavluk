@@ -1,5 +1,10 @@
 #![cfg(windows)]
 
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/agent.json"));
+
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -22,7 +27,6 @@ use windows::{
 
 const AGENT: &str = env!("CARGO_BIN_EXE_tavluk-agent");
 const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const NOTICE: &str = "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。";
 const TIMEOUT: Duration = Duration::from_secs(16);
 
 fn bounded<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -36,7 +40,7 @@ fn bounded<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
                 }
                 thread::sleep(Duration::from_millis(10));
             }
-            panic!("pipe timeout");
+            panic!("{}", STRINGS.get("pipe_timeout"));
         }
         thread::sleep(Duration::from_millis(10));
     }
@@ -116,7 +120,7 @@ impl Server {
                 None,
             );
         }
-        assert_eq!(bytes, 0, "unexpected request");
+        assert_eq!(bytes, 0, "{}", STRINGS.get("unexpected_request"));
     }
 }
 
@@ -218,7 +222,7 @@ impl Client {
         assert_eq!(
             err,
             if code == 2 {
-                format!("{NOTICE}\n")
+                format!("{}\n", STRINGS.get("notice.japanese"))
             } else {
                 String::new()
             }
@@ -264,8 +268,14 @@ fn discovery_handshake_tools_and_acknowledgements() {
         );
         let instructions = result["instructions"].as_str().unwrap();
         let first = instructions.lines().next().unwrap();
-        assert!(first.chars().count() <= 250 && first.contains("伝言"));
-        assert!(instructions.contains("A reply may start") && instructions.contains("Do not poll"));
+        assert!(
+            first.chars().count() <= 250
+                && first.contains(STRINGS.get("instructions.japaneseMessage"))
+        );
+        assert!(
+            instructions.contains(STRINGS.get("instructions.replyMayStart"))
+                && instructions.contains(STRINGS.get("instructions.noPolling"))
+        );
     }
     client.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     client.request(2, "tools/list", json!({}));
@@ -280,13 +290,13 @@ fn discovery_handshake_tools_and_acknowledgements() {
         ),
         (
             "send_tab_message",
-            json!({"to":"a2-0123456789abcdef","text":"猫\n犬"}),
+            json!({"to":"a2-0123456789abcdef","text":STRINGS.get("payload.multilineJapanese")}),
             json!({"id":"m7-0123456789abcdef","arrives":"now"}),
         ),
         (
             "read_tab_messages",
             json!({"wait_seconds":100}),
-            json!({"messages":[{"text":"答え"}],"more":0}),
+            json!({"messages":[{"text":STRINGS.get("payload.answer")}],"more":0}),
         ),
     ] {
         let tool = tools.iter().find(|tool| tool["name"] == name).unwrap();
@@ -297,8 +307,8 @@ fn discovery_handshake_tools_and_acknowledgements() {
                 "now",
                 "after_turn",
                 "estimate",
-                "does not guarantee delivery",
-                "has read",
+                STRINGS.get("schema.deliveryEstimate"),
+                STRINGS.get("schema.deliveryRead"),
                 "needs_user",
             ] {
                 assert!(description.contains(hint), "{description}");
@@ -315,7 +325,10 @@ fn discovery_handshake_tools_and_acknowledgements() {
             assert_eq!(after["type"], json!(["string", "null"]));
             assert_eq!(after["pattern"], "^a[1-9][0-9]{0,19}-[0-9a-f]{16}$");
             assert!(after["description"].as_str().unwrap().contains("next"));
-            assert!(description.contains("next") && description.contains("as after"));
+            assert!(
+                description.contains("next")
+                    && description.contains(STRINGS.get("schema.paginationAfter"))
+            );
         }
         if name == "read_tab_messages" {
             for field in [
@@ -323,8 +336,8 @@ fn discovery_handshake_tools_and_acknowledgements() {
                 "sent_more",
                 "wait_seconds=0",
                 "sent_omitted",
-                "repeated notices",
-                "first notices",
+                STRINGS.get("schema.repeatedNotices"),
+                STRINGS.get("schema.firstNotices"),
                 "failures_dropped",
             ] {
                 assert!(description.contains(field));
@@ -404,7 +417,7 @@ fn read_acknowledges_only_results_that_fit_in_one_text() {
         let mut call = server
             .expect(json!({"op":"call","agent":"claude","tool":"read_tab_messages","args":{}}));
         // Count UTF-8 bytes and escapes in the text, without the MCP envelope.
-        let mut result = json!({"messages":[{"text":"🦀\n"}],"note":""});
+        let mut result = json!({"messages":[{"text":STRINGS.get("payload.crabLine")}],"note":""});
         result["note"] = "x".repeat(bytes - result.to_string().len()).into();
         let text = result.to_string();
         assert_eq!(text.len(), bytes);
@@ -419,7 +432,10 @@ fn read_acknowledges_only_results_that_fit_in_one_text() {
         } else {
             assert_eq!(answer["isError"], true);
             let reason = answer["content"][0]["text"].as_str().unwrap();
-            assert!(reason.contains("Tell the user") && reason.contains("Do not retry"));
+            assert!(
+                reason.contains(STRINGS.get("errors.tellUser"))
+                    && reason.contains(STRINGS.get("errors.noRetry"))
+            );
             call.closed();
         }
     }
@@ -466,10 +482,10 @@ fn codex_boundary_send_limit_includes_the_token_and_newline() {
     for size in [65_536, 65_537, 65_536] {
         let mut request = json!({
             "op":"call","agent":"codex","tool":"send_tab_message","thread":"main",
-            "token":TOKEN,"args":{"to":"a1-0123456789abcdef","text":"🦀\n"}
+            "token":TOKEN,"args":{"to":"a1-0123456789abcdef","text":STRINGS.get("payload.crabLine")}
         });
         let padding = "x".repeat(size - format!("{request}\n").len());
-        request["args"]["text"] = format!("🦀\n{padding}").into();
+        request["args"]["text"] = format!("{}{padding}", STRINGS.get("payload.crabLine")).into();
         assert_eq!(format!("{request}\n").len(), size);
         client.request(
             1,
@@ -489,9 +505,9 @@ fn codex_boundary_send_limit_includes_the_token_and_newline() {
             assert_eq!(response["result"]["isError"], true);
             let text = response["result"]["content"][0]["text"].as_str().unwrap();
             assert!(
-                text.contains("Nothing was sent")
-                    && text.contains("too large")
-                    && text.contains("file"),
+                text.contains(STRINGS.get("errors.nothingSent"))
+                    && text.contains(STRINGS.get("errors.tooLarge"))
+                    && text.contains(STRINGS.get("errors.file")),
                 "{text}"
             );
             server.quiet();
@@ -505,7 +521,7 @@ fn codex_boundary_a_lost_send_reply_warns_against_sending_twice() {
     let mut client = server.start("mcp codex-wsl");
     let _link = server.expect(json!({"op":"link","agent":"codex"}));
     let reply = client.replies();
-    let args = json!({"to":"a1-0123456789abcdef","text":"hello"});
+    let args = json!({"to":"a1-0123456789abcdef","text":STRINGS.get("payload.hello")});
     client.request(
         1,
         "tools/call",
@@ -521,7 +537,8 @@ fn codex_boundary_a_lost_send_reply_warns_against_sending_twice() {
     assert_eq!(response["result"]["isError"], true);
     let text = response["result"]["content"][0]["text"].as_str().unwrap();
     assert!(
-        text.contains("did not confirm") && text.contains("do not resend"),
+        text.contains(STRINGS.get("errors.unconfirmed"))
+            && text.contains(STRINGS.get("errors.noResend")),
         "{text}"
     );
 
@@ -538,7 +555,9 @@ fn codex_boundary_a_lost_send_reply_warns_against_sending_twice() {
         assert_eq!(response["result"]["isError"], true);
         let text = response["result"]["content"][0]["text"].as_str().unwrap();
         assert!(
-            text.contains(name) && text.contains("again") && !text.contains("resend"),
+            text.contains(name)
+                && text.contains(STRINGS.get("errors.again"))
+                && !text.contains(STRINGS.get("errors.resend")),
             "{text}"
         );
         if name == "read_tab_messages" {
@@ -651,8 +670,8 @@ fn overlapping_calls_cancel_only_the_pending_connection() {
     assert_eq!(result["id"], "next");
     assert_eq!(result["result"]["isError"], true);
     let text = result["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("user switched messages between tabs off"));
-    assert!(text.contains("new tab"));
+    assert!(text.contains(STRINGS.get("errors.disabled")));
+    assert!(text.contains(STRINGS.get("errors.newTab")));
     next.got();
     client.cancel("next");
     client.cancel(2);
@@ -702,7 +721,7 @@ fn codex_cancel_a_local_refusal_before_reusing_its_id() {
         denied["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("main conversation")
+            .contains(STRINGS.get("errors.mainConversation"))
     );
     call.send(json!({"result":{"agents":[]}}));
     let reused = reply();
@@ -732,7 +751,7 @@ fn codex_cancel_a_busy_send_before_reusing_its_id() {
             "_meta":{"threadId":"main","sessionId":"main"}
         })
     };
-    client.request(1, "tools/call", send("old"));
+    client.request(1, "tools/call", send(STRINGS.get("payload.old")));
     thread::sleep(Duration::from_millis(55));
     let start = Instant::now();
     client.cancel(1);
@@ -743,10 +762,10 @@ fn codex_cancel_a_busy_send_before_reusing_its_id() {
     // Free a slot before the original connection retry deadline.
     server.listening = instance(&server.name);
     drop(occupied);
-    client.request(1, "tools/call", send("new"));
+    client.request(1, "tools/call", send(STRINGS.get("payload.new")));
     let mut call = server.expect(json!({
         "op":"call","agent":"codex","tool":"send_tab_message","thread":"main",
-        "args":{"to":"a1-0123456789abcdef","text":"new"}
+        "args":{"to":"a1-0123456789abcdef","text":STRINGS.get("payload.new")}
     }));
     call.send(json!({"result":{"id":"m2-0123456789abcdef"}}));
     let response = reply();
@@ -771,7 +790,7 @@ fn notice_uses_the_live_locale_even_in_a_japanese_tab() {
         .expect(json!({"op":"rest","source":"stop","session":"s"}))
         .send(json!({"wake":0,"locale":"en"}));
     client.exit(2, 5000);
-    let expected = "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.\n";
+    let expected = STRINGS.get("notice.english");
     assert_eq!(
         std::io::read_to_string(client.0.stderr.take().unwrap()).unwrap(),
         expected
@@ -835,7 +854,7 @@ fn permission_requires_a_main_conversation_and_a_reply() {
         assert_eq!(hook["hookEventName"], "PreToolUse");
         assert_eq!(hook["permissionDecision"], decision);
         let reason = hook["permissionDecisionReason"].as_str().unwrap();
-        assert!(reason.contains("conversation") && reason.is_ascii());
+        assert!(reason.contains(STRINGS.get("errors.conversation")) && reason.is_ascii());
     }
     let mut client = server.start("use");
     client.send(json!({"session_id":"s"}));
@@ -871,8 +890,11 @@ fn interrupted_read_pre_tool_use_denies_only_an_explicit_off_reply() {
         assert_eq!(hook["hookEventName"], "PreToolUse");
         assert_eq!(hook["permissionDecision"], "deny");
         let reason = hook["permissionDecisionReason"].as_str().unwrap();
-        assert!(reason.contains("伝言") && reason.contains("再試行"));
-        assert!(reason.contains("タブを開き直す"));
+        assert!(
+            reason.contains(STRINGS.get("instructions.japaneseMessage"))
+                && reason.contains(STRINGS.get("errors.retryJapanese"))
+        );
+        assert!(reason.contains(STRINGS.get("errors.reopenTabJapanese")));
     }
 }
 
@@ -1012,7 +1034,7 @@ fn wsl_queue_commands_require_complete_replies() {
         let mut pipe = server.expect(json!({"op":"go","id":31,"thread":"main"}));
         pipe.0.get_mut().write_all(answer.as_bytes()).unwrap();
         let expected = if code == 0 {
-            format!("{NOTICE}\n")
+            format!("{}\n", STRINGS.get("queue_notice.japanese"))
         } else {
             String::new()
         };
@@ -1076,7 +1098,7 @@ fn codex(dir: &Path, server: &Server, name: &str) -> Client {
         const fs = require('node:fs');
         const sessions = 'sessions/2026/01/02/';
         fs.mkdirSync(sessions, {recursive: true});
-        fs.writeFileSync(sessions + 'rollout-closed.jsonl', 'bad data');
+        fs.writeFileSync(sessions + 'rollout-closed.jsonl', process.argv[2]);
         const files = new Map();
         const child = require('node:child_process').spawn(process.env.AGENT, ['mcp','codex'], {stdio: ['pipe','inherit','inherit']});
         console.log(child.pid);
@@ -1112,7 +1134,7 @@ fn codex(dir: &Path, server: &Server, name: &str) -> Client {
     .unwrap();
     Client::start(
         Command::new(exe)
-            .arg("parent.cjs")
+            .args(["parent.cjs", STRINGS.get("invalid_rollout_contents")])
             .current_dir(dir)
             .env("AGENT", AGENT)
             .env("CODEX_HOME", dir)
@@ -1126,13 +1148,23 @@ fn queued(dir: &Path, thread: &str) -> Value {
     let path = dir.join("args.json");
     let start = Instant::now();
     while !path.exists() {
-        assert!(start.elapsed() < TIMEOUT, "queue did not run");
+        assert!(
+            start.elapsed() < TIMEOUT,
+            "{}",
+            STRINGS.get("queue_timeout")
+        );
         thread::sleep(Duration::from_millis(20));
     }
     let record: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         record["args"],
-        json!(["queue", "--thread", thread, "--message", NOTICE])
+        json!([
+            "queue",
+            "--thread",
+            thread,
+            "--message",
+            STRINGS.get("queue_notice.japanese")
+        ])
     );
     fs::remove_file(path).unwrap();
     record["pid"].clone()

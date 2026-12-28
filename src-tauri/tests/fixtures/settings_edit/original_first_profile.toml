@@ -1,0 +1,6 @@
+# about A
+[[profiles]] # first
+name = "A" # a
+# note
+command = 'x'
+# shell = "wsl"

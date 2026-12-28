@@ -1,3 +1,8 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/ai.json"));
+
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -140,17 +145,14 @@ fn settings(url: &str) -> Settings {
 }
 
 fn write(ai: &Service, settings: &Settings) -> Result<Option<String>, String> {
-    ai.write(settings, "回答", || settings.clone())
+    ai.write(settings, STRINGS.get("answer"), || settings.clone())
 }
 
 fn configured(url: &str, source: &str) -> Settings {
     let settings = parse(&format!(
-        r#"[notifications.ai]
-url = "{url}"
-model = "通知"
-options = {{ model = "ignored", messages = [], stream = true, reasoning_effort = "none", extra = {{ limit = 5 }} }}
-{source}
-"#
+        include_str!("fixtures/ai/ai_config.toml"),
+        url = url,
+        source = source
     ));
     assert!(settings.errors.is_empty());
     settings
@@ -164,13 +166,22 @@ fn reply(text: Value) -> String {
 fn generated_text_keeps_lines_replaces_controls_and_counts_characters_like_an_answer() {
     let (_dir, ai) = service();
     let text = "A\r\nB\rC\nD\tE\0F\u{7f}G\u{80}H";
-    let body = reply(json!(format!("{text}{}", "🐕".repeat(4000))));
+    let body = reply(json!(format!(
+        "{text}{}",
+        STRINGS.get("oversized_emoji").repeat(4000)
+    )));
     let requests = server(200, Some(&body), |url| {
         let result = write(&ai, &settings(url)).unwrap().unwrap();
         let prefix = "A\nB\nC\nD E F G H";
         assert_eq!(
             result,
-            format!("{prefix}{}…", "🐕".repeat(3999 - prefix.chars().count()))
+            format!(
+                include_str!("fixtures/ai/truncated_emoji_summary.txt"),
+                STRINGS
+                    .get("oversized_emoji")
+                    .repeat(3999 - prefix.chars().count()),
+                prefix = prefix
+            )
         );
     });
     assert_eq!(requests.len(), 1);
@@ -179,14 +190,16 @@ fn generated_text_keeps_lines_replaces_controls_and_counts_characters_like_an_an
 #[test]
 fn chat_completions_uses_the_configured_url_key_and_options_and_reads_utf8() {
     let (_dir, ai) = service();
-    let response = reply(json!(" <think>\n思考\n</think>\n 完了しました。 "));
+    let response = reply(json!(STRINGS.get("generated_thinking_and_summary")));
     let requests = server(200, Some(&response), |url| {
         ai.save(&settings(&format!("{url}/")), url, Some(KEY))
             .unwrap();
         for base in [url.to_owned(), format!("{url}/")] {
             let s = settings(&base);
-            let result = ai.write(&s, "答え\n**詳細**", || s.clone()).unwrap();
-            assert!(result.as_deref() == Some("完了しました。"));
+            let result = ai
+                .write(&s, STRINGS.get("formatted_answer"), || s.clone())
+                .unwrap();
+            assert!(result.as_deref() == Some(STRINGS.get("generated_summary")));
         }
     });
     assert_eq!(requests.len(), 2);
@@ -201,7 +214,7 @@ fn chat_completions_uses_the_configured_url_key_and_options_and_reads_utf8() {
         assert!(request.used(Some(KEY)));
         let body = &request.body;
         assert_eq!(body.as_object().unwrap().len(), 5);
-        assert_eq!(body["model"], "通知");
+        assert_eq!(body["model"], STRINGS.get("model_display_name"));
         assert_eq!(body["stream"], false);
         assert_eq!(body["reasoning_effort"], "none");
         assert_eq!(body["extra"], json!({"limit":5}));
@@ -211,11 +224,11 @@ fn chat_completions_uses_the_configured_url_key_and_options_and_reads_utf8() {
             body["messages"][0]["content"]
                 .as_str()
                 .unwrap()
-                .contains("at most 100 characters")
+                .contains(STRINGS.get("summary_length_instruction"))
         );
         assert_eq!(
             body["messages"][1],
-            json!({"role":"user","content":"答え\n**詳細**"})
+            json!({"role":"user","content":STRINGS.get("formatted_answer")})
         );
     }
 }
@@ -223,7 +236,7 @@ fn chat_completions_uses_the_configured_url_key_and_options_and_reads_utf8() {
 #[test]
 fn disabled_settings_and_refused_keys_send_nothing() {
     let (_dir, ai) = service();
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         let mut off = settings(url);
         off.enabled = false;
         let mut hidden = settings(url);
@@ -239,21 +252,26 @@ fn disabled_settings_and_refused_keys_send_nothing() {
         assert!(error.contains("HTTPS"));
         ai.save(&remote, address, None).unwrap();
         assert!(
-            ai.write(&settings(url), "対照", || settings(url))
-                .unwrap()
-                .as_deref()
-                == Some("完了")
+            ai.write(&settings(url), STRINGS.get("control_answer"), || settings(
+                url
+            ))
+            .unwrap()
+            .as_deref()
+                == Some(STRINGS.get("done_reply"))
         );
     });
     assert_eq!(requests.len(), 1);
-    assert_eq!(requests[0].body["messages"][1]["content"], "対照");
+    assert_eq!(
+        requests[0].body["messages"][1]["content"],
+        STRINGS.get("control_answer")
+    );
 }
 
 #[test]
 fn the_encrypted_file_opens_only_for_its_address_and_can_be_replaced_and_deleted() {
     let (dir, ai) = service();
     let path = dir.path().join("ai-key.bin");
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         let s = settings(url);
         let other = settings(&format!("{url}/other"));
         assert!(!ai.has_key());
@@ -319,13 +337,13 @@ fn a_named_variable_is_read_each_time_and_never_falls_back_to_the_saved_key() {
     assert_eq!(requests.len(), 1);
     assert!(requests[0].used(Some(KEY)));
     for status in [401, 403] {
-        let requests = server(status, Some(r#"{"error":"partial"}"#), |url| {
+        let requests = server(status, Some(STRINGS.get("rejected_body")), |url| {
             unsafe { env::set_var(&name, KEY) };
             let result = write(&ai, &configured(url, &source));
             unsafe { env::remove_var(&name) };
             let error = result.unwrap_err();
             assert!(error.contains(&status.to_string()) && error.contains(&name));
-            assert!(!error.contains("partial"));
+            assert!(!error.contains(STRINGS.get("rejected_detail")));
         });
         assert_eq!(requests.len(), 1);
     }
@@ -333,34 +351,9 @@ fn a_named_variable_is_read_each_time_and_never_falls_back_to_the_saved_key() {
 
 fn command(dir: &Path, url: &str, mode: &str) -> Settings {
     let count = std::path::absolute(dir.join("runs")).unwrap();
-    let script = r#"
-const [count, mode] = process.argv.slice(1);
-const fs = require("node:fs");
-fs.appendFileSync(count, "x");
-switch (mode) {
-  case "fail":
-    console.log("sample");
-    console.error("private detail");
-    process.exitCode = 19;
-    break;
-  case "empty": break;
-  case "exit": process.exitCode = 124; break;
-  case "two": console.log("sample\nreplacement"); break;
-  case "hang": setInterval(() => {}, 1000); break;
-  case "wait": {
-    const timer = setInterval(() => {
-      if (!fs.existsSync(count + ".ready")) return;
-      clearInterval(timer);
-      console.log("sample");
-    }, 10);
-    break;
-  }
-  case "slow": setTimeout(() => console.log("sample"), 850); break;
-  case "other": console.log("replacement"); break;
-  default: console.log("  sample  ");
-}
-"#;
-    let args = json!(["node.exe", "-e", script, count, mode]);
+    let script = include_str!("fixtures/ai/key_command.js");
+    let data = include_str!("fixtures/ai/key_command_data.json");
+    let args = json!(["node.exe", "-e", script, count, mode, data]);
     configured(url, &format!("api_key_command = {args}"))
 }
 
@@ -378,13 +371,16 @@ fn wait_for_run(dir: &Path, count: u64) {
 
 fn change_during_command(change: impl FnOnce(&mut Settings)) {
     let (dir, ai) = service();
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         let mut s = command(dir.path(), url, "wait");
         s.ai.as_mut().unwrap().timeout = 2;
         let current = Mutex::new(s.clone());
         thread::scope(|scope| {
-            let pending =
-                scope.spawn(|| ai.write(&s, "回答", || current.lock().unwrap().clone()));
+            let pending = scope.spawn(|| {
+                ai.write(&s, STRINGS.get("answer"), || {
+                    current.lock().unwrap().clone()
+                })
+            });
             wait_for_run(dir.path(), 1);
             change(&mut current.lock().unwrap());
             fs::write(dir.path().join("runs.ready"), "").unwrap();
@@ -417,14 +413,14 @@ fn changing_the_address_during_the_command_sends_nothing() {
 #[test]
 fn command_errors_hide_output_and_never_use_a_saved_key() {
     let (dir, ai) = service();
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         ai.save(&settings(url), url, Some(OTHER)).unwrap();
         for (mode, reason) in [
-            ("fail", "終了コード 19"),
-            ("exit", "終了コード 124"),
-            ("empty", "終了コード 0"),
-            ("two", "終了コード 0"),
-            ("hang", "時間"),
+            ("fail", STRINGS.get("failed_process_code")),
+            ("exit", STRINGS.get("timeout_process_code")),
+            ("empty", STRINGS.get("empty_process_code")),
+            ("two", STRINGS.get("empty_process_code")),
+            ("hang", STRINGS.get("time_fragment")),
         ] {
             let mut s = command(dir.path(), url, mode);
             if mode == "hang" {
@@ -432,8 +428,8 @@ fn command_errors_hide_output_and_never_use_a_saved_key() {
             }
             let start = Instant::now();
             let error = write(&ai, &s).unwrap_err();
-            assert!(error.contains(reason) && error.contains("ターミナル"));
-            for hidden in [KEY, OTHER, "private detail"] {
+            assert!(error.contains(reason) && error.contains(STRINGS.get("terminal_fragment")));
+            for hidden in [KEY, OTHER, STRINGS.get("command_error_detail")] {
                 assert!(!error.contains(hidden));
             }
             if mode == "hang" {
@@ -477,7 +473,7 @@ fn a_command_key_is_reused_only_for_the_same_command_and_address() {
 #[test]
 fn two_tabs_wait_for_the_same_command() {
     let (dir, ai) = service();
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         let s = command(dir.path(), url, "slow");
         let ready = Barrier::new(2);
         thread::scope(|scope| {
@@ -497,7 +493,7 @@ fn two_tabs_wait_for_the_same_command() {
 #[test]
 fn waiting_for_a_hanging_command_obeys_the_shorter_deadline() {
     let (dir, ai) = service();
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         let mut long = command(dir.path(), url, "hang");
         long.ai.as_mut().unwrap().timeout = 2;
         let mut short = long.clone();
@@ -507,14 +503,14 @@ fn waiting_for_a_hanging_command_obeys_the_shorter_deadline() {
             wait_for_run(dir.path(), 1);
             let start = Instant::now();
             let error = write(&ai, &short).unwrap_err();
-            assert!(error.contains("キーの取得が時間切れ"));
+            assert!(error.contains(STRINGS.get("full_key_timeout_error")));
             assert!((0.9..1.6).contains(&start.elapsed().as_secs_f32()));
             assert!(!hanging.is_finished());
             assert!(
                 hanging
                     .join()
                     .unwrap()
-                    .is_err_and(|e| e.contains("時間切れ"))
+                    .is_err_and(|e| e.contains(STRINGS.get("key_timeout_fragment")))
             );
         });
     });
@@ -525,7 +521,7 @@ fn waiting_for_a_hanging_command_obeys_the_shorter_deadline() {
 #[test]
 fn a_late_401_does_not_forget_a_newer_command_key() {
     let (dir, ai) = service();
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         let new = command(dir.path(), url, "other");
         let refused = server_with(
             401,
@@ -550,7 +546,7 @@ fn a_late_401_does_not_forget_a_newer_command_key() {
 #[test]
 fn a_401_returns_while_another_command_is_still_running() {
     let (dir, ai) = service();
-    let requests = server(200, Some(&reply(json!("完了"))), |url| {
+    let requests = server(200, Some(&reply(json!(STRINGS.get("done_reply")))), |url| {
         let mut next = command(dir.path(), url, "wait");
         next.ai.as_mut().unwrap().timeout = 2;
         let (sent, received) = mpsc::channel();
@@ -587,24 +583,37 @@ fn a_401_returns_while_another_command_is_still_running() {
 fn a_400_with_an_array_shows_the_redacted_reason_and_forgets_the_command_key() {
     let (dir, ai) = service();
     let body = json!([
-        {"error":{"message":format!("API key not valid: {KEY} 回答")}},
-        {"error":"other reason"}
+        {"error":{"message":format!(include_str!("fixtures/ai/invalid_key_server_message.txt"), KEY = KEY)}},
+        {"error":STRINGS.get("server_other_reason")}
     ])
     .to_string();
     let requests = server(400, Some(&body), |url| {
         let s = command(dir.path(), url, "ok");
         for run in 1..=2 {
             let error = write(&ai, &s).unwrap_err();
-            for part in ["400", "接続先", "モデル", "キー", "API key not valid: … …"] {
+            for part in [
+                "400",
+                STRINGS.get("endpoint_fragment"),
+                STRINGS.get("model_fragment"),
+                STRINGS.get("key_fragment"),
+                STRINGS.get("redacted_invalid_key_message"),
+            ] {
                 assert!(error.contains(part));
             }
-            for hidden in [KEY, "回答", "other reason"] {
+            for hidden in [
+                KEY,
+                STRINGS.get("answer"),
+                STRINGS.get("server_other_reason"),
+            ] {
                 assert!(!error.contains(hidden));
             }
             assert_eq!(runs(dir.path()), run);
         }
         let error = write(&ai, &settings(url)).unwrap_err();
-        assert!(error.contains("API key not valid") && !error.contains("キー"));
+        assert!(
+            error.contains(STRINGS.get("invalid_key_fragment"))
+                && !error.contains(STRINGS.get("key_fragment"))
+        );
     });
     assert_eq!(requests.len(), 3);
     assert!(requests[..2].iter().all(|r| r.used(Some(KEY))));
@@ -615,12 +624,12 @@ fn a_400_with_an_array_shows_the_redacted_reason_and_forgets_the_command_key() {
 fn a_refused_command_key_is_forgotten_without_retrying_the_request() {
     for status in [401, 403] {
         let (dir, ai) = service();
-        let requests = server(status, Some(r#"{"error":"partial"}"#), |url| {
+        let requests = server(status, Some(STRINGS.get("rejected_body")), |url| {
             let s = command(dir.path(), url, "ok");
             for run in 1..=2 {
                 let error = write(&ai, &s).unwrap_err();
                 assert!(error.contains(&status.to_string()) && error.contains("api_key_command"));
-                assert!(!error.contains("partial"));
+                assert!(!error.contains(STRINGS.get("rejected_detail")));
                 assert_eq!(runs(dir.path()), run);
             }
         });
@@ -632,60 +641,77 @@ fn a_refused_command_key_is_forgotten_without_retrying_the_request() {
 #[test]
 fn errors_include_status_and_short_decoded_detail_and_redirects_are_not_followed() {
     let (_dir, ai) = service();
-    let detail = format!("{}末尾", "犬".repeat(200));
+    let detail = format!(
+        include_str!("fixtures/ai/server_detail_with_suffix.txt"),
+        STRINGS.get("long_server_detail_character").repeat(200)
+    );
     for (status, body, expected) in [
         (
             401,
-            r#"{"error":{"message":"invalid partial: 回答"}}"#.to_string(),
-            "「AI のキー」",
+            STRINGS.get("exposed_invalid_detail_body").to_string(),
+            STRINGS.get("ai_key_label"),
         ),
         (
             403,
-            json!({"error":"invalid partial"}).to_string(),
-            "「AI のキー」",
+            json!({"error":STRINGS.get("invalid_partial_detail")}).to_string(),
+            STRINGS.get("ai_key_label"),
         ),
         (
             400,
-            r#"{"error":{"message":"invalid \u0073ample: 回答"}}"#.to_string(),
-            "invalid",
+            STRINGS.get("invalid_key_escaped_body").to_string(),
+            STRINGS.get("invalid_detail_fragment"),
         ),
-        (400, json!({"error": detail}).to_string(), "犬"),
-        (307, String::new(), "転送"),
-        (200, "{".into(), "確認"),
-        (200, reply(Value::Null), "空"),
-        (200, reply(json!("")), "空"),
-        (200, reply(json!("\0\u{7f}")), "空"),
-        (200, reply(json!("<think>思考</think> \n")), "空"),
+        (
+            400,
+            json!({"error": detail}).to_string(),
+            STRINGS.get("long_server_detail_character"),
+        ),
+        (307, String::new(), STRINGS.get("redirect_fragment")),
+        (200, "{".into(), STRINGS.get("check_fragment")),
+        (200, reply(Value::Null), STRINGS.get("empty_fragment")),
+        (200, reply(json!("")), STRINGS.get("empty_fragment")),
+        (200, reply(json!("\0\u{7f}")), STRINGS.get("empty_fragment")),
+        (
+            200,
+            reply(json!(STRINGS.get("hidden_only_reply"))),
+            STRINGS.get("empty_fragment"),
+        ),
     ] {
         let requests = server(status, Some(&body), |url| {
             let s = settings(url);
             ai.save(&s, url, Some(KEY)).unwrap();
             let error = write(&ai, &s).unwrap_err();
             assert!(error.contains(expected));
-            assert!(!error.contains(KEY) && !error.contains("回答"));
+            assert!(!error.contains(KEY) && !error.contains(STRINGS.get("answer")));
             if status == 400 {
-                assert!(error.contains("キー"));
+                assert!(error.contains(STRINGS.get("key_fragment")));
                 assert!(ai.has_key());
             }
             if matches!(status, 401 | 403) {
-                assert!(!error.contains("invalid") && !error.contains("partial"));
+                assert!(
+                    !error.contains(STRINGS.get("invalid_detail_fragment"))
+                        && !error.contains(STRINGS.get("rejected_detail"))
+                );
                 assert!(ai.has_key());
             }
             if status != 200 {
                 assert!(error.contains(&status.to_string()));
             }
-            if expected == "犬" {
-                assert!(error.contains(&"犬".repeat(200)) && !error.contains("末尾"));
+            if expected == STRINGS.get("long_server_detail_character") {
+                assert!(
+                    error.contains(&STRINGS.get("long_server_detail_character").repeat(200))
+                        && !error.contains(STRINGS.get("long_server_detail_suffix"))
+                );
             }
         });
         assert_eq!(requests.len(), 1);
     }
-    let body = r#"{"choices":[{"message":{"content":"生成 \u0073ample"}}]}"#;
+    let body = STRINGS.get("generated_escaped_message_body");
     let requests = server(200, Some(body), |url| {
         let s = settings(url);
         ai.save(&s, url, Some(KEY)).unwrap();
         let result = write(&ai, &s).unwrap().unwrap();
-        assert!(result.contains("生成") && !result.contains(KEY));
+        assert!(result.contains(STRINGS.get("generated_fragment")) && !result.contains(KEY));
     });
     assert_eq!(requests.len(), 1);
 }
@@ -698,7 +724,7 @@ fn the_command_and_response_share_one_deadline() {
         s.ai.as_mut().unwrap().timeout = 2;
         let start = Instant::now();
         let error = write(&ai, &s).unwrap_err();
-        assert!(error.contains("timeout"));
+        assert!(error.contains(STRINGS.get("timeout_label")));
         assert!((1.9..2.7).contains(&start.elapsed().as_secs_f32()));
     });
     assert_eq!(requests.len(), 1);
@@ -713,7 +739,7 @@ fn timeout_cancels_the_request_while_waiting_for_the_body() {
         s.ai.as_mut().unwrap().timeout = 1;
         let start = Instant::now();
         let error = write(&ai, &s).unwrap_err();
-        assert!(error.contains("timeout"));
+        assert!(error.contains(STRINGS.get("timeout_label")));
         assert!((0.9..2.5).contains(&start.elapsed().as_secs_f32()));
     });
     assert_eq!(requests.len(), 1);

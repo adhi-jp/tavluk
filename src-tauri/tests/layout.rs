@@ -1,3 +1,8 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/layout.json"));
+
 use serde_json::json;
 use std::fs;
 use tavluk_lib::layout::{Bounds, Layout, Store};
@@ -5,7 +10,7 @@ use tavluk_lib::layout::{Bounds, Layout, Store};
 fn layout() -> Layout {
     serde_json::from_value(json!({
         "version":1,"active":4,"sidebarWidth":285,
-        "groups":[{"id":9,"name":"仕事","collapsed":true,"tabs":[
+        "groups":[{"id":9,"name":STRINGS.get("user_group_name"),"collapsed":true,"tabs":[
             {"id":4,"name":"A","shell":"wsl:Ubuntu","directory":"/tmp/a b","command":"ls"},
             {"id":2,"name":"B","shell":"powershell","directory":"~"}
         ]}]

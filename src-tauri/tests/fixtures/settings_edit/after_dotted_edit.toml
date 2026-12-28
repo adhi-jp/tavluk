@@ -1,0 +1,8 @@
+terminal.font_size = 18 # big
+terminal.scrollback = 5
+notifications.enabled = true
+notifications.ai.url = "http://localhost"
+notifications.ai.model = "m"
+
+[agents]
+auto_send = true

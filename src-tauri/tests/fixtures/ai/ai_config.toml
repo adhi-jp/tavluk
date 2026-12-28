@@ -1,0 +1,5 @@
+[notifications.ai]
+url = "{url}"
+model = "通知"
+options = {{ model = "ignored", messages = [], stream = true, reasoning_effort = "none", extra = {{ limit = 5 }} }}
+{source}

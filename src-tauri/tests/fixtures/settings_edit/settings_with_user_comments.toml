@@ -1,0 +1,15 @@
+# mine
+[terminal] # the terminal
+# large enough
+font_size = 15   # points
+    line_height = 1.4
+size = 9 # nobody knows this
+
+[other]
+x = 1
+[notifications.ai]
+options = { reasoning_effort = "none" } # keep
+url = 'http://127.0.0.1:1/v1' # local
+api_key_command = ["op", "read"]
+model = "a"
+timeout = 0

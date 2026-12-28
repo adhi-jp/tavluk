@@ -1,5 +1,11 @@
 #![cfg(windows)]
 
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings =
+    test_data::Strings::new(include_str!("fixtures/messages.json"));
+
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -14,6 +20,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tavluk_lib::{
+    language::{AgentText, Locale},
     messages::{Messages, Place},
     pty::{Sessions, transport::Key},
     settings::Watcher,
@@ -69,7 +76,7 @@ impl Tabs {
                         Place {
                             tab: format!("tab{id}"),
                             group_id: 1,
-                            group: "team".into(),
+                            group: STRINGS.get("layout.team").into(),
                         },
                     )
                 })
@@ -158,7 +165,7 @@ fn available(pipe: &impl AsRawHandle) -> Option<usize> {
 fn line(pipe: &mut File) -> Value {
     let mut bytes = vec![];
     until(|| {
-        let n = available(pipe).expect("missing reply");
+        let n = available(pipe).unwrap_or_else(|| panic!("{}", STRINGS.get("reply_missing")));
         if n > 0 {
             let start = bytes.len();
             bytes.resize(start + n, 0);
@@ -324,7 +331,7 @@ fn service_ids_do_not_route_old_messages_or_cursors_to_the_next_run() {
         agents(&a);
         agents(&b);
         let to = agents(&a)[0]["to"].clone();
-        let question = send(&a, &to, "question")["id"].clone();
+        let question = send(&a, &to, STRINGS.get("payload.question"))["id"].clone();
         assert_eq!(to, format!("a2-{}", run_id(&question)));
         assert_eq!(question, format!("m1-{}", run_id(&to)));
         assert_eq!(call(&b, READ, json!({}))["messages"][0]["id"], question);
@@ -340,24 +347,34 @@ fn service_ids_do_not_route_old_messages_or_cursors_to_the_next_run() {
             (
                 &a,
                 SEND,
-                json!({"to":address,"text":"wrong"}),
+                json!({"to":address,"text":STRINGS.get("payload.wrong")}),
                 "list_tab_agents",
             ),
             (
                 &b,
                 SEND,
-                json!({"to":id,"text":"wrong"}),
-                "Do not substitute",
+                json!({"to":id,"text":STRINGS.get("payload.wrong")}),
+                STRINGS.get("errors.noSubstitution"),
             ),
-            (&a, LIST, json!({"after":address}), "start over"),
-            (&b, READ, json!({"sent_from":id}), "start over"),
+            (
+                &a,
+                LIST,
+                json!({"after":address}),
+                STRINGS.get("errors.startOver"),
+            ),
+            (
+                &b,
+                READ,
+                json!({"sent_from":id}),
+                STRINGS.get("errors.startOver"),
+            ),
         ] {
             let reply = line(&mut tool(tab, name, args));
             assert!(reply["error"].as_str().unwrap().contains(hint), "{reply}");
         }
     }
     assert_eq!(tabs.service.page()["list"].as_array().unwrap().len(), 1);
-    let answer = send(&b, &question, "reply");
+    let answer = send(&b, &question, STRINGS.get("payload.reply"));
     assert_eq!(answer["id"], format!("m2-{}", run_id(&to)));
     let read = call(&a, READ, json!({}));
     assert_eq!(read["messages"][0]["answers"], question);
@@ -413,14 +430,15 @@ fn sent_page_reaches_the_last_unread_message_past_a_gap() {
     let a = tabs.open(1);
     agents(&a);
     for id in 2..=4 {
-        tabs.places.lock().unwrap().get_mut(&id).unwrap().tab = "窓".repeat(100);
+        tabs.places.lock().unwrap().get_mut(&id).unwrap().tab =
+            STRINGS.get("layout.longTabCharacter").repeat(100);
         agents(&tabs.open(id));
         let to = agents(&a)[id as usize - 2]["to"].clone();
         assert_eq!(to, format!("a{id}-{}", run_id(&to)));
         for _ in 0..2 {
             tabs.service.enter(key(1));
             for _ in 0..10 {
-                send(&a, &to, "waiting");
+                send(&a, &to, STRINGS.get("payload.waiting"));
             }
         }
     }
@@ -438,12 +456,15 @@ fn sent_page_reaches_the_last_unread_message_past_a_gap() {
     let to = agents(&a)[3]["to"].clone();
     let run = run_id(&to);
     assert_eq!(to, format!("a5-{run}"));
-    send(&a, &to, "already read");
+    send(&a, &to, STRINGS.get("payload.alreadyRead"));
     assert_eq!(
         call(&active, READ, json!({}))["messages"][0]["id"],
         format!("m61-{run}")
     );
-    assert_eq!(send(&a, &to, "last")["arrives"], "after_turn");
+    assert_eq!(
+        send(&a, &to, STRINGS.get("payload.last"))["arrives"],
+        "after_turn"
+    );
 
     let page = call(&a, READ, json!({}));
     assert_eq!(call(&a, READ, json!({"sent_from":null})), page);
@@ -510,7 +531,7 @@ fn sent_page_accepts_only_canonical_message_ids_and_no_wait() {
     ));
     let error = reply["error"].as_str().unwrap();
     assert!(error.contains("wait_seconds"));
-    assert!(error.contains("To wait, omit sent_from."));
+    assert!(error.contains(STRINGS.get("errors.waitWithSentFrom")));
 }
 
 #[test]
@@ -532,7 +553,7 @@ fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
     assert_eq!(
         first(1)["agents"],
         json!([{
-            "to":peer["to"],"tab":"tab2","group":"team","folder":"/work","agent":"Codex",
+            "to":peer["to"],"tab":"tab2","group":STRINGS.get("layout.team"),"folder":"/work","agent":"Codex",
             "state":"working","arrives":"after_turn"
         }])
     );
@@ -542,13 +563,17 @@ fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64;
-    claude.call(2, SEND, json!({"to":peer["to"], "text":"質問"}));
+    claude.call(
+        2,
+        SEND,
+        json!({"to":peer["to"], "text":STRINGS.get("payload.japaneseQuestion")}),
+    );
     let question = first(2);
     assert_eq!(question["arrives"], "now");
     let received = second(1);
     let message = &received["messages"][0];
     assert_eq!(message["id"], question["id"]);
-    assert_eq!(message["text"], "質問");
+    assert_eq!(message["text"], STRINGS.get("payload.japaneseQuestion"));
     assert_eq!(message["time"].as_str().unwrap().len(), 5);
     let page = tabs.service.page();
     assert_eq!(page["list"][0]["state"], "read");
@@ -560,7 +585,11 @@ fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
         codex.call(2, LIST, json!({}));
         second(2)["agents"][0]["arrives"] == "now"
     });
-    codex.call(3, SEND, json!({"to":message["id"], "text":"返事"}));
+    codex.call(
+        3,
+        SEND,
+        json!({"to":message["id"], "text":STRINGS.get("payload.japaneseReply")}),
+    );
     let answer = second(3);
     assert_eq!(answer["arrives"], "now");
     rest.exit(2, TIMEOUT);
@@ -568,10 +597,17 @@ fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
     let read = first(3);
     assert_eq!(read["messages"][0]["id"], answer["id"]);
     assert_eq!(read["messages"][0]["answers"], question["id"]);
-    assert_eq!(read["messages"][0]["text"], "返事");
+    assert_eq!(
+        read["messages"][0]["text"],
+        STRINGS.get("payload.japaneseReply")
+    );
 
     tabs.service.report(key(2), State::Done);
-    claude.call(4, SEND, json!({"to":peer["to"], "text":"次"}));
+    claude.call(
+        4,
+        SEND,
+        json!({"to":peer["to"], "text":STRINGS.get("payload.japaneseNext")}),
+    );
     assert_eq!(first(4)["arrives"], "now");
     let id = wake()
         .strip_prefix("wake ")
@@ -592,7 +628,10 @@ fn a_question_a_waiting_read_and_an_answer_through_both_servers() {
     codex.call(4, READ, json!({}));
     thread::sleep(Duration::from_millis(150));
     tabs.service.report(key(2), State::Working);
-    assert_eq!(second(4)["messages"][0]["text"], "次");
+    assert_eq!(
+        second(4)["messages"][0]["text"],
+        STRINGS.get("payload.japaneseNext")
+    );
 }
 
 #[test]
@@ -606,7 +645,10 @@ fn codex_origin_only_the_first_helper_gets_the_wake_and_the_old_read_is_blocked(
     let peer = other(&a, "needs_user");
     let (_extra, _) = Client::mcp(&b, "mcp codex-wsl shared 0");
     tabs.service.report(key(2), State::Working);
-    assert_eq!(send(&a, &peer["to"], "one")["arrives"], "after_turn");
+    assert_eq!(
+        send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"))["arrives"],
+        "after_turn"
+    );
     tabs.service.report(key(2), State::Done);
     let id = wake().strip_prefix("wake ").unwrap().to_owned();
     Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
@@ -628,7 +670,10 @@ fn codex_user_turn_can_list_a_resumed_conversation_without_releasing_queued_call
     let wake = lines(main.0.stderr.take().unwrap());
     let peer = other(&a, "needs_user");
     tabs.service.report(key(2), State::Done);
-    assert_eq!(send(&a, &peer["to"], "one")["arrives"], "now");
+    assert_eq!(
+        send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"))["arrives"],
+        "now"
+    );
     let id = wake().strip_prefix("wake ").unwrap().to_owned();
     Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
     Client::new(&b, &format!("woken {id} 1")).exit(0, TIMEOUT);
@@ -660,7 +705,10 @@ fn codex_origin_a_manual_tool_can_restore_an_unconfirmed_program() {
         let peer = other(&a, "needs_user");
         tabs.service.report(key(2), State::Working);
         tabs.service.report(key(2), State::Done);
-        assert_eq!(send(&a, &peer["to"], "one")["arrives"], "needs_user");
+        assert_eq!(
+            send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"))["arrives"],
+            "needs_user"
+        );
         tabs.service.report(key(2), State::Working);
         main.call(1, LIST, json!({}));
         reply(1);
@@ -669,12 +717,21 @@ fn codex_origin_a_manual_tool_can_restore_an_unconfirmed_program() {
             let id = wake().strip_prefix("wake ").unwrap().to_owned();
             Client::new(&b, &format!("go {id} main")).exit(0, TIMEOUT);
         } else {
-            assert_eq!(send(&a, &peer["to"], "two")["arrives"], "needs_user");
+            assert_eq!(
+                send(&a, &peer["to"], STRINGS.get("payload.secondNumberWord"))["arrives"],
+                "needs_user"
+            );
             tabs.service.report(key(2), State::Working);
             main.call(2, READ, json!({}));
             let read = reply(2);
-            assert_eq!(read["messages"][0]["text"], "one");
-            assert_eq!(read["messages"][1]["text"], "two");
+            assert_eq!(
+                read["messages"][0]["text"],
+                STRINGS.get("payload.firstNumberWord")
+            );
+            assert_eq!(
+                read["messages"][1]["text"],
+                STRINGS.get("payload.secondNumberWord")
+            );
         }
     }
 }
@@ -696,7 +753,7 @@ fn codex_origin_a_native_probe_is_bound_to_the_tab_and_link() {
     let (_first, first) = register("w:7:123");
     tabs.service.report(key(2), State::Done);
     let peer = other(&a, "now");
-    send(&a, &peer["to"], "one");
+    send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"));
     checked(&a, first, true);
     checked(&b, first, false);
     checked(&b, first, true);
@@ -757,14 +814,14 @@ fn codex_invalid_list_arguments_still_identify_the_calling_program() {
                     assert_eq!(error["isError"], true);
                     assert_eq!(
                         error["content"][0]["text"],
-                        "Use the full address from next for after, or omit after to start over."
+                        STRINGS.get("errors.addressPagination")
                     );
                 } else {
                     beta.call(2, LIST, json!({}));
                     assert_eq!(accepted(2)["isError"], false);
                 }
             }
-            let sent = send(&a, &peer["to"], "one");
+            let sent = send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"));
             tabs.service.report(key(2), State::Done);
             if same_parent {
                 assert_eq!(sent["arrives"], "after_turn");
@@ -800,7 +857,7 @@ fn codex_unlinked_call_before_registration_cannot_wake_either_program() {
         assert!(line(&mut pipe)["result"]["agents"].is_array());
     };
     list();
-    let sent = send(&a, &peer["to"], "one");
+    let sent = send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"));
     let mut second = request(&b, json!({"op":"link","agent":"codex","owner":"w:7:123"}));
     let probe = line(&mut second)["probe"].as_u64().unwrap();
     let mut checked = request(&b, json!({"op":"checked","id":probe,"clear":true}));
@@ -836,7 +893,7 @@ fn a_program_that_calls_again_is_woken_instead_of_a_newer_one() {
     thread::sleep(Duration::from_millis(500));
     tabs.service.report(key(2), State::Working);
     let peer = other(&a, "after_turn");
-    send(&a, &peer["to"], "one");
+    send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"));
     tabs.service.report(key(2), State::Done);
     assert!(other_wake().starts_with("wake "));
 
@@ -846,10 +903,14 @@ fn a_program_that_calls_again_is_woken_instead_of_a_newer_one() {
     older.call(
         1,
         SEND,
-        json!({"to":format!("a0-{}", run_id(&peer["to"])), "text":"to nobody"}),
+        json!({"to":format!("a0-{}", run_id(&peer["to"])), "text":STRINGS.get("payload.nobody")}),
     );
     assert_eq!(reply(1)["isError"], true);
-    send(&a, &other(&a, "after_turn")["to"], "two");
+    send(
+        &a,
+        &other(&a, "after_turn")["to"],
+        STRINGS.get("payload.secondNumberWord"),
+    );
     tabs.service.report(key(2), State::Done);
     assert!(wake().starts_with("wake "));
 }
@@ -862,7 +923,7 @@ fn overlapping_links_keep_the_new_servers_wake_pipe() {
     let old = link(&b);
     tabs.service.report(key(2), State::Working);
     let previous = other(&a, "after_turn");
-    assert_eq!(previous["agent"], "Claude Code");
+    assert_eq!(previous["agent"], STRINGS.get("claude_agent_label"));
 
     let mut codex = Client::new(&b, "mcp codex-wsl main 1");
     let reply = codex.replies();
@@ -905,7 +966,7 @@ fn claude_calls_from_before_clear_cannot_act_in_the_new_conversation() {
     clear.send(json!({"hook_event_name":"SessionStart","source":"clear","session_id":"new"}));
     // The old wait ends only once the new session is in effect.
     assert_eq!(reply(1)["isError"], true);
-    send(&a, &peer["to"], "for the new conversation");
+    send(&a, &peer["to"], STRINGS.get("payload.newConversation"));
     let mut invoke = |id: u64, name: &str, args: Value, tool_id: &str| {
         claude.send(
             json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
@@ -915,7 +976,12 @@ fn claude_calls_from_before_clear_cannot_act_in_the_new_conversation() {
         reply(id)
     };
     let read = invoke(2, READ, json!({}), READ);
-    let send = invoke(3, SEND, json!({"to":sender,"text":"late"}), SEND);
+    let send = invoke(
+        3,
+        SEND,
+        json!({"to":sender,"text":STRINGS.get("payload.late")}),
+        SEND,
+    );
     let list = invoke(4, LIST, json!({}), LIST);
     for result in [read, send, list] {
         assert_eq!(result["isError"], true, "{result}");
@@ -923,7 +989,7 @@ fn claude_calls_from_before_clear_cannot_act_in_the_new_conversation() {
             result["content"][0]["text"]
                 .as_str()
                 .unwrap()
-                .contains("conversation")
+                .contains(STRINGS.get("errors.conversation"))
         );
     }
     let page = tabs.service.page();
@@ -934,7 +1000,10 @@ fn claude_calls_from_before_clear_cannot_act_in_the_new_conversation() {
     assert_eq!(result["isError"], false);
     let content: Value =
         serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(content["messages"][0]["text"], "for the new conversation");
+    assert_eq!(
+        content["messages"][0]["text"],
+        STRINGS.get("payload.newConversation")
+    );
 }
 
 #[test]
@@ -957,14 +1026,17 @@ fn both_reads_wait_and_cancellation_and_a_new_session_release_them() {
     client.call(2, READ, json!({"wait_seconds":100}));
     other(&a, "now");
     client.call(3, READ, json!({"wait_seconds":100}));
-    send(&a, &peer["to"], "one");
+    send(&a, &peer["to"], STRINGS.get("payload.firstNumberWord"));
     let first = reply();
     let id = first["id"].as_u64().unwrap();
     assert!(matches!(id, 2 | 3));
     assert_eq!(first["result"]["isError"], false);
     let content: Value =
         serde_json::from_str(first["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(content["messages"][0]["text"], "one");
+    assert_eq!(
+        content["messages"][0]["text"],
+        STRINGS.get("payload.firstNumberWord")
+    );
     other(&a, "now");
     assert_eq!(
         line(&mut request(&b, json!({"op":"use","session":"new"}))),
@@ -977,7 +1049,7 @@ fn both_reads_wait_and_cancellation_and_a_new_session_release_them() {
         ended["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("conversation ended")
+            .contains(STRINGS.get("payload.endedConversation"))
     );
 }
 
@@ -1009,7 +1081,10 @@ fn killing_the_reader_before_or_after_delivery_preserves_the_message() {
     let peer = other(&a, "now");
     client.kill();
     other(&a, "needs_user");
-    assert_eq!(send(&a, &peer["to"], "still here")["arrives"], "needs_user");
+    assert_eq!(
+        send(&a, &peer["to"], STRINGS.get("payload.stillHere"))["arrives"],
+        "needs_user"
+    );
     assert_eq!(tabs.service.page()["list"][0]["state"], "unread");
 
     let mut blocked = Client::new(&b, "mcp claude");
@@ -1022,7 +1097,10 @@ fn killing_the_reader_before_or_after_delivery_preserves_the_message() {
     until(|| tabs.service.page()["list"][0]["state"] == "unread");
     let (mut next, reply) = Client::mcp(&b, "mcp claude");
     next.call(1, READ, json!({}));
-    assert_eq!(reply(1)["messages"][0]["text"], "still here");
+    assert_eq!(
+        reply(1)["messages"][0]["text"],
+        STRINGS.get("payload.stillHere")
+    );
 }
 
 #[test]
@@ -1032,7 +1110,7 @@ fn a_slow_or_cancelled_stdout_write_settles_only_after_delivery() {
     let b = tabs.open(2);
     agents(&b);
     let peer = other(&a, "needs_user");
-    send(&a, &peer["to"], "once");
+    send(&a, &peer["to"], STRINGS.get("payload.once"));
     let mut blocked = Client::new(&b, "mcp claude");
     let id = "x".repeat(1024 * 1024);
     blocked.call(id.as_str(), READ, json!({}));
@@ -1041,11 +1119,11 @@ fn a_slow_or_cancelled_stdout_write_settles_only_after_delivery() {
     thread::sleep(Duration::from_secs(11));
     assert_eq!(tabs.service.page()["list"][0]["state"], "read");
     let read = lines(blocked.0.stdout.take().unwrap());
-    assert!(read().contains("once"));
+    assert!(read().contains(STRINGS.get("payload.once")));
     blocked.call(2, READ, json!({}));
-    assert!(!read().contains("once"));
+    assert!(!read().contains(STRINGS.get("payload.once")));
 
-    send(&a, &peer["to"], "cancelled");
+    send(&a, &peer["to"], STRINGS.get("payload.cancelled"));
     let mut cancelled = Client::new(&b, "mcp claude");
     cancelled.call(id.as_str(), READ, json!({}));
     let out = cancelled.0.stdout.as_ref().unwrap();
@@ -1058,8 +1136,8 @@ fn a_slow_or_cancelled_stdout_write_settles_only_after_delivery() {
     cancelled.call(3, READ, json!({"wait_seconds":100}));
     until(|| tabs.service.page()["list"][0]["state"] == "read");
     let read = lines(cancelled.0.stdout.take().unwrap());
-    assert!(read().contains("cancelled"));
-    assert!(read().contains("cancelled"));
+    assert!(read().contains(STRINGS.get("payload.cancelled")));
+    assert!(read().contains(STRINGS.get("payload.cancelled")));
 }
 
 #[test]
@@ -1083,7 +1161,7 @@ fn cancel_blocked_read(read_first: bool) {
     let id = if read_first {
         large.as_str()
     } else {
-        "pending"
+        STRINGS.get("payload.pending")
     };
     let ping = |id: &str| json!({"jsonrpc":"2.0","id":id,"method":"ping","params":{}});
     let cancel = |id: &str| {
@@ -1105,7 +1183,7 @@ fn cancel_blocked_read(read_first: bool) {
         client.send(ping(&large));
         partial(&client);
     }
-    let sent = send(&a, &peer["to"], "cancelled");
+    let sent = send(&a, &peer["to"], STRINGS.get("payload.cancelled"));
     until(|| tabs.service.page()["list"][0]["state"] == "read");
     if read_first {
         partial(&client);
@@ -1130,7 +1208,8 @@ fn cancel_blocked_read(read_first: bool) {
     until(|| {
         assert!(
             start.elapsed() < Duration::from_millis(1150),
-            "receipt still held"
+            "{}",
+            STRINGS.get("errors.receiptHeld")
         );
         tabs.service.page()["list"][0]["state"] == "unread"
     });
@@ -1146,7 +1225,10 @@ fn cancel_blocked_read(read_first: bool) {
             serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
                 .unwrap();
         assert_eq!(body["messages"][0]["id"], sent["id"]);
-        assert_eq!(body["messages"][0]["text"], "cancelled");
+        assert_eq!(
+            body["messages"][0]["text"],
+            STRINGS.get("payload.cancelled")
+        );
     };
     let first = reply();
     assert!(first["id"] == large);
@@ -1170,7 +1252,7 @@ fn cancel_blocked_read(read_first: bool) {
         assert_eq!(
             reply(),
             json!({"jsonrpc":"2.0","id":"other","error":{
-                "code":-32601,"message":"Method not found"
+                "code":-32601,"message":STRINGS.get("errors.methodNotFound")
             }})
         );
         assert_eq!(reply(), json!({"jsonrpc":"2.0","id":"last","result":{}}));
@@ -1187,7 +1269,10 @@ fn cancel_blocked_read(read_first: bool) {
 
 #[test]
 fn a_full_batch_fits_in_the_pipe_before_the_client_reads() {
-    for (text, split) in [("猫".repeat(600), false), ("🦀".repeat(600), true)] {
+    for (text, split) in [
+        (STRINGS.get("payload.cat").repeat(600), false),
+        (STRINGS.get("payload.crab").repeat(600), true),
+    ] {
         let tabs = Tabs::new();
         let a = tabs.open(1);
         let b = tabs.open(2);
@@ -1291,7 +1376,7 @@ fn changing_range_and_moving_tabs_use_the_latest_layout_and_keep_the_history() {
     let initial = tabs.event();
     agents(&b);
     let peer = other(&a, "needs_user");
-    send(&a, &peer["to"], "first");
+    send(&a, &peer["to"], STRINGS.get("payload.first"));
     let posted = tabs.event();
     assert!(posted.duration_since(initial) >= Duration::from_millis(100));
     assert_eq!(tabs.service.page()["list"][0]["state"], "unread");
@@ -1306,14 +1391,17 @@ fn changing_range_and_moving_tabs_use_the_latest_layout_and_keep_the_history() {
         let mut layout = tabs.places.lock().unwrap();
         let place = layout.get_mut(&2).unwrap();
         place.group_id = 1;
-        place.tab = "new name".into();
+        place.tab = STRINGS.get("layout.changedTabName").into();
     }
-    assert_eq!(agents(&a)[0]["tab"], "new name");
-    send(&a, &peer["to"], "second");
+    assert_eq!(agents(&a)[0]["tab"], STRINGS.get("layout.changedTabName"));
+    send(&a, &peer["to"], STRINGS.get("payload.second"));
     tabs.places.lock().unwrap().get_mut(&1).unwrap().group_id = 2;
     until(|| tabs.service.page()["list"][0]["state"] == "undelivered");
     let page = tabs.service.page();
-    assert_eq!(page["list"][0]["to"]["name"], "new name");
+    assert_eq!(
+        page["list"][0]["to"]["name"],
+        STRINGS.get("layout.changedTabName")
+    );
     assert_eq!(page["list"][1]["to"]["name"], "tab2");
 }
 
@@ -1370,11 +1458,22 @@ fn the_setting_of_a_new_tab_decides_when_its_agent_may_write() {
                 let text = init["instructions"].as_str().unwrap();
                 let first = text.lines().next().unwrap();
                 assert!(first.chars().count() <= 250);
-                assert_eq!(first.contains("伝言"), locale == "ja");
-                assert!(first.starts_with("Exchange messages "));
-                assert_eq!(first.contains("and on your own if"), alone);
-                assert_eq!(first.contains("only when the user asks"), !alone);
-                assert!(text.contains("grant no permission"));
+                assert_eq!(
+                    first.contains(STRINGS.get("instructions.japaneseMessage")),
+                    locale == "ja"
+                );
+                assert!(first.starts_with(STRINGS.get("instructions.englishMessage")));
+                assert_eq!(
+                    first.contains(STRINGS.get("instructions.autonomous")),
+                    alone
+                );
+                if !alone {
+                    let exchange =
+                        AgentText::Exchange.in_locale(Locale::from_code(locale).unwrap());
+                    let on_request = STRINGS.get("instructions.onRequest");
+                    assert_eq!(first, format!("{exchange} {on_request}"));
+                }
+                assert!(text.contains(STRINGS.get("instructions.noPermission")));
                 client.call(1, LIST, json!({}));
                 assert_eq!(reply(1)["isError"], false);
             }
@@ -1389,7 +1488,11 @@ fn interrupted_read_off_keeps_the_receipt_until_stdout_flushes_or_the_call_is_ca
         let a = tabs.open(1);
         let b = tabs.open(2);
         let mut client = Client::new(&b, "mcp claude");
-        send(&a, &other(&a, "needs_user")["to"], "in flight");
+        send(
+            &a,
+            &other(&a, "needs_user")["to"],
+            STRINGS.get("payload.inFlight"),
+        );
         // The id fills stdout before the helper can acknowledge the result.
         let id = "x".repeat(1024 * 1024);
         client.call(id.as_str(), READ, json!({}));
@@ -1405,7 +1508,7 @@ fn interrupted_read_off_keeps_the_receipt_until_stdout_flushes_or_the_call_is_ca
             until(|| tabs.service.page()["list"][0]["state"] == "undelivered");
         }
         let read = lines(client.0.stdout.take().unwrap());
-        assert!(read().contains("in flight"));
+        assert!(read().contains(STRINGS.get("payload.inFlight")));
         client.call(2, READ, json!({}));
         let next: Value = serde_json::from_str(&read()).unwrap();
         assert_eq!(next["result"]["isError"], true);
@@ -1454,10 +1557,17 @@ fn a_partial_receipt_does_not_extend_the_deadline() {
     let a = tabs.open(1);
     let b = tabs.open(2);
     agents(&b);
-    send(&a, &other(&a, "needs_user")["to"], "pending");
+    send(
+        &a,
+        &other(&a, "needs_user")["to"],
+        STRINGS.get("payload.pending"),
+    );
     let mut pipe = tool(&b, READ, json!({}));
     let start = Instant::now();
-    assert_eq!(line(&mut pipe)["result"]["messages"][0]["text"], "pending");
+    assert_eq!(
+        line(&mut pipe)["result"]["messages"][0]["text"],
+        STRINGS.get("payload.pending")
+    );
     thread::sleep(Duration::from_secs(4));
     pipe.write_all(b"{\"got\":true}").unwrap();
     until(|| available(&pipe).is_none());
@@ -1482,7 +1592,7 @@ fn another_program_cannot_create_the_first_pipe_instance() {
             );
             if !handle.is_invalid() {
                 drop(File::from_raw_handle(handle.0));
-                panic!("second owner");
+                panic!("{}", STRINGS.get("second_owner"));
             }
             assert_eq!(
                 io::Error::last_os_error().kind(),
@@ -1659,7 +1769,7 @@ fn enter_in_a_tab_allows_more_messages_and_its_end_closes_the_address() {
     agents(&b);
     let peer = other(&a, "needs_user");
     let send = || {
-        let args = json!({"to":peer["to"], "text":"hello"});
+        let args = json!({"to":peer["to"], "text":STRINGS.get("payload.hello")});
         line(&mut tool(&a, SEND, args))
     };
     for _ in 0..10 {
@@ -1735,14 +1845,14 @@ fn main_reports_folders_and_prompt_reach_the_desk_before_output_pauses() {
         let batch = app.transport.poll(epoch, last, &[]).unwrap();
         let number = |i| u32::from_le_bytes(batch[i..i + 4].try_into().unwrap());
         last = number(0);
-        assert!(batch.len() > 4, "no output");
+        assert!(batch.len() > 4, "{}", STRINGS.get("tab_output_missing"));
         let mut i = 4;
         while i < batch.len() {
             let n = number(i + 9) as usize;
             match batch[i + 8] {
                 0 => output.extend_from_slice(&batch[i + 13..i + 13 + n]),
                 2 => {}
-                _ => panic!("tab exited"),
+                _ => panic!("{}", STRINGS.get("unexpected_tab_exit")),
             }
             i += 13 + n;
         }

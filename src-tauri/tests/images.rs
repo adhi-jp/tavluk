@@ -1,3 +1,8 @@
+#[path = "fixtures/strings.rs"]
+mod test_data;
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/images.json"));
+
 use image::{DynamicImage, ImageFormat};
 use std::{
     fs::{self, File},
@@ -35,7 +40,7 @@ fn sample(format: ImageFormat, width: u32) -> Vec<u8> {
 #[test]
 fn original_bytes_and_headers_by_content() {
     let (_dir, base) = temp();
-    let path = base.join("絵 1.xyz");
+    let path = base.join(STRINGS.get("unsupported_unicode_file"));
     let store = Images::new(files(), |_| {});
     for (format, mime) in [
         (ImageFormat::Png, "image/png"),
@@ -242,7 +247,7 @@ fn a_replacement_with_the_same_size_and_modification_time_is_reloaded() {
 #[test]
 fn changed_partial_gone_and_recreated() {
     let (_dir, base) = temp();
-    let path = base.join("画像 テスト.png");
+    let path = base.join(STRINGS.get("unicode_png_name"));
     let (tx, rx) = mpsc::channel();
     let store = Images::new(files(), move |event| {
         let _ = tx.send(event);
@@ -272,7 +277,7 @@ fn wrong_format_corruption_and_resource_limits() {
     let (_dir, base) = temp();
     let path = base.join("test.png");
     let store = Images::new(files(), |_| {});
-    fs::write(&path, b"not an image").unwrap();
+    fs::write(&path, STRINGS.get("invalid_image_contents").as_bytes()).unwrap();
     assert!(store.open(&path).is_err());
     let mut damaged = sample(ImageFormat::Png, 4);
     let data = damaged.windows(4).position(|w| w == b"IDAT").unwrap();
@@ -287,7 +292,7 @@ fn wrong_format_corruption_and_resource_limits() {
             .open(&path)
             .unwrap_err()
             .to_string()
-            .contains("画素数")
+            .contains(STRINGS.get("pixel_limit_fragment"))
     );
     File::create(&path)
         .unwrap()
@@ -310,7 +315,7 @@ fn recent_files_are_limited_sorted_and_pruned() {
         fs::create_dir(base.join(name)).unwrap();
         fs::write(base.join(name).join("skip.webp"), []).unwrap();
     }
-    let sub = base.join("絵");
+    let sub = base.join(STRINGS.get("unicode_image_directory"));
     fs::create_dir(&sub).unwrap();
     fs::write(sub.join("skip.txt"), []).unwrap();
     let old = File::create(sub.join("old.png")).unwrap();
@@ -322,12 +327,22 @@ fn recent_files_are_limited_sorted_and_pruned() {
             .is_empty()
     );
     for n in 1..=35 {
-        let file = File::create(sub.join(format!("結果 {n}.JpEg"))).unwrap();
+        let file = File::create(sub.join(format!(
+            include_str!("fixtures/images/result_image_name.txt"),
+            n = n
+        )))
+        .unwrap();
         file.set_modified(now - Duration::from_secs(n)).unwrap();
     }
     let result = recent(&files(), &Environment::Windows, base.to_str().unwrap()).unwrap();
     assert!(!result.incomplete);
     assert_eq!(result.images.len(), 30);
-    assert_eq!(result.images[0].path, sub.join("結果 1.JpEg"));
-    assert_eq!(result.images[29].path, sub.join("結果 30.JpEg"));
+    assert_eq!(
+        result.images[0].path,
+        sub.join(STRINGS.get("first_result_image_name"))
+    );
+    assert_eq!(
+        result.images[29].path,
+        sub.join(STRINGS.get("last_result_image_name"))
+    );
 }

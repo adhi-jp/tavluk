@@ -1,0 +1,9 @@
+{
+  "unsupported_unicode_file": "絵 1.xyz",
+  "unicode_png_name": "画像 テスト.png",
+  "invalid_image_contents": "not an image",
+  "pixel_limit_fragment": "画素数",
+  "unicode_image_directory": "絵",
+  "first_result_image_name": "結果 1.JpEg",
+  "last_result_image_name": "結果 30.JpEg"
+}

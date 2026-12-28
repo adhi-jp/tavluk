@@ -1,0 +1,16 @@
+{
+  "wsl_home": "/home/猫",
+  "wsl_working_directory": "/home/猫/work",
+  "home_relative_image": "~/絵 1.png",
+  "windows_home_relative_image": "\\\\wsl.localhost\\Ubuntu\\home\\猫\\絵 1.png",
+  "parent_relative_image": "../絵.png",
+  "windows_parent_relative_image": "\\\\wsl.localhost\\Ubuntu\\home\\猫\\絵.png",
+  "wsl_mounted_drive_image": "/mnt/c/絵.png",
+  "windows_mounted_drive_image": "C:\\絵.png",
+  "windows_mapped_reserved_path": "\\\\wsl.localhost\\Ubuntu\\tmp\\.png",
+  "unicode_image_folder": "画像 テスト",
+  "image_name": "結果 1.png",
+  "encoded_image_name": "結果%201.png",
+  "image_with_source_position": "結果 1.png:12:3",
+  "superscript_reserved_device": "lpt².gif"
+}

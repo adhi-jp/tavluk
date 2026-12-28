@@ -1,0 +1,19 @@
+{
+  "tracked_unicode_file": "猫.txt",
+  "outer_unicode_directory": "outer 絵",
+  "outer_mixed_case_subpath": "OUTER 絵\\File\\SUB",
+  "unicode_checkout_name": "repo 絵",
+  "renamed_unicode_file": "新 1.txt",
+  "untracked_unicode_directory": "次 1",
+  "untracked_first_file": "次 1/a.txt",
+  "untracked_second_file": "次 1/b.txt",
+  "untracked_directory_status": "次 1/",
+  "untracked_unicode_image": "画像 1.png",
+  "nested_directory_without_git": "/サブ 1/a",
+  "nested_checkout_child": "/サブ 1/repo 猫/b",
+  "nested_checkout": "/サブ 1/repo 猫",
+  "git_ownership_error": "dubious ownership",
+  "missing_unicode_path": "/新 1.txt",
+  "encoded_image_name": "画像%201.png",
+  "create_regular_file_fixtures": "touch regular-file real/regular-file; ln -s real/regular-file link-to-file"
+}

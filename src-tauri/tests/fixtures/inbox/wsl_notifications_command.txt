@@ -1,0 +1,1 @@
+{exe} --exec /bin/bash -c "source \"$TAVLUK_INIT\"; test -f \"$CLAUDE_CODE_PLUGIN_DIRS/../../tavluk-notify.exe\" || exit 1; printf '\e]9;猫\a\e]777;notify;題;犬;鳥\e\\'; tavluk-notify.exe --title 完了 本文; setsid -w tavluk-notify.exe 別端末 </dev/null >/dev/null 2>&1"
