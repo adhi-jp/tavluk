@@ -8,6 +8,7 @@ use crate::{
     message::Message,
     messages::Messages,
     osc::{Event, Scanner},
+    settings::Settings,
     shell::{Launch, Profile, Shell},
     status::{Details, REPLY},
 };
@@ -402,11 +403,24 @@ impl Sessions {
         key: Key,
         mut profile: Profile,
         size: (i16, i16),
-        agent_text: bool,
+        settings: &Settings,
     ) -> Result<(), String> {
         let distro = bind_distribution(&mut profile, crate::shell::default_distribution);
-        let (shell, launch) = profile.launch(&self.resources, key.id)?;
-        self.register(epoch, key, (shell, distro), size, launch, agent_text)
+        let (shell, mut launch) = profile.launch(&self.resources, key.id)?;
+        launch.agent_scroll(
+            shell,
+            settings.claude_scroll_speed,
+            settings.codex_scroll_speed,
+            std::env::var_os(crate::shell::CLAUDE_SCROLL_SPEED),
+        );
+        self.register(
+            epoch,
+            key,
+            (shell, distro),
+            size,
+            launch,
+            settings.agent_text,
+        )
     }
 
     pub(crate) fn environment(

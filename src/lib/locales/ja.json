@@ -433,6 +433,8 @@
         "notifications.ai.model": "モデル",
         "notifications.ai.timeout": "待つ秒数",
         "agents.messages": "エージェント同士の伝言",
+        "agents.claude_scroll_speed": "Claude Code のマウスホイール速度",
+        "agents.codex_scroll_speed": "Codex のマウスホイール速度",
         "agents.auto_send": "必要なら、頼まれなくても伝言を送る"
       },
       "openSettingsFile": "設定ファイルを開く",
@@ -454,6 +456,14 @@
         "all": "すべてのタブ"
       },
       "messagesNote": "オンにしたときは、新しく開いたタブから使えます。",
+      "agentScrollSpeeds": {
+        "0": "CLI の設定を使う（既定）",
+        "2": "2 倍",
+        "3": "3 倍",
+        "5": "5 倍"
+      },
+      "claudeScrollSpeedNote": "新しいタブで、ホイールを 1 目盛り回したときの移動量を CLI の既定値の何倍にするかを選びます。環境変数 CLAUDE_CODE_SCROLL_SPEED が設定済みの場合は、その値を優先します。",
+      "codexScrollSpeedNote": "新しいタブで、PowerShell（codex.exe 版）か WSL の bash から codex または codex resume を単独で起動します。倍率の指定は Codex 0.180.0 の設定ファイルより優先します。起動引数に依頼文、-m、速度指定などがある場合は適用しません。",
       "autoSendNote": "相手のタブで利用枠や料金を使います。新しく開いたタブから反映します。",
       "up": "上へ",
       "down": "下へ",

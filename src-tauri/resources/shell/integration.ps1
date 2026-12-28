@@ -23,7 +23,92 @@ if (Test-Path Function:PSConsoleHostReadLine) {
     $global:TavlukReadLine = $function:PSConsoleHostReadLine
     function global:PSConsoleHostReadLine {
         $line = & $global:TavlukReadLine @args
-        $editTavlukCodexLine = {
+        $scroll = $env:TAVLUK_CODEX_SCROLL
+        if ($scroll -cnotmatch '\A[235]\z') { $scroll = $null }
+        $simpleCodex = {
+            param($ast, $command)
+            $pipeline = $command.Parent
+            if (!$ast.EndBlock.Unnamed -or $ast.EndBlock.Traps -or $ast.UsingStatements.Count -or
+                $ast.EndBlock.Statements.Count -ne 1 -or
+                $pipeline -isnot [System.Management.Automation.Language.PipelineAst] -or
+                $ast.EndBlock.Statements[0] -ne $pipeline -or $pipeline.PipelineElements.Count -ne 1 -or
+                ($PSVersionTable.PSVersion.Major -gt 5 -and $pipeline.Background) -or
+                $command.Redirections.Count -or $command.InvocationOperator -ne 'Unknown') {
+                return $false
+            }
+            $arguments = @(foreach ($arg in $command.CommandElements | Select-Object -Skip 1) {
+                if ($arg -is [System.Management.Automation.Language.CommandParameterAst] -and !$arg.Argument) {
+                    '-' + $arg.ParameterName
+                } elseif ($arg -is $stringAst -and $arg.Value -cnotmatch '["\x00-\x1f\x7f]') {
+                    $arg.Value
+                } else {
+                    return $false
+                }
+            })
+            $resume = $target = $sandbox = $profile = $false
+            for ($i = 0; $i -lt $arguments.Count; $i++) {
+                $value = if ($i + 1 -lt $arguments.Count) { $arguments[$i + 1] }
+                switch -Case -Regex ($arguments[$i]) {
+                    '\Aresume\z' {
+                        if ($resume) { return $false }
+                        $resume = $true
+                    }
+                    '\A--last\z' {
+                        if (!$resume -or $target) { return $false }
+                        $target = $true
+                    }
+                    '\A(?:-s|--sandbox)\z' {
+                        if ($sandbox -or $value -cne 'read-only') { return $false }
+                        $sandbox = $true
+                        $i++
+                    }
+                    '\A(?:-p|--profile)\z' {
+                        if ($profile -or $value -cnotmatch '\A[a-zA-Z0-9_][a-zA-Z0-9_.-]*\z') { return $false }
+                        $profile = $true
+                        $i++
+                    }
+                    '\A(?:-c|--config)\z' {
+                        if ($value -cne 'history.persistence=none' -and
+                            ($value -cnotmatch '\Amcp_servers(?:\.[a-zA-Z0-9_-]+)+=.+\z' -or
+                             $value -cmatch '\Amcp_servers\.tavluk[.=]')) { return $false }
+                        $i++
+                    }
+                    default {
+                        if (!$resume -or $target -or $arguments[$i] -cnotmatch '\A[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}\z') {
+                            return $false
+                        }
+                        $target = $true
+                    }
+                }
+            }
+            $true
+        }
+        $knownCodex = {
+            param($path)
+            $start = New-Object System.Diagnostics.ProcessStartInfo
+            $start.FileName = $path
+            $start.Arguments = '--version'
+            $start.UseShellExecute = $false
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardInput = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            if ($PWD.Provider.Name -eq 'FileSystem') { $start.WorkingDirectory = $PWD.ProviderPath }
+            $process = [System.Diagnostics.Process]::Start($start)
+            try {
+                $process.StandardInput.Close()
+                $output = $process.StandardOutput.ReadToEndAsync()
+                $process.BeginErrorReadLine()
+                if ($process.WaitForExit(700) -and $process.ExitCode -eq 0 -and $output.Wait(100)) {
+                    return $output.Result -cmatch '\Acodex-cli 0\.180\.0(?:\r?\n)?\z'
+                }
+                $false
+            } finally {
+                try { if (!$process.HasExited) { $process.Kill() } } catch {}
+                $process.Dispose()
+            }
+        }
+        $editCodex = {
             param($line)
             $resolved = Get-Command codex -ErrorAction Stop
             $type = $resolved.CommandType
@@ -149,14 +234,21 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 if ($messages) {
                     $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''TAVLUK_LANGUAGE'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}"'
                 }
+                if ($scroll -and $type -eq 'Application' -and $extension -eq '.exe') {
+                    try {
+                        if ((& $simpleCodex $ast $command) -and (& $knownCodex $resolved.Path)) {
+                            if ($scroll) { $options += " -c tui.mouse_scroll_speed=$scroll.0" }
+                        }
+                    } catch {}
+                }
                 $line = $line.Insert($command.CommandElements[0].Extent.EndOffset, $options)
             }
             $line
         }
 
         # A function named codex would lose "--", split "a,b" and pass no piped input.
-        if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES) -and $line -like '*codex*') {
-            try { $line = & $editTavlukCodexLine $line } catch {}
+        if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES -or $scroll) -and $line -like '*codex*') {
+            try { $line = & $editCodex $line } catch {}
         }
         if (-not [string]::IsNullOrWhiteSpace($line)) {
             [Console]::Write("$([char]27)]133;C$([char]27)\")

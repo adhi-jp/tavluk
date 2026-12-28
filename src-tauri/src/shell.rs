@@ -30,6 +30,9 @@ pub struct Launch {
     pub env: Vec<(String, OsString)>,
 }
 
+pub(crate) const CLAUDE_SCROLL_SPEED: &str = "CLAUDE_CODE_SCROLL_SPEED";
+pub(crate) const SCROLL_ENV: [&str; 2] = ["TAVLUK_CLAUDE_SCROLL", "TAVLUK_CODEX_SCROLL"];
+
 fn wslenv(inherited: &str) -> String {
     let owned = [
         "TERM_PROGRAM",
@@ -40,6 +43,8 @@ fn wslenv(inherited: &str) -> String {
         "TAVLUK_NOTIFY",
         "TAVLUK_AGENT_TEXT",
         "TAVLUK_MESSAGES",
+        SCROLL_ENV[0],
+        SCROLL_ENV[1],
         language::ENV,
     ];
     wslenv_without(inherited, &owned)
@@ -57,6 +62,55 @@ fn wslenv_without(inherited: &str, owned: &[&str]) -> String {
 }
 
 impl Launch {
+    pub(crate) fn agent_scroll(
+        &mut self,
+        shell: Shell,
+        claude: u8,
+        codex: u8,
+        inherited_claude: Option<OsString>,
+    ) {
+        use crate::settings::agent_scroll_speed;
+
+        self.env
+            .retain(|(key, _)| !SCROLL_ENV.iter().any(|name| key.eq_ignore_ascii_case(name)));
+        let wsl = matches!(shell, Shell::Wsl);
+        let mut vars = Vec::new();
+        for (name, speed) in SCROLL_ENV.into_iter().zip([claude, codex]) {
+            if let Some(speed) = agent_scroll_speed(i64::from(speed)).filter(|&speed| speed != 0) {
+                if name != SCROLL_ENV[0] || wsl {
+                    vars.push((name, speed));
+                } else if inherited_claude.is_none()
+                    && !self
+                        .env
+                        .iter()
+                        .any(|(key, _)| key.eq_ignore_ascii_case(CLAUDE_SCROLL_SPEED))
+                {
+                    vars.push((CLAUDE_SCROLL_SPEED, speed));
+                }
+            }
+        }
+        if let Some((_, pass)) = self
+            .env
+            .iter_mut()
+            .find(|(key, _)| key.eq_ignore_ascii_case("WSLENV"))
+        {
+            *pass = wslenv_without(&pass.to_string_lossy(), &SCROLL_ENV).into();
+            if wsl {
+                for (name, _) in &vars {
+                    if !pass.is_empty() {
+                        pass.push(":");
+                    }
+                    pass.push(name);
+                    pass.push("/u");
+                }
+            }
+        }
+        self.env.extend(
+            vars.into_iter()
+                .map(|(name, speed)| (name.into(), speed.to_string().into())),
+        );
+    }
+
     pub(crate) fn notifications(
         &mut self,
         shell: Shell,
@@ -256,6 +310,62 @@ fn messages_cross_wsl_with_or_without_notification_text() {
 }
 
 #[test]
+fn agent_scroll_sets_only_the_opted_in_environment_for_the_selected_shell() {
+    for shell in [Shell::PowerShell, Shell::Pwsh, Shell::Wsl] {
+        let wsl = matches!(shell, Shell::Wsl);
+        for (claude, codex) in [(0, 0), (2, 0), (0, 3), (5, 3), (4, 255)] {
+            for inherited in [None, Some(""), Some("9")] {
+                let mut launch = Launch {
+                    command: STRINGS.get("existing_command").into(),
+                    cwd: PathBuf::new(),
+                    env: vec![
+                        (
+                            "WSLENV".into(),
+                            "A/l:tavluk_claude_scroll/w:TAVLUK_CODEX_SCROLL:B".into(),
+                        ),
+                        ("tavluk_claude_scroll".into(), "9".into()),
+                        ("TAVLUK_CODEX_SCROLL".into(), "bad".into()),
+                    ],
+                };
+                launch.agent_scroll(shell, claude, codex, inherited.map(OsString::from));
+                assert_eq!(launch.command, STRINGS.get("existing_command"));
+                let get = |name| {
+                    launch
+                        .env
+                        .iter()
+                        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                        .and_then(|(_, value)| value.to_str())
+                };
+                let claude = match claude {
+                    2 => Some("2"),
+                    5 => Some("5"),
+                    _ => None,
+                };
+                let codex = (codex == 3).then_some("3");
+                assert_eq!(
+                    get(CLAUDE_SCROLL_SPEED),
+                    if !wsl && inherited.is_none() {
+                        claude
+                    } else {
+                        None
+                    }
+                );
+                assert_eq!(get(SCROLL_ENV[0]), if wsl { claude } else { None });
+                assert_eq!(get(SCROLL_ENV[1]), codex);
+                let mut expected = String::from("A/l:B");
+                if wsl && claude.is_some() {
+                    expected.push_str(":TAVLUK_CLAUDE_SCROLL/u");
+                }
+                if wsl && codex.is_some() {
+                    expected.push_str(":TAVLUK_CODEX_SCROLL/u");
+                }
+                assert_eq!(get("WSLENV"), Some(expected.as_str()));
+            }
+        }
+    }
+}
+
+#[test]
 fn agent_text_environment_respects_the_shell_and_inherited_plugins() {
     let bin = Path::new(r"C:\Program Files\Tavluk");
     let resources = Path::new(r"\\?\C:\Program Files\Tavluk\resources");
@@ -351,6 +461,18 @@ pub fn default_shell() -> &'static str {
     }
 }
 
+/// Keep the complete -EncodedCommand below the Windows command-line limit.
+/// Only this bundled script uses the restricted layout checked by the parser
+/// tests. In particular, never transform scripts or commands from the user.
+pub fn powershell_integration() -> String {
+    include_str!("../resources/shell/integration.ps1")
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn powershell(modern: bool) -> Result<String, String> {
     let exe = if modern {
         pwsh().ok_or(Text::PwshMissing.get())?
@@ -360,7 +482,7 @@ fn powershell(modern: bool) -> Result<String, String> {
     Ok(format!(
         r#""{}" -NoLogo -NoExit -EncodedCommand {}"#,
         exe.display(),
-        encoded(include_str!("../resources/shell/integration.ps1"))
+        encoded(&powershell_integration())
     ))
 }
 
@@ -750,7 +872,7 @@ impl Shell {
                 } else {
                     quote(directory)
                 };
-                let args = r#"--exec /bin/sh -c "login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) exec \"${login:-/bin/sh}\" -l;; esac""#;
+                let args = /* language:machine(WSL login command line) */ r#"--exec /bin/sh -c "login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) case ${TAVLUK_CLAUDE_SCROLL-} in 2|3|5) [ \"${CLAUDE_CODE_SCROLL_SPEED+x}\" ] || export CLAUDE_CODE_SCROLL_SPEED=$TAVLUK_CLAUDE_SCROLL;; esac; unset TAVLUK_CLAUDE_SCROLL TAVLUK_CODEX_SCROLL; exec \"${login:-/bin/sh}\" -l;; esac""#;
                 format!(r#""{}"{dist} --cd {dir} {args}"#, exe.display())
             }
         };

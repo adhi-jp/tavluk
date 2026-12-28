@@ -112,6 +112,8 @@
     "SettingsAgentContent": "Include answers, questions, and approval requests in notifications. Applies to new tabs.",
     "SettingsAi": "Send the final answer of a finished turn to this endpoint to write the notification",
     "SettingsAutoSend": "Let agents send messages when they need to. With false, they send only when asked. Applies to new tabs.",
+    "SettingsClaudeScrollSpeed": "Claude Code mouse wheel speed in new tabs (0, 2, 3, or 5). 0 uses the CLI setting.",
+    "SettingsCodexScrollSpeed": "Mouse wheel speed in new tabs for supported Codex 0.180.0 launches (0, 2, 3, or 5). 0 uses the CLI setting.",
     "SettingsDefaults": "Tavluk will pause automatic updates and use the defaults for other settings.",
     "SettingsDirectory": "Home folder, a path from it such as ~/dev, an absolute Windows path, or a WSL path starting with /",
     "SettingsHeader": "Tavluk settings. Remove the leading # and save to apply a setting.",

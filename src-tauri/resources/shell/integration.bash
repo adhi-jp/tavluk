@@ -1,4 +1,6 @@
 # --init-file replaces the normal interactive startup files.
+__tavluk_claude_scroll=${TAVLUK_CLAUDE_SCROLL-}
+__tavluk_codex_scroll=${TAVLUK_CODEX_SCROLL-}
 [[ -r /etc/profile ]] && . /etc/profile
 for __tavluk_file in ~/.bash_profile ~/.bash_login ~/.profile; do
     if [[ -r $__tavluk_file ]]; then
@@ -8,13 +10,69 @@ for __tavluk_file in ~/.bash_profile ~/.bash_login ~/.profile; do
 done
 unset __tavluk_file
 
+# A profile can provide Claude's real setting. Ignore altered transport values.
+case "$__tavluk_claude_scroll" in
+    2|3|5)
+        if [ "${TAVLUK_CLAUDE_SCROLL-}" = "$__tavluk_claude_scroll" ] &&
+           [[ ! ${CLAUDE_CODE_SCROLL_SPEED+x} ]]; then
+            export CLAUDE_CODE_SCROLL_SPEED=$__tavluk_claude_scroll
+        fi ;;
+esac
+case "$__tavluk_codex_scroll" in
+    2|3|5)
+        if [ "${TAVLUK_CODEX_SCROLL-}" != "$__tavluk_codex_scroll" ]; then
+            unset TAVLUK_CODEX_SCROLL
+        fi ;;
+    *) unset TAVLUK_CODEX_SCROLL ;;
+esac
+unset TAVLUK_CLAUDE_SCROLL __tavluk_claude_scroll __tavluk_codex_scroll
+
 if [[ -n ${TAVLUK_BIN-} && :${PATH-}: != *":$TAVLUK_BIN:"* ]]; then
     export PATH=${PATH:+$PATH:}$TAVLUK_BIN
 fi
 
-if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-} ]] && ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
+__tavluk_codex_interactive_arguments() (
+    shopt -u nocasematch
+    local LC_ALL=C resume= target= sandbox= profile=
+    while (($#)); do
+        case "$1" in
+            resume)
+                [[ -z $resume ]] || return 1
+                resume=1 ;;
+            --last)
+                [[ -n $resume && -z $target ]] || return 1
+                target=1 ;;
+            -s|--sandbox)
+                [[ -z $sandbox && ${2-} == read-only ]] || return 1
+                sandbox=1
+                shift ;;
+            -p|--profile)
+                [[ -z $profile && ${2-} =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || return 1
+                profile=1
+                shift ;;
+            -c|--config)
+                local config=${2-}
+                case "$config" in
+                    history.persistence=none) ;;
+                    mcp_servers.tavluk=*|mcp_servers.tavluk.*) return 1 ;;
+                    *)
+                        [[ $config != *[[:cntrl:]]* &&
+                           $config =~ ^mcp_servers(\.[a-zA-Z0-9_-]+)+=.+$ ]] || return 1 ;;
+                esac
+                shift ;;
+            *)
+                [[ -n $resume && -z $target &&
+                   $1 =~ ^[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}$ ]] || return 1
+                target=1 ;;
+        esac
+        shift
+    done
+)
+
+if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] && ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
     function codex {
         local options=() arg messages=${TAVLUK_MESSAGES-} no_daemon=1
+        local executable= version verified= scroll=${TAVLUK_CODEX_SCROLL-}
         local after_options= ambiguous_daemon=
         # Codex argument names are case-sensitive even with Bash's nocasematch on.
         if [ "${1-}" = queue ] || [ "${1-}" = remote-control ]; then
@@ -39,6 +97,19 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-} ]] && ! alias codex &>/dev/nul
             command codex "$@"
             return
         fi
+        case "$scroll" in 2|3|5) ;; *) scroll= ;; esac
+        # Bash exposes the call's file descriptors and execution context inside the function.
+        # The marker after --version preserves trailing newlines for an exact check.
+        if [[ -n $scroll && $- == *i* && $BASH_SUBSHELL == 0 && ${#FUNCNAME[@]} == 1 &&
+              -z ${BASH_SOURCE[1]-}${BASH_EXECUTION_STRING-} && -t 0 && -t 1 && -t 2 &&
+              /dev/fd/0 -ef /dev/fd/1 && /dev/fd/0 -ef /dev/fd/2 && -x /usr/bin/timeout ]] &&
+           __tavluk_codex_interactive_arguments "$@" &&
+           executable=$(builtin type -P codex) && [[ -f $executable && -x $executable ]] &&
+           version=$(/usr/bin/timeout -k .2s .6s "$executable" --version </dev/null &&
+                     printf '\037') 2>/dev/null &&
+           { [ "$version" = $'codex-cli 0.180.0\n\037' ] || [ "$version" = $'codex-cli 0.180.0\037' ]; }; then
+            verified=1
+        fi
         # On the shared server Codex would run with the environment of another tab.
         if [[ -n $no_daemon && -n ${TAVLUK_AGENT_TEXT-}$messages ]]; then
             options+=(--no-daemon)
@@ -48,6 +119,13 @@ if [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-} ]] && ! alias codex &>/dev/nul
         fi
         if [[ -n $messages ]]; then
             options+=(-c "mcp_servers.tavluk={command='bash',args=[\"$TAVLUK_BIN/resources/shell/codex-mcp.bash\"],env_vars=['TAVLUK_MESSAGES','TAVLUK_LANGUAGE','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}")
+        fi
+        if [[ -n $verified ]]; then
+            if [[ -n $scroll ]]; then
+                options+=(-c "tui.mouse_scroll_speed=$scroll.0")
+            fi
+            command "$executable" "${options[@]}" "$@"
+            return
         fi
         # An empty list counts as unset before bash 4.4.
         command codex ${options[@]+"${options[@]}"} "$@"

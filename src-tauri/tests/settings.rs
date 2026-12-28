@@ -237,6 +237,31 @@ fn agents_may_write_on_their_own_unless_switched_off() {
 }
 
 #[test]
+fn agent_scroll_speeds_accept_only_supported_toml_integers() {
+    type Speed = fn(&tavluk_lib::settings::Settings) -> u8;
+    let fields: [(&str, Speed); 2] = [
+        ("claude_scroll_speed", |s| s.claude_scroll_speed),
+        ("codex_scroll_speed", |s| s.codex_scroll_speed),
+    ];
+    for (key, value) in fields {
+        assert!(template().contains(&format!("\n# {key} = 0")));
+        assert_eq!(value(&parse("")), 0);
+        for speed in [0, 2, 3, 5] {
+            let settings = parse(&format!("[agents]\n{key} = {speed}"));
+            assert!(settings.errors.is_empty());
+            assert_eq!(value(&settings), speed);
+            assert!(serde_json::to_value(settings).unwrap().get(key).is_none());
+        }
+        for speed in ["-1", "1", "4", "3.0", "'3'", "true", "256"] {
+            let settings = parse(&format!("[agents]\n{key} = {speed}"));
+            assert_eq!(value(&settings), 0);
+            assert_eq!(settings.errors.len(), 1);
+            assert!(settings.errors[0].contains(key));
+        }
+    }
+}
+
+#[test]
 fn agent_text_defaults_to_true_and_accepts_only_booleans() {
     assert!(template().contains("[notifications]\n# enabled = true\n# agent_text = true"));
     assert!(parse("").agent_text);

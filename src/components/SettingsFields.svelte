@@ -15,6 +15,7 @@
   const words = $derived(ws.words);
   const names = $derived(settingNames(words));
   const locked = $derived(!!form.error || form.saving);
+  const scrollSpeeds = [0, 2, 3, 5] as const;
   // The sample leaves out the space above its first line, which would fill the box with a large text.
   const lineHeight = $derived(form.form ? form.number("terminal.line_height") : 1);
   const windows = $derived(!!form.form && !String(form.value("new_tab.shell")).startsWith("wsl"));
@@ -45,6 +46,19 @@
   <div class="field">
     <label class="switch"><input type="checkbox" checked={form.value(key) as boolean} {disabled} {...described(key, note, form.wrong[key])}
       onchange={e => form.set(key, e.currentTarget.checked)}/>{names[key]}</label>
+    <Hint id={key} {note} problem={form.wrong[key]}/>
+  </div>
+{/snippet}
+
+{#snippet scrollSpeed(key: "agents.claude_scroll_speed" | "agents.codex_scroll_speed", note: string)}
+  <div class="field">
+    <label for={key}>{names[key]}</label>
+    <select id={key} value={form.value(key)} {...described(key, note, form.wrong[key])}
+      onchange={e => form.set(key, Number(e.currentTarget.value))}>
+      {#each scrollSpeeds as speed (speed)}
+        <option value={speed}>{words.agentScrollSpeeds[speed]}</option>
+      {/each}
+    </select>
     <Hint id={key} {note} problem={form.wrong[key]}/>
   </div>
 {/snippet}
@@ -137,6 +151,8 @@
         <Hint id="agents.messages" note={words.messagesNote}/>
       </div>
       {@render toggle("agents.auto_send", words.autoSendNote, form.value("agents.messages") === "off")}
+      {@render scrollSpeed("agents.claude_scroll_speed", words.claudeScrollSpeedNote)}
+      {@render scrollSpeed("agents.codex_scroll_speed", words.codexScrollSpeedNote)}
     {:else}
       <SettingsKeys {form} {words}/>
     {/if}

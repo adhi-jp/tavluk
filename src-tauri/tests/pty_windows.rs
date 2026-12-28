@@ -190,7 +190,7 @@ impl Drop for Held {
 
 fn hidden(exe: &str, own_exit: bool) {
     let script = [
-        include_str!("../resources/shell/integration.ps1"),
+        tavluk_lib::shell::powershell_integration().as_str(),
         /* language:machine(PowerShell harness for parent and child lifecycle) */ r#"
         prompt
         [Console]::ReadLine() | Out-Null
@@ -262,7 +262,7 @@ fn profile(exe: &str) {
         function global:prompt { "PROFILE=$?,$LASTEXITCODE" }
         function global:PSConsoleHostReadLine { 'profile-line' }
         "#,
-        include_str!("../resources/shell/integration.ps1"),
+        tavluk_lib::shell::powershell_integration().as_str(),
         r#"
         $global:LASTEXITCODE=37
         Write-Error $env:TAVLUK_TEST_ERROR -ErrorAction SilentlyContinue
@@ -640,7 +640,7 @@ fn powershell_codex(shell: Shell) {
     let (exe, _) = launch.command.split_once(" -NoLogo").unwrap();
     let script = [
         ". ([scriptblock]::Create($env:TAVLUK_TEST_SHELL_SETUP))",
-        include_str!("../resources/shell/integration.ps1"),
+        tavluk_lib::shell::powershell_integration().as_str(),
     ]
     .join("\n");
     launch.command = format!(

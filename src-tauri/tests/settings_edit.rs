@@ -217,6 +217,53 @@ fn each_setting_goes_into_its_section_of_the_untouched_template() {
 }
 
 #[test]
+fn agent_scroll_speeds_round_trip_as_integers() {
+    let keys = ["agents.claude_scroll_speed", "agents.codex_scroll_speed"];
+    let mut screen = Screen::new(&template());
+    for key in keys {
+        let form = screen.form();
+        assert_eq!(form.defaults[key], 0);
+        assert_eq!(form.values[key], 0);
+        assert!(!form.set.contains(&key));
+    }
+    for (claude, codex) in [(2, 5), (3, 2), (5, 3), (0, 0)] {
+        let values = json!({(keys[0]): claude, (keys[1]): codex});
+        let form = screen.values(values).form;
+        let table: toml::Table = screen.text().parse().unwrap();
+        for (key, value) in keys.into_iter().zip([claude, codex]) {
+            assert_eq!(form.values[key], value);
+            assert!(form.set.contains(&key));
+            assert_eq!(
+                table["agents"][key.strip_prefix("agents.").unwrap()].as_integer(),
+                Some(value)
+            );
+        }
+    }
+    let saved = screen.text();
+    for key in keys {
+        for value in [
+            json!(-1),
+            json!(1),
+            json!(4),
+            json!(3.0),
+            json!("3"),
+            json!(true),
+        ] {
+            let change = json!({"values": {(key): value}});
+            let outcome = screen.try_save(change).unwrap();
+            assert_eq!(outcome.invalid, [key]);
+            assert!(outcome.saved.is_none());
+            assert_eq!(screen.text(), saved);
+        }
+    }
+    let reset = screen.values(json!({(keys[0]): null, (keys[1]): null}));
+    for key in keys {
+        assert_eq!(reset.form.values[key], 0);
+        assert!(!reset.form.set.contains(&key));
+    }
+}
+
+#[test]
 fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     let mut screen = Screen::new(&template());
     let all = json!({
@@ -230,6 +277,8 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
         "update.auto": false,
         "agents.messages": "group",
         "agents.auto_send": false,
+        "agents.claude_scroll_speed": 5,
+        "agents.codex_scroll_speed": 3,
         "notifications.enabled": false,
         "notifications.agent_text": false,
         "notifications.ai.url": "https://example.invalid/v1",
@@ -249,7 +298,10 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
             "shell = \"powershell\"\ndirectory = 'C:\\work'\n",
         ),
         ("[update]", "auto = false\n"),
-        ("[agents]", "messages = \"group\"\nauto_send = false\n"),
+        (
+            "[agents]",
+            "messages = \"group\"\nauto_send = false\nclaude_scroll_speed = 5\ncodex_scroll_speed = 3\n",
+        ),
         ("[notifications]", "enabled = false\nagent_text = false\n"),
     ] {
         expected = below(&expected, header, lines);
@@ -258,7 +310,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     let ai = "url = \"https://example.invalid/v1\"\nmodel = \"qwen\"\ntimeout = 30\n";
     assert_eq!(screen.text(), format!("{expected}{section}{ai}"));
     assert_eq!(json!(outcome.form.values), all);
-    assert_eq!(outcome.form.set.len(), 15);
+    assert_eq!(outcome.form.set.len(), 17);
 
     let mut nothing = all;
     nothing

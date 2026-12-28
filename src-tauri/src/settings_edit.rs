@@ -26,7 +26,7 @@ mod text;
 
 /// All that the page may change besides `keys.<action>` and the profiles.
 /// `api_key_command` starts a program: it must never come from the page.
-const KEYS: [&str; 15] = [
+const KEYS: [&str; 17] = [
     "app.font_families",
     "terminal.scrollback",
     "terminal.font_size",
@@ -37,6 +37,8 @@ const KEYS: [&str; 15] = [
     "update.auto",
     "agents.messages",
     "agents.auto_send",
+    "agents.claude_scroll_speed",
+    "agents.codex_scroll_speed",
     "notifications.enabled",
     "notifications.agent_text",
     "notifications.ai.url",
@@ -220,6 +222,8 @@ fn values(settings: &Settings, table: &Table) -> BTreeMap<&'static str, Json> {
                 Setting::All => "all",
             }),
             json!(settings.auto_send),
+            json!(settings.claude_scroll_speed),
+            json!(settings.codex_scroll_speed),
             json!(settings.enabled),
             json!(settings.agent_text),
             json!(ai("url").and_then(settings::ai_url)),
@@ -326,6 +330,13 @@ fn written(key: &str, value: &Json) -> Option<Value> {
             1 => keys.remove(0).into(),
             _ => keys.into(),
         });
+    }
+    if matches!(
+        key,
+        "agents.claude_scroll_speed" | "agents.codex_scroll_speed"
+    ) {
+        let n = value.as_i64()?;
+        return settings::agent_scroll_speed(n).map(|_| Value::Integer(n));
     }
     match value {
         Json::Bool(b) => Some((*b).into()),

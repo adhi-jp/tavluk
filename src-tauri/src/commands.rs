@@ -46,8 +46,8 @@ pub async fn pty_start(
     let app = app.inner().clone();
     let data = data.inner().clone();
     blocking(move || {
-        let agent_text = data.settings.lock().unwrap().settings().agent_text;
-        app.start_profile(epoch, key, profile, (cols, rows), agent_text)
+        let settings = data.settings.lock().unwrap().settings();
+        app.start_profile(epoch, key, profile, (cols, rows), &settings)
     })
     .await
 }

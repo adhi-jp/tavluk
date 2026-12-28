@@ -1,0 +1,12 @@
+{
+  "codexAlias": "command codex",
+  "warmup": "Test executable warmup failed",
+  "probe": "Unexpected version probe",
+  "user": "Changed user arguments",
+  "executable": "Missing test executable",
+  "disabled": "Messages disabled",
+  "shim": "Missing test shim",
+  "parser": "Unexpected syntax or requirements",
+  "count": "Unexpected token count",
+  "token": "Mismatch at token"
+}

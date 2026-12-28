@@ -433,6 +433,8 @@
         "notifications.ai.model": "Model",
         "notifications.ai.timeout": "Seconds to wait",
         "agents.messages": "Messages between agents",
+        "agents.claude_scroll_speed": "Claude Code mouse wheel speed",
+        "agents.codex_scroll_speed": "Codex mouse wheel speed",
         "agents.auto_send": "Let agents send messages on their own if necessary"
       },
       "openSettingsFile": "Open the settings file",
@@ -454,6 +456,14 @@
         "all": "All tabs"
       },
       "messagesNote": "When you turn this on, it works in tabs that you open afterwards.",
+      "agentScrollSpeeds": {
+        "0": "Use CLI settings (default)",
+        "2": "2×",
+        "3": "3×",
+        "5": "5×"
+      },
+      "claudeScrollSpeedNote": "In new tabs, multiply the CLI’s default distance per wheel step. The CLAUDE_CODE_SCROLL_SPEED environment variable takes precedence.",
+      "codexScrollSpeedNote": "In a new tab, start codex or codex resume directly in PowerShell (codex.exe) or WSL bash. Multipliers override the Codex configuration file for version 0.180.0. With a prompt, -m, an explicit speed or other unsupported arguments, Codex uses its own settings.",
       "autoSendNote": "The agent in the other tab then uses its allowance or costs money. This takes effect in tabs that you open afterwards.",
       "up": "Move up",
       "down": "Move down",

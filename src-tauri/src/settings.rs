@@ -67,6 +67,10 @@ pub struct Settings {
     pub messages: Setting,
     #[serde(skip)]
     pub auto_send: bool,
+    #[serde(skip)]
+    pub claude_scroll_speed: u8,
+    #[serde(skip)]
+    pub codex_scroll_speed: u8,
     pub auto_update: bool,
     #[serde(serialize_with = "ai_for_page")]
     pub ai: Option<Ai>,
@@ -125,6 +129,8 @@ impl Default for Settings {
             agent_text: true,
             messages: Setting::Off,
             auto_send: true,
+            claude_scroll_speed: 0,
+            codex_scroll_speed: 0,
             auto_update: true,
             ai: None,
             errors: vec![],
@@ -168,6 +174,8 @@ fn template_for(locale: Locale) -> String {
 [agents]
 # messages = "group"   # {messages}
 # auto_send = true   # {auto_send}
+# claude_scroll_speed = 0   # {claude_scroll_speed}
+# codex_scroll_speed = 0   # {codex_scroll_speed}
 
 [notifications]
 # enabled = true
@@ -191,6 +199,8 @@ fn template_for(locale: Locale) -> String {
         update = label(Text::SettingsUpdate),
         messages = label(Text::SettingsMessages),
         auto_send = label(Text::SettingsAutoSend),
+        claude_scroll_speed = label(Text::SettingsClaudeScrollSpeed),
+        codex_scroll_speed = label(Text::SettingsCodexScrollSpeed),
         agent_text = label(Text::SettingsAgentContent),
         ai = label(Text::SettingsAi),
         seconds = label(Text::SettingsSeconds),
@@ -200,6 +210,13 @@ fn template_for(locale: Locale) -> String {
 
 pub(crate) fn invalid(key: &str) -> String {
     text::settings_invalid(Locale::current(), key)
+}
+
+pub(crate) fn agent_scroll_speed(value: i64) -> Option<u8> {
+    match value {
+        0 | 2 | 3 | 5 => Some(value as u8),
+        _ => None,
+    }
 }
 
 pub fn parse(text: &str) -> Settings {
@@ -476,6 +493,18 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                     _ => result.errors.push(invalid(&key)),
                 },
                 ("agents.auto_send", Value::Boolean(b)) => result.auto_send = *b,
+                ("agents.claude_scroll_speed" | "agents.codex_scroll_speed", Value::Integer(n)) => {
+                    if let Some(speed) = agent_scroll_speed(*n) {
+                        let speed_setting = if name == "claude_scroll_speed" {
+                            &mut result.claude_scroll_speed
+                        } else {
+                            &mut result.codex_scroll_speed
+                        };
+                        *speed_setting = speed;
+                    } else {
+                        result.errors.push(invalid(&key));
+                    }
+                }
                 ("update.auto", Value::Boolean(b)) => result.auto_update = *b,
                 ("notifications.ai", Value::Table(t)) => {
                     result.ai = parse_ai(t, &mut result.errors)
@@ -516,6 +545,23 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         ] {
             if *value != prior && missing(section, key) {
                 *value = prior;
+                retry = true;
+            }
+        }
+        for (name, speed, prior) in [
+            (
+                "claude_scroll_speed",
+                &mut result.claude_scroll_speed,
+                old.claude_scroll_speed,
+            ),
+            (
+                "codex_scroll_speed",
+                &mut result.codex_scroll_speed,
+                old.codex_scroll_speed,
+            ),
+        ] {
+            if *speed != prior && missing("agents", name) {
+                *speed = prior;
                 retry = true;
             }
         }

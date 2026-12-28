@@ -143,6 +143,9 @@ pub fn run() {
         std::env::remove_var("TAVLUK_BIN");
         std::env::remove_var("TAVLUK_AGENT_TEXT");
         std::env::remove_var("TAVLUK_MESSAGES");
+        for name in shell::SCROLL_ENV {
+            std::env::remove_var(name);
+        }
         std::env::remove_var(language::ENV);
     }
     let system = language::Locale::system();

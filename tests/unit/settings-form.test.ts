@@ -58,6 +58,40 @@ test("only what differs from the file is sent, and the settings act at once", as
   expect(t.close).toHaveBeenCalledOnce();
 });
 
+const claudeScroll = "agents.claude_scroll_speed";
+const codexScroll = "agents.codex_scroll_speed";
+
+test("agent wheel speeds default to zero and are saved as numbers in settings order", async () => {
+  const t = await open(settingsForm({ stamps: { [claudeScroll]: "1", [codexScroll]: "2" } }));
+  expect([t.form.value(claudeScroll), t.form.value(codexScroll)]).toEqual([0, 0]);
+  t.form.set(codexScroll, 5);
+  t.form.set(claudeScroll, 2);
+  t.answer({ form: settingsForm({ values: { [claudeScroll]: 2, [codexScroll]: 5 } }) });
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: { [claudeScroll]: 2, [codexScroll]: 5 }, stamps: t.stamps });
+  expect(Object.keys(t.sent().values)).toEqual([claudeScroll, codexScroll]);
+  t.form.set(claudeScroll, 0);
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ [claudeScroll]: 0 });
+});
+
+test("a wheel speed conflict preserves the edit and picks up the other speed from the file", async () => {
+  const t = await open(settingsForm({ stamps: { [claudeScroll]: "1", [codexScroll]: "2" } }));
+  t.form.set(claudeScroll, 3);
+  const stamps = { [claudeScroll]: "3", [codexScroll]: "4" };
+  const form = settingsForm({ values: { [claudeScroll]: 2, [codexScroll]: 5 }, stamps });
+  t.answer({ form, saved: undefined, changed: [claudeScroll] });
+  await t.form.save();
+  expect(t.close).not.toHaveBeenCalled();
+  expect(t.form.message).toBe(t.ws.words.settingsChanged([t.ws.words.settingNames[claudeScroll]]));
+  expect([t.form.value(claudeScroll), t.form.value(codexScroll)]).toEqual([3, 5]);
+  t.answer();
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: { [claudeScroll]: 3 }, stamps });
+  expect(t.close).toHaveBeenCalledOnce();
+});
+
 test("a font that is typed but not added yet is saved, and closing asks about it", async () => {
   const t = await open();
   t.form.typedFonts["app.font_families"] = " Meiryo ";

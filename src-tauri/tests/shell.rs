@@ -4,6 +4,8 @@ mod test_data;
 static STRINGS: test_data::Strings = test_data::Strings::new(include_str!("fixtures/shell.json"));
 static AGENT_STRINGS: test_data::Strings =
     test_data::Strings::new(include_str!("fixtures/agent.json"));
+const SHELL_CHECKS: &str = include_str!("fixtures/shell/checks.json");
+static SHELL_DATA: test_data::Strings = test_data::Strings::new(SHELL_CHECKS);
 
 use std::{path::Path, process::Command};
 use tavluk_lib::paths::LocalFiles;
@@ -271,6 +273,185 @@ fn wsl_repeat_falls_back_for_a_nonlocal_mount_and_missing_directory() {
     assert_eq!(repeat("/"), "/");
     assert_eq!(repeat("/mnt/c/Windows"), "~");
     assert_eq!(repeat("/dev/null/missing"), "~");
+}
+
+#[test]
+fn powershell_launch_preserves_tokens_and_statement_boundaries() {
+    let original = include_str!("../resources/shell/integration.ps1");
+    let compact = tavluk_lib::shell::powershell_integration();
+    let check = tavluk_lib::shell::encoded(include_str!("fixtures/shell/integration_tokens.ps1"));
+    for shell in [Shell::PowerShell, Shell::Pwsh] {
+        let launch = shell.launch(Path::new("resources"), 3).unwrap();
+        let (exe, _) = launch.command.split_once(" -NoLogo").unwrap();
+        assert!(
+            launch
+                .command
+                .ends_with(&tavluk_lib::shell::encoded(&compact))
+        );
+        assert!(launch.command.encode_utf16().count() + 260 < 32_767);
+        let output = Command::new(exe.trim_matches('"'))
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &check])
+            .env("TAVLUK_TEST_LABELS", SHELL_CHECKS)
+            .env("TAVLUK_TEST_SOURCE", original)
+            .env("TAVLUK_TEST_INTEGRATION", &compact)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+}
+
+#[test]
+fn wsl_scroll_speed_respects_profiles_and_an_eligible_codex_call() {
+    let integration = include_str!("../resources/shell/integration.bash")
+        .replace("[[ -r /etc/profile ]] && . /etc/profile\n", "");
+    let output = Command::new("wsl.exe")
+        .args([
+            "--exec",
+            "/usr/bin/env",
+            "-i",
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            include_str!("fixtures/shell/codex_scroll.bash"),
+            "test",
+            &integration,
+            SHELL_DATA.get("codexAlias"),
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let mut calls = stdout.lines();
+    assert_eq!(calls.next(), Some("probe"));
+    assert_eq!(
+        calls.next(),
+        Some("<start><-c><tui.mouse_scroll_speed=3.0><resume><--last><-s><read-only>")
+    );
+    for args in [
+        "<-c><tui.mouse_scroll_speed=2.0>",
+        "<--config><tui.mouse_scroll_speed=2.0>",
+        "<prompt>",
+        "<-m><model>",
+        "<-s><workspace-write>",
+        "<exec>",
+        "<e>",
+        "<review>",
+        "<queue>",
+        "<--remote=host>",
+        "",
+        "",
+    ] {
+        assert_eq!(calls.next(), Some(format!("<start>{args}").as_str()));
+    }
+    assert_eq!(calls.next(), Some("probe"));
+    assert_eq!(calls.next(), Some("<start>"));
+    assert_eq!(calls.next(), Some("probe"));
+    let combined = calls.next().unwrap();
+    assert!(combined.starts_with("<start><--no-daemon><-c><mcp_servers.tavluk="));
+    assert_eq!(
+        combined.matches("<-c><tui.mouse_scroll_speed=3.0>").count(),
+        1
+    );
+    assert_eq!(calls.collect::<Vec<_>>(), ["<start>"; 3]);
+}
+
+fn compile_codex_fixture(dir: &Path) {
+    let powershell = Shell::PowerShell.launch(Path::new("resources"), 3).unwrap();
+    let (compiler, _) = powershell.command.split_once(" -NoLogo").unwrap();
+    let build = tavluk_lib::shell::encoded(
+        "$ErrorActionPreference = 'Stop'; Add-Type -TypeDefinition $env:TAVLUK_TEST_CODEX -OutputAssembly (Join-Path $PWD codex.exe) -OutputType ConsoleApplication",
+    );
+    let output = Command::new(compiler.trim_matches('"'))
+        .current_dir(dir)
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &build])
+        .env(
+            "TAVLUK_TEST_CODEX",
+            include_str!("fixtures/shell/codex_early.cs"),
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn codex_fixture_version_probe_only_accepts_empty_input_or_expected_preamble() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::{io::Write, process::Stdio};
+
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    compile_codex_fixture(dir.path());
+    let preamble = b"\xef\xbb\xbf";
+    let encoded_preamble = STANDARD.encode(preamble);
+    let expected = Some(encoded_preamble.as_str());
+    for (expected, input, accepted) in [
+        (expected, b"".as_slice(), true),
+        (expected, preamble.as_slice(), true),
+        (expected, &preamble[..2], false),
+        (expected, b"\xef\xbb\xbe", false),
+        (expected, b"x", false),
+        (expected, b"\xef\xbb\xbfx", false),
+        (Some(""), b"", true),
+        (Some(""), preamble, false),
+        (None, b"", true),
+        (None, preamble, false),
+    ] {
+        let mut command = Command::new(dir.path().join("codex.exe"));
+        command
+            .arg("--version")
+            .env("TAVLUK_TEST_LOG", dir.path().join("probes"))
+            .env_remove("TAVLUK_TEST_VERSION")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        match expected {
+            Some(value) => command.env("TAVLUK_TEST_STDIN_PREAMBLE", value),
+            None => command.env_remove("TAVLUK_TEST_STDIN_PREAMBLE"),
+        };
+        let mut child = command.spawn().unwrap();
+        child.stdin.take().unwrap().write_all(input).unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(i32::from(!accepted)),
+            "{expected:?}, {input:?}: {output:?}",
+        );
+    }
+}
+
+fn run_codex_fixture(shell: Shell, dir: &Path, fixture: &str, env: &[(&str, &str)]) {
+    let launch = shell.launch(Path::new("resources"), 3).unwrap();
+    assert!(launch.command.encode_utf16().count() < 32_767);
+    let (exe, _) = launch.command.split_once(" -NoLogo").unwrap();
+    let driver = tavluk_lib::shell::encoded(include_str!("fixtures/shell/run_codex.ps1"));
+    let output = Command::new(exe.trim_matches('"'))
+        .current_dir(dir)
+        .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &driver])
+        .env(
+            "TAVLUK_TEST_INTEGRATION",
+            tavluk_lib::shell::powershell_integration(),
+        )
+        .env("TAVLUK_TEST_FIXTURE", fixture)
+        .env("TAVLUK_TEST_LABELS", SHELL_CHECKS)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{shell:?}: {output:?}");
+}
+
+#[test]
+fn powershell_scroll_speed_preserves_literal_argv() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    compile_codex_fixture(dir.path());
+    for shell in [Shell::PowerShell, Shell::Pwsh] {
+        run_codex_fixture(
+            shell,
+            dir.path(),
+            include_str!("fixtures/shell/codex_early.ps1"),
+            &[],
+        );
+        std::fs::rename(dir.path().join("fixture.exe"), dir.path().join("codex.exe")).unwrap();
+    }
 }
 
 #[test]

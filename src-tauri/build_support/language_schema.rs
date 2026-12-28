@@ -108,6 +108,8 @@ define_messages! {
             SettingsUpdate,
             SettingsMessages,
             SettingsAutoSend,
+            SettingsClaudeScrollSpeed,
+            SettingsCodexScrollSpeed,
             SettingsAgentContent,
             SettingsAi,
             SettingsSeconds,

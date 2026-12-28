@@ -112,6 +112,8 @@
     "SettingsAgentContent": "返答・質問・承認の内容を通知に入れる。新しいタブから反映",
     "SettingsAi": "完了時に返答を下記の接続先に送り、通知文を生成する",
     "SettingsAutoSend": "頼まれなくても、必要ならエージェントが自分から伝言を送る。false なら頼まれたときだけ。新しいタブから反映",
+    "SettingsClaudeScrollSpeed": "新しいタブでの Claude Code のマウスホイール速度（0、2、3、5）。0 は CLI 側の設定を使う",
+    "SettingsCodexScrollSpeed": "新しいタブで対応する起動方法を使ったときの Codex 0.180.0 のマウスホイール速度（0、2、3、5）。0 は CLI 側の設定を使う",
     "SettingsDefaults": "自動更新を停止し、ほかは既定値を使います。",
     "SettingsDirectory": "ホーム、~/dev のようなホームからのパス、Windows の絶対パス、または WSL の / から始まるパス",
     "SettingsHeader": "Tavluk 設定   行頭の # を外して保存すると反映されます。",
