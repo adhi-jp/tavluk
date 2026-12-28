@@ -2,9 +2,9 @@
 
 English | [日本語](docs/README.ja.md)
 
-Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. The pane on the right searches the text of all tabs, and shows the changed files of the Git repository and images that appear in the terminal.
+Tavluk is a personal terminal for Windows, made for running CLI agents such as Codex CLI and Claude Code side by side. The sidebar on the left shows the state of the agent and the state of Git for each tab. The pane on the right searches all tabs and shows Git changes, local commits, messages between agents and images from the terminal.
 
-Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. To switch without restarting, choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar or under **General** in the [settings](#settings). Tavluk remembers your choice. Names that you typed do not change.
+Tavluk follows the Windows display language. It uses Japanese for Japanese Windows and English otherwise. Choose **English**, **日本語** or **Windows (system)** at the bottom of the sidebar to switch immediately. You can also choose a language under **General** in [settings](#settings) and select **Save**. Tavluk remembers your choice. Names that you typed do not change.
 
 Requirements
 
@@ -116,7 +116,9 @@ The white dot to the right of the tab name means **Unread**. This mark is separa
 
 The states **Approval needed**, **Question** and **Sign-in needed** do not go away when you only look at the tab.
 
-The number to the right of a group name is the number of tabs that need your attention. It counts approval needed, question and sign-in needed, and also unread done and error. Tabs that have only received a message to you are not counted.
+When a group is expanded, the number beside its name counts tabs waiting for approval, an answer or sign-in, plus tabs with an unread completion or error.
+
+A collapsed group shows a count for each state it contains, including stopped tabs and shells. Hover over a count or focus the group row with the keyboard to see the state name. The notification list tab is excluded. The envelope counts unclaimed [messages between agents](#messages-between-agents) across the group.
 
 The bottom of the sidebar shows the name and state of the tab to check next. Press it or use `Ctrl+Shift+A` to go to that tab. If you press repeatedly, you go around the tabs once in this order: approval needed and the other waiting states, unread errors, unread done. Within the same kind, the order is from the top of the sidebar.
 
@@ -127,7 +129,7 @@ Codex and Claude Code send their state to the terminal with the Program Status P
 Inside the tabs, mainly the following things change. Profiles and `.bashrc` are not modified.
 
 - The Tavluk folder is added to the end of `PATH`. This is for the [command that sends notifications](#send-notifications-from-an-agent).
-- When the [content of answers](#content-of-answers-and-questions) is included in notifications, and when [messages between agents](#messages-between-agents) are on, Tavluk plugins are added to `CLAUDE_CODE_PLUGIN_DIRS`. In Windows tabs, the original value stays as well.
+- Tavluk adds Claude Code plugins to `CLAUDE_CODE_PLUGIN_DIRS` for [notification content](#content-of-answers-and-questions) and enabled [Claude Code features](#settings). In Windows tabs, the original value stays as well.
 - At startup, code that detects the folder and the prompt is loaded into PowerShell and bash.
 
 ### Folder and Git
@@ -225,7 +227,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | Right-click | Copy if there is a selection. Otherwise paste text |
 | `Alt+V` / `Ctrl+Alt+V` | Send the key to the program as it is. Use this to [paste images into agents](#paste-images-into-agents) |
 | `Shift+Enter` | Send a line break (LF). Use this to start a new line in the input box of an agent |
-| `Ctrl+click` | Open a link or an image |
+| `Ctrl+click` | Open a link, an image or a [local commit](#inspect-a-local-commit) |
 | Place the pointer on a link | Show the link target, and what `Ctrl+Shift+C` copies, at the bottom of the screen |
 | Menu key (`≣`) | Menu of the selected tab. With **Focus sidebar** you can move keyboard control to the sidebar |
 
@@ -233,6 +235,20 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 - Programs that turn on bracketed paste, such as Claude Code and Codex, receive several lines as one paste. While it is off, a shell runs a command at every line break. Tavluk therefore asks before it pastes text with a line break while bracketed paste is off.
 - When you paste text with a line break by right-click, Tavluk always asks.
 - A program that uses the mouse gets the right-click. Hold `Shift` while you right-click to copy or paste with Tavluk instead. If there is a selection, a right-click copies it even without `Shift`.
+
+#### Scroll a conversation
+
+Under **Agents** in [settings](#settings), choose **Claude Code mouse wheel speed** or **Codex mouse wheel speed**. Open a new tab after the change. Choose a speed for each agent separately. Keep the agent’s own setting or choose 2×, 3× or 5× its default wheel speed. The two agents can move different distances at the same setting. The arrow keys keep their usual behavior.
+
+- **Claude Code** uses `CLAUDE_CODE_SCROLL_SPEED`. An existing value takes precedence. In full screen, click the prompt at the top, then scroll up into the previous reply. When the earlier prompt appears at the top, click it to jump again. If it does not appear, press `Ctrl+O`, then `{` for the previous prompt or `}` for the next one. To use the scrollbar, open the transcript with `Ctrl+O` and press `[`. Drag the bar beside the transcript, then press `Esc` to return. The live full-screen view has no Tavluk scrollbar.
+- **Codex** uses `tui.mouse_scroll_speed` for that launch. It overrides the value in the Codex settings file. Start `codex` or `codex resume` on its own in PowerShell (the native `codex.exe`) or WSL bash. Tavluk must be able to verify version 0.180.0. Aliases, functions and options such as `-a`, `-m`, a prompt or an explicit scroll speed can prevent Tavluk from applying the setting.
+
+#### Open and close edit results
+
+- In **Claude Code** full screen, click an omitted line count such as `… +8240 lines` to reveal the changes. Click the newly revealed lines to close them again. Some changes show lines from the start. Clicking those lines leaves them visible. `Ctrl+O` toggles the detailed transcript for the conversation.
+- In **Codex**, press `Ctrl+T` to see details including the changed lines. Press it again to return. Clicking a changed line in this view leaves it open.
+
+These controls belong to the agents. We checked them with Claude Code 2.1.358 and Codex 0.180.0.
 
 #### Paste images into agents
 
@@ -266,7 +282,9 @@ If you opened a menu or a confirmation from a row of the sidebar and close it wi
 
 ### Right pane
 
-The pane has three views, and the buttons at its top switch between them. **Search** [searches the tabs](#search). **Git** shows the [changed files](#list-of-changed-files) of the selected tab. **Image** appears while there is an [image](#image-pane) to show. An image that you open comes to the front. When you close the image, the view behind it appears again, and when you close **Search** or **Git**, the image of the tab if there is one. After Tavluk restarts, the pane is closed.
+Use the buttons at the top of the pane to switch views. **Search** [searches the tabs](#search). **Git** shows the [changed files](#list-of-changed-files) of the selected tab. **Messages** shows [messages between agents](#list-of-tab-messages). **Commit** opens from a [commit ID in the terminal](#inspect-a-local-commit). **Image** appears when an [image](#image-pane) is available.
+
+An image that you open comes to the front. Close it to return to the view behind it. Closing another view shows the tab's image if one is open. After Tavluk restarts, the pane is closed.
 
 | Operation | Action |
 |---|---|
@@ -371,12 +389,21 @@ The tabs are listed in the order of the sidebar, and the newest line of each tab
 |---|---|
 | PNG, JPEG, WebP, GIF | The image pane on the right |
 | `http://`, `https://` | The default browser |
+| Local Git commit IDs | The **Commit** view on the right |
 
 Links open only when you press `Ctrl+click`. The text of a link can differ from its real target, so check the target that is shown at the bottom of the screen. For an image path that was found in the text of the screen, it is not always clear where the path begins and ends. In that case, the bottom of the screen shows the first candidate, and if that does not exist, the next candidate is opened. The path of the image that was opened is shown at the top of the image pane.
 
 Image paths that appear in the terminal are also treated as links. You can also open paths that contain Japanese characters or spaces, `file:` links, and WSL paths such as `/home/…` and `/mnt/c/…`. A relative path is looked up from the folder that was current when the line appeared. If the file is not there, it is looked up from the top of the Git working tree.
 
 In WSL, when `..` follows a symbolic link, as in `alias/../image.png`, the parent folder of the link's target is searched. When the border between a URL and Japanese text is unclear, put a space before and after the URL to be certain.
+
+### Inspect a local commit
+
+Clear any text selection and `Ctrl+click` a standalone hexadecimal commit ID in the terminal. A full ID or a unique abbreviation of at least four digits works. Tavluk looks in the local repository for that line, including unpushed commits. In a full-screen program, it uses the tab's current folder. The repository must be [trusted](#trust-a-repository). The preview reads local objects only, so commits with missing objects may be unavailable.
+
+Tavluk also recognizes the two IDs in a range such as `a1b2c3d..0b2c3d4` in Git push output. For an ID next to Japanese text, use at least seven characters and include a hex letter, or use the full ID. If Tavluk skips a possible filename or size, try asking the agent to put spaces around the ID. URLs and image paths keep their own links.
+
+**Commit** shows the author, date, parents and message. Expand a row under **Changed files** to see its diff. A merge is compared with its first parent and a root commit with an empty tree. The preview labels binary files and flags shortened diffs or commits. If an ID is ambiguous, try more digits or the full ID. Some Git installations or repositories cannot provide a local preview.
 
 ### Copy a link target
 
@@ -425,21 +452,21 @@ In its default full-screen display, Codex sometimes shows only the text of a lin
 
 ## Notifications
 
-While you are using Tavluk, work that finishes in another tab does not interrupt you with a Windows notification. You can check the results at a time that suits you, from the marks in the sidebar or from the bell.
+Tavluk uses notices inside the app while its window is active and Windows notifications while you use another app. Questions can alert you even while you are looking at their tab. Ordinary messages to you arrive as read when you are already looking at that tab. Work that finished in Tavluk stays in the app when you switch away.
 
-| What arrived | While you work in another tab of Tavluk | While you use another app |
-|---|---|---|
-| **Done** | In the app | In the app and in Windows |
-| **Approval needed**, **Question**, **Sign-in needed**, **Error** | In the app and in Windows | In the app and in Windows |
-| Message from an agent to you | In the app and in Windows | In the app and in Windows |
+A notice in Tavluk leaves the keyboard where it was. Use **Open tab** to go to its source, or **Dismiss notification** to close the notice. `Esc` dismisses it when focus is on one of its buttons. Completions and ordinary messages disappear after six seconds. If you focus a button on the notice, the six seconds start again when focus leaves the notice. You can still find them in the [notification list](#notification-list).
 
-There is no Windows notification for the tab that you are looking at in front. When only the kind of waiting changes, for example from **Question** to **Approval needed**, you are not notified again. If you move to another app after work has finished, you do not get a batch of notifications for earlier completions.
+Press a Windows notification to go to its tab. A tab can have a wait or error alert and a separate notification for a question, completion or message. While the wait or error is showing, ordinary messages go to history. A question still alerts you if the agent first asked for permission or reported **Sign-in needed**. Tavluk withdraws obsolete state alerts when the state changes.
 
-Press a Windows notification to go to its tab. There is one notification per tab. If a message to you arrives from the same tab while a notification for approval needed, another waiting state or an error is shown, the message is only added to the [notification list](#notification-list). When the work resumes, the notification of the old state is withdrawn from Windows. The history stays in the list.
+Notices can show the tab name, state, [the agent's answer or question](#content-of-answers-and-questions), and messages sent to you. If a state alert has no text of its own, it can show an unread message from the same tab and task. Tavluk only reuses recognized questions and approval prompts with a matching kind of wait. It skips messages from before a page reload.
 
-A notification contains only the tab name, the state, the [content of answers and questions](#content-of-answers-and-questions), and messages that the agent sent to you. If a state notification has no text and the tab has an unread message to you, that message is shown on the third line.
+Notifications continue while Tavluk checks for active work and asks whether to quit. They stop when you confirm, or when Tavluk starts closing if it needs no confirmation. If closing fails, new alerts resume. Tavluk does not replay missed alerts.
 
-To stop the notifications, clear **Show Windows notifications** under **Notifications** in the [settings](#settings) (`enabled = false` in `[notifications]` in the file). The [notification list](#notification-list) still records them while they are stopped. If you turn off the notifications of Tavluk in the Windows settings, the warning **Could not show notifications** appears when Tavluk first tries to show a notification (once per start).
+Under **Notifications** in the [settings](#settings), clear **Show notifications** to turn off app notices, their sounds and Windows alerts (`enabled = false` under `[notifications]`). History is still available. If Windows refuses delivery, Tavluk shows **Could not show notifications** once per start.
+
+Under **Notification sounds in Tavluk**, choose which app notices play a sound. **Questions**, **Other requests** (such as approval and sign-in), **Completions**, **Errors** and **Messages** are all silent by default. After you enable sounds, click in Tavluk or press a key to allow playback. While one sound is playing, a new notice still appears but plays no additional sound. Windows controls the sound of its own notifications.
+
+**Volume (%)** sets the level for all five sounds in Tavluk. The default is 40. Set it to 0 to mute them or raise it up to 100. Select **Play sample** to hear the message sound once at the level in the box, even if notifications are off. The sample leaves your switches unchanged. Save to use that volume for incoming alerts.
 
 ### Content of answers and questions
 
@@ -450,22 +477,22 @@ Notifications from Claude Code and Codex also include the content. No settings a
 | **Done** | The last answer |
 | **Question**, **Approval needed** | The text of the question, or the operation that needs approval |
 
-From answers, Tavluk removes Markdown symbols such as those for headings, bold, quotes and inline code, and the tags for folding and line breaks (`<details>`, `<summary>`, `<br>`). Paragraphs, list items and table rows are separated by line breaks. The inside of code blocks stays as written, including the `+` and `-` of diffs. Only the text of links is kept, so go to the tab to open a link or to [copy its target](#copy-a-link-target). A Windows notification shows about 3 lines of the text. The [notification list](#notification-list) holds up to 1000 characters. Questions and approvals are shown exactly as written, so that their content is not misunderstood.
+From answers, Tavluk removes Markdown symbols such as those for headings, bold, quotes and inline code, and the tags for folding and line breaks (`<details>`, `<summary>`, `<br>`). Paragraphs, list items and table rows are separated by line breaks. The inside of code blocks stays as written, including the `+` and `-` of diffs. Only the text of links is kept, so go to the tab to open a link or to [copy its target](#copy-a-link-target). A Windows notification shows about 3 lines of the text. The [notification list](#notification-list) shows up to 1000 characters of an answer. Questions and approvals are shown exactly as written, so that their content is not misunderstood.
 
-Codex shortens an answer to one line of up to 200 characters and a question to one line of up to 30 characters before it passes them on, so the rest and the line breaks are not shown. Depending on your Windows settings, the content of notifications is also shown on the lock screen.
+In its standard notifications, Codex sends one line of up to 200 characters for an answer or 30 for a question. A question sent through `ask_tavluk` can span multiple lines and contain up to 2000 characters. Open the reply card to read the full question. Depending on your Windows settings, the content of notifications is also shown on the lock screen.
 
-To leave the content out, clear **Include the content of answers and questions** under **Notifications** in the [settings](#settings) (`agent_text = false` in `[notifications]` in the file). For Codex, this takes effect in tabs that you open after that. [Messages to you](#send-notifications-from-an-agent) that an agent or a program sends still appear in notifications with this setting. To stop all Windows notifications, clear **Show Windows notifications**.
+To leave the content out, clear **Include the content of answers and questions** under **Notifications** in the [settings](#settings) (`agent_text = false` in `[notifications]` in the file). For Codex, this takes effect in tabs that you open after that. [Messages to you](#send-notifications-from-an-agent) that an agent or a program sends still appear in notifications with this setting.
 
 Tavluk does not change `CLAUDE.md`, `AGENTS.md` or the configuration files of the agents. Instead, it does the following, only inside its tabs.
 
 - **Claude Code:** The environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes it load a plugin that comes with Tavluk. The plugin only passes the last answer to Tavluk each time an answer ends. It does not pass the answers of `claude -p`. Claude Code 2.1.280 or later is required.
 - **Codex:** When you start it by typing `codex`, Tavluk adds `-c tui.notification_method=osc9`. If you have your own alias or function named `codex`, Tavluk does nothing.
 
-Tavluk normally adds `--no-daemon` with either this option or the option for [messages between agents](#messages-between-agents) so Codex uses the tab's own environment. See [Starting Codex](#starting-codex) for exceptions.
+Tavluk normally adds `--no-daemon` with this option or the options for enabled agent features so Codex uses the tab's own environment. See [Starting Codex](#starting-codex) for exceptions.
 
 ### Let an AI write the notification text
 
-You can also have an AI of your choice write a short text, only for **Done** notifications. You can use spare API credits or an AI that runs on your own computer. This is off by default.
+You can have an AI of your choice shorten **Done** notifications when Tavluk confirms a final answer from the Claude Code plugin's Stop hook. You can use spare API credits or an AI that runs on your own computer. This is off by default.
 
 1. Open the settings with the button at the bottom right of the sidebar, and choose **Notifications**.
 2. Under **Let an AI write the notification text**, fill in **Endpoint** and **Model**. You can specify any service that works with the Chat Completions format of OpenAI.
@@ -515,14 +542,14 @@ Instead of registering a key, you can write in the file where Tavluk gets it. Yo
 
 You can write only one of `api_key_env` and `api_key_command`. While one of them is written, the registered key is not used, and the screen has no field for a key. If you then change **Endpoint** on the screen, Tavluk asks before it saves, because the key from the file goes to the new address.
 
-A notification that the AI wrote is labeled **Done (AI)**. **Its content can be wrong.** In the [notification list](#notification-list), the tidied original appears immediately, and it is replaced when the text of the AI is ready. Press **Show original** to read the original instead of the summary. If Tavluk is in front when the text is ready, the completion is not shown in Windows.
+A notification that the AI wrote is labeled **Done (AI)**. **Its content can be wrong.** In the [notification list](#notification-list), the tidied original appears immediately, and it is replaced when the text of the AI is ready. Press **Show original** to read the original instead of the summary. In Tavluk, a completion notice can show the original immediately. If you return to Tavluk before the summary is ready, the alert stays in the app.
 
-An untitled message to you that coincides with a completion report without text cannot be told apart from an answer of Codex, even if another program sent it, and it may be sent to the AI. Give a title to the notifications of other programs that send them.
+**AI rewriting is disabled for Codex.** Codex answers and untitled message text paired with a completion are used only for local display in Tavluk and its notifications.
 
 | Item | Behavior |
 |---|---|
 | Number of calls | Once each time an answer ends in a tab that you are not looking at. There are no calls while `enabled = false` or `agent_text = false`. Only one call runs at a time for the same tab, and for answers that end during that time the original is shown |
-| What is sent | The first 4000 characters of the answer (200 characters for Codex) and a fixed instruction. The tab name, the folder, and the content of questions and approvals are not added. If they are written in this part of the answer, they are sent with it |
+| What is sent | The first 4000 characters of the final Claude Code answer and a fixed instruction. The tab name, the folder, and the content of questions and approvals are not added. If they are written in this part of the answer, they are sent with it |
 | Encryption | With `https`, the connection is encrypted. If you connect to an AI on another PC with `http`, the content of answers is sent without encryption. Use this only on a network that you trust |
 | Waiting time | 10 seconds by default. If the text is not ready in time or the call fails, the tidied original is shown. The reason for a failure is shown once in the window |
 | Where the key is sent | Only to the address in the settings. It must be `https` or on this PC (`127.0.0.1`, `localhost`) |
@@ -539,12 +566,27 @@ options = { reasoning_effort = "none" }
 Press the bell at the bottom of the sidebar to open the notification list as a tab. The number on the bell is the number of unread notifications.
 
 - **Needs attention** lists the tabs that are waiting for approval, an answer or authentication now. Press one to go to that tab. It stays here until the wait is over, even if you mark it as read.
-- **Notification history** lists up to 200 notifications as they were when they were received, newest first. You can filter them with **Unread only**. A message to you that arrives in the tab that you are looking at in front is listed as read.
+- **Unreviewed questions** counts unread question messages, including **Reply card question** and standard Codex questions you answer with `Shift+Left`. **Review questions** takes you to the newest one in history. **Mark as read** clears its unread mark.
+- If you move a reply card question to the terminal, the agent can also report that it is waiting for an answer. That report appears separately as **Question**. The history records what arrived. Check the reply card or terminal to see if you can still answer.
+- **Notification history** lists up to 200 entries, newest first. A received question that has no matching wait report keeps its own entry alongside any completion. After opening its Windows alert, return to the bell, select **Notification history** and clear **Unread only** to see the question again.
 - The text is shown up to 3 lines. Open a longer text with **Read more**, and an AI summary with **Show original**. You can also select and copy the text.
-- To go to the original tab, press **Open tab**. You can also read the notifications of closed tabs.
-- When you look at the original tab or close it, the notifications of that tab become read. When you have finished checking them in the list, press **Mark all as read**. If you clear **Unread only**, you can also read the notifications that are already read.
+- Press **Open tab** to visit the source. Entries from closed tabs remain readable. Selecting the source tab marks its entries as read. If the tab was closed with a question still unread, you can review the question in history. **Mark all as read** clears all unread notification marks.
 
 There is only one list tab. You can move and rename it like other tabs. If you close the list, you can open it again from the bell. The history is deleted when you exit Tavluk.
+
+### Reply to agent questions
+
+Under **Agents** in [settings](#settings), turn on **Reply to Claude Code questions in Tavluk** (`replies = true` in `[agents]`) or **Reply to Codex questions in Tavluk** (`codex_questions = true`). Each is off by default and can be enabled independently. Open a new tab and start the agent after enabling its option. For Codex, follow [Set up Codex requests](#set-up-codex-requests).
+
+Open **Reply to questions** when a live question is available. Pick one option or type a one-line answer, then select **Send reply**. Handle CLI permission requests in the terminal.
+
+You have up to 120 seconds to answer a supported Claude Code question or a Codex `ask_tavluk` question. Each question gets its own notification when shown in Windows. When the notification shows reply controls, use **Choose an answer** and **Send choice**, or **Type an answer** and **Send text**. Press the notification or **Open in Tavluk** to open the reply card. Answer there if you turned off notification content or if the question or its choices are too long to answer in the notification.
+
+If you press a Windows notification while the app is recovering its screen, the reply card or a warning about a failed reply may fail to open. Select **Reply to questions** to check outstanding questions. If you already sent a reply, check its original tab before trying again.
+
+- For a supported single-choice Claude Code question, **Answer in terminal** lets you answer it there.
+- For Codex, ask it to use `ask_tavluk` for a single-choice question. **Close question and open terminal** closes that tool call without an answer. In the terminal, ask Codex to repeat the question if needed. When Tavluk says the tool returned an answer, Codex's receipt is still unconfirmed.
+- For a standard Codex question, open the terminal and use `Shift+Left`. Its notification lets you read the question and open its tab.
 
 ### Send notifications from an agent
 
@@ -607,24 +649,42 @@ The agents are told to choose the one agent that seems to know most and to ask i
 
 They are told not to send tab messages for things that they can find out themselves, to ask for opinions, or to hand over work. In its answer, the agent tells you what it asked and what it learned.
 
-To have tab messages sent only when you ask, clear **Let agents send messages on their own if necessary** under **Agents** in the [settings](#settings) (`auto_send = false` in `[agents]` in the file) and reopen the tabs. Questions that arrive are still answered automatically with this setting.
+To have agents start a new exchange only when you ask, clear **Let agents send messages on their own if necessary** under **Agents** in the [settings](#settings) (`auto_send = false` in `[agents]` in the file) and reopen the tabs. Tavluk still asks them to read incoming messages when notified and to answer questions from other tabs.
 
 Both the conditions for sending on its own and this setting are instructions to the agent. The agent decides whether to send, so it does not always follow the instructions. To stop tab messages with certainty, set **Messages between agents** to **Off**. Claude Code has its own feature for exchanges between Claude Code agents, and the settings of Tavluk do not stop that feature.
 
+### Message priority
+
+The sending agent chooses **Normal** for routine information, **Important** for something the recipient needs before its next task, or **Urgent** for something that needs attention at the earliest safe opportunity. You can say which priority you want when you ask the agent to send. The default is **Normal**. Arrival depends on when the recipient can check its messages.
+
+To change a pending message's priority, ask its sender in the conversation that sent it. Tavluk must be able to confirm that conversation. The change applies to the same message and uses no additional send slot. Once handoff begins, priority editing is unavailable. A change cannot recall or repeat an alert to the recipient.
+
+### Alerts for working Codex
+
+With tab messages on, enable **Alert working Codex to important or urgent messages** under **Agents** in [settings](#settings) (`early_messages = true` in `[agents]`). It is off by default and works in new tabs. When an important or urgent message from Claude Code is waiting, Codex can get a short reminder after its Tavluk delivery check during the current turn. The reminder starts no new turn.
+
+Use Codex 0.180.0. Type `codex` as a standalone command in PowerShell where it resolves directly to `codex.exe`, or in WSL Bash. In Codex, open `/hooks`, then the **PostToolUse** entry under **Session flags**, and trust only Tavluk's `check_tab_delivery` hook. If the version cannot be verified or the hook is untrusted, use the usual tab-message delivery described below.
+
 ### When a tab message arrives
 
-Arrival times are estimates. Check the message's status in the list for a record of the handoff.
+Check the message's status in the list for a record of the handoff. The arrival times below are estimates.
 
 | Receiver | Claude Code | Codex |
 |---|---|---|
 | Is waiting for a reply | It arrives immediately | It arrives immediately |
-| Is working | It arrives at the next break in the work. Further tab messages that follow may arrive only after the current work ends | It arrives when the current work ends |
-| Has finished its work and is idle | It starts automatically and reads it | It starts automatically and reads it if Tavluk can confirm the main conversation. Otherwise, ask it to check tab messages |
+| Is working | It may arrive at a break in the work. Further messages may wait until the turn ends | It may be read when Codex checks for messages. Otherwise, it normally waits until the turn ends |
+| Has finished its work and is idle | It starts automatically and reads it | If Tavluk can confirm the main conversation, it asks Codex to read the message automatically. If it stays unclaimed, ask Codex to check tab messages |
 | Has only now started | It starts automatically and reads it | It waits until you enter something for the first time |
-| Is waiting for approval or an answer | After you answer, it arrives at the next break in the work | After you answer, it arrives when the work ends |
+| Is waiting for approval or an answer | After you answer, it arrives at the next break in the work | It can arrive once work ends. If the keys you used to answer could also be part of a draft, automatic starts stay on hold |
 | Stopped with an error or was interrupted with `Esc` | It waits until your next input | It waits until your next input |
 | Switched conversations | It waits until your next input | You may need to ask it to check tab messages in the new conversation |
-| Has unfinished text in the input box | It starts automatically and reads it. The unfinished text stays | It waits until your next input |
+| Has unfinished text in the input box | It starts automatically and reads it. The unfinished text stays | Automatic starts wait for your next request after the current work ends |
+
+When an automatic notice starts a new Codex turn, Tavluk asks Codex to say “Message checked” once in its own chat if it reads new messages. This line is for you. Only an actual reply goes to the other tab. An early hint during a task does not ask for this line. Codex may skip the check or phrase its answer differently. Use the message list to see which messages reached the receiving tool.
+
+Tavluk cannot tell whether Codex cleared its input box when you pressed Enter or Tab while it was working. If you might still have a draft, the envelope keeps its count and Tavluk holds back new automatic starts. When Codex is idle after the work, send a new request with Enter. Once that work starts, automatic delivery can resume.
+
+An automatic notice already sent to Codex can start work at the same time as your request. In that case, Tavluk checks whether Codex read the messages as part of your request. If the source is unclear, automatic starts stay on hold. After Codex finishes, use the recipient tab to ask it to check tab messages. You can still get your messages while automatic starts are on hold.
 
 When your input is needed, the sending agent receives an instruction to pass on to you when it sends the message, while it is waiting for messages, or the next time it checks. The sender may stay idle until its next check. In the recipient's tab, enter `Check the Tavluk tab messages`. Tavluk uses the current display language for these instructions and automatic notices. It leaves the messages themselves unchanged. The sidebar envelope counts unclaimed messages in a tab, or in the whole group when it is collapsed.
 
@@ -650,19 +710,21 @@ If the off-screen warning keeps coming back, or if you're told Tavluk cannot tel
 
 ### List of tab messages
 
-Under **Messages** in the [notification list](#notification-list), you see the sender and the receiver, the content, and **Unclaimed**, **Claimed** or **Undelivered**, newest first. Tavluk keeps unclaimed messages and messages whose receipt or delivery report is being confirmed, plus up to 200 other entries. Older history entries drop off first. Tavluk keeps the list in memory until you exit, without saving it to a file. Message text may also stay in the agents' conversation records.
+Press the envelope at the bottom of the sidebar, or the envelope on a tab or collapsed group, to open **Messages** in the right pane while keeping the terminal visible. You can also choose **Messages** in the [notification list](#notification-list).
+
+Both views show the newest messages first, with sender, recipient, timestamp, time since sending, priority, text and status (**Unclaimed**, **Claimed** or **Undelivered**). An unclaimed message shows when the agent may next be able to receive it. A reply links to the original message while it is available. Tavluk keeps unclaimed messages and messages whose receipt or delivery report is being confirmed, plus up to 200 other entries. Older history entries drop off first. Tavluk keeps the list in memory until you exit, without saving it to a file. Message text may also stay in the agents' conversation records.
 
 For **Undelivered** messages that drop off the list, Tavluk keeps up to 200 unreported results per sending agent across its conversations. Reports awaiting confirmation are kept separately. If the limit is exceeded, Tavluk drops extra results from conversations with several pending reports first and flags the omission when reporting back to those conversations. If more than 200 conversations need reports, the current conversation takes priority and others may lose their reports entirely. Checking again cannot restore discarded results. Before resending, check in the intended recipient's tab whether each message arrived. If you cannot confirm which arrived, avoid resending them all.
 
 **Claimed** records the handoff. A message can arrive twice or fail to arrive if receipt is interrupted or the connection is lost. Ask for a reply if you need to know that the agent read it. If a send is interrupted or the result cannot be confirmed, check the list before sending it again to avoid a duplicate. The receiving agent can reply to the original conversation for any of its 20 most recently received messages even after they drop off the list. These 20 are counted separately from the inbox.
 
-If Tavluk says **Could not update tab messages** and the list is missing or out of date, click the bell. It retries loading the list or reconnecting automatic updates, whichever failed. To have the receiving agent read the messages, ask in its tab.
+If the right pane says **Could not refresh messages.**, select **Retry**. If the notification list says **Could not update tab messages** and its list is missing or out of date, click the bell. It retries loading the list or reconnecting automatic updates, whichever failed. To have the receiving agent read the messages, ask in its tab.
 
 If there are more messages or delivery results to fetch, ask the agent to continue checking. Codex or Claude Code may cut off part of a result that Tavluk has already returned, and checking again may not recover that part. For a new message, if the intended recipient is missing after tabs or agents change, ask the sender to list recipients again from the beginning. Open **Messages** to see the full text of any entry still in the list.
 
-Use **Open sender tab** or **Open recipient tab** to switch to that tab. Select the **Notifications** tab in the sidebar to return to your place in **Messages**. If new messages arrived while you were away, the list opens at the top. Expanded messages stay open until you close the **Notifications** tab.
+Use **Open sender tab** or **Open recipient tab** to switch to that tab. The right pane stays on **Messages**. In the notification list, select its tab again to return to your place. If new messages arrived while you were away, the list opens at the top. The two views remember their positions and expanded messages separately.
 
-Tab messages do not appear in Windows notifications. When work that a tab message started ends, the usual **Done** notification appears. Its answer may include the content of the tab message. If you [let an AI write the notification text](#let-an-ai-write-the-notification-text), that answer is also sent to the AI, like other answers.
+Tab messages do not appear in Windows notifications. When work that a tab message started ends, the usual **Done** notification appears. Its answer may include the content of the tab message. If you [let an AI write the notification text](#let-an-ai-write-the-notification-text), a final answer from the Claude Code plugin can also go to that AI.
 
 ### What agents can see
 
@@ -677,11 +739,11 @@ In Claude Code tabs, the environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes Cl
 
 ### Starting Codex
 
-If tab messages are enabled, Tavluk adds a `-c` option when you type `codex` in Bash or PowerShell. It skips the option if an argument is exactly `exec`, `e` or `review`. If you use your own `codex` alias or function, Tavluk adds no options.
+Tavluk can add `-c` options when you type `codex` in Bash or PowerShell. The options for tab messages, quick questions and settings requests are omitted for `exec`, `e` and `review`. Tavluk leaves your own `codex` alias or function alone.
 
 When `queue` or `remote-control` is the first argument, or when `--no-daemon` or a flag starting with `--remote` clearly comes before `--`, Tavluk can still add the configured `-c` options without adding its own `--no-daemon`. An explicit flag takes precedence, as in `codex --no-daemon resume queue`.
 
-If the only apparent exception is an ambiguous argument, as in `codex -C queue`, `codex resume queue` or `codex -- --no-daemon`, Tavluk leaves the command as typed. This skips both the tab-message and `agent_text` notification options. Codex may use its shared background server. In PowerShell, ambiguous quoting or arrays can also leave the command unchanged. Variables such as `-C $PWD` and `cmd` expansions such as `%...%` can prevent the tab-message option. Change to the folder first, type `codex` on its own, then enter your request.
+If the only apparent exception is an ambiguous argument, as in `codex -C queue`, `codex resume queue` or `codex -- --no-daemon`, Tavluk leaves the command as typed. Tavluk skips all of its added options, including the `agent_text` notification option. Codex may use its shared background server. In PowerShell, ambiguous quoting or arrays can also leave the command unchanged. Variables such as `-C $PWD` and `cmd` expansions such as `%...%` can prevent the tab-message option. Change to the folder first, type `codex` on its own, then enter your request.
 
 ## Updates
 
@@ -720,6 +782,28 @@ The screen writes to the [settings file](#settings-file). What you wrote there b
 - If an item that you changed on the screen was also changed in the file after you opened the screen, nothing is saved at first, and a message names the item. Press **Save** again to replace it with the value on the screen. Profiles are replaced as a whole list.
 - If the file has an error in the format, you can change only the language on the screen until you correct the file.
 
+### Review requests from agents
+
+**Allow agents to request settings access** under **Agents** (`settings = true` in `[agents]`) is off by default. This setting is independent of quick replies. Open a new tab and start the agent after enabling it. For Codex, follow [Set up Codex requests](#set-up-codex-requests). Ask the agent to request access when you want it to read or propose a change to supported font, text size, line height or shortcut settings. It can also propose adding a profile.
+
+When **Review settings requests** appears in the sidebar, check the requesting conversation and the values or proposed change. **Share values** allows that conversation to read the approved fields again. Sharing more fields requires another approval. Shared values go to the agent and may reach its provider. **Save change** and **Save profile** each approve one change. A saved profile can run its command when you open it later. Use **Deny request** to refuse.
+
+Check the result in the review window. **Read access granted for this conversation** means Tavluk authorized the read. **Settings saved** confirms a write. If the approval expired or a change failed, ask the agent for a new request. If the result is uncertain, check with the agent about a read or inspect your settings for a change before trying again.
+
+Turning the setting off revokes settings access in open tabs. To grant access again, turn it on and reopen the tab.
+
+### Set up Codex requests
+
+1. Use Codex 0.180.0. In a new tab, type `codex` as a standalone command in PowerShell where it resolves directly to `codex.exe`, or in WSL Bash. To pick up an existing conversation, type `codex resume` and select it.
+2. In Codex, open `/hooks` and look for **UserPromptSubmit** under **Session flags**. Check that it calls the `confirm_tavluk_turn` tool on `tavluk_requests`, with `session` set to `${session_id}` and `turn` set to `${turn_id}`. Trust only this handler for turn confirmation.
+3. Submit your prompt in Codex. The hook sends only the session and turn IDs to Tavluk on this PC. File access and command execution still follow Codex's usual permissions.
+
+Wait for Codex to finish connecting, then press **Enter** to submit a request for settings or `ask_tavluk`. Tavluk accepts it only when the trusted hook confirms the turn. If the hook is missing, check the version and launch command.
+
+Tavluk can lose track of which turn made the request after `/new`, an interruption, or a second instruction sent before the hook confirms the first. This can also happen if a tab message starts work automatically just after you select a conversation, enter a line break before the tools connect, or press **Tab** to complete text.
+
+If Tavluk cannot confirm the turn, it stops accepting settings requests and quick questions from that Codex process. Tab messages still work. Exit Codex, open a new Tavluk tab in the same folder and run `codex resume`. Select your conversation, check the hook in `/hooks` and ask again.
+
 ### Settings file
 
 The settings file is `%APPDATA%\app.adhi.tavluk\tavluk.toml`. When you save it, the changes take effect in about 1 second.
@@ -735,7 +819,13 @@ If you delete the whole line of an item such as tab messages or automatic update
 | `terminal.font_families` | See the example below | Fonts of the terminal in order of priority. Characters that a font does not have are taken from the fonts after it |
 | `new_tab.shell` | `pwsh`. If it is not there, `powershell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>` |
 | `new_tab.directory` | `~` | `~`, a path from home such as `~/dev`, an absolute Windows path, or for WSL a path that starts with `/` |
-| `notifications.enabled` | `true` | Whether to show Windows notifications |
+| `notifications.enabled` | `true` | Show app and Windows alerts. App sounds also require this setting |
+| `notifications.sound_volume` | `40` | Volume for all five sounds in Tavluk, from 0 (silent) to 100 |
+| `notifications.sound_question` | `false` | Play a sound for questions in Tavluk |
+| `notifications.sound_blocked` | `false` | Play a sound for other requests, such as approval and sign-in, in Tavluk |
+| `notifications.sound_done` | `false` | Play a sound for completions in Tavluk |
+| `notifications.sound_error` | `false` | Play a sound for errors in Tavluk |
+| `notifications.sound_message` | `false` | Play a sound for messages to you in Tavluk |
 | `notifications.agent_text` | `true` | Whether to include the [content of answers and questions](#content-of-answers-and-questions) in notifications. After you set it back to `true`, reopen the tabs that you opened while it was `false` |
 | `notifications.ai.url`, `notifications.ai.model` | None | The address and the model used to [let an AI write the notification text](#let-an-ai-write-the-notification-text). Writing both turns it on |
 | `notifications.ai.api_key_env` | None | The name of the Windows environment variable that holds the key for the service |
@@ -744,6 +834,12 @@ If you delete the whole line of an item such as tab messages or automatic update
 | `notifications.ai.options` | None | Items that are added unchanged to the request to the AI (`model`, `messages` and `stream` cannot be changed). Example: `{ reasoning_effort = "none" }` |
 | `agents.messages` | `off` | The range of [messages between agents](#messages-between-agents). `off`, `group` (same group), `all` (all tabs). When you turn it on, it works in tabs that you open after that |
 | `agents.auto_send` | `true` | Whether [an agent sends tab messages on its own](#when-an-agent-sends-on-its-own) if necessary, even when not asked. This uses usage allowance or costs money in the other tab. It takes effect in tabs that you open after that |
+| `agents.early_messages` | `false` | [Alert working Codex to important or urgent messages](#alerts-for-working-codex) in new tabs with tab messages enabled |
+| `agents.claude_scroll_speed` | `0` | [Mouse wheel speed in Claude Code](#scroll-a-conversation). `0` leaves it to the CLI. Other choices are `2`, `3` and `5` |
+| `agents.codex_scroll_speed` | `0` | [Mouse wheel speed in Codex](#scroll-a-conversation). The same choices apply |
+| `agents.settings` | `false` | Let new tabs [request settings access](#review-requests-from-agents) for user review |
+| `agents.replies` | `false` | [Reply to Claude Code questions](#reply-to-agent-questions) in Tavluk for new tabs |
+| `agents.codex_questions` | `false` | [Reply to Codex questions](#reply-to-agent-questions) asked with `ask_tavluk` in new tabs |
 | `update.auto` | `true` | Whether to check for [updates](#updates) and install them automatically |
 | `keys.<action>` | See [Change the keys](#change-the-keys) | The key of an action, or a list of keys. `""` removes the key |
 
@@ -801,6 +897,12 @@ In the settings file, each profile is one `[[profiles]]` block.
 
 Under **Run** in the **New tab** dialog, you choose only the command of a profile. The shell and the folder are the ones in the dialog.
 
+### Performance measurements
+
+If you want to capture a slowdown, open **General** in settings and choose **Start measuring** under **Performance measurements**. The sidebar shows **Recording performance** while it runs. After the slowdown, select that button to return to settings. Choose **Save measurements…** and pick a new JSON file. You can cancel the save or retry at another path while recording continues.
+
+Tavluk keeps recent timings, counts and sizes for terminal output, frame opportunities, notifications and messages in bounded memory. The export contains numerical measurements without terminal text, message contents, paths or tab names. Older measurements roll out of the buffer. **Stop and clear** discards the buffer, and exiting Tavluk also clears it. Save before stopping or exiting.
+
 ### Other files
 
 Your language choice is saved in `language.json` in the folder of the settings file. The layout of groups and tabs is saved automatically in `layout.json`, and your answers about trust and the recently opened folders in `folders.json`, also in the same folder. You do not need to edit them by hand. If `folders.json` cannot be read, Tavluk shows a warning, keeps the file under another name, and turns Git off until you trust the repositories again.
@@ -832,7 +934,7 @@ Sessions are not saved. To continue a conversation, reopen the tab and use the r
 | **Could not generate notification text** appears | Read the reason that follows it, and check **Endpoint**, **Model** and **Key** under **Notifications** in the settings, and whether the AI on your own computer is running. If the text was not ready in time, increase **Seconds to wait** |
 | The other agent for a tab message is not found. Even if an agent is running, other tabs cannot see it unless it has loaded the tool for tab messages | In a tab that you opened after turning the setting on, start the agent by typing `claude` or `codex`. With `group`, put the tabs in the same group. Codex started from a script or from a WSL shell other than bash cannot use tab messages |
 | When the hooks of Claude Code are disabled (`disableAllHooks`), it does not start automatically when a tab message arrives. A confirmation may also appear when it uses the tool for tab messages | Enable the hooks, or open the tab and enter `Check the Tavluk tab messages` |
-| Codex does not start because of an error about `-c` or `--no-daemon`, which Tavluk adds | Update Codex to 0.156.0 or later. If the error appears with a newer version, set `agent_text = false` and `messages = "off"` in the settings, and reopen the tab |
+| Codex does not start because of an error about `-c` or `--no-daemon`, which Tavluk adds | Update Codex to 0.156.0 or later. If the error persists, set `agent_text = false` under `[notifications]`. Under `[agents]`, set `messages = "off"`, `settings = false`, `codex_questions = false` and `codex_scroll_speed = 0`. Save and open a new tab. This disables those integrations |
 | An OSC 9 text that is only a number or starts with `<number>;`, and an OSC of more than 4096 bytes, do not become a notification | Send it with `tavluk-notify.exe` |
 | **Command skipped** appears. The prompt could not be detected within 5 seconds | If necessary, enter the command by hand. If this happens often, shorten the loading of your profile or the processing in `PROMPT_COMMAND` of bash |
 | When you move to `\\wsl.localhost\…` in a PowerShell tab, the folder stays at **Last known** and does not change, and Git also keeps the state of the previous folder | Open WSL repositories in a WSL tab |
