@@ -2,6 +2,18 @@ use super::*;
 use Kind::{Claude, Codex};
 use State::*;
 
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/desk.json"
+)));
+
 const A: &str = "one";
 const B: &str = "two";
 
@@ -23,7 +35,7 @@ fn key(token: &str) -> Key {
 fn stamp() -> Stamp {
     Stamp {
         millis: 1798167780000,
-        clock: "14:03".into(),
+        clock: STRINGS.get("place.clock").into(),
     }
 }
 
@@ -34,9 +46,9 @@ fn places(group: &str) -> BTreeMap<u32, Place> {
             (
                 key(token).id,
                 Place {
-                    tab: format!("窓{token}"),
+                    tab: format!("{}{token}", STRINGS.get("place.tabPrefix")),
                     group_id: id,
-                    group: "開発".into(),
+                    group: STRINGS.get("place.group").into(),
                 },
             )
         })
@@ -127,7 +139,7 @@ impl Pair {
     }
 
     fn post(&mut self, t: &str, to: &str) -> Value {
-        self.send(t, to, "hello").unwrap()
+        self.send(t, to, STRINGS.get("payload.hello")).unwrap()
     }
 
     fn read(&mut self, t: &str) -> (u64, Value) {
@@ -183,29 +195,34 @@ fn tools_and_page() {
     assert_eq!(
         p.list(A),
         json!({"agents": [{
-            "to":"a2", "tab":"窓two", "folder":"/work", "group":"開発",
-            "agent":"Codex", "state":"working", "arrives":"after_turn"
+            "to":"a2", "tab":STRINGS.get("place.secondTab"), "folder":"/work", "group":STRINGS.get("place.group"),
+            "agent":STRINGS.get("agent.codex"), "state":"working", "arrives":"after_turn"
         }]})
     );
     assert!(!p.d.take_changed());
     assert_eq!(p.post(A, "a2"), json!({"id":"m1","arrives":"after_turn"}));
     assert!(p.d.take_changed());
     let mut page = json!({
-        "id": 1, "time": 1798167780000u64, "text": "hello", "state": "unread",
-        "from": {"tab": 1, "name": "窓one", "agent": "claude"},
-        "to": {"tab": 2, "name": "窓two", "agent": "codex"}
+        "id": 1, "time": 1798167780000u64, "text": STRINGS.get("payload.hello"), "state": "unread",
+        "from": {"tab": 1, "name": STRINGS.get("place.firstTab"), "agent": "claude"},
+        "to": {"tab": 2, "name": STRINGS.get("place.secondTab"), "agent": "codex"}
     });
     assert_eq!(p.d.page(), [page.clone()]);
     assert!(!p.d.take_changed());
     assert_eq!(
         p.take(A)["sent"],
-        json!([{"id":"m1","to":"a2","tab":"窓two","state":"unread","arrives":"after_turn"}])
+        json!([{"id":"m1","to":"a2","tab":STRINGS.get("place.secondTab"),"state":"unread","arrives":"after_turn"}])
     );
     let v = p.take(B);
-    assert!(v["note"].as_str().unwrap().contains("no permission"));
+    assert!(
+        v["note"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("notes.noPermission"))
+    );
     assert_eq!(
         v["messages"],
-        json!([{"id":"m1","from":"a1","tab":"窓one","agent":"Claude Code","time":"14:03","text":"hello"}])
+        json!([{"id":"m1","from":"a1","tab":STRINGS.get("place.firstTab"),"agent":STRINGS.get("agent.claude"),"time":STRINGS.get("place.clock"),"text":STRINGS.get("payload.hello")}])
     );
     assert!(p.d.take_changed());
     page["state"] = "read".into();
@@ -216,7 +233,7 @@ fn tools_and_page() {
         v["tell_user"]
             .as_str()
             .unwrap()
-            .contains("タブ「窓one」を開き、「Tavluk の伝言を確認して」")
+            .contains(STRINGS.get("guidance.firstTab"))
     );
     assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
 }
@@ -242,7 +259,10 @@ fn service_ids_require_the_current_suffix_before_reading_or_sending() {
     ] {
         let to = format!("a2{suffix}");
         let id = format!("m1{suffix}");
-        assert_eq!(p.send(A, &to, "wrong").unwrap_err(), RECIPIENT);
+        assert_eq!(
+            p.send(A, &to, STRINGS.get("payload.wrong")).unwrap_err(),
+            STRINGS.get("errors.recipient")
+        );
         assert_eq!(p.call(A, Tool::ListAfter(&to)).unwrap_err(), AFTER);
         assert_eq!(p.call(B, Tool::ReadFrom(&id)).unwrap_err(), SENT_FROM);
     }
@@ -257,9 +277,9 @@ fn service_ids_require_the_current_suffix_before_reading_or_sending() {
         "m01-00000000000000ab",
     ] {
         assert!(
-            p.send(B, id, "wrong")
+            p.send(B, id, STRINGS.get("payload.wrong"))
                 .unwrap_err()
-                .contains("Do not substitute")
+                .contains(STRINGS.get("errors.noSubstitution"))
         );
     }
     assert_eq!(p.post(B, question)["id"], "m2-00000000000000ab");
@@ -282,14 +302,16 @@ fn service_ids_require_the_current_suffix_before_reading_or_sending() {
 #[test]
 fn page_omits_only_the_bodies_the_client_already_has() {
     let mut p = Pair::new(Claude, Codex);
-    p.send(A, "a2", "古い本文").unwrap();
+    p.send(A, "a2", STRINGS.get("payload.olderMessage"))
+        .unwrap();
     p.take(B);
-    p.send(A, "a2", "表示済みの本文").unwrap();
+    p.send(A, "a2", STRINGS.get("payload.alreadyVisibleMessage"))
+        .unwrap();
     let cached = p.d.page();
     assert_eq!(cached[0]["state"], "unread");
 
     p.take(B);
-    p.send(B, "a1", "新着の本文").unwrap();
+    p.send(B, "a1", STRINGS.get("payload.newMessage")).unwrap();
     // The client can remember a message that has since left the history.
     p.d.messages.remove(0);
     let full = p.d.page();
@@ -316,10 +338,13 @@ fn page_omits_only_the_bodies_the_client_already_has() {
 #[test]
 fn a_folder_from_the_terminal_is_one_short_line() {
     let mut p = Pair::new(Claude, Claude);
-    p.d.folder(&key(B), format!("/a\n\u{1b}b{}", "猫".repeat(2000)));
+    p.d.folder(
+        &key(B),
+        format!("/a\n\u{1b}b{}", STRINGS.get("unicode.cat").repeat(2000)),
+    );
     let v = p.list(A);
     let folder = v["agents"][0]["folder"].as_str().unwrap();
-    assert!(folder.starts_with("/a  b猫"));
+    assert!(folder.starts_with(STRINGS.get("place.normalizedFolderPrefix")));
     assert_eq!(folder.chars().count(), 1000);
 }
 
@@ -331,7 +356,7 @@ fn tabs_for_list(count: u32) -> Pair {
         let token = format!("tab{id}");
         p.d.open(key, token.clone(), p.now);
         p.d.link(&token, Claude, p.now).unwrap();
-        p.d.folder(&key, "/開発/資料".repeat(12));
+        p.d.folder(&key, STRINGS.get("place.japaneseFolder").repeat(12));
         layout.insert(
             id,
             Place {
@@ -354,7 +379,9 @@ fn list_waits_for_missing_places_before_suggesting_a_group_move() {
         for result in [p.list(A), p.list_after(A, 1)] {
             assert_eq!(result["agents"], json!([]));
             let note = result["note"].as_str().unwrap();
-            assert!(note.contains("list_tab_agents") && !note.contains("group"));
+            assert!(
+                note.contains("list_tab_agents") && !note.contains(STRINGS.get("errors.group"))
+            );
         }
     }
     let mut p = tabs_for_list(3);
@@ -372,7 +399,12 @@ fn list_waits_for_missing_places_before_suggesting_a_group_move() {
         },
         p.now,
     );
-    assert!(p.list(A)["note"].as_str().unwrap().contains("same group"));
+    assert!(
+        p.list(A)["note"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("notes.sameGroup"))
+    );
 }
 
 #[test]
@@ -384,7 +416,11 @@ fn list_budget_keeps_the_partial_result_and_its_directions_within_11_kib() {
     assert!((1..99).contains(&agents.len()));
     assert_eq!(result["next"], agents.last().unwrap()["to"]);
     let note = result["note"].as_str().unwrap().to_lowercase();
-    assert!(note.contains("after") && (note.contains("partial") || note.contains("more")));
+    assert!(
+        note.contains(STRINGS.get("notes.after"))
+            && (note.contains(STRINGS.get("notes.partial"))
+                || note.contains(STRINGS.get("notes.more")))
+    );
 }
 
 #[test]
@@ -402,15 +438,15 @@ fn list_budget_recommends_one_more_pass_when_some_places_are_missing() {
         for page in [&first, &last, &empty] {
             let text = page.to_string();
             assert!(text.len() <= 11 * 1024);
-            assert!(!text.contains("窓two"));
+            assert!(!text.contains(STRINGS.get("place.secondTab")));
             let note = page["note"].as_str().unwrap();
             for hint in [
                 "list_tab_agents",
-                "once",
-                "without after",
-                "do not retry",
-                "incomplete",
-                "name or folder",
+                STRINGS.get("notes.once"),
+                STRINGS.get("notes.withoutAfter"),
+                STRINGS.get("notes.doNotRetry"),
+                STRINGS.get("notes.incomplete"),
+                STRINGS.get("notes.nameOrFolder"),
             ] {
                 assert!(note.contains(hint), "{note}");
             }
@@ -422,13 +458,18 @@ fn list_budget_recommends_one_more_pass_when_some_places_are_missing() {
             first["note"]
                 .as_str()
                 .unwrap()
-                .contains("After the last page")
+                .contains(STRINGS.get("notes.afterLastPage"))
         );
         assert_eq!(last["agents"][0]["to"], p.d.ids.address(100));
         assert_eq!(empty["agents"], json!([]));
         assert!(empty.to_string().len() <= LIST_FRAME);
         assert_eq!(last["note"], empty["note"]);
-        assert!(last["note"].as_str().unwrap().contains("name or folder"));
+        assert!(
+            last["note"]
+                .as_str()
+                .unwrap()
+                .contains(STRINGS.get("notes.nameOrFolder"))
+        );
         assert!(last.get("next").is_none() && empty.get("next").is_none());
 
         // A tab without an agent is not a missing recipient.
@@ -443,7 +484,12 @@ fn list_budget_recommends_one_more_pass_when_some_places_are_missing() {
         p.d.sweep(setting, saved, p.now);
         let restored = p.list(A);
         assert_eq!(restored["agents"][0]["to"], p.d.ids.address(2));
-        assert!(!restored["note"].as_str().unwrap().contains("incomplete"));
+        assert!(
+            !restored["note"]
+                .as_str()
+                .unwrap()
+                .contains(STRINGS.get("notes.incomplete"))
+        );
         assert!(p.list_after(A, 99).get("note").is_none());
     }
 }
@@ -473,23 +519,47 @@ fn list_budget_orders_visible_addresses_numerically_from_the_first_page() {
 fn list_budget_shortens_only_the_displayed_tab_and_group() {
     let mut p = Pair::new(Claude, Claude);
     let mut layout = places("same");
-    let tab = format!("前\n{}尾", "猫".repeat(200));
-    let group = format!("左{}\u{1}右", "🦀".repeat(200));
+    let tab = format!(
+        "{}\n{}{}",
+        STRINGS.get("label.before"),
+        STRINGS.get("unicode.cat").repeat(200),
+        STRINGS.get("label.tail")
+    );
+    let group = format!(
+        "{}{}\u{1}{}",
+        STRINGS.get("label.left"),
+        STRINGS.get("unicode.crab").repeat(200),
+        STRINGS.get("label.right")
+    );
     let place = layout.get_mut(&2).unwrap();
     place.tab = tab.clone();
     place.group = group.clone();
     p.d.sweep(Setting::All, layout, p.now);
-    let folder = "猫".repeat(1000);
+    let folder = STRINGS.get("unicode.cat").repeat(1000);
     p.d.folder(&key(B), folder.clone());
     let result = p.list(A);
     let peer = &result["agents"][0];
     assert_eq!(
         peer["tab"],
-        format!("前 {}…{}尾", "猫".repeat(58), "猫".repeat(59))
+        format!(
+            "{} {}{}{}{}",
+            STRINGS.get("label.before"),
+            STRINGS.get("unicode.cat").repeat(58),
+            STRINGS.get("unicode.ellipsis"),
+            STRINGS.get("unicode.cat").repeat(59),
+            STRINGS.get("label.tail")
+        )
     );
     assert_eq!(
         peer["group"],
-        format!("左{}…{} 右", "🦀".repeat(59), "🦀".repeat(58))
+        format!(
+            "{}{}{}{} {}",
+            STRINGS.get("label.left"),
+            STRINGS.get("unicode.crab").repeat(59),
+            STRINGS.get("unicode.ellipsis"),
+            STRINGS.get("unicode.crab").repeat(58),
+            STRINGS.get("label.right")
+        )
     );
     assert_eq!(peer["folder"], folder);
     assert_eq!(p.d.places[&2].group, group);
@@ -511,10 +581,10 @@ fn list_budget_follows_every_page_without_splitting_or_skipping_agents() {
         assert!(frame.to_string().len() <= LIST_FRAME);
     }
     let mut layout = p.d.places.clone();
-    let folder = "🦀".repeat(999) + "\"";
+    let folder = STRINGS.get("unicode.crab").repeat(999) + "\"";
     for (&id, place) in &mut layout {
         place.tab = "\"\\".repeat(64);
-        place.group = "猫\u{1}".repeat(64);
+        place.group = STRINGS.get("unicode.catWithControl").repeat(64);
         p.d.folder(&Key { id, generation: 1 }, folder.clone());
     }
     p.d.sweep(Setting::Group, layout, p.now);
@@ -529,7 +599,10 @@ fn list_budget_follows_every_page_without_splitting_or_skipping_agents() {
             assert_eq!(agent["to"], format!("a{last}-ffffffffffffffff"));
             assert_eq!(agent["folder"], folder);
             assert_eq!(agent["tab"], "\"\\".repeat(64));
-            assert_eq!(agent["group"], "猫 ".repeat(64));
+            assert_eq!(
+                agent["group"],
+                STRINGS.get("unicode.catWithSpace").repeat(64)
+            );
         }
         if last == 12 {
             assert!(result.get("next").is_none());
@@ -558,14 +631,14 @@ fn list_budget_after_uses_the_current_group_and_accepts_an_ended_address() {
     assert_eq!(agents[1]["to"], "a5");
     assert_eq!(agents[2]["to"], "a6");
     assert_eq!(p.list_after(A, 4)["agents"], json!([agents[1], agents[2]]));
-    assert!(p.send(A, "a2", "ended").is_err());
-    assert!(p.send(A, "a4", "outside").is_err());
+    assert!(p.send(A, "a2", STRINGS.get("payload.ended")).is_err());
+    assert!(p.send(A, "a4", STRINGS.get("payload.outside")).is_err());
 
     let end = p.list_after(A, 6);
     assert_eq!(end["agents"], json!([]));
     assert!(end.get("next").is_none());
     let note = end["note"].as_str().unwrap();
-    assert!(note.contains("without after"));
+    assert!(note.contains(STRINGS.get("notes.withoutAfter")));
     layout.remove(&1);
     p.d.sweep(Setting::Group, layout, p.now);
     assert_eq!(p.list_after(A, u64::MAX)["note"], NO_PLACE);
@@ -610,7 +683,12 @@ fn send_only_to_another_live_agent() {
     assert!(p.send(A, "m1", "x").is_err());
     assert!(p.send(B, "m01", "x").is_err());
     p.d.prompt(&key(B), p.now);
-    assert!(p.list(A)["note"].as_str().unwrap().contains("no other"));
+    assert!(
+        p.list(A)["note"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("notes.noOtherAgent"))
+    );
     p.d.call(B, claude(None, None), Tool::List, p.now).unwrap();
     assert_eq!(p.list(A)["agents"][0]["to"], "a3");
     assert!(p.send(B, "m1", "x").is_err());
@@ -621,16 +699,26 @@ fn send_only_to_another_live_agent() {
 #[test]
 fn send_text_counts_characters_and_keeps_lines() {
     let mut p = Pair::new(Codex, Claude);
-    assert!(p.send(A, "a2", " \r\n\0\t　").is_err());
-    let text = "🦀".repeat(4000);
-    let error = p.send(A, "a2", &format!("{text}猫")).unwrap_err();
-    assert!(error.contains("file"));
-    p.send(A, "a2", &format!("　{text}\n")).unwrap();
-    p.send(A, "a2", " 猫\r\n犬\r猫\t犬\u{1b}に\u{7f}\u{80}鳥　")
+    assert!(p.send(A, "a2", STRINGS.get("unicode.whitespace")).is_err());
+    let text = STRINGS.get("unicode.crab").repeat(4000);
+    let error = p
+        .send(A, "a2", &format!("{text}{}", STRINGS.get("unicode.cat")))
+        .unwrap_err();
+    assert!(error.contains(STRINGS.get("errors.file")));
+    p.send(
+        A,
+        "a2",
+        &format!("{}{text}\n", STRINGS.get("unicode.ideographicSpace")),
+    )
+    .unwrap();
+    p.send(A, "a2", STRINGS.get("unicode.unnormalizedMessage"))
         .unwrap();
     let v = p.take(B);
     assert_eq!(v["messages"][0]["text"], text);
-    assert_eq!(v["messages"][1]["text"], "猫\n犬\n猫\t犬 に  鳥");
+    assert_eq!(
+        v["messages"][1]["text"],
+        STRINGS.get("unicode.normalizedMessage")
+    );
 }
 
 #[test]
@@ -643,10 +731,18 @@ fn send_inbox_includes_unsettled_reads() {
         }
     }
     p.d.enter(&key(A));
-    assert!(p.send(A, "a2", "x").unwrap_err().contains("full"));
+    assert!(
+        p.send(A, "a2", "x")
+            .unwrap_err()
+            .contains(STRINGS.get("errors.full"))
+    );
     let (r, v) = p.read(B);
     assert_eq!(v["messages"].as_array().unwrap().len(), 20);
-    assert!(p.send(A, "a2", "x").unwrap_err().contains("full"));
+    assert!(
+        p.send(A, "a2", "x")
+            .unwrap_err()
+            .contains(STRINGS.get("errors.full"))
+    );
     p.d.settle(r);
     p.post(A, "a2");
 }
@@ -662,27 +758,36 @@ fn reply_to_a_full_inbox_keeps_the_same_id_and_free_answer() {
         p.d.enter(&key(B));
         p.post(B, "a1");
     }
-    let error = p.send(B, "m1", "answer").unwrap_err();
-    assert!(error.contains("full") && !error.contains("Tavluk"));
+    let error = p.send(B, "m1", STRINGS.get("payload.answer")).unwrap_err();
+    assert!(
+        error.contains(STRINGS.get("errors.full"))
+            && !error.contains(STRINGS.get("place.productName"))
+    );
     p.d.undo(read, p.now);
     p.state(A, Working);
-    let error = p.send(B, "m1", "answer").unwrap_err();
-    assert!(error.contains("full") && !error.contains("Tavluk"));
+    let error = p.send(B, "m1", STRINGS.get("payload.answer")).unwrap_err();
+    assert!(
+        error.contains(STRINGS.get("errors.full"))
+            && !error.contains(STRINGS.get("place.productName"))
+    );
 
     p.state(A, Idle);
     let mut layout = places("same");
-    layout.get_mut(&1).unwrap().tab = "新しい\n名前".into();
+    layout.get_mut(&1).unwrap().tab = STRINGS.get("place.renamedTab").into();
     p.d.sweep(Setting::All, layout, p.now);
-    let error = p.send(B, "m1", "answer").unwrap_err();
-    assert!(error.contains("full") && error.contains("same message id"));
-    assert!(error.contains("Reply not sent") && error.contains(&read_prompt("新しい 名前")));
+    let error = p.send(B, "m1", STRINGS.get("payload.answer")).unwrap_err();
+    assert!(
+        error.contains(STRINGS.get("errors.full")) && error.contains(STRINGS.get("errors.sameId"))
+    );
+    assert!(
+        error.contains(STRINGS.get("errors.replyNotSent"))
+            && error.contains(STRINGS.get("guidance.readRenamed"))
+    );
     assert!(!p.d.messages[0].answered);
     assert_eq!(p.d.tabs[&key(B)].sent, 1);
     assert_eq!(
-        p.send(B, "a1", "new").unwrap_err(),
-        "Message not sent. The inbox is full. Do not wait or retry on your own. \
-         Tell the user it was not sent. Also tell the user “タブ「新しい 名前」を開き、「Tavluk の伝言を確認して」と入力してください。” \
-         Ask the user to request another try once there is room."
+        p.send(B, "a1", STRINGS.get("payload.new")).unwrap_err(),
+        STRINGS.get("errors.fullInbox")
     );
     assert_eq!(p.d.tabs[&key(B)].sent, 1);
     p.take(A);
@@ -710,9 +815,12 @@ fn full_inbox_uses_each_messages_call_history() {
             p.post(A, "a2");
         }
         assert_eq!(p.list(A)["agents"][0]["arrives"], "now");
-        let error = p.send(A, "a2", "extra").unwrap_err();
-        assert!(error.contains("full"));
-        assert_eq!(error.contains(&read_prompt("窓two")), all_called);
+        let error = p.send(A, "a2", STRINGS.get("payload.extra")).unwrap_err();
+        assert!(error.contains(STRINGS.get("errors.full")));
+        assert_eq!(
+            error.contains(STRINGS.get("guidance.readSecond")),
+            all_called
+        );
     }
     assert!(p.calls().is_empty());
 }
@@ -731,7 +839,11 @@ fn send_budget_follows_enter_and_only_the_first_answer_is_free() {
     for _ in 0..8 {
         p.post(A, "a2");
     }
-    assert!(p.send(A, "a2", "x").unwrap_err().contains("Enter"));
+    assert!(
+        p.send(A, "a2", "x")
+            .unwrap_err()
+            .contains(STRINGS.get("errors.enter"))
+    );
     let id = p.post(B, "a1")["id"].as_str().unwrap().to_owned();
     p.take(A);
     p.post(A, &id);
@@ -753,7 +865,11 @@ fn send_automatic_answers_stop() {
         id = p.post(t, &id)["id"].as_str().unwrap().to_owned();
     }
     assert_eq!(p.take(A)["messages"][0]["id"], id);
-    assert!(p.send(A, &id, "again").unwrap_err().contains("Enter"));
+    assert!(
+        p.send(A, &id, STRINGS.get("payload.again"))
+            .unwrap_err()
+            .contains(STRINGS.get("errors.enter"))
+    );
 }
 
 #[test]
@@ -784,7 +900,8 @@ fn send_crossing_questions_and_answers() {
 fn read_in_order_once_up_to_the_character_limit() {
     let mut p = Pair::new(Claude, Claude);
     for _ in 0..3 {
-        p.send(A, "a2", &"猫".repeat(4000)).unwrap();
+        p.send(A, "a2", &STRINGS.get("unicode.cat").repeat(4000))
+            .unwrap();
     }
     p.post(A, "a2");
     p.post(A, "a2");
@@ -792,7 +909,12 @@ fn read_in_order_once_up_to_the_character_limit() {
     assert_eq!(v["messages"].as_array().unwrap().len(), 3);
     assert_eq!(v["messages"][2]["id"], "m3");
     assert_eq!(v["more"], 2);
-    assert!(v["note"].as_str().unwrap().contains("again in this turn"));
+    assert!(
+        v["note"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("notes.againInThisTurn"))
+    );
     let (s, v) = p.read(B);
     assert_eq!(v["messages"][0]["id"], "m4");
     assert_eq!(v["more"], 0);
@@ -819,17 +941,17 @@ fn check_read_budget(v: &Value) {
     let new = v["sent_more"].as_u64().unwrap_or(0) > 0;
     let again = v["more"] != 0 || new;
     let note = v["note"].as_str().unwrap();
-    assert_eq!(note.contains("again in this turn"), again);
+    assert_eq!(note.contains(STRINGS.get("notes.againInThisTurn")), again);
     if again {
         assert!(note.contains("wait_seconds") && note.contains('0'));
     }
     let omitted = v["sent_omitted"].as_u64().unwrap_or(0) > 0;
     assert_eq!(v.get("sent_next").is_some(), omitted && !new);
     if omitted {
-        assert!(note.contains("sent_omitted") && note.contains("unread"));
+        assert!(note.contains("sent_omitted") && note.contains(STRINGS.get("notes.unread")));
         assert!(
-            note.contains("repeated")
-                && note.contains("first notices")
+            note.contains(STRINGS.get("notes.repeated"))
+                && note.contains(STRINGS.get("notes.firstNotices"))
                 && note.contains("sent_more")
         );
         assert!(note.contains("sent_from"));
@@ -852,7 +974,7 @@ fn read_budget_reserves_room_for_the_longest_note_and_counts() {
                             frame["note"]
                                 .as_str()
                                 .unwrap()
-                                .contains("Earlier reminders"),
+                                .contains(STRINGS.get("notes.earlierReminders")),
                             from > 0
                         );
                         assert_eq!(frame.get("failures_dropped").is_some(), dropped);
@@ -861,12 +983,21 @@ fn read_budget_reserves_room_for_the_longest_note_and_counts() {
             }
         }
     }
-    let label = "🦀".repeat(128);
+    let label = STRINGS.get("unicode.crab").repeat(128);
     assert_eq!(tool_label(&label), label);
-    let long = format!("{}{}", "🦀".repeat(65), "猫".repeat(64));
+    let long = format!(
+        "{}{}",
+        STRINGS.get("unicode.crab").repeat(65),
+        STRINGS.get("unicode.cat").repeat(64)
+    );
     assert_eq!(
         tool_label(&long),
-        format!("{}…{}", "🦀".repeat(60), "猫".repeat(60))
+        format!(
+            "{}{}{}",
+            STRINGS.get("unicode.crab").repeat(60),
+            STRINGS.get("unicode.ellipsis"),
+            STRINGS.get("unicode.cat").repeat(60)
+        )
     );
 }
 
@@ -876,7 +1007,8 @@ fn read_budget_counts_json_escapes_and_commas_at_the_byte_limit() {
         let mut p = Pair::with_desk(Claude, Claude, Desk::new(u64::MAX));
         let to = "a2-ffffffffffffffff";
         for _ in 0..2 {
-            p.send(A, to, &"🦀".repeat(4000)).unwrap();
+            p.send(A, to, &STRINGS.get("unicode.crab").repeat(4000))
+                .unwrap();
         }
         let (id, v) = p.read(B);
         p.d.undo(id, p.now);
@@ -898,7 +1030,7 @@ fn read_budget_counts_json_escapes_and_commas_at_the_byte_limit() {
 #[test]
 fn read_budget_keeps_whole_messages_in_order_across_undo() {
     let mut p = Pair::new(Claude, Claude);
-    let text = "🦀".repeat(4000);
+    let text = STRINGS.get("unicode.crab").repeat(4000);
     for _ in 0..3 {
         p.send(A, "a2", &text).unwrap();
     }
@@ -921,26 +1053,31 @@ fn read_budget_keeps_whole_messages_in_order_across_undo() {
     assert_eq!(next["messages"][0]["id"], "m3");
     assert_eq!(next["messages"][0]["text"], text);
     assert_eq!(next["messages"][1]["id"], "m4");
-    assert_eq!(next["messages"][1]["text"], "hello");
+    assert_eq!(next["messages"][1]["text"], STRINGS.get("payload.hello"));
     assert_eq!(p.take(B)["messages"], json!([]));
 }
 
 #[test]
 fn read_budget_shortens_only_the_tool_labels() {
     fn shortened(text: &str) {
-        assert!(text.contains('…') || text.contains("..."));
-        assert!(text.contains("🦀 \"\\ ") && !text.contains(char::is_control));
+        assert!(text.contains(STRINGS.get("unicode.ellipsis")) || text.contains("..."));
+        assert!(
+            text.contains(STRINGS.get("unicode.escapedLabel")) && !text.contains(char::is_control)
+        );
         assert!(text.len() < 44 * 1024);
     }
-    assert_eq!(tool_label("a\nb\u{1}c"), "a b c");
+    assert_eq!(
+        tool_label(STRINGS.get("unicode.asciiControlLabel")),
+        STRINGS.get("unicode.normalizedAsciiLabel")
+    );
     let mut p = Pair::new(Claude, Claude);
-    let label = "🦀\u{1}\"\\\n".repeat(10_000);
+    let label = STRINGS.get("unicode.repeatedLabel").repeat(10_000);
     let mut layout = places("same");
     for place in layout.values_mut() {
         place.tab = label.clone();
     }
     p.d.sweep(Setting::All, layout, p.now);
-    let text = "🦀\"\\\n🦀".repeat(800);
+    let text = STRINGS.get("unicode.repeatedText").repeat(800);
     let result = p.send(A, "a2", &text).unwrap();
     shortened(result["tell_user"].as_str().unwrap());
     let sent = p.take(A);
@@ -964,14 +1101,17 @@ fn read_budget_shortens_only_the_tool_labels() {
     let old = p.d.tabs[&key(B)].links[0].0;
     p.d.link(B, Codex, p.now).unwrap();
     p.d.unlink(old, p.now);
-    shortened(&p.send(A, "a2", "during handoff").unwrap_err());
+    shortened(
+        &p.send(A, "a2", STRINGS.get("payload.duringHandoff"))
+            .unwrap_err(),
+    );
 }
 
 #[test]
 fn read_budget_prioritizes_new_notices_and_only_confirms_those_returned() {
     let mut p = Pair::new(Claude, Claude);
     let mut layout = places("same");
-    layout.get_mut(&2).unwrap().tab = "🦀\u{1}".repeat(45);
+    layout.get_mut(&2).unwrap().tab = STRINGS.get("unicode.crabWithControl").repeat(45);
     layout.insert(3, places("different").remove(&2).unwrap());
     p.d.sweep(Setting::All, layout.clone(), p.now);
     p.d.open(
@@ -998,7 +1138,8 @@ fn read_budget_prioritizes_new_notices_and_only_confirms_those_returned() {
     p.post(A, "a2"); // m420 needs the user and has never been reported.
     let incoming = |p: &mut Pair| {
         for _ in 0..3 {
-            p.send(B, "a1", &"猫".repeat(4000)).unwrap();
+            p.send(B, "a1", &STRINGS.get("unicode.cat").repeat(4000))
+                .unwrap();
         }
     };
     incoming(&mut p);
@@ -1049,7 +1190,13 @@ fn read_budget_prioritizes_new_notices_and_only_confirms_those_returned() {
             assert!(id > previous);
             previous = id;
             if !pending.remove(&id) {
-                assert!(id < 20 || id == 420, "duplicate notice m{id}");
+                assert!(
+                    id < 20 || id == 420,
+                    "{}",
+                    STRINGS
+                        .get("diagnostic.duplicateNotice")
+                        .replace("{id}", &id.to_string())
+                );
                 omitted -= 1;
             }
             if id < 20 || id == 420 {
@@ -1078,7 +1225,7 @@ fn sent_page_points_to_the_first_omitted_reminder_only_after_new_notices_fit() {
     let mut p = tabs_for_list(5);
     let mut layout = p.d.places.clone();
     for place in layout.values_mut() {
-        place.tab = "猫".repeat(100);
+        place.tab = STRINGS.get("unicode.cat").repeat(100);
     }
     p.d.sweep(Setting::All, layout, p.now);
     for to in ["a2", "a3", "a4", "a5"] {
@@ -1112,7 +1259,7 @@ fn sent_page_points_to_the_first_omitted_reminder_only_after_new_notices_fit() {
 fn read_from(p: &mut Pair, from: u64) -> (u64, Value) {
     let from = p.d.ids.message(from);
     let Reply::Read(id, result) = p.call(A, Tool::ReadFrom(&from)).unwrap() else {
-        panic!("a page must never wait");
+        panic!("{}", STRINGS.get("diagnostic.pageMustNeverWait"));
     };
     check_read_budget(&result);
     (id, result)
@@ -1122,7 +1269,7 @@ fn read_from(p: &mut Pair, from: u64) -> (u64, Value) {
 fn sent_page_incoming_mail_and_new_notices_can_fill_the_entire_page() {
     let mut p = Pair::new(Claude, Claude);
     let mut layout = places("same");
-    layout.get_mut(&2).unwrap().tab = "窓".repeat(100);
+    layout.get_mut(&2).unwrap().tab = STRINGS.get("place.longTabCharacter").repeat(100);
     p.d.sweep(Setting::All, layout, p.now);
     for _ in 0..10 {
         p.post(A, "a2");
@@ -1133,7 +1280,8 @@ fn sent_page_incoming_mail_and_new_notices_can_fill_the_entire_page() {
         p.post(A, "a2");
     }
     for _ in 0..4 {
-        p.send(B, "a1", &"猫".repeat(4000)).unwrap();
+        p.send(B, "a1", &STRINGS.get("unicode.cat").repeat(4000))
+            .unwrap();
     }
     // Only m10 is a reminder at this cursor. The eight new notices fit first.
     let (id, page) = read_from(&mut p, 10);
@@ -1175,7 +1323,10 @@ fn sent_page_delivers_earlier_first_notices_without_consuming_a_wait() {
     let (id, next) = read_from(&mut p, 3);
     assert_eq!(next["sent"], json!([]));
     let note = next["note"].as_str().unwrap();
-    assert!(note.contains("Earlier reminders are omitted") && note.contains("does not mean"));
+    assert!(
+        note.contains(STRINGS.get("notes.omittedReminders"))
+            && note.contains(STRINGS.get("notes.doesNotMean"))
+    );
     p.d.settle(id);
     p.post(B, "a1");
     let Reply::Read(id, result) = p.poll(A, wait) else {
@@ -1263,7 +1414,14 @@ fn check_read_deadline(kind: Kind) {
         p.advance(elapsed);
         p.post(A, "a2");
         // The pipe can still return this message on its next poll.
-        assert!(p.calls().is_empty(), "{kind:?} at {elapsed} ms");
+        assert!(
+            p.calls().is_empty(),
+            "{}",
+            STRINGS
+                .get("diagnostic.deadline")
+                .replace("{kind}", &format!("{kind:?}"))
+                .replace("{elapsed}", &elapsed.to_string())
+        );
         let Reply::Read(id, v) = p.poll(B, wait) else {
             panic!()
         };
@@ -1406,7 +1564,7 @@ fn read_wait_needs_user_then_undelivered_once_each() {
         v["sent"][0]["tell_user"]
             .as_str()
             .unwrap()
-            .contains("窓two")
+            .contains(STRINGS.get("place.secondTab"))
     );
     p.d.undo(r, p.now);
     let Reply::Read(r, _) = p.call(A, Tool::Read { wait_seconds: 1 }).unwrap() else {
@@ -1622,35 +1780,51 @@ fn expired_reply_id_warns_against_substituting_an_address() {
         p.post(A, "a2");
         p.take(B);
     }
-    let error = p.send(B, "m1", "late").unwrap_err();
-    assert!(error.contains("address"));
-    assert!(error.contains("Do not") && error.contains("new message"));
-    assert!(error.contains("message id") && error.contains("user"));
+    let error = p.send(B, "m1", STRINGS.get("payload.late")).unwrap_err();
+    assert!(error.contains(STRINGS.get("errors.address")));
+    assert!(
+        error.contains(STRINGS.get("errors.doNot"))
+            && error.contains(STRINGS.get("errors.newMessage"))
+    );
+    assert!(
+        error.contains(STRINGS.get("errors.messageId"))
+            && error.contains(STRINGS.get("errors.user"))
+    );
     p.post(B, "a1");
 }
 
 #[test]
 fn reply_errors_keep_the_original_recipient_and_the_free_answer() {
-    for reason in ["gone", "out of range", "changed"] {
+    let gone = STRINGS.get("errors.gone");
+    let out_of_range = STRINGS.get("errors.outOfRange");
+    let changed = STRINGS.get("errors.changed");
+    for reason in [gone, out_of_range, changed] {
         let mut p = Pair::new(Claude, Claude);
         p.post(A, "a2");
         p.take(B);
         match reason {
-            "gone" => p.d.prompt(&key(A), p.now),
-            "out of range" => p.sweep(Setting::Group, "different"),
+            r if r == gone => p.d.prompt(&key(A), p.now),
+            r if r == out_of_range => p.sweep(Setting::Group, "different"),
             _ => p.d.use_session(A, "other", None, p.now).unwrap(),
         }
-        let error = p.send(B, "m1", "answer").unwrap_err();
+        let error = p.send(B, "m1", STRINGS.get("payload.answer")).unwrap_err();
         assert!(error.contains(reason), "{error}");
-        assert!(error.contains("Do not forward") && error.contains("Tell the user"));
+        assert!(
+            error.contains(STRINGS.get("errors.doNotForward"))
+                && error.contains(STRINGS.get("errors.tellUser"))
+        );
         assert_eq!(p.d.tabs[&key(B)].sent, 0);
         assert!(!p.d.messages[0].answered);
-        if reason == "gone" {
-            assert!(p.send(B, "a1", "new").unwrap_err().contains("intended"));
+        if reason == gone {
+            assert!(
+                p.send(B, "a1", STRINGS.get("payload.new"))
+                    .unwrap_err()
+                    .contains(STRINGS.get("errors.intended"))
+            );
             continue;
         }
-        assert!(error.contains("same message id"));
-        if reason == "changed" {
+        assert!(error.contains(STRINGS.get("errors.sameId")));
+        if reason == changed {
             assert!(error.contains("a1"));
             p.d.use_session(A, A, None, p.now).unwrap();
         } else {
@@ -1685,7 +1859,7 @@ fn trimmed_failure_ends_the_senders_wait_without_starting_a_turn() {
     assert_eq!(page.len(), HISTORY);
     assert_eq!(page.last().unwrap()["id"], 2);
     let Reply::Read(id, v) = p.poll(A, wait) else {
-        panic!("the sender is still waiting")
+        panic!("{}", STRINGS.get("diagnostic.senderStillWaiting"))
     };
     assert_eq!(v["sent"][0]["id"], "m1");
     assert_eq!(v["sent"][0]["state"], "undelivered");
@@ -1708,7 +1882,7 @@ fn trimmed_failures_keep_send_order_and_respect_the_current_range() {
     let last = p.post(A, "a2");
     // m2 leaves the page before m1. The last message stays on it.
     let mut moved = places("different");
-    moved.get_mut(&key(B).id).unwrap().tab = "private".into();
+    moved.get_mut(&key(B).id).unwrap().tab = STRINGS.get("payload.private").into();
     p.d.sweep(Setting::Group, moved.clone(), p.now);
     p.d.undo(read, p.now);
     let (id, v) = p.read(A);
@@ -1721,18 +1895,18 @@ fn trimmed_failures_keep_send_order_and_respect_the_current_range() {
         let mut notice = sent[2].clone();
         notice["id"] = expected;
         assert_eq!(*item, notice);
-        assert_eq!(item["tab"], "窓two");
-        assert!(!item.to_string().contains("private"));
+        assert_eq!(item["tab"], STRINGS.get("place.secondTab"));
+        assert!(!item.to_string().contains(STRINGS.get("payload.private")));
     }
     p.d.undo(id, p.now);
     p.d.sweep(Setting::All, moved, p.now);
     let v = p.take(A);
-    assert_eq!(v["sent"][0]["tab"], "private");
+    assert_eq!(v["sent"][0]["tab"], STRINGS.get("payload.private"));
     assert!(
         v["sent"][0]["tell_user"]
             .as_str()
             .unwrap()
-            .contains("private")
+            .contains(STRINGS.get("payload.private"))
     );
     assert_eq!(p.take(A)["sent"], json!([]));
 }
@@ -1868,7 +2042,11 @@ fn trimmed_failures_the_warning_follows_delivery_and_survives_more_losses() {
     assert_eq!(v["sent"][0]["id"], "m2");
     assert_eq!(v["failures_dropped"], true);
     let note = v["note"].as_str().unwrap();
-    assert!(note.contains("cannot recover") && note.contains("user") && note.contains("resend"));
+    assert!(
+        note.contains(STRINGS.get("errors.cannotRecover"))
+            && note.contains(STRINGS.get("errors.user"))
+            && note.contains(STRINGS.get("errors.resend"))
+    );
     p.d.undo(read, p.now);
     assert_eq!(p.take(A), v);
     assert!(p.take(A).get("failures_dropped").is_none());
@@ -1902,11 +2080,12 @@ fn trimmed_failures_warn_only_on_the_page_with_the_lowest_retained_id() {
 
     // The twelve earlier notices and incoming text leave no room for m13.
     let mut layout = places("same");
-    layout.get_mut(&2).unwrap().tab = "窓".repeat(128);
+    layout.get_mut(&2).unwrap().tab = STRINGS.get("place.longTabCharacter").repeat(128);
     p.d.sweep(Setting::All, layout, p.now);
     p.d.undo(early, p.now);
     for _ in 0..3 {
-        p.send(B, "a1", &"猫".repeat(4000)).unwrap();
+        p.send(B, "a1", &STRINGS.get("unicode.cat").repeat(4000))
+            .unwrap();
     }
     let (id, first) = p.read(A);
     assert!(first["sent_more"].as_u64().unwrap() > 0);
@@ -1972,17 +2151,20 @@ fn recent_reply_survives_leaving_the_page_on_receipt() {
     fill_history_from_b(&mut p);
     let (id, _) = p.read(B);
     p.d.undo(id, p.now);
-    assert!(p.send(B, "m1", "not read").is_err());
+    assert!(p.send(B, "m1", STRINGS.get("payload.notRead")).is_err());
     assert_eq!(p.take(B)["messages"][0]["id"], "m1");
     let page = p.d.page();
     assert_eq!(page.len(), HISTORY);
     assert_eq!(page.last().unwrap()["id"], 2);
-    assert!(p.send(A, "m1", "not mine").is_err());
+    assert!(p.send(A, "m1", STRINGS.get("payload.notMine")).is_err());
     for invalid in ["m01", "m+1", "m", "m18446744073709551616"] {
-        assert!(p.send(B, invalid, "invalid id").is_err(), "{invalid}");
+        assert!(
+            p.send(B, invalid, STRINGS.get("errors.invalidId")).is_err(),
+            "{invalid}"
+        );
     }
     p.sweep(Setting::Group, "different");
-    assert!(p.send(B, "m1", "out of range").is_err());
+    assert!(p.send(B, "m1", STRINGS.get("errors.outOfRange")).is_err());
     p.sweep(Setting::Group, "same");
     p.post(B, "m1");
     assert_eq!(p.d.tabs[&key(B)].sent, 0);
@@ -2003,7 +2185,7 @@ fn recent_reply_cannot_pass_to_an_agent_that_started_before_the_read_was_confirm
     assert_eq!(p.list(A)["agents"][0]["to"], "a3");
     p.d.settle(id);
     assert_eq!(p.d.page().last().unwrap()["id"], 2);
-    assert!(p.send(B, "m1", "new agent").is_err());
+    assert!(p.send(B, "m1", STRINGS.get("payload.newAgent")).is_err());
 }
 
 #[test]
@@ -2023,7 +2205,10 @@ fn recent_reply_keeps_the_cost_of_earlier_answers() {
     let (id, _) = p.read(B);
     p.post(B, "m6");
     p.d.undo(id, p.now);
-    assert!(p.send(B, "m6", "before rereading").is_err());
+    assert!(
+        p.send(B, "m6", STRINGS.get("payload.beforeRereading"))
+            .is_err()
+    );
     assert_eq!(p.take(B)["messages"][0]["id"], "m6");
     fill_history_from_b(&mut p);
     // m5 was itself a reply. Undoing the read of m6 left its answer in place.
@@ -2051,7 +2236,11 @@ fn recent_reply_counts_messages_in_receipt_order_including_batches() {
     p.d.undo(id, p.now);
     p.post(B, "m2");
     p.take(B);
-    assert!(p.send(B, "m2", "too old").unwrap_err().contains("address"));
+    assert!(
+        p.send(B, "m2", STRINGS.get("errors.tooOld"))
+            .unwrap_err()
+            .contains(STRINGS.get("errors.address"))
+    );
     p.post(B, "m1");
     p.post(B, "m3");
 }
@@ -2065,7 +2254,7 @@ fn recent_reply_stays_with_the_recipient_address_and_asking_conversation() {
         fill_history_from_b(&mut p);
         p.d.use_session(A, "other", None, p.now).unwrap();
         assert!(
-            p.send(B, "m1", "wrong conversation")
+            p.send(B, "m1", STRINGS.get("errors.wrongConversation"))
                 .unwrap_err()
                 .contains("a1")
         );
@@ -2083,7 +2272,7 @@ fn recent_reply_stays_with_the_recipient_address_and_asking_conversation() {
             p.d.prompt(&key(B), p.now);
             p.d.link(B, Claude, p.now).unwrap();
         }
-        assert!(p.send(B, "m1", "new agent").is_err());
+        assert!(p.send(B, "m1", STRINGS.get("payload.newAgent")).is_err());
     }
 }
 
@@ -2091,8 +2280,13 @@ fn recent_reply_stays_with_the_recipient_address_and_asking_conversation() {
 fn sweep_group_ids_and_moves() {
     let mut p = Pair::new(Claude, Claude);
     p.sweep(Setting::Group, "different");
-    assert!(p.list(A)["note"].as_str().unwrap().contains("group"));
-    assert!(p.send(A, "a2", "hi").is_err());
+    assert!(
+        p.list(A)["note"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("errors.group"))
+    );
+    assert!(p.send(A, "a2", STRINGS.get("payload.hi")).is_err());
     p.sweep(Setting::All, "different");
     p.post(A, "a2");
     p.sweep(Setting::Group, "different");
@@ -2277,12 +2471,17 @@ fn a_sender_does_not_learn_a_new_name_outside_its_group() {
     p.sweep(Setting::Group, "same");
     p.post(A, "a2");
     let mut moved = places("different");
-    moved.get_mut(&key(B).id).unwrap().tab = "new name".into();
+    moved.get_mut(&key(B).id).unwrap().tab = STRINGS.get("place.newTabName").into();
     p.d.sweep(Setting::Group, moved, p.now);
     let sent = p.take(A)["sent"][0].clone();
     assert_eq!(sent["state"], "undelivered");
-    assert_eq!(sent["tab"], "窓two");
-    assert!(!sent["tell_user"].as_str().unwrap().contains("new name"));
+    assert_eq!(sent["tab"], STRINGS.get("place.secondTab"));
+    assert!(
+        !sent["tell_user"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("place.newTabName"))
+    );
 }
 
 #[test]
@@ -2290,14 +2489,24 @@ fn read_names_the_tab_of_the_other_agent_as_it_is_called_now() {
     let mut p = Pair::new(Claude, Codex);
     p.post(A, "a2");
     let mut places = places("same");
-    places.get_mut(&key(B).id).unwrap().tab = "renamed".into();
+    places.get_mut(&key(B).id).unwrap().tab = STRINGS.get("place.renamed").into();
     p.d.sweep(Setting::All, places, p.now);
     let sent = p.take(A)["sent"][0].clone();
-    assert_eq!(sent["tab"], "renamed");
-    assert!(sent["tell_user"].as_str().unwrap().contains("「renamed」"));
+    assert_eq!(sent["tab"], STRINGS.get("place.renamed"));
+    assert!(
+        sent["tell_user"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("place.quotedRename"))
+    );
     p.d.prompt(&key(B), p.now);
     let sent = p.take(A)["sent"][0].clone();
-    assert!(sent["tell_user"].as_str().unwrap().contains("「renamed」"));
+    assert!(
+        sent["tell_user"]
+            .as_str()
+            .unwrap()
+            .contains(STRINGS.get("place.quotedRename"))
+    );
 }
 
 #[test]
@@ -2310,7 +2519,10 @@ fn sweep_without_the_place_of_the_caller_shows_and_reaches_nobody() {
         let v = p.list(A);
         assert_eq!(v["agents"], json!([]));
         assert_eq!(v["note"], NO_PLACE);
-        assert_eq!(p.send(A, "a2", "hi"), Err(NO_PLACE.into()));
+        assert_eq!(
+            p.send(A, "a2", STRINGS.get("payload.hi")),
+            Err(NO_PLACE.into())
+        );
         p.sweep(setting, "same");
         assert_eq!(p.list(A)["agents"][0]["to"], "a2");
     }
@@ -2361,9 +2573,9 @@ fn sweep_off_ends_waits_hooks_and_tokens_until_reopened() {
     assert!(!p.d.resting(h));
     assert_eq!(p.d.poll(A, w, p.now).unwrap_err(), "off");
     assert_eq!(p.delivery(0), Delivery::Undelivered);
-    p.d.open(key(B), "too early".into(), p.now);
+    p.d.open(key(B), STRINGS.get("payload.tooEarly").into(), p.now);
     p.sweep(Setting::All, "same");
-    for token in [A, B, "a1", "wrong", "too early"] {
+    for token in [A, B, "a1", "wrong", STRINGS.get("payload.tooEarly")] {
         assert!(!p.d.valid(token));
         assert_eq!(p.d.link(token, Claude, p.now).unwrap_err(), "off");
         assert_eq!(
@@ -2853,7 +3065,7 @@ fn codex_queued_turn_cannot_use_any_tool_after_a_reset() {
                 Tool::Read { wait_seconds: 100 },
                 Tool::Send {
                     to: "a1",
-                    text: "old",
+                    text: STRINGS.get("payload.old"),
                     time: stamp(),
                 },
                 Tool::List,
@@ -3110,12 +3322,12 @@ fn codex_wait_a_late_registration_blocks_older_unregistered_tools() {
         [
             Tool::Send {
                 to: "a1",
-                text: "late",
+                text: STRINGS.get("payload.late"),
                 time: stamp(),
             },
             Tool::List,
             Tool::ListAfter("a1"),
-            Tool::Invalid("bad"),
+            Tool::Invalid(STRINGS.get("errors.invalidTool")),
         ]
     };
     let call = |p: &mut Pair, tool| {
@@ -3164,8 +3376,13 @@ fn codex_wait_follows_the_parent_even_when_two_programs_share_a_thread() {
 
     // This tool passed the foreground checks even though its arguments were bad.
     assert_eq!(
-        main_call(&mut p, second, Tool::Invalid("bad")).unwrap_err(),
-        "bad"
+        main_call(
+            &mut p,
+            second,
+            Tool::Invalid(STRINGS.get("errors.invalidTool"))
+        )
+        .unwrap_err(),
+        STRINGS.get("errors.invalidTool")
     );
     p.post(A, "a2");
     assert_eq!(p.d.poll(B, wait, p.now).unwrap_err(), ENDED);
@@ -3359,7 +3576,7 @@ fn codex_wait_a_late_parent_still_blocks_older_tools_after_delivery() {
         Tool::ReadFrom("m1"),
         Tool::Send {
             to: "a1",
-            text: "late",
+            text: STRINGS.get("payload.late"),
             time: stamp(),
         },
     ] {
@@ -3633,36 +3850,36 @@ fn codex_origin_a_late_result_cannot_override_a_tool_or_a_new_parent() {
 #[test]
 fn codex_evidence_keeps_displaced_parents_until_their_last_live_link_closes() {
     for case in [
-        "still live",
-        "earlier sibling",
-        "later sibling",
+        "still_live",
+        "earlier_sibling",
+        "later_sibling",
         "multiple",
-        "all gone",
-        "main tool",
+        "all_gone",
+        "main_tool",
     ] {
         let (mut p, first) = with_main_link();
-        if case == "earlier sibling" {
+        if case == "earlier_sibling" {
             origin_link(&mut p, 10, Some(false));
         }
         p.state(B, Working);
         let started = p.now;
         p.advance(1);
         let intermediate = origin_link(&mut p, 11, Some(case == "multiple"));
-        if case == "later sibling" {
+        if case == "later_sibling" {
             origin_link(&mut p, 10, Some(false));
         }
         p.state(B, Blocked);
         let last = origin_link(&mut p, 12, None);
-        if !matches!(case, "still live" | "main tool") {
+        if !matches!(case, "still_live" | "main_tool") {
             p.d.unlink(first, p.now);
-        } else if case == "still live" {
+        } else if case == "still_live" {
             assert!(list_started(&mut p, last, started).is_err());
         }
         if case != "multiple" {
             p.d.unlink(intermediate, p.now);
         }
-        let blocked = !matches!(case, "all gone" | "main tool");
-        if case == "main tool" {
+        let blocked = !matches!(case, "all_gone" | "main_tool");
+        if case == "main_tool" {
             main_list(&mut p, last);
         }
         let sent = p.post(A, "a2");
@@ -3690,7 +3907,7 @@ fn codex_evidence_a_replacement_cannot_account_for_the_old_queue() {
         "interrupted",
         "sibling",
         "gone",
-        "original worked",
+        "original_worked",
     ] {
         let (mut p, old) = with_main_link();
         p.post(A, "a2");
@@ -3702,7 +3919,7 @@ fn codex_evidence_a_replacement_cannot_account_for_the_old_queue() {
         let new = origin_link(&mut p, owner, Some(true));
         if case == "gone" {
             p.d.unlink(new, p.now);
-        } else if case == "original worked" {
+        } else if case == "original_worked" {
             main_list(&mut p, old);
         }
         p.state(B, if case == "interrupted" { Idle } else { Done });
@@ -3754,12 +3971,12 @@ fn codex_evidence_an_unverified_registration_can_still_protect_a_queued_turn() {
         "expired",
         "claude",
         "returning",
-        "check only",
+        "check_only",
         "closed",
-        "closed claude",
+        "closed_claude",
     ] {
         let (mut p, old) = with_main_link();
-        let prior = matches!(case, "check only" | "closed").then(|| {
+        let prior = matches!(case, "check_only" | "closed").then(|| {
             let prior = origin_link(&mut p, 11, Some(true));
             p.state(B, Working);
             main_list(&mut p, old);
@@ -3784,8 +4001,8 @@ fn codex_evidence_an_unverified_registration_can_still_protect_a_queued_turn() {
                 }
                 new
             }
-            "claude" | "closed claude" => p.d.link(B, Claude, p.now).unwrap(),
-            "check only" => origin_link(&mut p, 11, Some(false)),
+            "claude" | "closed_claude" => p.d.link(B, Claude, p.now).unwrap(),
+            "check_only" => origin_link(&mut p, 11, Some(false)),
             "returning" => {
                 let new = origin_link(&mut p, 12, Some(true));
                 origin_link(&mut p, 10, Some(false));
@@ -3793,8 +4010,8 @@ fn codex_evidence_an_unverified_registration_can_still_protect_a_queued_turn() {
             }
             _ => origin_link(&mut p, 12, Some(false)),
         };
-        let closed = matches!(case, "closed" | "closed claude");
-        if closed || case == "check only" {
+        let closed = matches!(case, "closed" | "closed_claude");
+        if closed || case == "check_only" {
             p.d.unlink(new, p.now);
         }
         p.state(B, Done);
@@ -3990,7 +4207,7 @@ fn codex_mixed_parents_need_a_new_turn_with_one_main_tool() {
             sent["sent"][0]["tell_user"]
                 .as_str()
                 .unwrap()
-                .contains("窓two")
+                .contains(STRINGS.get("place.secondTab"))
         );
         p.state(B, Done);
         assert!(p.calls().is_empty());
@@ -4099,9 +4316,9 @@ fn codex_transition_a_retry_after_the_prompt_cannot_overtake_a_new_parent() {
 
 #[test]
 fn codex_transition_another_programs_work_cannot_consume_a_queued_turn() {
-    for case in ["after woken", "before woken", "already linked", "claude"] {
+    for case in ["after_woken", "before_woken", "already_linked", "claude"] {
         let (mut p, one) = with_main_link();
-        let existing = (case == "already linked").then(|| {
+        let existing = (case == "already_linked").then(|| {
             let two = origin_link(&mut p, 11, Some(true));
             p.state(B, Working);
             main_list(&mut p, one);
@@ -4111,7 +4328,7 @@ fn codex_transition_another_programs_work_cannot_consume_a_queued_turn() {
         p.state(B, Done);
         let id = start_main(&mut p, one);
         p.advance(1);
-        let early = (case == "before woken").then(|| origin_link(&mut p, 11, Some(true)));
+        let early = (case == "before_woken").then(|| origin_link(&mut p, 11, Some(true)));
         p.advance(1);
         p.d.woken(B, id, true, p.now).unwrap();
         p.advance(1);
@@ -4147,8 +4364,8 @@ fn codex_transition_another_programs_work_cannot_consume_a_queued_turn() {
 #[test]
 fn codex_transition_working_alone_does_not_identify_the_queued_conversation() {
     for (source, end) in [
-        ("other parent", Done),
-        ("other thread", Idle),
+        ("other_parent", Done),
+        ("other_thread", Idle),
         ("unlinked", Error),
     ] {
         let (mut p, one) = with_main_link();
@@ -4163,8 +4380,8 @@ fn codex_transition_working_alone_does_not_identify_the_queued_conversation() {
         p.state(B, Working);
         p.state(B, Blocked);
         let caller = match source {
-            "other parent" => codex("main", Some(origin_link(&mut p, 11, Some(true))), p.now),
-            "other thread" => codex("next", Some(one), p.now),
+            "other_parent" => codex("main", Some(origin_link(&mut p, 11, Some(true))), p.now),
+            "other_thread" => codex("next", Some(one), p.now),
             _ => codex("main", None, p.now),
         };
         assert!(matches!(
@@ -4175,7 +4392,7 @@ fn codex_transition_working_alone_does_not_identify_the_queued_conversation() {
         p.state(B, Working);
         assert!(main_read(&mut p, one).is_err(), "{source}");
         assert_eq!(p.delivery(0), Delivery::Unread);
-        if source == "other parent" {
+        if source == "other_parent" {
             p.post(A, "a2");
             p.state(B, Done);
             assert!(p.calls().is_empty());
@@ -4191,20 +4408,20 @@ fn codex_transition_working_alone_does_not_identify_the_queued_conversation() {
 
 #[test]
 fn codex_transition_only_a_matching_tool_after_fresh_work_consumes_the_queue() {
-    for landed in ["before work", "during work", "not yet"] {
+    for landed in ["before_work", "during_work", "not_yet"] {
         let (mut p, first, link) = queued();
-        if landed == "before work" {
+        if landed == "before_work" {
             p.d.woken(B, first.id, true, p.now).unwrap();
         }
         p.state(B, Working);
-        if landed == "during work" {
+        if landed == "during_work" {
             p.d.woken(B, first.id, true, p.now).unwrap();
         }
         let caller = |thread| codex(thread, Some(link), p.now);
         p.d.call(B, caller("old"), Tool::List, p.now).unwrap();
         p.d.call(B, caller("next"), Tool::List, p.now).unwrap();
         let result = p.d.call(B, caller("old"), Tool::List, p.now);
-        assert_eq!(result.is_ok(), landed == "before work");
+        assert_eq!(result.is_ok(), landed == "before_work");
     }
 }
 
@@ -4347,7 +4564,7 @@ fn codex_transition_two_accepted_tools_before_idle_still_need_a_new_main_tool() 
 
 #[test]
 fn codex_transition_only_a_call_received_after_overlap_can_resume_the_main() {
-    for case in ["before", "at", "after", "two claudes", "sibling"] {
+    for case in ["before", "at", "after", "two_claudes", "sibling"] {
         let (mut p, one) = with_main_link();
         let last = if case == "sibling" {
             origin_link(&mut p, 10, Some(false))
@@ -4355,7 +4572,7 @@ fn codex_transition_only_a_call_received_after_overlap_can_resume_the_main() {
             p.d.link(B, Claude, p.now).unwrap()
         };
         p.state(B, Working);
-        if case == "two claudes" {
+        if case == "two_claudes" {
             let extra = p.d.link(B, Claude, p.now).unwrap();
             p.d.unlink(extra, p.now);
         }
@@ -4372,7 +4589,7 @@ fn codex_transition_only_a_call_received_after_overlap_can_resume_the_main() {
         let result = list_started(&mut p, one, started);
         p.post(A, "a2");
         p.state(B, Done);
-        if matches!(case, "before" | "two claudes") {
+        if matches!(case, "before" | "two_claudes") {
             assert!(result.is_err());
             assert!(p.calls().is_empty());
         } else {
@@ -4394,32 +4611,32 @@ fn unlinked_list(p: &mut Pair, thread: &str, link: Option<u64>) {
 fn codex_unlinked_calls_need_a_known_main_in_a_new_turn() {
     for case in [
         "none",
-        "other tab",
-        "known first",
-        "known last",
+        "other_tab",
+        "known_first",
+        "known_last",
         "twice",
-        "new thread",
-        "late link",
+        "new_thread",
+        "late_link",
     ] {
         let mut p = Pair::new(Codex, Codex);
         let mut main = p.d.tabs[&key(B)].link(Codex).unwrap();
         let foreign = p.d.tabs[&key(A)].link(Codex).unwrap();
         p.state(B, Working);
-        if matches!(case, "known first" | "new thread") {
+        if matches!(case, "known_first" | "new_thread") {
             main_list(&mut p, main);
         }
-        let thread = if case == "new thread" {
+        let thread = if case == "new_thread" {
             "other"
         } else {
             "main"
         };
-        unlinked_list(&mut p, thread, (case == "other tab").then_some(foreign));
+        unlinked_list(&mut p, thread, (case == "other_tab").then_some(foreign));
         p.state(B, Blocked);
         p.state(B, Working);
         match case {
-            "known last" => main_list(&mut p, main),
+            "known_last" => main_list(&mut p, main),
             "twice" => unlinked_list(&mut p, thread, None),
-            "late link" => {
+            "late_link" => {
                 p.d.unlink(main, p.now);
                 main = origin_link(&mut p, 11, Some(true));
                 main_list(&mut p, main);
@@ -4457,11 +4674,14 @@ fn codex_unlinked_tools_can_exchange_messages_without_waking_a_suspended_program
     p.d.settle(id);
     let answer = Tool::Send {
         to: "m1",
-        text: "reply",
+        text: STRINGS.get("payload.reply"),
         time: stamp(),
     };
     p.d.call(B, caller(p.now), answer, p.now).unwrap();
-    assert_eq!(p.take(A)["messages"][0]["text"], "reply");
+    assert_eq!(
+        p.take(A)["messages"][0]["text"],
+        STRINGS.get("payload.reply")
+    );
     p.post(A, "a3");
     p.state(B, Done);
     assert!(p.calls().is_empty());
@@ -4481,7 +4701,7 @@ fn codex_unlinked_call_cannot_resume_the_previous_lookup() {
 
 #[test]
 fn codex_cross_recheck_recovers_the_only_remaining_parent_after_mixed_tools() {
-    for scenario in ["alone", "sibling", "disconnect after done"] {
+    for scenario in ["alone", "sibling", "disconnect_after_done"] {
         let (mut p, first) = with_main_link();
         let second = origin_link(&mut p, 11, Some(true));
         p.post(A, "a2");
@@ -4502,14 +4722,14 @@ fn codex_cross_recheck_recovers_the_only_remaining_parent_after_mixed_tools() {
         if scenario == "sibling" {
             origin_link(&mut p, 11, Some(false));
         }
-        if scenario != "disconnect after done" {
+        if scenario != "disconnect_after_done" {
             p.d.unlink(first, p.now);
         }
         p.post(A, "a2");
         p.state(B, Working);
         assert!(main_call(&mut p, second, Tool::List).is_err());
         p.state(B, Done);
-        if scenario == "disconnect after done" {
+        if scenario == "disconnect_after_done" {
             assert!(p.calls().is_empty());
             p.d.unlink(first, p.now);
             assert!(p.calls().is_empty());
@@ -4533,10 +4753,10 @@ fn codex_cross_recheck_recovers_the_only_remaining_parent_after_mixed_tools() {
 
 #[test]
 fn codex_cross_a_new_registration_cannot_claim_the_callers_done() {
-    for confirmation in ["inline", "before done", "after done"] {
-        for caller in ["working", "disconnected", "before working"] {
+    for confirmation in ["inline", "before_done", "after_done"] {
+        for caller in ["working", "disconnected", "before_working"] {
             let (mut p, first) = with_main_link();
-            if caller != "before working" {
+            if caller != "before_working" {
                 p.state(B, Working);
             }
             main_list(&mut p, first);
@@ -4545,7 +4765,7 @@ fn codex_cross_a_new_registration_cannot_claim_the_callers_done() {
             }
             p.state(B, Working);
             let second = origin_link(&mut p, 11, (confirmation == "inline").then_some(true));
-            if confirmation == "before done" {
+            if confirmation == "before_done" {
                 confirmed(&mut p, second, true);
             }
             let sent = p.post(A, "a2");
@@ -4553,7 +4773,7 @@ fn codex_cross_a_new_registration_cannot_claim_the_callers_done() {
             p.state(B, Working);
             p.state(B, Done);
             assert!(p.calls().is_empty(), "{confirmation}, {caller}");
-            if confirmation == "after done" {
+            if confirmation == "after_done" {
                 confirmed(&mut p, second, true);
                 assert!(p.calls().is_empty());
             }
@@ -4794,7 +5014,7 @@ fn codex_lock_a_user_call_at_the_screen_deadline_still_counts() {
         };
         p.advance(delay);
         let error = p.d.call(B, caller, Tool::List, p.now).unwrap_err();
-        assert!(error.contains("off screen"));
+        assert!(error.contains(STRINGS.get("errors.offScreen")));
         p.state(B, Working);
         p.state(B, Done);
         p.state(B, Working);
@@ -4889,10 +5109,13 @@ fn codex_ambiguous_parent_cannot_read_or_send_for_a_guarded_thread() {
         };
         p.state(B, Working);
         let error = main_read(&mut p, new).unwrap_err();
-        assert!(error.contains("cannot tell") && error.contains("Do not retry"));
+        assert!(
+            error.contains(STRINGS.get("errors.cannotTell"))
+                && error.contains(STRINGS.get("errors.doNotRetry"))
+        );
         let send = Tool::Send {
             to: "a1",
-            text: "early",
+            text: STRINGS.get("payload.early"),
             time: stamp(),
         };
         assert_eq!(main_call(&mut p, new, send).unwrap_err(), error);
@@ -5209,12 +5432,12 @@ fn codex_user_turn_still_requires_a_known_parent_for_a_guarded_thread() {
 
 #[test]
 fn codex_user_turn_still_requires_a_current_screen_report() {
-    for case in ["off screen", "late screen", "reset", "expired"] {
+    for case in ["off_screen", "late_screen", "reset", "expired"] {
         let (mut p, link) = queued_main();
         let caller = user_main(Some(link), p.now);
         match case {
-            "off screen" => p.advance(2_000),
-            "late screen" => {
+            "off_screen" => p.advance(2_000),
+            "late_screen" => {
                 p.advance(2_001);
                 p.state(B, Working);
             }
@@ -5240,8 +5463,13 @@ fn codex_invalid_arguments_count_as_a_main_call_without_sending_or_reading() {
         p.state(B, Working);
         main_list(&mut p, second);
         p.post(A, "a2");
-        let error = main_call(&mut p, first, Tool::Invalid("bad address")).unwrap_err();
-        assert_eq!(error, "bad address");
+        let error = main_call(
+            &mut p,
+            first,
+            Tool::Invalid(STRINGS.get("errors.badAddress")),
+        )
+        .unwrap_err();
+        assert_eq!(error, STRINGS.get("errors.badAddress"));
         let tab = &p.d.tabs[&key(B)];
         assert_eq!(tab.link(Codex), Some(first));
         assert_eq!(tab.sent, 0);
@@ -5263,13 +5491,21 @@ fn codex_invalid_arguments_still_wait_for_the_screen_and_respect_the_queue_guard
     let started = p.now;
     let invalid = |p: &mut Pair, thread: &str| {
         let caller = codex(thread, Some(main), started);
-        p.d.call(B, caller, Tool::Invalid("bad wait"), p.now)
+        p.d.call(
+            B,
+            caller,
+            Tool::Invalid(STRINGS.get("errors.badWait")),
+            p.now,
+        )
     };
     assert_eq!(invalid(&mut p, "other"), Ok(Reply::Retry));
     p.advance(1);
     p.state(B, Working);
     assert_eq!(invalid(&mut p, "main").unwrap_err(), OFF_SCREEN);
-    assert_eq!(invalid(&mut p, "other").unwrap_err(), "bad wait");
+    assert_eq!(
+        invalid(&mut p, "other").unwrap_err(),
+        STRINGS.get("errors.badWait")
+    );
     assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("other"));
     assert_eq!(p.delivery(0), Delivery::Unread);
 }
@@ -5330,7 +5566,7 @@ fn codex_evidence_a_new_main_tool_can_overtake_an_older_send() {
         "pending",
         "unknown",
         "unlinked",
-        "already ready",
+        "already_ready",
         "same",
         "sibling",
     ] {
@@ -5340,7 +5576,7 @@ fn codex_evidence_a_new_main_tool_can_overtake_an_older_send() {
             "pending" => Some(origin_link(&mut p, 11, Some(false))),
             "unknown" => Some(p.d.register(B, Codex, None, p.now).unwrap().0),
             "unlinked" => None,
-            "already ready" => {
+            "already_ready" => {
                 let old = origin_link(&mut p, 11, Some(true));
                 main_list(&mut p, current);
                 Some(old)
@@ -5353,7 +5589,7 @@ fn codex_evidence_a_new_main_tool_can_overtake_an_older_send() {
         let send = |p: &mut Pair| {
             let tool = Tool::Send {
                 to: "a1",
-                text: "early",
+                text: STRINGS.get("payload.early"),
                 time: stamp(),
             };
             p.d.call(B, codex("main", old, started), tool, p.now)
@@ -5379,7 +5615,7 @@ fn codex_evidence_a_new_main_tool_can_overtake_an_older_send() {
 fn retry_send(p: &mut Pair, link: Option<u64>, started: Instant) -> Result<Reply, String> {
     let tool = Tool::Send {
         to: "a1",
-        text: "old",
+        text: STRINGS.get("payload.old"),
         time: stamp(),
     };
     p.d.call(B, codex("old", link, started), tool, p.now)
@@ -5434,9 +5670,14 @@ fn codex_retry_a_newer_thread_orders_calls_even_before_identifying_its_link() {
             Some(id)
         } else {
             assert_eq!(
-                p.d.call(B, caller, Tool::Invalid("bad"), p.now)
-                    .unwrap_err(),
-                "bad"
+                p.d.call(
+                    B,
+                    caller,
+                    Tool::Invalid(STRINGS.get("errors.invalidTool")),
+                    p.now
+                )
+                .unwrap_err(),
+                STRINGS.get("errors.invalidTool")
             );
             origin_link(&mut p, 10, Some(false));
             None
@@ -5780,7 +6021,10 @@ fn codex_guarded_thread_needs_the_other_program_to_leave_before_rechecking() {
                 user_main(Some(link), p.now)
             };
             let error = p.d.call(B, caller, Tool::List, p.now).unwrap_err();
-            assert!(error.contains("another Codex") && error.contains("user"));
+            assert!(
+                error.contains(STRINGS.get("errors.anotherCodex"))
+                    && error.contains(STRINGS.get("errors.user"))
+            );
             p.state(B, Done);
             assert!(p.calls().is_empty());
         }
@@ -5797,25 +6041,25 @@ fn codex_guarded_thread_needs_the_other_program_to_leave_before_rechecking() {
 
 #[test]
 fn codex_evidence_a_guarded_parent_cannot_displace_the_current_queued_tool() {
-    for order in ["before work", "during work", "no successful tool"] {
+    for order in ["before_work", "during_work", "no_successful_tool"] {
         let (mut p, old) = queued_main();
         let current = origin_link(&mut p, 11, Some(true));
         p.post(A, "a2");
         p.state(B, Done);
         let id = start_main(&mut p, current);
         p.d.woken(B, id, true, p.now).unwrap();
-        if order == "during work" {
+        if order == "during_work" {
             p.state(B, Working);
         }
         assert!(main_call(&mut p, old, Tool::List).is_err());
         p.state(B, Working);
-        if order != "no successful tool" {
+        if order != "no_successful_tool" {
             main_list(&mut p, current);
         }
         p.post(A, "a2");
         p.state(B, Done);
         assert!(p.calls().is_empty());
-        if order == "no successful tool" {
+        if order == "no_successful_tool" {
             p.state(B, Working);
             assert!(main_call(&mut p, current, Tool::List).is_err());
         }
@@ -6020,14 +6264,14 @@ fn paused_check() -> (Pair, u64, Wake) {
 
 #[test]
 fn codex_retry_slow_check_needs_an_uninterrupted_turn_and_an_unresolved_guard() {
-    for case in ["late screen", "overlap", "idle", "error", "confirmed"] {
+    for case in ["late_screen", "overlap", "idle", "error", "confirmed"] {
         let (mut p, main, check) = paused_check();
-        if case != "late screen" {
+        if case != "late_screen" {
             p.state(B, Working);
         }
         assert_eq!(main_call(&mut p, main, Tool::List), Ok(Reply::Retry));
         match case {
-            "late screen" => {
+            "late_screen" => {
                 p.advance(2_001);
                 p.state(B, Working);
             }
@@ -6054,25 +6298,25 @@ fn codex_refused_call_cannot_wake_another_parent() {
     for case in [
         "ready",
         "probe",
-        "later link",
-        "tool before",
-        "tool after",
+        "later_link",
+        "tool_before",
+        "tool_after",
         "unknown",
         "disconnect",
         "idle",
     ] {
         let (mut p, old) = queued_main();
-        let mut next = (case != "later link")
+        let mut next = (case != "later_link")
             .then(|| origin_link(&mut p, 11, (case != "probe").then_some(true)));
         p.state(B, Working);
-        if case == "tool before" {
+        if case == "tool_before" {
             main_list(&mut p, next.unwrap());
         }
         let caller = codex("main", (case != "unknown").then_some(old), p.now);
         assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
         match case {
-            "later link" => next = Some(origin_link(&mut p, 11, Some(true))),
-            "tool after" => main_list(&mut p, next.unwrap()),
+            "later_link" => next = Some(origin_link(&mut p, 11, Some(true))),
+            "tool_after" => main_list(&mut p, next.unwrap()),
             "disconnect" => p.d.unlink(old, p.now),
             _ => {}
         }
@@ -6125,12 +6369,12 @@ fn codex_refused_call_before_working_holds_the_previous_done_only_for_the_screen
 
 #[test]
 fn codex_refused_stale_calls_cannot_block_the_current_parent() {
-    for reason in ["late screen", "timeout", "reset"] {
+    for reason in ["late_screen", "timeout", "reset"] {
         let (mut p, old) = queued_main();
         let next = origin_link(&mut p, 11, Some(true));
         let caller = codex("main", Some(old), p.now);
         match reason {
-            "late screen" => p.advance(2_001),
+            "late_screen" => p.advance(2_001),
             "timeout" => {
                 p.state(B, Working);
                 p.advance(5_000);
@@ -6244,7 +6488,7 @@ fn codex_reconnect_guards_an_unfinished_queue_only_for_its_owner() {
 
 #[test]
 fn codex_sibling_one_check_covers_both_links_and_only_new_mail_can_start_work() {
-    for case in ["ready", "both retired", "failed", "paid"] {
+    for case in ["ready", "both_retired", "failed", "paid"] {
         let (mut p, first) = with_main_link();
         let second = origin_link(&mut p, 10, Some(false));
         p.post(A, "a2");
@@ -6254,7 +6498,7 @@ fn codex_sibling_one_check_covers_both_links_and_only_new_mail_can_start_work() 
         main_list(&mut p, second);
         p.d.woken(B, initial, true, p.now).unwrap();
         p.state(B, Idle);
-        if case == "both retired" {
+        if case == "both_retired" {
             replace_and_disconnect(&mut p);
         }
         p.state(B, Working);
@@ -6272,7 +6516,7 @@ fn codex_sibling_one_check_covers_both_links_and_only_new_mail_can_start_work() 
             p.state(B, Done);
         }
         let wake = p.wake();
-        if case != "both retired" {
+        if case != "both_retired" {
             assert_eq!(wake.target, Target::Link(second));
         }
         assert_eq!(main_call(&mut p, first, Tool::List), Ok(Reply::Retry));
@@ -6335,8 +6579,8 @@ fn codex_pending_sibling_does_not_block_a_free_recheck_of_the_main() {
         "first",
         "between",
         "last",
-        "drop before check",
-        "drop during check",
+        "drop_before_check",
+        "drop_during_check",
     ] {
         let (mut p, main) = queued_main();
         let sibling = |p: &mut Pair| origin_link(p, 10, Some(false));
@@ -6348,12 +6592,12 @@ fn codex_pending_sibling_does_not_block_a_free_recheck_of_the_main() {
         p.state(B, Working);
         assert!(main_read(&mut p, main).is_err());
         p.state(B, Done);
-        if timing == "drop before check" {
+        if timing == "drop_before_check" {
             p.d.unlink(sibling, p.now);
         }
         let check = p.wake();
         assert_eq!(check.target, Target::Link(main));
-        if timing == "drop during check" {
+        if timing == "drop_during_check" {
             p.d.unlink(sibling, p.now);
         }
         assert!(p.d.looking(B, check.id, p.now));
@@ -6369,14 +6613,14 @@ fn codex_pending_sibling_does_not_block_a_free_recheck_of_the_main() {
 
 #[test]
 fn codex_pending_only_known_siblings_may_accompany_the_old_main() {
-    for other in ["pending", "unknown", "ready", "check only"] {
+    for other in ["pending", "unknown", "ready", "check_only"] {
         let (mut p, main) = queued_main();
         origin_link(&mut p, 10, Some(false));
         if other == "unknown" {
             p.d.register(B, Codex, None, p.now).unwrap();
         } else {
             origin_link(&mut p, 12, Some(other != "pending"));
-            if other == "check only" {
+            if other == "check_only" {
                 replace_and_disconnect(&mut p);
             }
         }
@@ -6605,7 +6849,7 @@ fn codex_recheck_after_a_resume_requires_a_refused_tool() {
         p.state(B, Working);
         p.state(B, Done);
         let next = p.wake();
-        assert!(error.contains("after this turn"));
+        assert!(error.contains(STRINGS.get("errors.afterThisTurn")));
         assert!(!p.d.go(B, next.id, "old", p.now).unwrap());
         p.state(B, Working);
         assert_eq!(p.take(B)["messages"][0]["id"], "m1");
@@ -7238,7 +7482,11 @@ fn codex_call_must_be_on_screen_within_two_seconds() {
         p.advance(1999);
         assert_eq!(call(&mut p).unwrap(), Reply::Retry);
         p.advance(1);
-        assert!(call(&mut p).unwrap_err().contains("screen"));
+        assert!(
+            call(&mut p)
+                .unwrap_err()
+                .contains(STRINGS.get("errors.screen"))
+        );
         assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some(B));
         p.advance(1);
         p.state(B, Working);
@@ -7391,11 +7639,11 @@ fn the_sender_does_not_wait_for_an_obsolete_codex_lookup() {
         }
         p.advance(10000);
         let Reply::Read(id, v) = p.poll(A, wait) else {
-            panic!("still waiting for an obsolete lookup")
+            panic!("{}", STRINGS.get("diagnostic.obsoleteLookup"))
         };
         assert_eq!(v["sent"][0]["arrives"], "needs_user");
         let prompt = v["sent"][0]["tell_user"].as_str().unwrap();
-        assert!(prompt.contains("窓two"));
+        assert!(prompt.contains(STRINGS.get("place.secondTab")));
         p.d.settle(id);
         assert!(!p.d.go(B, wake.id, B, p.now).unwrap());
         assert_eq!(p.delivery(0), Delivery::Unread);
@@ -7456,7 +7704,7 @@ fn codex_that_called_last_is_called_instead_of_a_newer_suspended_one() {
     };
     let nobody = Tool::Send {
         to: "a0",
-        text: "hi",
+        text: STRINGS.get("payload.hi"),
         time: stamp(),
     };
     p.d.call(B, caller, nobody, p.now).unwrap_err();
@@ -7771,9 +8019,9 @@ fn handoff_send_rejects_the_old_address_even_with_a_suspended_link_of_the_same_k
     let owner = p.d.link(B, Claude, p.now).unwrap();
     p.d.link(B, Codex, p.now).unwrap();
     p.d.unlink(owner, p.now);
-    let error = p.send(A, "a3", "new").unwrap_err();
-    assert!(error.contains("タブ「窓two」"));
-    assert!(error.contains("Tavluk の伝言を確認して"));
+    let error = p.send(A, "a3", STRINGS.get("payload.new")).unwrap_err();
+    assert!(error.contains(STRINGS.get("guidance.secondTabName")));
+    assert!(error.contains(STRINGS.get("guidance.checkMessages")));
     assert!(error.contains("list_tab_agents"));
     assert!(p.d.page().is_empty());
     assert!(!p.d.take_changed());
@@ -7795,8 +8043,8 @@ fn handoff_send_preserves_the_free_reply_for_the_asking_agent() {
     p.d.take_changed();
     let other = p.d.link(B, Claude, p.now).unwrap();
     p.d.unlink(owner, p.now);
-    let error = p.send(A, "m1", "answer").unwrap_err();
-    assert!(error.contains("reconnect"));
+    let error = p.send(A, "m1", STRINGS.get("payload.answer")).unwrap_err();
+    assert!(error.contains(STRINGS.get("errors.reconnect")));
     assert_eq!(p.d.page(), page);
     assert!(!p.d.take_changed());
     assert!(!p.d.messages[0].answered);
@@ -7945,7 +8193,11 @@ fn claude_overlap_switch_ends_old_replies_and_waits_without_resuming_calls() {
         p.state(B, Done);
         let other = p.d.link(B, Codex, p.now).unwrap();
         assert_eq!(p.d.rest(B, "next", source, p.now), Err(ENDED.into()));
-        assert!(p.send(A, "m1", "late").unwrap_err().contains("a2"));
+        assert!(
+            p.send(A, "m1", STRINGS.get("payload.late"))
+                .unwrap_err()
+                .contains("a2")
+        );
         assert_eq!(p.delivery(1), Delivery::Undelivered);
         assert!(p.d.poll(B, wait, p.now).is_err());
         let tab = &p.d.tabs[&key(B)];
@@ -8016,7 +8268,7 @@ fn overlap_a_new_claude_startup_can_identify_the_only_remaining_program() {
     let hook = p.d.rest(B, "new", Source::Startup, p.now).unwrap();
     assert!(p.d.poll(B, wait, p.now).is_err());
     p.state(B, Idle);
-    assert_eq!(p.list(A)["agents"][0]["agent"], "Claude Code");
+    assert_eq!(p.list(A)["agents"][0]["agent"], STRINGS.get("agent.claude"));
     p.post(A, "a3");
     assert_eq!(p.wake().target, Target::Hook(hook));
 }
@@ -8057,7 +8309,7 @@ fn overlap_a_refused_call_from_a_suspended_program_still_blocks_automatic_calls(
     p.state(B, Working);
     let caller = claude(Some(old), None);
     assert!(p.d.call(B, caller, Tool::List, p.now).is_err());
-    assert_eq!(p.list(A)["agents"][0]["agent"], "Codex");
+    assert_eq!(p.list(A)["agents"][0]["agent"], STRINGS.get("agent.codex"));
     assert_eq!(p.post(A, "a3")["arrives"], "needs_user");
     p.state(B, Done);
     assert!(p.calls().is_empty());
@@ -8090,7 +8342,7 @@ fn overlap_same_kind_disconnect_requires_a_main_tool_to_restore_the_previous_par
         report["tell_user"]
             .as_str()
             .unwrap()
-            .contains("タブ「窓two」を開き、「Tavluk の伝言を確認して」")
+            .contains(STRINGS.get("guidance.secondTab"))
     );
 
     p.state(B, Working);
@@ -8117,14 +8369,14 @@ fn a_program_started_in_the_same_line_takes_over_from_one_that_ended() {
     let mut p = Pair::new(Claude, Codex);
     let waiting = p.d.link(A, Codex, p.now).unwrap();
     assert_eq!(p.d.blockers(A, Codex), [p.d.tabs[&key(A)].links[0].0]);
-    assert_eq!(p.list(B)["agents"][0]["agent"], "Claude Code");
+    assert_eq!(p.list(B)["agents"][0]["agent"], STRINGS.get("agent.claude"));
     p.d.unlink(waiting, p.now);
     let link = p.d.tabs[&key(A)].links[0].0;
     p.post(B, "a1");
     p.d.unlink(link, p.now);
     p.d.link(A, Codex, p.now).unwrap();
     assert_eq!(p.delivery(0), Delivery::Undelivered);
-    assert_eq!(p.list(B)["agents"][0]["agent"], "Codex");
+    assert_eq!(p.list(B)["agents"][0]["agent"], STRINGS.get("agent.codex"));
 }
 
 #[test]
@@ -8143,16 +8395,16 @@ fn a_claude_hook_can_come_before_the_link_after_a_codex_in_the_same_line() {
 
 #[test]
 fn codex_handoff_a_refused_tool_cannot_authorize_another_parent() {
-    for case in ["other", "unknown", "late link", "sibling"] {
+    for case in ["other", "unknown", "late_link", "sibling"] {
         let mut p = Pair::new(Claude, Claude);
         let claude = p.d.tabs[&key(B)].link(Claude).unwrap();
         let first = origin_link(&mut p, 10, Some(true));
         let owner = if case == "sibling" { 10 } else { 11 };
-        let next = (case != "late link").then(|| origin_link(&mut p, owner, Some(true)));
+        let next = (case != "late_link").then(|| origin_link(&mut p, owner, Some(true)));
         p.state(B, Working);
         let caller = codex("main", (case != "unknown").then_some(first), p.now);
         let error = p.d.call(B, caller, Tool::List, p.now).unwrap_err();
-        assert!(error.contains("main agent"));
+        assert!(error.contains(STRINGS.get("errors.mainAgent")));
         p.d.unlink(claude, p.now);
         let next = next.unwrap_or_else(|| origin_link(&mut p, owner, Some(true)));
         main_list(&mut p, next);
@@ -8275,7 +8527,7 @@ fn codex_answers_to_a_replaced_conversation_end_as_soon_as_the_search_names_the_
     assert!(!p.d.go(B, w.id, "new", p.now).unwrap());
     assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("new"));
     assert_eq!(p.delivery(1), Delivery::Undelivered);
-    assert!(p.send(A, "m1", "again").is_err());
+    assert!(p.send(A, "m1", STRINGS.get("payload.again")).is_err());
     p.state(B, Working);
     p.post(A, "a2");
     p.state(B, Done);
@@ -8330,7 +8582,7 @@ fn codex_handoff_a_free_check_ends_old_answers_without_spending_done() {
             assert_eq!(p.delivery(2), Delivery::Undelivered);
         }
         let sent = p.d.tabs[&key(A)].sent;
-        assert!(p.send(A, "m1", "too late").is_err());
+        assert!(p.send(A, "m1", STRINGS.get("payload.tooLate")).is_err());
         assert_eq!(p.d.tabs[&key(A)].sent, sent);
         assert!(p.calls().is_empty());
 
@@ -8642,7 +8894,13 @@ impl Trace {
             let after = m.called.map(|c| c.attempt);
             if before != after {
                 if let Some(old) = before {
-                    assert!(failed.contains(&old), "repeated call for {}", letter.id);
+                    assert!(
+                        failed.contains(&old),
+                        "{}",
+                        STRINGS
+                            .get("diagnostic.repeatedCall")
+                            .replace("{id}", &letter.id.to_string())
+                    );
                     self.called.remove(&letter.id);
                 }
                 if let Some(new) = after {
@@ -8702,7 +8960,7 @@ fn sequence(seed: u64) {
                 }
                 let tool = Tool::Send {
                     to: &to,
-                    text: "hi",
+                    text: STRINGS.get("payload.hi"),
                     time: stamp(),
                 };
                 if let Ok(Reply::Result(_)) = p.d.call(t, caller, tool, p.now) {
