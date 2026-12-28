@@ -801,21 +801,35 @@ fn a_link_stays_a_link_and_its_file_is_changed() {
 #[test]
 fn the_same_users_may_read_the_file_after_a_save() {
     let mut screen = Screen::new("[terminal]\nfont_size = 15\n");
-    let icacls = |path: &PathBuf, args: &[&str]| {
-        let output = Command::new("icacls").arg(path).args(args).output();
-        let output = output.unwrap();
+    // Compare the saved DACL. Even the success summary on stdout can change language.
+    let rights = |path: &std::path::Path| {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let list = dir.path().join("acl");
+        let output = Command::new("icacls")
+            .arg(path)
+            .arg("/save")
+            .arg(&list)
+            .output()
+            .unwrap();
         assert!(output.status.success());
-        output.stdout
+        let saved = fs::read(list).unwrap();
+        assert!(!saved.is_empty());
+        saved
     };
-    let inherited = icacls(&screen.path, &[]);
+    let inherited = rights(&screen.path);
     screen.values(json!({"terminal.font_size": 16}));
-    assert_eq!(icacls(&screen.path, &[]), inherited);
+    assert!(rights(&screen.path) == inherited);
     // Only the owner, whatever the folder says.
-    icacls(&screen.path, &["/grant:r", "*S-1-3-4:F", "/inheritance:r"]);
-    let own = icacls(&screen.path, &[]);
-    assert_ne!(own, inherited);
+    let output = Command::new("icacls")
+        .arg(&screen.path)
+        .args(["/grant:r", "*S-1-3-4:F", "/inheritance:r"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let own = rights(&screen.path);
+    assert!(own != inherited);
     screen.values(json!({"terminal.font_size": 17}));
-    assert_eq!(icacls(&screen.path, &[]), own);
+    assert!(rights(&screen.path) == own);
 }
 
 #[test]
