@@ -1,0 +1,27 @@
+{
+  "pre": {
+    "session_id": "12345678-2345-6789-3456-789045678901",
+    "hook_event_name": "PreToolUse",
+    "tool_name": "AskUserQuestion",
+    "tool_use_id": "toolu_01ABC123",
+    "tool_input": {
+      "questions": [
+        {
+          "question": "どの色がよいですか？\n色を選ぶか、名前を入力してください。",
+          "header": "色",
+          "multiSelect": false,
+          "options": [
+            {"label": "緑", "description": "草の色です。\r\n彩度を落としてあります。"},
+            {"label": "青", "description": "空の色です。"}
+          ]
+        }
+      ]
+    }
+  },
+  "answer": "  夕焼けの色 🟠  ",
+  "scalar": "🟠",
+  "blank": " 　",
+  "multiline": "夕焼け\n青空",
+  "unicode_separator": "夕焼け\u2028青空",
+  "control": "夕焼け\u001b青空"
+}

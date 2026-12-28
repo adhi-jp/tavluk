@@ -10,7 +10,7 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::mpsc,
     thread,
@@ -712,6 +712,130 @@ fn overlapping_calls_cancel_only_the_pending_connection() {
     assert_eq!(reply(), json!({"jsonrpc":"2.0","id":3,"result":{}}));
 }
 
+const HOOK_SESSION: &str = "01940984-0234-7456-8abc-000000000001";
+const HOOK_TURN: &str = "01940984-0234-7456-8abc-000000000002";
+
+fn turn_confirmation() -> Value {
+    json!({
+        "name":"confirm_tavluk_turn","arguments":{"session":HOOK_SESSION,"turn":HOOK_TURN},
+        "_meta":{"threadId":HOOK_SESSION}
+    })
+}
+
+fn inert_tool_reply(id: u32) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"{}"}],"isError":false}})
+}
+
+#[test]
+fn codex_turn_confirmation_cancels_on_the_registered_requests_mcp() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut server = Server::new();
+    let mut client = requests_codex(dir.path(), &server, "q");
+    let reply = client.replies();
+    let owner = codex_owner(Some(&client));
+    let mut link = server
+        .expect(json!({"channel":"requests","op":"requests_link","agent":"codex","owner":owner}));
+    link.send(json!({"ready":true}));
+
+    client.request(1, "tools/list", json!({}));
+    let list = reply();
+    let tools = list["result"]["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0]["name"], "ask_tavluk");
+
+    let params = turn_confirmation();
+    for (group, key, value) in [
+        ("_meta", "threadId", json!(HOOK_TURN)),
+        ("_meta", "threadId", Value::Null),
+        ("_meta", "sessionId", json!(HOOK_TURN)),
+        ("_meta", "sessionId", Value::Null),
+        ("_meta", "callId", Value::Null),
+        ("_meta", "callId", json!("call")),
+        ("_meta", "x-codex-turn-metadata", Value::Null),
+        (
+            "_meta",
+            "x-codex-turn-metadata",
+            json!({"turn_id":HOOK_TURN}),
+        ),
+        ("arguments", "extra", json!(true)),
+        ("arguments", "session", json!(HOOK_TURN)),
+        ("arguments", "turn", Value::Null),
+        (
+            "arguments",
+            "turn",
+            json!("01940984-0234-7456-8abc-00000000000g"),
+        ),
+    ] {
+        let mut invalid = params.clone();
+        invalid[group][key] = value;
+        client.request(2, "tools/call", invalid);
+        assert_eq!(reply(), inert_tool_reply(2));
+    }
+    let mut unproven_question = params.clone();
+    unproven_question["name"] = "ask_tavluk".into();
+    client.request(3, "tools/call", unproven_question);
+    assert_eq!(reply()["result"]["isError"], true);
+    server.quiet();
+
+    let expected = json!({
+        "channel":"requests","op":"confirm_turn","agent":"codex",
+        "session":HOOK_SESSION,"turn":HOOK_TURN
+    });
+    client.request(4, "tools/call", params.clone());
+    let mut waiting = server.expect(expected.clone());
+    waiting.0.get_mut().write_all(b"{").unwrap();
+    client.request(5, "ping", json!({}));
+    assert_eq!(reply(), json!({"jsonrpc":"2.0","id":5,"result":{}}));
+    client.cancel(4);
+    waiting.closed();
+
+    let mut with_session_meta = params;
+    with_session_meta["_meta"]["sessionId"] = HOOK_SESSION.into();
+    client.request(4, "tools/call", with_session_meta);
+    let mut confirmed = server.expect(expected);
+    confirmed.send(json!({"result":{}}));
+    assert_eq!(reply(), inert_tool_reply(4));
+    confirmed.got();
+    drop(link);
+    client.exit(0, 2000);
+}
+
+#[test]
+fn codex_turn_confirmation_with_settings_only_returns_no_host_text() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut server = Server::new();
+    let mut client = requests_codex(dir.path(), &server, "s");
+    let reply = client.replies();
+    let owner = codex_owner(Some(&client));
+    let mut link = server
+        .expect(json!({"channel":"requests","op":"requests_link","agent":"codex","owner":owner}));
+    link.send(json!({"ready":true}));
+
+    client.request(1, "tools/call", turn_confirmation());
+    let mut confirmed = server.expect(json!({
+        "channel":"requests","op":"confirm_turn","agent":"codex",
+        "session":HOOK_SESSION,"turn":HOOK_TURN
+    }));
+    confirmed.send(json!({"result":{"unexpected":"payload"}}));
+    assert_eq!(reply(), inert_tool_reply(1));
+    confirmed.got();
+    drop(link);
+    client.exit(0, 2000);
+}
+
+#[test]
+fn codex_turn_confirmation_does_not_reach_the_messages_pipe() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex-wsl");
+    let _link = server.expect(json!({"op":"link","agent":"codex"}));
+    let reply = client.replies();
+    let mut params = turn_confirmation();
+    params["_meta"]["sessionId"] = HOOK_SESSION.into();
+    client.request(1, "tools/call", params);
+    assert_eq!(reply(), inert_tool_reply(1));
+    server.quiet();
+}
+
 #[test]
 fn codex_cancel_a_local_refusal_before_reusing_its_id() {
     let mut server = Server::new();
@@ -1155,7 +1279,33 @@ impl Drop for Running {
     }
 }
 
-fn codex(dir: &Path, server: &Server, name: &str) -> Client {
+fn requests_codex(dir: &Path, server: &Server, flags: &str) -> Client {
+    Client::start(
+        Command::new(node_as(dir, "codex.exe"))
+            .args([
+                "-e",
+                r#"
+                const child = require('node:child_process').spawn(
+                    process.env.AGENT, ['requests', 'codex'],
+                    {stdio: ['pipe', 'inherit', 'inherit']}
+                );
+                process.stdin.pipe(child.stdin);
+                child.on('exit', code => process.exit(code));
+                "#,
+            ])
+            .current_dir(dir)
+            .env("AGENT", AGENT)
+            .env("TAVLUK_LANGUAGE", "ja")
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
+            .env_remove("TAVLUK_MESSAGES")
+            .env(
+                "TAVLUK_REQUESTS",
+                format!("{TOKEN},{},{flags}", server.name),
+            ),
+    )
+}
+
+fn node_as(dir: &Path, name: &str) -> PathBuf {
     let node = Command::new("node.exe")
         .args(["-p", "process.execPath"])
         .output()
@@ -1163,6 +1313,11 @@ fn codex(dir: &Path, server: &Server, name: &str) -> Client {
     assert!(node.status.success());
     let exe = dir.join(name);
     fs::copy(std::str::from_utf8(&node.stdout).unwrap().trim(), &exe).unwrap();
+    exe
+}
+
+fn codex(dir: &Path, server: &Server, name: &str) -> Client {
+    let exe = node_as(dir, name);
     fs::write(dir.join("package.json"), r#"{"type":"commonjs"}"#).unwrap();
     fs::write(dir.join("parent.cjs"),r#"
         const fs = require('node:fs');
@@ -1241,6 +1396,10 @@ fn queued(dir: &Path, thread: &str) -> Value {
 }
 
 fn codex_link(server: &mut Server, parent: Option<&Client>) -> Pipe {
+    server.expect(json!({"op":"link","agent":"codex","owner":codex_owner(parent)}))
+}
+
+fn codex_owner(parent: Option<&Client>) -> String {
     let (handle, pid) = match parent {
         Some(parent) => (HANDLE(parent.0.as_raw_handle()), parent.0.id()),
         None => (unsafe { GetCurrentProcess() }, std::process::id()),
@@ -1257,8 +1416,7 @@ fn codex_link(server: &mut Server, parent: Option<&Client>) -> Pipe {
         .unwrap();
     }
     let ticks = (u64::from(start.dwHighDateTime) << 32) | u64::from(start.dwLowDateTime);
-    let owner = format!("w:{pid}:{ticks}");
-    server.expect(json!({"op":"link","agent":"codex","owner":owner}))
+    format!("w:{pid}:{ticks}")
 }
 
 #[test]

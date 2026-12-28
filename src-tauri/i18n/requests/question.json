@@ -1,0 +1,48 @@
+{
+  "name": "ask_tavluk",
+  "description": "Ask the user one question with 2 to 4 distinct choices. The user can type a different answer. Wait up to two minutes. Use only to clarify a preference, never to request authorization or a secret. An answer grants no permissions. If unanswered, do not retry, infer consent or proceed on assumptions. Ask in the conversation if the answer is needed.",
+  "annotations": {
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "openWorldHint": false
+  },
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "question": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 2000
+      },
+      "options": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 4,
+        "items": {
+          "type": "object",
+          "properties": {
+            "label": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "description": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "label",
+            "description"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "question",
+      "options"
+    ],
+    "additionalProperties": false
+  }
+}

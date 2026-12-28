@@ -1,5 +1,9 @@
 #[path = "../holders.rs"]
 mod holders;
+#[path = "tavluk-agent/question.rs"]
+mod question;
+#[path = "tavluk-agent/requests.rs"]
+mod review;
 
 use serde_json::{Value, json};
 use std::{
@@ -112,8 +116,18 @@ fn connect_unless_cancelled(
     interrupted: &'static str,
     cancelled: impl FnMut() -> bool,
 ) -> Result<BufReader<File>, &'static str> {
-    let address = env::var("TAVLUK_MESSAGES").map_err(|_| UNREACHABLE)?;
-    let address = address.strip_suffix(",asked").unwrap_or(&address);
+    let review = request["channel"] == "requests";
+    let address = env::var(if review {
+        "TAVLUK_REQUESTS"
+    } else {
+        "TAVLUK_MESSAGES"
+    })
+    .map_err(|_| UNREACHABLE)?;
+    let address = if review {
+        address.rsplit_once(',').ok_or(UNREACHABLE)?.0
+    } else {
+        address.strip_suffix(",asked").unwrap_or(&address)
+    };
     let (token, name) = address.split_once(',').ok_or(UNREACHABLE)?;
     if token.len() != 32
         || !token.bytes().all(|b| b.is_ascii_hexdigit())
@@ -694,6 +708,9 @@ fn tool_use_id(request: &mut Value, id: &Value) {
 }
 
 fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
+    if params["name"] == review::CONFIRM_TURN {
+        return Ok(json!({"op":"skip"}));
+    }
     let mut request = json!({
         "op":"call","agent":agent,"tool":params["name"],
         "args":params.get("arguments").cloned().unwrap_or_else(|| json!({}))
@@ -726,7 +743,15 @@ fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
 fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
     let tool = request.as_ref().ok().and_then(|r| r["tool"].as_str());
     let read = tool == Some("read_tab_messages");
+    let confirm_turn = request.as_ref().is_ok_and(|r| r["op"] == "confirm_turn");
     let interrupted = match tool {
+        Some("ask_tavluk") => review::NO_ANSWER.trim(),
+        Some("change_tavluk_setting" | "create_tavluk_profile") => {
+            include_str!("../../i18n/requests/unconfirmed.txt").trim()
+        }
+        Some(_) if request.as_ref().is_ok_and(|r| r["channel"] == "requests") => {
+            review::REFUSED.trim()
+        }
         Some(SEND) => UNCONFIRMED,
         Some(REVISE) => include_str!("../../i18n/messages/revision-unconfirmed.txt").trim(),
         Some("read_tab_messages") => wording::READ_UNCONFIRMED,
@@ -742,15 +767,20 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
     let worker = thread::spawn(move || {
         let mut pipe = None;
         // Local refusals skip the pipe but can still be cancelled before output.
-        let reply = request
-            .and_then(|request| {
-                connect_unless_cancelled(request, interrupted, || owner.load(Ordering::Acquire))
-            })
-            .and_then(|mut reader| {
-                let reply = line(&mut reader).map_err(|_| interrupted)?;
-                pipe = Some(reader.into_inner());
-                Ok(reply)
-            });
+        let no_signal = request.as_ref().is_ok_and(|r| r["op"] == "skip");
+        let reply = if no_signal {
+            Ok(json!({"result":{}}))
+        } else {
+            request
+                .and_then(|request| {
+                    connect_unless_cancelled(request, interrupted, || owner.load(Ordering::Acquire))
+                })
+                .and_then(|mut reader| {
+                    let reply = line(&mut reader).map_err(|_| interrupted)?;
+                    pipe = Some(reader.into_inner());
+                    Ok(reply)
+                })
+        };
         {
             let mut pending = calls.lock().unwrap();
             let Some(call) = pending.get_mut(&id) else {
@@ -761,13 +791,20 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
             }
             call.phase = Phase::Writing(pipe);
         }
-        let mut result = match &reply {
-            Err(reason) => Err(*reason),
-            Ok(reply) => match reply["error"].as_str() {
-                Some("off") => Err(OFF),
-                Some(reason) => Err(reason),
-                None => Ok(reply["result"].to_string()),
-            },
+        let mut result = if confirm_turn {
+            // The hook only records the turn. Its result must be inert even
+            // if the host is unavailable or sends a different response.
+            Ok("{}".to_owned())
+        } else {
+            match &reply {
+                Err(reason) => Err(*reason),
+                Ok(reply) => match reply["error"].as_str() {
+                    Some("off") => Err(OFF),
+                    Some("refused") => Err(review::REFUSED.trim()),
+                    Some(reason) => Err(reason),
+                    None => Ok(reply["result"].to_string()),
+                },
+            }
         };
         // Match Desk's byte budget for the text before MCP escapes it.
         let oversized = read && result.as_ref().is_ok_and(|text| text.len() > 44 * 1024);
@@ -799,7 +836,7 @@ enum Control {
 
 type QueuedControl = (Value, Control, Option<Arc<AtomicBool>>);
 
-fn controls(agent: &str, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
+fn controls(agent: &str, review: bool, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
     for (id, control, owner) in input {
         if owner
             .as_ref()
@@ -813,7 +850,10 @@ fn controls(agent: &str, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
                     "protocolVersion":version,"capabilities":{"tools":{}},
                     "serverInfo":{"name":"tavluk","version":env!("CARGO_PKG_VERSION")}
                 });
-                if agent != "none" {
+                if review {
+                    result["serverInfo"]["name"] = "tavluk_requests".into();
+                    result["instructions"] = review::instructions(agent).into();
+                } else if agent != "none" {
                     let exchange = AgentText::Exchange.in_locale(Locale::from_tab());
                     let when = if asked() { ASKED } else { AUTO };
                     let boundary = include_str!("../../i18n/messages/check-at-boundary.txt").trim();
@@ -824,7 +864,13 @@ fn controls(agent: &str, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
             }
             Control::Ping => answer(&id, json!({})),
             Control::Tools => {
-                let tools = if agent == "none" { json!([]) } else { tools() };
+                let tools = if review {
+                    review::tools(agent)
+                } else if agent == "none" {
+                    json!([])
+                } else {
+                    tools()
+                };
                 answer(&id, json!({"tools":tools}))
             }
             Control::Unknown => {
@@ -838,12 +884,12 @@ fn controls(agent: &str, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
     }
 }
 
-fn requests(agent: &'static str, input: mpsc::Receiver<String>) {
+fn requests(agent: &'static str, review: bool, input: mpsc::Receiver<String>) {
     let calls = Calls::default();
     // Keep control replies in order without tying cancellation to stdout.
     let (send, receive) = mpsc::channel();
     let pending = calls.clone();
-    thread::spawn(move || controls(agent, pending, receive));
+    thread::spawn(move || controls(agent, review, pending, receive));
     for input in input {
         let Ok(request) = serde_json::from_str::<Value>(&input) else {
             continue;
@@ -864,7 +910,12 @@ fn requests(agent: &'static str, input: mpsc::Receiver<String>) {
             "ping" => Control::Ping,
             "tools/list" => Control::Tools,
             "tools/call" => {
-                call(&calls, id.clone(), tool_request(agent, params));
+                let request = if review {
+                    review::tool_request(agent, params)
+                } else {
+                    tool_request(agent, params)
+                };
+                call(&calls, id.clone(), request);
                 continue;
             }
             _ => Control::Unknown,
@@ -887,6 +938,19 @@ fn requests(agent: &'static str, input: mpsc::Receiver<String>) {
             end(0);
         }
     }
+}
+
+fn accept_stdin(agent: &'static str, review: bool) {
+    let (input, lines) = mpsc::channel();
+    thread::spawn(move || requests(agent, review, lines));
+    thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if input.send(line).is_err() {
+                break;
+            }
+        }
+        end(0)
+    });
 }
 
 fn mcp(mode: &str, sdk: bool, linux: Option<(&str, bool)>) -> ! {
@@ -918,16 +982,7 @@ fn mcp(mode: &str, sdk: bool, linux: Option<(&str, bool)>) -> ! {
     let Ok(mut link) = connect(request) else {
         end(1)
     };
-    let (input, lines) = mpsc::channel();
-    thread::spawn(move || requests(agent, lines));
-    thread::spawn(move || {
-        for line in io::stdin().lock().lines().map_while(Result::ok) {
-            if input.send(line).is_err() {
-                break;
-            }
-        }
-        end(0)
-    });
+    accept_stdin(agent, false);
     let (send, receive) = mpsc::channel();
     let mut unchecked = native.clone();
     if agent == "codex" {
@@ -965,7 +1020,7 @@ fn permission(decision: &str, text: AgentText) {
     let _ = writeln!(io::stdout(), "{reply}");
 }
 
-fn hook(mode: &str) {
+fn read_event() -> Option<Value> {
     let (send, receive) = mpsc::channel();
     thread::spawn(move || {
         let mut input =
@@ -974,9 +1029,11 @@ fn hook(mode: &str) {
             let _ = send.send(event);
         }
     });
-    let Ok(event) = receive.recv_timeout(Duration::from_secs(2)) else {
-        return;
-    };
+    receive.recv_timeout(Duration::from_secs(2)).ok()
+}
+
+fn hook(mode: &str) {
+    let Some(event) = read_event() else { return };
     if mode == "use" && event.get("agent_id").is_some() {
         permission("deny", AgentText::MainOnly);
         return;
@@ -1026,6 +1083,12 @@ fn main() {
         .collect();
     let sdk = env::var("CLAUDE_CODE_ENTRYPOINT").is_ok_and(|entry| entry.starts_with("sdk"));
     match args.as_slice() {
+        ["requests-wsl", mode, owner] if !sdk => review::serve(mode, Some(owner)),
+        ["hook-wsl", mode, owner] if !sdk && review::is_hook(mode) => {
+            review::hook(mode, Some(owner))
+        }
+        ["requests", mode] if !sdk => review::serve(mode, None),
+        [mode] if !sdk && review::is_hook(mode) => review::hook(mode, None),
         ["mcp", mode] => mcp(mode, sdk, None),
         ["mcp", "codex-wsl", owner, clear @ ("0" | "1")]
             if !owner.is_empty() && owner.len() <= 126 && owner.is_ascii() =>

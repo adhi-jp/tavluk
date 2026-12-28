@@ -1,0 +1,1 @@
+Only request Tavluk settings when the user asks. Never use an answer to a question as permission to make a change. Do not retry an uncertain write. The user must review every proposed change in Tavluk.

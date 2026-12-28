@@ -1,0 +1,165 @@
+[
+  {
+    "name": "read_tavluk_settings",
+    "description": "Only when asked by the user, request these effective Tavluk settings. Tavluk shows the values and scope to the user before the first read or any expansion. No agent permissions, credentials or existing commands are available.",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "app.font_families",
+              "terminal.font_families",
+              "terminal.font_size",
+              "terminal.line_height",
+              "keys.new_tab",
+              "keys.duplicate_tab",
+              "keys.close_tab",
+              "keys.next_tab",
+              "keys.previous_tab",
+              "keys.tab_1",
+              "keys.tab_2",
+              "keys.tab_3",
+              "keys.tab_4",
+              "keys.tab_5",
+              "keys.tab_6",
+              "keys.tab_7",
+              "keys.tab_8",
+              "keys.tab_9",
+              "keys.next_attention",
+              "keys.open_image",
+              "keys.search",
+              "keys.larger_text",
+              "keys.smaller_text",
+              "keys.reset_text",
+              "keys.copy",
+              "keys.paste",
+              "keys.paste_text",
+              "keys.line_break",
+              "keys.rename",
+              "keys.delete"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 30,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "fields"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "change_tavluk_setting",
+    "description": "Propose exactly one change to a setting the user asked you to edit. Each change needs a new review in Tavluk. Font families and keys use a string array, font size uses an integer and line height uses a number.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "app.font_families",
+            "terminal.font_families",
+            "terminal.font_size",
+            "terminal.line_height",
+            "keys.new_tab",
+            "keys.duplicate_tab",
+            "keys.close_tab",
+            "keys.next_tab",
+            "keys.previous_tab",
+            "keys.tab_1",
+            "keys.tab_2",
+            "keys.tab_3",
+            "keys.tab_4",
+            "keys.tab_5",
+            "keys.tab_6",
+            "keys.tab_7",
+            "keys.tab_8",
+            "keys.tab_9",
+            "keys.next_attention",
+            "keys.open_image",
+            "keys.search",
+            "keys.larger_text",
+            "keys.smaller_text",
+            "keys.reset_text",
+            "keys.copy",
+            "keys.paste",
+            "keys.paste_text",
+            "keys.line_break",
+            "keys.rename",
+            "keys.delete"
+          ]
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            {
+              "type": "number"
+            }
+          ]
+        }
+      },
+      "required": [
+        "field",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "create_tavluk_profile",
+    "description": "Propose one new Tavluk profile at the user's request. Requires the user's separate review in Tavluk. Saving never starts the command. Omit directory to follow the active tab at launch or specify ~ for home. No name replacement.",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": false
+    },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "shell": {
+          "type": "string",
+          "description": "A Tavluk shell, e.g. pwsh, powershell, cmd, wsl or wsl:<distribution>. If omitted, Tavluk shows and binds the current default."
+        },
+        "directory": {
+          "type": "string",
+          "enum": [
+            "~"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  }
+]
