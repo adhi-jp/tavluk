@@ -27,7 +27,7 @@ You need:
    pnpm install --frozen-lockfile
    ```
 
-3. Run the checks and tests. `cargo test` starts real PowerShell 7, Windows PowerShell and WSL (bash and git) processes. It also needs the ConPTY files, and `git.exe` and `node.exe` on the Windows `PATH`. Test windows appear for a short time.
+3. Run the checks and tests. `cargo test` starts real PowerShell 7, Windows PowerShell and WSL (bash and git) processes. It also needs the ConPTY files, and `git.exe` and `node.exe` on the Windows `PATH`. The process tests briefly open windows. The notification history tests use temporary Windows notification IDs, suppress banners and sound, then clear their entries. To run just those two tests from `src-tauri`, use `cargo test --locked --lib -- windows_toast_history windows_question_history`. Test builds of the app still deliver real notifications according to their settings.
 
    ```powershell
    pnpm run check
@@ -50,15 +50,44 @@ You need:
 
    When changing Tauri or its NSIS hooks, check that manual setup offers both languages and shows progress. Test updates on a separately named build. With `/P /UPDATE /R`, the installer should skip both screens and restart the app on success. If a file cannot be replaced, check that the installer shows repair instructions, leaves the registered version unchanged and does not restart the app.
 
+### Right pane checks
+
+Use `Ctrl+click` on a commit ID in a trusted repository to open **Commit**. Click the view buttons to switch between **Search**, **Git**, **Messages**, **Commit** and **Image**, reopening the commit from the terminal as needed. Close views with **×** and with `Esc` while the pane has focus, and check that focus returns to the terminal. At the minimum pane width, click each view button and the close button and check that the controls stay clear of one another.
+
+### Language resources
+
+Keep English and Japanese interface text in the UTF-8 catalogs in [src/lib/locales](../src/lib/locales) for the page and [src-tauri/i18n](../src-tauri/i18n) for Rust. Add the same keys to both locales. For a new template, declare its arguments in [resources.ts](../src/lib/locales/resources.ts) or [language_schema.rs](../src-tauri/build_support/language_schema.rs) and keep the names consistent in both translations. Use the generated Rust formatters or the page formatters for substitution. The Rust build and the frontend catalog checks validate keys, arguments and nonempty strings.
+
+Keep installer strings in [strings.nsh](../src-tauri/windows/i18n/strings.nsh), tool text under [tools/i18n](../tools/i18n) and fixed agent instructions under [i18n/messages](../src-tauri/i18n/messages) and [i18n/requests](../src-tauri/i18n/requests). Rust embeds the agent instructions at compile time. Keep only files needed at runtime under `src-tauri/resources`. Preserve stable protocol tokens and fixed text read by a client. Put language-dependent test inputs and expected text in fixtures under [tests/fixtures](../tests/fixtures) or [src-tauri/tests/fixtures](../src-tauri/tests/fixtures). Keep expectations independent of production formatters and catalogs.
+
+Run `pnpm run check:language` for the language source check and its own tests. It also runs through `pnpm run check`. When a catalog changes, run the frontend and Rust tests and switch languages in a running test instance to check displayed strings and accessible names.
+
 ### Tab-message tool checks
 
 - Copy recipient addresses and message IDs in full, including the sequence number and the 16-digit hexadecimal suffix for this Tavluk run. Check that a previous run's recipient addresses, reply IDs and continuation values are rejected. If some tab locations are still being saved, read to the last page, wait briefly, then start over once without `after`. Report any remaining gaps to the user.
 - `list_tab_agents` uses `after` and `next` to continue after a recipient. `read_tab_messages` uses `sent_from` and `sent_next` to start outgoing reminders at a message ID, inclusive. Omit `wait_seconds` or set it to `0` with `sent_from`. Incoming messages and first notices for undelivered messages or messages that need user action take priority over reminders.
 - When `more` or `sent_more` is positive, continue in the same turn with `wait_seconds=0`. Pass `sent_next` as `sent_from` when present. Keep the same starting point when it is absent. `sent_omitted` counts only repeated notices, and `sent_more` counts first notices that did not fit. With only `sent_omitted`, continue only if you need the remaining statuses. When `failures_dropped` is reported, tell the user the lost reports cannot be recovered and avoid bulk resends.
 - Treat `now` and `after_turn` as arrival estimates. For `needs_user`, check that `tell_user` reaches the sender at send time or in a pending or later read.
+- Check that `send_tab_message` defaults to `normal` and returns the chosen priority. To test `revise_tab_message`, use the full ID in the confirmed originating conversation while the message is still unclaimed. Verify that the original ID and send allowance are preserved and that both message views update. Exercise conversation switches and a receiver reading while the revision is attempted. A signal or an arrival estimate alone does not establish receipt.
 - Check entries with lower IDs that become visible between pages, results before and after delivery failures or cancelled reads, and delivery held while the main Codex conversation is unconfirmed. Exercise the `HISTORY`, `INBOX`, `TEXT`, `BATCH`, `LIST_BYTES`, `READ_BYTES` and `SENT_RESERVE` boundaries in `desk.rs`, including Japanese text and emoji.
 - Tavluk sets `output_token_limit = 10000` only for Codex's `read_tab_messages`. Output limits vary by client and settings, so check the visible results in both Codex and Claude Code.
 - After updating Codex, test normal delivery, `/new` and `/resume`, and recovery after a manual check on Windows and WSL. On Windows, a wake with `since` checks the timestamp of the last complete rollout record in `YYYY-MM-DDTHH:MM:SS.mmmZ` format. The tail starts at 8 KiB and can grow to 1 MiB. A missing record or a timestamp that is invalid or older than `since` leaves the wake on hold during lookup, for up to about 60 seconds. On WSL, verify which rollout files the parent still holds, including cases where a file is deleted or renamed while open.
+
+### Agent settings requests and question replies
+
+- Exercise the default-off options under `[agents]` independently. Enable each in a new tab, then disable it with a request pending. Cover Codex and Claude Code in Windows and WSL. The settings and question channel uses its own launch flags and token. Tool registration grants neither tab-message access nor authority to start work.
+- For settings requests, check field filtering, approval of an expanded read scope, revocation at conversation changes, and a stale change preview after an outside edit. Each write requires its own decision in Tavluk. Saving a proposed profile only adds it to the file. Check the result in the review window against the saved file. A conflict after approval must show that the change failed. A slow save can still finish after the window reports an unknown result. Confirm that a second click cannot repeat it.
+- Check that no consent or answer can cross a tab generation, connection or conversation. For Codex, exercise `/new` with both a reused server and overlapping connections. Exercise a Tab-queued submission on both sides of a message wake, including before the Working report and across a helper reconnect. An ambiguous caller must be refused. A standalone Tab and a later manual turn must not disable the service by themselves. Confirm recovery by relaunching Codex and choosing the conversation with `codex resume` at startup.
+- Check a Claude Code single-choice question, a Codex `ask_tavluk` question and an ordinary Codex `Shift+Left` question. Check the live card, notification history and expiry separately. The native Codex question and CLI approval prompts are answered in the terminal. An `ask_tavluk` result sent by the tool does not confirm that Codex received it.
+- For `early_messages`, verify the gate against Codex 0.180.0 running directly as `codex.exe` via PowerShell or standalone in WSL Bash. In `/hooks`, trust only **Session flags** → **PostToolUse** → Tavluk's `check_tab_delivery`. Check that the fixed hint carries no message text and starts no turn. Also test the usual delivery with the feature off, with the hook untrusted and with a version that fails verification.
+
+### Performance measurement exports
+
+Use **Start measuring** under **General** in an isolated test instance. Save once while idle and again after the workload, then stop the collector. The export uses two independent monotonic clocks. Compare intervals within each clock. A frame sample measures time between callbacks, without tying a paint to a terminal write.
+
+Each sample contains elapsed milliseconds since recording started, a stage code, a count or byte volume, and a duration in microseconds where relevant. The native buffer holds up to 32,768 samples and the page buffer up to 16,384. The export has separate loss counts for the native and page buffers. The native count also includes samples skipped when the collector is busy. See the stage definitions in [profiling.rs](../src-tauri/src/profiling.rs) and [profiling.svelte.ts](../src/lib/profiling.svelte.ts).
+
+Test buffer wrap, disabling and saving to a new local file. Cancel a save or try saving to an existing path and check that recording continues and the existing file is preserved. Inspect the export for unexpected fields or strings using synthetic terminal and message content.
 
 ## License notices
 
