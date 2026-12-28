@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Fixed, so that a new Rust release cannot stop a release here.
+  RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-msvc
+
 jobs:
   validate:
     if: >-
@@ -37,16 +41,13 @@ jobs:
           PRIVATE: ${{ github.event.repository.private }}
         run: python3 tools/ci/release.py
 
-  windows:
+  # lint, test and windows run side by side, so a release waits for the slowest of them and not for
+  # their sum. Each starts with the same four steps: change these in all three jobs together.
+  lint:
     needs: validate
     if: needs.validate.outputs.build == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
-    outputs:
-      sha256: ${{ steps.package.outputs.sha256 }}
-    env:
-      # Fixed, so that a new Rust release cannot stop a release here.
-      RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-msvc
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,13 +81,54 @@ jobs:
           pnpm.cmd test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           pnpm.cmd run build
-      - name: Check Rust and run tests that need no WSL distribution or desktop
+      - name: Check the Rust format and lints
         working-directory: C:\tavluk\src-tauri
         run: |
           cargo fmt --check
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    needs: validate
+    if: needs.validate.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      # Debug information only slows the build of the test executables. A failed test still names
+      # its file and line.
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Prepare the Windows toolchain
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy --component rustfmt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd install --global pnpm@12.23.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Path tests mark only C: as a local drive, including relative fixtures.
+          git checkout-index --all --prefix=C:/tavluk/
+      - name: Fetch the pinned ConPTY and dependencies
+        working-directory: C:\tavluk
+        run: |
+          ./tools/windows/fetch-conpty.ps1
+          pnpm.cmd install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The license check reads the crates and uses no network itself.
+          cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tools/licenses.mjs --check
+      - name: Build the frontend that Tauri embeds
+        working-directory: C:\tavluk
+        run: pnpm.cmd run build
+      - name: Run the Rust tests that need no WSL distribution or desktop
+        working-directory: C:\tavluk\src-tauri
+        run: |
           # One run shows all failures.
           cargo test --locked --no-fail-fast -- `
             --skip wsl_bash_ `
@@ -105,6 +147,40 @@ jobs:
             --skip visible_window_breakaway_and_other_tab_survive `
             --skip windows_toast_history_replacement_removal_and_cleanup `
             --skip windows_question_history_withdrawal_keeps_tab_notifications
+
+  # Builds and inspects the installer. sign and publish read its hash under this name.
+  windows:
+    needs: validate
+    if: needs.validate.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Prepare the Windows toolchain
+        run: |
+          rustup toolchain install $env:RUSTUP_TOOLCHAIN --profile minimal --component clippy --component rustfmt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm.cmd install --global pnpm@12.23.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Path tests mark only C: as a local drive, including relative fixtures.
+          git checkout-index --all --prefix=C:/tavluk/
+      - name: Fetch the pinned ConPTY and dependencies
+        working-directory: C:\tavluk
+        run: |
+          ./tools/windows/fetch-conpty.ps1
+          pnpm.cmd install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # The license check reads the crates and uses no network itself.
+          cargo fetch --locked --target x86_64-pc-windows-msvc --manifest-path src-tauri/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node tools/licenses.mjs --check
       - name: Build and inspect the NSIS installer
         id: package
         working-directory: C:\tavluk
@@ -127,7 +203,7 @@ jobs:
           overwrite: true
 
   sign:
-    needs: [validate, windows]
+    needs: [validate, lint, test, windows]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     # Restrict this environment to v* tags. Never check out or run project code here.
@@ -193,7 +269,7 @@ jobs:
           overwrite: true
 
   publish:
-    needs: [validate, windows, sign]
+    needs: [validate, lint, test, windows, sign]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     concurrency: stable-windows-release
