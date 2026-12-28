@@ -1,0 +1,32 @@
+{
+  "read": {
+    "id": "read-1",
+    "tab": 4,
+    "generation": 2,
+    "agent": "codex",
+    "conversation": "91ce816a",
+    "preview": {
+      "type": "read",
+      "values": { "terminal.font_size": 16, "app.font_families": ["Segoe UI"] },
+      "granted": ["terminal.font_size"]
+    }
+  },
+  "profile": {
+    "id": "profile-1",
+    "tab": 5,
+    "generation": 2,
+    "agent": "claude",
+    "conversation": "4ddb6d40",
+    "preview": {
+      "type": "profile",
+      "name": "Fixture",
+      "shell": "pwsh",
+      "place": { "type": "active_tab_with_fallback", "fallback": { "type": "new_tab", "directory": "C:\\Users\\Test User" } },
+      "escaped_command": "\"Write-Output\\x20\\'literal\\x20argument\\'\""
+    }
+  },
+  "unsafe": {
+    "input": "<button>\r\n a\u202e\u2800\u00a0\u200b\u0001\uDB40\uDD00",
+    "escaped": "\"<button>\\r\\n\\u0020a\\u202e\\u2800\\u00a0\\u200b\\u0001\\udb40\\udd00\""
+  }
+}

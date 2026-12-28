@@ -16,6 +16,7 @@
   import QuestionReplies from "./components/QuestionReplies.svelte";
   import ForegroundNotices from "./components/ForegroundNotices.svelte";
   import NewTab from "./components/NewTab.svelte";
+  import AgentReview from "./components/AgentReview.svelte";
   import Settings from "./components/Settings.svelte";
   import Confirm from "./components/Confirm.svelte";
   import Icon from "./components/Icon.svelte";
@@ -30,6 +31,11 @@
 
   $effect(() => { document.documentElement.lang = ws.locale; });
   $effect(() => { document.documentElement.style.fontFamily = fontFamily(ws.settings.app.font_families); });
+
+  $effect(() => {
+    const enabled = ws.ready && ws.settings.agent_settings && !ws.sessions.streamError && !ws.quitting;
+    untrack(() => { void ws.reviews.configure(!!enabled); });
+  });
 
   $effect(() => {
     if (!ws.ready) return;
@@ -59,6 +65,7 @@
       listen<string>("show-question", e => {
         void ws.openQuestionFromNotification(e.payload, true);
       }),
+      listen("agent-reviews", () => { void ws.reviews.refresh(); }),
       listen<[number, number]>("ambiguous-requests", ({ payload: [id, generation] }) => ws.reportAmbiguousRequests(id, generation)),
       listen<ImageChange>("image-change", e => ws.previews.change(e.payload)),
       listen<Update>("update", e => ws.pendingUpdate = e.payload),
@@ -152,5 +159,6 @@
 {#if ws.view}<Pane {ws}/>{/if}
 {#if ws.openingImage}<OpenImage {ws} tab={ws.openingImage}/>{/if}
 {#if ws.creating}<NewTab {ws} request={ws.creating}/>{/if}
+{#if ws.reviews.visible}<AgentReview {ws}/>{/if}
 {#if ws.configuring}<Settings {ws} request={ws.configuring}/>{/if}
 {#if ws.confirm}<Confirm {ws}/>{/if}

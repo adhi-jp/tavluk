@@ -118,6 +118,7 @@ const argumentsByFeature = {
     questionListItem: ["tab", "question"],
   },
   agentReviews: {
+    reviewPending: ["count"],
     reviewTab: ["id"],
     ambiguousRequests: ["name"],
   },

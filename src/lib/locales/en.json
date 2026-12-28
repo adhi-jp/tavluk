@@ -580,9 +580,55 @@
         "claude": "Claude Code",
         "codex": "Codex"
       },
-      "reviewRetry": "Refresh requests"
+      "reviewTitle": "Agent settings requests",
+      "reviewUnavailableButton": "Settings requests unavailable",
+      "reviewConversation": "Conversation",
+      "reviewChoose": "Choose a request to review.",
+      "reviewEmpty": "There are no pending requests.",
+      "reviewLoading": "Checking for pending requests…",
+      "reviewSubmitting": "Waiting for the result…",
+      "reviewUnavailable": "Could not load settings requests. Try refreshing.",
+      "reviewProvider": "Sharing sends these values to the requesting agent. Its provider may receive them.",
+      "reviewRepeat": "This conversation can read the approved fields again. Adding fields requires your approval.",
+      "reviewPreviousScope": "Fields already approved for this conversation",
+      "reviewOneChange": "Approval saves this change once. Each further change requires your approval.",
+      "reviewStorage": "Stored value",
+      "reviewExplicit": "Set in the file",
+      "reviewDefault": "Uses the default",
+      "reviewBefore": "Before",
+      "reviewAfter": "After",
+      "reviewProfileOnlySaves": "Approval adds the profile. Its command can run when you open the profile later.",
+      "reviewShell": "Fixed shell",
+      "reviewHome": "Home folder of this shell",
+      "reviewLaunchPlace": "Use the active tab’s folder at launch when it matches this shell’s environment. Otherwise use the New tab default in a compatible environment or the shell’s home folder.",
+      "reviewFallback": "Current fallback",
+      "reviewValueNote": "Quoted values show whitespace and invisible characters as escape sequences. Wrapping adds no characters.",
+      "reviewClose": "Close review",
+      "reviewRetry": "Refresh requests",
+      "reviewDeny": "Deny request",
+      "reviewKinds": {
+        "read": "Read settings",
+        "setting": "Change settings",
+        "profile": "Add a profile"
+      },
+      "reviewActions": {
+        "read": "Share values",
+        "setting": "Save change",
+        "profile": "Save profile"
+      },
+      "reviewOutcomes": {
+        "allowed": "Read access granted for this conversation.",
+        "saved": "Settings saved.",
+        "refused": "Request denied.",
+        "stale": "This request has expired or changed. Ask the agent to submit a fresh request.",
+        "not_applied": "The approval did not take effect. Ask the agent to submit a fresh request.",
+        "unknownRead": "Read access may have been granted. Check with the agent before sharing again.",
+        "unknownWrite": "The change may already be saved or still saving. Check your settings before trying again.",
+        "unknownDeny": "Could not confirm the denial. Denying a request cannot grant access or save changes."
+      }
     },
     "templates": {
+      "reviewPending": "Review settings requests ({count})",
       "reviewTab": "Tab {id}",
       "ambiguousRequests": "Tavluk couldn't confirm the active Codex turn in {name}. To use settings requests or quick replies, exit Codex and open a new tab in the same folder. Run codex resume and select the conversation. Check the Tavluk UserPromptSubmit hook in /hooks, then ask again."
     }

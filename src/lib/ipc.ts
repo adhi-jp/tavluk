@@ -1,3 +1,4 @@
+import type { AgentReview, AgentReviewDecision } from "./agent-reviews.svelte";
 import type { DisplayText, Language, LanguagePreference } from "./language";
 import type { MeasurementPage } from "./profiling.svelte";
 import type { Layout, Profile } from "./model";
@@ -84,6 +85,9 @@ export const ipc = {
   edit: () => invoke<void>("open_settings"),
   settingsForm: () => invoke<Form>("settings_form"),
   saveSettings: (change: SettingsChange) => invoke<Outcome>("save_settings", { change }),
+  agentReviews: () => invoke<AgentReview[]>("agent_reviews"),
+  reviewAgentRequest: (id: string, approve: boolean) =>
+    invoke<AgentReviewDecision>("review_agent_request", { id, approve }),
   liveQuestions: () => invoke<LiveQuestion[]>("live_questions"),
   replyQuestion: (id: string, answer: QuestionAnswer) => invoke<ReplyOutcome>("reply_question", { id, answer }),
   installedFonts: () => invoke<InstalledFont[]>("installed_fonts"),

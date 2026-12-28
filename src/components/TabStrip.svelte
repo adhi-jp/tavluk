@@ -304,6 +304,14 @@
     {/each}
   </div>
 
+  <div class="review-notice" aria-live="polite">
+    {#if ws.reviews.list.length || ws.reviews.failed}
+      <button type="button" onclick={() => ws.openAgentReviews()} aria-haspopup="dialog">
+        <Icon name="auth"/>
+        {ws.reviews.list.length ? ws.words.reviewPending(ws.reviews.list.length) : ws.words.reviewUnavailableButton}
+      </button>
+    {/if}
+  </div>
   <Update {ws}/>
   {#if ws.profiling.session}
     <button class="recording" onclick={() => ws.openSettings("general")}>{ws.words.recording}</button>
@@ -361,3 +369,12 @@
 </nav>
 
 {#if menu}<Context {menu} dismiss={() => menu = undefined} cancel={() => ws.focusAfterCancel()}/>{/if}
+
+<style>
+  .review-notice button {
+    margin: 4px 10px;
+    justify-content: start;
+    text-align: start;
+    white-space: normal;
+  }
+</style>

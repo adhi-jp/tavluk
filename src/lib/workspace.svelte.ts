@@ -3,6 +3,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { ipc, type Checked, type CommitReport, type Directory, type Location, type QuestionNotice, type QuestionReceived,
   type Shell, type Status, type Toast, type ToastGroup, type ToastOwner as WindowsToastOwner, type Update } from "./ipc";
 import { QuestionReplies } from "./question-replies.svelte";
+import { AgentReviews } from "./agent-reviews.svelte";
 import { Letters, type Letter, type LetterSide, type LetterSurface } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { NoticeSound } from "./notice-sound";
@@ -160,6 +161,7 @@ export class Workspace implements Actions {
 
   letters = new Letters();
   questionReplies = new QuestionReplies(ipc.liveQuestions, ipc.replyQuestion);
+  reviews = new AgentReviews(ipc.agentReviews, ipc.reviewAgentRequest);
   alerts = $derived.by(() => {
     const reason = this.letters.error;
     if (reason === undefined) return this.messageAlerts;
@@ -388,7 +390,12 @@ export class Workspace implements Actions {
   }
 
   openSettings(section: Section = "general", field?: "key") {
+    if (this.reviews.visible) return;
     this.configuring ??= { section, field };
+  }
+
+  openAgentReviews() {
+    if (this.ready && !this.quitting && this.canFocus()) this.reviews.open();
   }
 
   // Without settings, only the key for the AI is a new one.
@@ -482,6 +489,7 @@ export class Workspace implements Actions {
     clearInterval(this.interval);
     clearInterval(this.gitInterval);
     this.letters.stop();
+    this.reviews.configure(false);
     this.questionReplies.configure(false);
     this.clearCommit();
     this.profiling.stop();
@@ -960,7 +968,7 @@ export class Workspace implements Actions {
 
   private canFocus() {
     return !this.editing && !this.creating && !this.configuring && !this.confirm && !this.openingImage &&
-      !document.querySelector("dialog[open]");
+      !this.reviews.visible && !document.querySelector("dialog[open]");
   }
 
   attention() {

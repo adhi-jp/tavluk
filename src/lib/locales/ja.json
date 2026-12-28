@@ -580,9 +580,55 @@
         "claude": "Claude Code",
         "codex": "Codex"
       },
-      "reviewRetry": "リクエストを再取得"
+      "reviewTitle": "エージェントからの設定リクエスト",
+      "reviewUnavailableButton": "設定リクエストを取得できません",
+      "reviewConversation": "会話",
+      "reviewChoose": "確認するリクエストを選んでください。",
+      "reviewEmpty": "確認待ちのリクエストはありません。",
+      "reviewLoading": "確認待ちのリクエストを取得しています…",
+      "reviewSubmitting": "処理結果を待っています…",
+      "reviewUnavailable": "設定リクエストを取得できませんでした。再取得してください。",
+      "reviewProvider": "共有すると、これらの値がリクエスト元のエージェントに渡ります。その提供元に送信される場合があります。",
+      "reviewRepeat": "この会話では、許可した項目を再読み取りできます。対象を広げるときは、改めて許可が必要です。",
+      "reviewPreviousScope": "この会話ですでに読み取りを許可した項目",
+      "reviewOneChange": "許可すると、この変更を一度だけ保存します。次の変更には、改めて許可が必要です。",
+      "reviewStorage": "設定ファイルでの指定",
+      "reviewExplicit": "ファイルで指定",
+      "reviewDefault": "既定値を使用",
+      "reviewBefore": "変更前",
+      "reviewAfter": "変更後",
+      "reviewProfileOnlySaves": "許可するとプロファイルを追加します。コマンドは、後でプロファイルを開いたときに実行されます。",
+      "reviewShell": "固定のシェル",
+      "reviewHome": "このシェルのホームフォルダー",
+      "reviewLaunchPlace": "起動時に選択中のタブとシェルの環境が一致すれば、そのタブのフォルダーを使います。それ以外は、同じ環境の「新しいタブ」の既定値、またはシェルのホームフォルダーを使います。",
+      "reviewFallback": "現在の代替フォルダー",
+      "reviewValueNote": "引用符で囲まれた値の空白や不可視文字は、エスケープ表記で表示します。画面上の折り返しは値に含まれません。",
+      "reviewClose": "確認画面を閉じる",
+      "reviewRetry": "リクエストを再取得",
+      "reviewDeny": "リクエストを拒否",
+      "reviewKinds": {
+        "read": "設定の読み取り",
+        "setting": "設定の変更",
+        "profile": "プロファイルの追加"
+      },
+      "reviewActions": {
+        "read": "値を共有",
+        "setting": "変更を保存",
+        "profile": "プロファイルを保存"
+      },
+      "reviewOutcomes": {
+        "allowed": "この会話での読み取りを許可しました。",
+        "saved": "設定を保存しました。",
+        "refused": "リクエストを拒否しました。",
+        "stale": "リクエストの期限が切れたか、内容が変わりました。エージェントに再リクエストを依頼してください。",
+        "not_applied": "許可は反映されませんでした。エージェントに再リクエストを依頼してください。",
+        "unknownRead": "読み取りが許可された可能性があります。もう一度共有する前に、エージェントに確認してください。",
+        "unknownWrite": "変更は保存済みか、まだ保存中の可能性があります。再試行する前に設定を確認してください。",
+        "unknownDeny": "拒否が届いたか確認できませんでした。拒否操作で読み取りが許可されたり、変更が保存されたりすることはありません。"
+      }
     },
     "templates": {
+      "reviewPending": "設定リクエストを確認（{count} 件）",
       "reviewTab": "タブ {id}",
       "ambiguousRequests": "「{name}」で Codex の現在のターンを確認できません。設定リクエストやクイック回答を使うには、Codex を終了し、同じフォルダーで新しいタブを開きます。codex resume で目的の会話を選びます。/hooks で Tavluk の UserPromptSubmit を確認してから、依頼し直してください。"
     }

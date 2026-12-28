@@ -62,6 +62,20 @@ test("only what differs from the file is sent, and the settings act at once", as
   expect(t.close).toHaveBeenCalledOnce();
 });
 
+test("agent settings access starts off and is saved independently from messaging", async () => {
+  const t = await open(settingsForm({ stamps: { "agents.settings": "1" } }));
+  expect(t.form.value("agents.settings")).toBe(false);
+  expect(t.ws.settings.agent_settings).toBe(false);
+  t.form.set("agents.settings", true);
+  t.answer({ saved: { ...t.ws.settings, agent_settings: true } });
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledExactlyOnceWith({
+    values: { "agents.settings": true }, stamps: t.stamps,
+  });
+  expect(t.ws.settings.agent_settings).toBe(true);
+  expect(t.form.value("agents.messages")).toBe("off");
+});
+
 const claudeScroll = "agents.claude_scroll_speed";
 const codexScroll = "agents.codex_scroll_speed";
 

@@ -23,7 +23,7 @@
   }
 
   function blocked() {
-    return ws.quitting || ws.configuring || ws.confirm || ws.creating || ws.openingImage ||
+    return ws.quitting || ws.reviews.visible || ws.configuring || ws.confirm || ws.creating || ws.openingImage ||
       !!document.querySelector("dialog[open]");
   }
 

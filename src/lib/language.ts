@@ -51,6 +51,7 @@ function load(locale: Locale) {
     questionPending: (count: number) => questions("questionPending", { count: number(count) }),
     questionTime: (seconds: number) => questions("questionTime", { seconds: number(seconds) }),
     questionListItem: (tab: string, question: string) => questions("questionListItem", { tab, question }),
+    reviewPending: (count: number) => reviews("reviewPending", { count: number(count) }),
     reviewTab: (id: number) => reviews("reviewTab", { id: number(id) }),
     ambiguousRequests: (name: string) => reviews("ambiguousRequests", { name }),
     defaultGroup: (id: number) => workspace("defaultGroup", { id }),
