@@ -83,6 +83,8 @@ function load(locale: Locale) {
     linkTargetHint: (hint: string) => links("linkTargetHint", { hint }),
     copyLinkHint: (key?: string) => key ? links("copyLinkHintWithKey", { key }) : links("copyLinkHint"),
     copySelectionHint: (key?: string) => key ? links("copySelectionHintWithKey", { key }) : links("copySelectionHint"),
+    commitLinkHint: (key?: string) => key ? links("commitLinkHintWithKey", { key }) : links("commitLinkHint"),
+    commitSelectionHint: (key?: string) => key ? links("commitSelectionHintWithKey", { key }) : links("commitSelectionHint"),
     importantUpdate: (version: string) => update("importantUpdate", { version }),
     availableUpdate: (version: string) => update("availableUpdate", { version }),
     updateProblem: (problem: UpdateProblem) => {

@@ -23,7 +23,7 @@ export type Notification = {
 };
 
 export interface Actions {
-  follow(tab: Tab, location: Location, candidates: string[], osc: boolean): void;
+  follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true): void;
   focused: boolean;
   readonly locale?: Locale;
   readonly keymap: Keymap;
@@ -132,8 +132,8 @@ export class Tab implements Receiver {
     this.unbindLinks = bindLinks(screen.terminal, (text, hint) => {
       this.target = text;
       this.linkHint = hint;
-    }, (candidates, row, osc) => {
-      if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc);
+    }, (candidates, row, osc, commit) => {
+      if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc, commit);
     }, this.report, () => this.keymap);
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;

@@ -86,6 +86,10 @@ const argumentsByFeature = {
     copyLinkHintWithKey: ["key"],
     copySelectionHint: [],
     copySelectionHintWithKey: ["key"],
+    commitLinkHint: [],
+    commitLinkHintWithKey: ["key"],
+    commitSelectionHint: [],
+    commitSelectionHintWithKey: ["key"],
   },
   update: {
     importantUpdate: ["version"],

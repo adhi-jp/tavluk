@@ -423,7 +423,10 @@ input, select {
   pointer-events: none;
 }
 .views { display: flex; flex-shrink: 0; gap: 3px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-.views button:last-child { margin-left: auto; }
+.views { align-items: flex-start; }
+.view-switcher { display: flex; flex: 1; flex-wrap: wrap; gap: 3px; }
+.view-switcher button { padding-inline: 5px; }
+.views > button { flex: none; }
 .side header { flex-shrink: 0; min-height: 39px; padding: 7px 8px 2px 12px; gap: 3px; border: none; }
 .preview-path {
   padding: 0 12px;

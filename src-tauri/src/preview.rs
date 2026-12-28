@@ -165,6 +165,36 @@ impl Projects {
         self.status_in(&env, location)
     }
 
+    pub fn commit(
+        &self,
+        sessions: &Sessions,
+        location: Location,
+        token: &str,
+    ) -> git::CommitReport {
+        if !git::valid_token(token) {
+            return git::CommitReport::Invalid;
+        }
+        let current = || sessions.environment(location.epoch, location.key, true);
+        let Ok(env) = current() else {
+            return git::CommitReport::Unavailable;
+        };
+        let Ok(dir) = self.directory(&env, &location.directory) else {
+            return git::CommitReport::Unsupported;
+        };
+        let report = self.git(&env).commit(
+            &env,
+            &dir,
+            location.hostname.as_deref(),
+            location.root.as_deref(),
+            token,
+            Instant::now() + git::LIMIT,
+        );
+        if current().as_ref() != Ok(&env) {
+            return git::CommitReport::Unavailable;
+        }
+        report
+    }
+
     fn status_in(&self, env: &Environment, location: Location) -> Result<Report, String> {
         let dir = self.directory(env, &location.directory)?;
         let git = self.git(env);

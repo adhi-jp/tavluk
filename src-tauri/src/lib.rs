@@ -277,6 +277,7 @@ pub fn run() {
             commands::recent_folders,
             commands::distributions,
             commands::git_status,
+            commands::git_commit,
             commands::trust_folder,
             commands::recent_images,
             commands::open_image,

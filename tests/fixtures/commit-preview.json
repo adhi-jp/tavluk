@@ -1,0 +1,112 @@
+{
+  "terminal": {
+    "proper": "[main A0B1c2d] 完了。 (deAf) 1234.",
+    "valid": [
+      "A0B1c2d",
+      "deAf",
+      "1234"
+    ],
+    "other": "aaa xab12 ab12g cat_ab12 ab12-cat ab12+7 ab12^0 ab12~9 値ab12 abcde値 src/ab12 ab12/a ab12.cpp C:\\ab12 user@ab12 #ab12 $ab12 file:ab12 https://h/a?x=(ab12) 'src/ab12 notes' 'src/name ab12 item' ab12:5",
+    "recognized": [
+      { "line": "`main`'s commit a1b2c3d updates src/app.ts for users' settings", "hashes": ["a1b2c3d"] },
+      { "line": "進捗99.5%。コミットa1b2c3dを追加", "hashes": ["a1b2c3d"] },
+      { "line": "v1.2.3を公開。コミット：a1b2c3d", "hashes": ["a1b2c3d"] },
+      { "line": "`main`'s commit a1b2c3d changes src/app.ts and it's ready", "hashes": ["a1b2c3d"] },
+      { "line": "UTF-8対応を完了。コミット：a1b2c3d", "hashes": ["a1b2c3d"] },
+      { "line": "進捗100%。コミットa1b2c3dを追加", "hashes": ["a1b2c3d"] },
+      { "line": "コミット：a1b2c3d；確認", "hashes": ["a1b2c3d"] },
+      { "line": "Commit a1b2c3d: changed", "hashes": ["a1b2c3d"] },
+      { "line": "ab12:", "hashes": ["ab12"] },
+      { "line": "コミットa1b2c3dを追加", "hashes": ["a1b2c3d"] },
+      { "line": "𠮷A1B2C3Dー", "hashes": ["A1B2C3D"] },
+      { "line": "コミット1234567890123456789012345678901234567890を確認", "hashes": ["1234567890123456789012345678901234567890"] },
+      { "line": "コミット1234567890123456789012345678901234567890123456789012345678901234を確認", "hashes": ["1234567890123456789012345678901234567890123456789012345678901234"] },
+      {"line": "コミット123456789012345678901234567890123456789Bを確認", "hashes": ["123456789012345678901234567890123456789B"]},
+      {"line": "コミット123456789012345678901234567890123456789012345678901234567890123bを確認", "hashes": ["123456789012345678901234567890123456789012345678901234567890123b"]},
+      { "line": "a1b2c3d、src/app.ts", "hashes": ["a1b2c3d"] },
+      { "line": "I've committed a1b2c3d to src/app.ts and it's ready", "hashes": ["a1b2c3d"] },
+      { "line": "   a1b2c3d..0b2c3d4  main -> main", "hashes": ["a1b2c3d", "0b2c3d4"] },
+      { "line": " + a1b2c3d...0b2c3d4 main -> main (forced update)", "hashes": ["a1b2c3d", "0b2c3d4"] }
+    ],
+    "excluded": [
+      "feature-修正a1b2c3d",
+      "ログ'folder with a1b2c3d suffix/x.js'を確認",
+      "| index a1b2c3d..0b2c3d4 100644",
+      "| | index a1b2c3d..0b2c3d4",
+      "│ index a1b2c3d..0b2c3d4 100644",
+      "変更'src/a folder a1b2c3d here'を保存",
+      "値ab12 abcde値 1234567件 1048576Bを",
+      "a1b2c3d:5: a1b2c3d:: label:a1b2c3d:",
+      "src/修正a1b2c3d版 https://example.invalid/履歴a1b2c3d版",
+      "src/app.ts。0b2c3d4 https://example.invalid/path。0b2c3d4",
+      "a1b2c3d..ab12 a1b2c3d....0b2c3d4 a1b2c3d..0b2c3d4.ts",
+      "src/a1b2c3d..0b2c3d4 https://example.invalid/a1b2c3d...0b2c3d4",
+      "'src/a folder a1b2c3d..0b2c3d4 here' \"src/a folder a1b2c3d..0b2c3d4 here\"",
+      "index a1b2c3d..0b2c3d4",
+      "index a1b2c3d..0b2c3d4 100644"
+    ],
+    "imageOverlap": {
+      "hash": "a1b2c3d",
+      "punctuation": "a1b2c3d、out.png",
+      "relative": "out.png",
+      "space": "a1b2c3d /tmp/out.png",
+      "absolute": "/tmp/out.png",
+      "filename": "a1b2c3d で out.png"
+    },
+    "rangeCoordinates": "𠮷 a1b2c3d..0b2c3d4",
+    "overlap": "https://h/a/(abcde) `tmp/a abcde.png` [main abcde]",
+    "oldHost": "old",
+    "old": "/home/以前",
+    "currentHost": "current",
+    "current": "/home/現在",
+    "next": "/home/別"
+  },
+  "commit": {
+    "kind": "commit",
+    "root": "/home/以前",
+    "id": "a0b1c2dddddddddddddddddddddddddddddddddd",
+    "parents": [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "author": "海野 <u@example.invalid>",
+    "date": "2026-12-28T11:00:00+09:00",
+    "message": "ローカルの修正\nDiff preview",
+    "files": [
+      {
+        "key": "YQ==",
+        "path": "変更\n先.txt",
+        "from": "元.txt",
+        "state": "R",
+        "binary": false,
+        "patch": "@@ -1 +1 @@\n-old\n+<script src=x>",
+        "truncated": true
+      },
+      {
+        "key": "Yg==",
+        "path": "変更\n先.txt",
+        "state": "M",
+        "binary": true,
+        "patch": "",
+        "truncated": false
+      }
+    ],
+    "truncated": true
+  },
+  "expected": {
+    "en": {
+      "parent": "Showing changes from the first parent.",
+      "root": "Showing changes from an empty tree.",
+      "ambiguous": "More than one local object matches this ID. Try a longer prefix.",
+      "binary": "Binary file",
+      "truncated": "The diff for this file was shortened."
+    },
+    "ja": {
+      "parent": "最初の親コミットとの差分を表示しています。",
+      "root": "空のツリーとの差分を表示しています。",
+      "ambiguous": "複数のローカルオブジェクトが一致します。もう少し長い ID を使ってください。",
+      "binary": "バイナリファイル",
+      "truncated": "このファイルの差分を一部省略しています。"
+    }
+  }
+}

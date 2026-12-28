@@ -91,6 +91,7 @@ jobs:
           cargo test --locked --no-fail-fast -- `
             --skip wsl_bash_ `
             --skip wsl_scroll_speed_respects_profiles_and_an_eligible_codex_call `
+            --skip wsl_commit_objects_keep_raw_names_and_never_follow_a_link_to_another_store `
             --skip a_file_in_wsl_keeps_its_mode `
             --skip wsl_repository_recent_files_and_stalled_linux_process_group `
             --skip shutdown_stops_the_wsl_wrapper_and_its_running_queue_command `

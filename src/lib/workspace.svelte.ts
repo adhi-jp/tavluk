@@ -1,10 +1,11 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { ipc, type Checked, type Location, type Shell, type Status, type Toast, type Update } from "./ipc";
+import { ipc, type Checked, type CommitReport, type Directory, type Location,
+  type Shell, type Status, type Toast, type Update } from "./ipc";
 import { Letters, type Letter, type LetterSide } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { tidy } from "./notice-text";
-import { classifyTarget } from "./links";
+import { classifyTarget, isCommitToken } from "./links";
 import { Previews } from "./preview.svelte";
 import { Search } from "./search.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
@@ -24,7 +25,11 @@ type Confirmation = { message: string; action: string; accept: () => void; cance
 type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string };
 // field: the field of the key for the AI gets the focus.
 type Configuring = { section: Section; field?: "key"; unsaved?: () => boolean };
-type Tool = "search" | "git";
+type Tool = "search" | "git" | "commit";
+type CommitRequest = {
+  tab: Tab; location: Location; directory: Directory; revision: number; exited: boolean; stale: boolean;
+  token: string; report?: CommitReport;
+};
 export type View = Tool | "image";
 type Alert = { id: string; text: string };
 const lettersAlertId = "letters";
@@ -103,16 +108,25 @@ export class Workspace implements Actions {
   private tool = $state<Tool>();
   // The tabs whose image covers the tool.
   private front = new SvelteSet<number>();
-  view = $derived<View | undefined>(this.picture && (!this.tool || this.front.has(this.picture.tab)) ? "image" : this.tool);
+  private commitRequest = $state.raw<CommitRequest>();
+  commit = $derived(this.commitRequest && this.commitCurrent(this.commitRequest) ? this.commitRequest : undefined);
+  private visibleTool = $derived(this.tool === "commit" && !this.commit ? undefined : this.tool);
+  view = $derived<View | undefined>(this.picture && (!this.visibleTool || this.front.has(this.picture.tab))
+    ? "image" : this.visibleTool);
 
   dismissAlert(alert: Alert) {
     if (alert.id === lettersAlertId) this.letters.error = undefined;
     else this.messages = this.messages.filter(message => message !== alert.text);
   }
 
-  follow(tab: Tab, location: Location, candidates: string[], osc: boolean) {
+  follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true) {
     if (this.active?.id !== tab.key.id) return;
     const target = candidates[0]!;
+    if (commit && !osc) {
+      const expectedRoot = location.root ?? tab.git.commitLocation(location).root;
+      void this.openCommit(tab, { ...location, root: expectedRoot }, target);
+      return;
+    }
     const kind = classifyTarget(target);
     if (kind === "web") {
       void ipc.openWeb(target).catch(this.report);
@@ -121,6 +135,45 @@ export class Workspace implements Actions {
     } else {
       void this.openImage(location, candidates).catch(this.report);
     }
+  }
+
+  private commitCurrent({ tab, location, directory, revision, exited, stale, report }: CommitRequest) {
+    if (this.stopped || this.active?.id !== tab.key.id || this.sessions.get(tab.key.id) !== tab ||
+        location.epoch !== this.sessions.epoch || location.key.id !== tab.key.id ||
+        location.key.generation !== tab.key.generation || tab.git.contextRevision !== revision ||
+        tab.git.directory !== directory || tab.exited !== exited || tab.stale !== stale) return false;
+    const known = tab.git.commitLocation(location).root;
+    if (location.root !== undefined && known !== location.root) return false;
+    return !known || report?.kind !== "commit" || report.root === known;
+  }
+
+  private async openCommit(tab: Tab, location: Location, token: string) {
+    if (this.quitting || !isCommitToken(token)) return;
+    const request: CommitRequest = {
+      tab, location, token, directory: tab.git.directory, revision: tab.git.contextRevision,
+      exited: tab.exited, stale: tab.stale,
+    };
+    if (!this.commitCurrent(request)) return;
+    this.commitRequest = request;
+    this.tool = "commit";
+    this.front.clear();
+    this.search.close();
+    let report: CommitReport;
+    try { report = request.exited ? { kind: "unavailable" } : await ipc.gitCommit(location, token); }
+    catch { report = { kind: "failed" }; }
+    if (this.commitRequest !== request) return;
+    if (!this.commitCurrent(request) || this.view !== "commit") {
+      this.clearCommit();
+      return;
+    }
+    if (report.kind === "commit" && (!report.id.toLowerCase().startsWith(token.toLowerCase()) ||
+      (location.root !== undefined && report.root !== location.root))) report = { kind: "unavailable" };
+    this.commitRequest = { ...request, report };
+  }
+
+  private clearCommit() {
+    this.commitRequest = undefined;
+    if (this.tool === "commit") this.tool = undefined;
   }
 
   openFolder(tab: Tab) {
@@ -174,15 +227,26 @@ export class Workspace implements Actions {
 
   async openImage(location: Location, candidates: string[]) {
     const opened = await this.previews.open(location, candidates);
-    if (opened) this.front.add(location.key.id);
+    if (opened) {
+      if (this.picture?.tab === location.key.id && this.tool === "commit" && !this.commit?.report) this.clearCommit();
+      this.front.add(location.key.id);
+    }
     return opened;
   }
 
   show(view: View) {
     if (view === "image") {
-      if (this.picture) this.front.add(this.picture.tab);
+      if (this.picture) {
+        if (this.tool === "commit" && !this.commit?.report) this.clearCommit();
+        this.front.add(this.picture.tab);
+      }
       return;
     }
+    if (view === "commit") {
+      if (this.commit) this.front.clear();
+      return;
+    }
+    this.clearCommit();
     this.tool = view;
     this.front.clear();
     if (view === "search") {
@@ -211,6 +275,7 @@ export class Workspace implements Actions {
 
   closeView() {
     if (this.view !== "image") {
+      this.clearCommit();
       this.tool = undefined;
       this.search.close();
     } else if (this.picture) this.previews.close(this.picture);
@@ -334,6 +399,7 @@ export class Workspace implements Actions {
     clearInterval(this.interval);
     clearInterval(this.gitInterval);
     this.letters.stop();
+    this.clearCommit();
     this.search.close();
     this.previews.stop();
     this.saver?.stop();
@@ -505,6 +571,7 @@ export class Workspace implements Actions {
   }
 
   private afterSelection(id: number | null, focus: boolean, revealTab: boolean) {
+    if (this.commitRequest && this.commitRequest.tab.key.id !== id) this.clearCommit();
     const selection = ++this.selection;
     void tick().then(() => {
       if (this.stopped || this.selection !== selection || this.layout.active !== id) return;

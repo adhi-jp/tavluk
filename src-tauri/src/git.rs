@@ -1,3 +1,11 @@
+mod commit;
+mod local;
+mod object_store;
+mod patch;
+
+pub(crate) use commit::valid_token;
+pub use commit::{Commit, CommitFile, CommitReport};
+
 use crate::folders::Store;
 use crate::language::{Text, fixed::git as git_text};
 use crate::paths::{Environment, LocalFiles};

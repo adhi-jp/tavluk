@@ -44,7 +44,11 @@ export class Git {
   untrusted = $state<string>();
   // The folder was looked at and is in no repository.
   outside = $state(false);
-  private revision = 0;
+  // Remember roots seen while a directory was current. A past root can veto a
+  // later lookup, but only Rust decides which root encloses a directory.
+  private previousRoots = new Map<string, string>();
+  private revision = $state(0);
+  get contextRevision() { return this.revision; }
   private started = false;
   private shown = false;
   private collapsed = true;
@@ -58,8 +62,29 @@ export class Git {
   }
 
   location(directory = this.directory): Location {
-    const root = this.directory.directory === directory.directory ? this.repo?.root : undefined;
+    const samePlace = this.directory.directory === directory.directory && this.directory.hostname === directory.hostname;
+    const root = samePlace ? this.repo?.root : undefined;
     return { ...directory, key: this.key, epoch: this.epoch, root };
+  }
+
+  commitLocation(directory: Directory): Location {
+    const location = this.location(directory);
+    const samePlace = this.directory.directory === directory.directory && this.directory.hostname === directory.hostname;
+    location.root ??= (samePlace ? this.untrusted : undefined) ?? this.previousRoots.get(this.directoryKey(directory));
+    return location;
+  }
+
+  private directoryKey(directory: Directory) {
+    return JSON.stringify([directory.directory, directory.hostname]);
+  }
+
+  private rememberRoot() {
+    const root = this.repo?.root ?? this.untrusted;
+    if (!root) return;
+    const key = this.directoryKey(this.directory);
+    this.previousRoots.delete(key);
+    this.previousRoots.set(key, root);
+    if (this.previousRoots.size > 64) this.previousRoots.delete(this.previousRoots.keys().next().value!);
   }
 
   start() {
@@ -85,7 +110,8 @@ export class Git {
   }
 
   change(next: Directory) {
-    if (this.directory.directory !== next.directory) {
+    if (this.directory.directory !== next.directory || this.directory.hostname !== next.hostname) {
+      this.rememberRoot();
       this.revision++;
       this.repo = undefined;
       this.untrusted = undefined;
@@ -94,7 +120,7 @@ export class Git {
       this.reason = "";
       this.directory = next;
       this.request();
-    } else if (this.directory.hostname !== next.hostname) this.directory = next;
+    }
   }
 
   interval(focused: boolean) {

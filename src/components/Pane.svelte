@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { View, Workspace } from "../lib/workspace.svelte";
   import Changes from "./Changes.svelte";
+  import CommitDetail from "./CommitDetail.svelte";
   import Icon from "./Icon.svelte";
   import Preview from "./Preview.svelte";
   import Search from "./Search.svelte";
@@ -9,12 +10,14 @@
   const views = $derived<{ id: View; name: string }[]>([
     { id: "search", name: ws.words.search },
     { id: "git", name: ws.words.git },
+    ...(ws.commit ? [{ id: "commit" as const, name: ws.words.commitView }] : []),
     ...(ws.picture ? [{ id: "image" as const, name: ws.words.image }] : []),
   ]);
   const close = $derived(ws.view === "image" ? ws.words.closePreview
-    : ws.view === "search" ? ws.words.closeSearch : ws.words.closeGit);
+    : ws.view === "search" ? ws.words.closeSearch
+    : ws.view === "commit" ? ws.words.closeCommit : ws.words.closeGit);
   const label = $derived(ws.view === "image" ? ws.words.imagePreview
-    : ws.view === "search" ? ws.words.search : ws.words.git);
+    : views.find(view => view.id === ws.view)?.name);
   let viewport = $state(window.innerWidth);
   let limit = $derived(Math.max(220, Math.min(8192, viewport - Math.min(ws.layout.sidebarWidth, viewport - 400) - 180)));
   let width = $derived(Math.min(limit, ws.layout.previewWidth));
@@ -52,9 +55,11 @@
     <div class="resize-line" style:right={dragWidth + "px"}></div>
   {/if}
   <div class="views">
-    {#each views as view (view.id)}
-      <button aria-pressed={ws.view === view.id} onclick={() => ws.show(view.id)}>{view.name}</button>
-    {/each}
+    <div class="view-switcher">
+      {#each views as view (view.id)}
+        <button aria-pressed={ws.view === view.id} onclick={() => ws.show(view.id)}>{view.name}</button>
+      {/each}
+    </div>
     <button title={close + " (Esc)"} aria-label={close} onclick={() => ws.closeView()}><Icon name="close"/></button>
   </div>
   {#if ws.view === "image" && ws.picture}
@@ -63,6 +68,10 @@
     {/key}
   {:else if ws.view === "search"}
     <Search {ws}/>
+  {:else if ws.view === "commit" && ws.commit}
+    {#key ws.commit.token}
+      <CommitDetail words={ws.words} token={ws.commit.token} report={ws.commit.report}/>
+    {/key}
   {:else}
     <Changes {ws}/>
   {/if}

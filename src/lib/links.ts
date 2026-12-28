@@ -50,7 +50,7 @@ export type TextLink = {
   start: number;
   end: number;
   text: string;
-  kind: Exclude<Target, "refused">;
+  kind: Exclude<Target, "refused"> | "commit";
   candidates: string[];
 };
 
@@ -204,18 +204,89 @@ export function findLinks(text: string): TextLink[] {
   return links;
 }
 
+export function isCommitToken(token: string) {
+  return token.length >= 4 && token.length <= 64 && !/[^a-f0-9]/i.test(token);
+}
+
+const commitBoundaries = /[()[\]{}<>,;!?"'`“”‘’「」『』【】（）〈〉《》]/u;
+const commitPath = /[\\/:@%#~^&$=+_-]|\.(?=[\p{L}\p{N}])/u;
+const japaneseLetter = String.raw`[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}${boundaries.prolongedSoundMark}]`;
+const japaneseBefore = new RegExp(japaneseLetter + "$", "u");
+const japaneseAfter = new RegExp("^" + japaneseLetter, "u");
+const quotedText = new RegExp(
+  String.raw`"[^"\r\n]*"|(?<!(?!${japaneseLetter})[\p{L}\p{N}_"\x60])'[^'\r\n]*'(?!(?!${japaneseLetter})[\p{L}\p{N}_])|\x60[^\x60\r\n]*\x60`, "gu"
+);
+const commitRange = /^([a-f0-9]{7,64})(\.{2,3})([a-f0-9]{7,64})$/i;
+const diffIndex = /^[\t |\u2502]*index [a-f0-9]+(?:,[a-f0-9]+)*\.\.[a-f0-9]+(?: [0-7]{6})?[\t ]*$/gim;
+
+export function findCommitLinks(text: string, links = findLinks(text)): TextLink[] {
+  if (text.length > maxLength || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text)) return [];
+  const protectedRanges: Pick<TextLink, "start" | "end">[] = [...links];
+  for (const { 0: header, index } of text.matchAll(diffIndex)) {
+    protectedRanges.push({ start: index, end: index + header.length });
+  }
+  for (const { 0: quoted, index } of text.matchAll(quotedText)) {
+    if (/[\\/]|\.[\p{L}\p{N}]/u.test(quoted)) {
+      protectedRanges.push({ start: index, end: index + quoted.length });
+    }
+  }
+
+  const found: TextLink[] = [];
+  function add(start: number, token: string) {
+    const end = start + token.length;
+    if (protectedRanges.some(link => link.start < end && start < link.end)) return;
+    found.push({ start, end, text: token, kind: "commit", candidates: [token] });
+  }
+
+  for (const { 0: field, index } of text.matchAll(/(?:\\[^\S\r\n]|\S)+/gu)) {
+    const range = commitRange.exec(field);
+    if (range) {
+      const [, first, dots, last] = range;
+      add(index, first!);
+      add(index + first!.length + dots!.length, last!);
+      continue;
+    }
+    for (const { 0: part, index: offset } of field.matchAll(/[^、。，！？；：…]+/gu)) {
+      const value = field.endsWith(":") && offset + part.length === field.length ? part.slice(0, -1) : part;
+      if (commitPath.test(value)) {
+        // Keep a path and its suffix together. A hyphen or percentage
+        // in earlier prose need not suppress a later sentence.
+        if (/[\\/:]|\.(?=\p{L})|(?<!\p{N})\.(?=\p{N})/u.test(value)) break;
+        continue;
+      }
+      for (const { 0: token, index: start } of value.matchAll(/[a-f0-9]+/gi)) {
+        if (!isCommitToken(token)) continue;
+        const end = start + token.length;
+        const before = start > 0 && !commitBoundaries.test(value[start - 1]!);
+        const after = end < value.length && value[end] !== "." && !commitBoundaries.test(value[end]!);
+        if ((before && !japaneseBefore.test(value.slice(Math.max(0, start - 2), start))) ||
+            (after && !japaneseAfter.test(value.slice(end, end + 2)))) continue;
+        const full = token.length === 40 || token.length === 64;
+        if ((before || after) && !full &&
+            (token.length < 7 || !/[a-f]/i.test(token) || /^\d+b$/i.test(token))) continue;
+        add(index + offset + start, token);
+      }
+    }
+  }
+  return found;
+}
+
 export type Cell = { text: string; width: number };
 export type CellLink = TextLink & { range: IBufferRange };
 
-export type LinkHint = "copiedLink" | "copyLinkHint" | "copySelectionHint";
+export type LinkHint = "copiedLink" | "copyLinkHint" | "copySelectionHint" | "commitLinkHint" | "commitSelectionHint";
+
+const commitDragThreshold = 4;
 
 export function bindLinks(terminal: Terminal, show: (target: string, hint?: LinkHint) => void,
-                          open: (candidates: string[], row: number, osc: boolean) => void,
+                          open: (candidates: string[], row: number, osc: boolean, commit?: true) => void,
                           report: (error: unknown) => void, keymap: () => Keymap) {
-  type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange };
+  type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange; commit?: boolean };
   let hovered: Hit | undefined;
   let viewportY: number;
-  let pressed: Hit | undefined;
+  let bufferType: Terminal["buffer"]["active"]["type"];
+  type CommitPress = { x: number; y: number; canceled: boolean };
+  let pressed: { hit: Hit; commit?: CommitPress } | undefined;
   // The key for copying keeps copying selected text, except a part of an OSC 8 link:
   // only there do the selected cells and the target certainly belong together.
   const copiesTarget = ({ osc, range }: Hit) => {
@@ -228,17 +299,20 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
       cell(selected.end.x, selected.end.y) <= cell(range.end.x, range.end.y - 1);
   };
   const describe = (hit: Hit, copied = false) => {
-    const hint = copied ? "copiedLink" : copiesTarget(hit) ? "copyLinkHint" : "copySelectionHint";
+    const hint = copied ? "copiedLink"
+      : hit.commit ? (copiesTarget(hit) ? "commitLinkHint" : "commitSelectionHint")
+      : copiesTarget(hit) ? "copyLinkHint" : "copySelectionHint";
     show(hit.candidates[0]!.slice(0, maxLength), hint);
   };
   const hover = (hit: Hit) => {
     hovered = hit;
     viewportY = terminal.buffer.active.viewportY;
+    bufferType = terminal.buffer.active.type;
     describe(hit);
   };
   const leave = () => { hovered = undefined; show(""); };
   const render = terminal.onRender(() => {
-    if (hovered && viewportY !== terminal.buffer.active.viewportY) leave();
+    if (hovered && (viewportY !== terminal.buffer.active.viewportY || bufferType !== terminal.buffer.active.type)) leave();
   });
   const selection = terminal.onSelectionChange(() => { if (hovered) describe(hovered); });
   const handler: ILinkHandler = {
@@ -249,31 +323,64 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   };
   terminal.options.linkHandler = handler;
   terminal.registerLinkProvider(linkProvider(terminal, {
-    hover({ candidates, range }) { hover({ candidates, row: range.start.y, osc: false, range }); },
+    hover({ candidates, range, kind }) {
+      hover({ candidates, row: range.start.y, osc: false, range, commit: kind === "commit" });
+    },
     leave,
   }));
 
   // Mouse-tracking programs may open the link themselves on mouse down.
   // Own both halves of a Ctrl+click while leaving ordinary clicks untouched.
   const element = terminal.element;
+  const view = element?.ownerDocument?.defaultView;
+  function sameRange(a: IBufferRange, b: IBufferRange) {
+    return a.start.x === b.start.x && a.start.y === b.start.y && a.end.x === b.end.x && a.end.y === b.end.y;
+  }
+  function canOpenCommit(hit: Hit, event: MouseEvent) {
+    return !event.shiftKey && !event.altKey && !event.metaKey && !terminal.hasSelection() &&
+      viewportY === terminal.buffer.active.viewportY && bufferType === terminal.buffer.active.type &&
+      linksOnLine(terminal, hit.row).some(link =>
+        link.kind === "commit" && link.text === hit.candidates[0] && sameRange(link.range, hit.range));
+  }
+  function dragged({ x, y }: CommitPress, event: MouseEvent) {
+    return Math.abs(event.clientX - x) >= commitDragThreshold || Math.abs(event.clientY - y) >= commitDragThreshold;
+  }
   const down = (event: MouseEvent) => {
-    pressed = !event.button && event.ctrlKey ? hovered : undefined;
-    if (pressed) {
-      event.stopImmediatePropagation();
-      event.preventDefault();
-      terminal.focus();
-    }
+    pressed = undefined;
+    const hit = hovered;
+    if (event.button || !event.ctrlKey || !hit || (hit.commit && !canOpenCommit(hit, event))) return;
+    pressed = {
+      hit,
+      commit: hit.commit ? { x: event.clientX, y: event.clientY, canceled: false } : undefined,
+    };
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    terminal.focus();
+  };
+  const move = (event: MouseEvent) => {
+    const commit = pressed?.commit;
+    if (!commit) return;
+    if (!(event.buttons & 1)) pressed = undefined;
+    else if (dragged(commit, event)) commit.canceled = true;
+  };
+  const blur = () => {
+    if (pressed?.commit) pressed.commit.canceled = true;
   };
   const up = (event: MouseEvent) => {
     if (!pressed || event.button) return;
+    const { hit: start, commit } = pressed;
+    pressed = undefined;
+    // The terminal did not get the down, so keep the up even after cancellation.
     event.stopImmediatePropagation();
     const hit = hovered;
-    if (event.ctrlKey && hit && pressed.row === hit.row && pressed.osc === hit.osc &&
-        pressed.candidates.length === hit.candidates.length &&
-        pressed.candidates.every((value, i) => value === hit.candidates[i])) {
-      open(hit.candidates, hit.row, hit.osc);
+    if (event.ctrlKey && hit && start.row === hit.row && start.osc === hit.osc &&
+        start.commit === hit.commit && start.candidates.length === hit.candidates.length &&
+        start.candidates.every((value, i) => value === hit.candidates[i])) {
+      if (!hit.commit) open(hit.candidates, hit.row, hit.osc);
+      else if (commit && !commit.canceled && !dragged(commit, event) && start === hit && canOpenCommit(hit, event)) {
+        open(hit.candidates, hit.row, false, true);
+      }
     }
-    pressed = undefined;
   };
   const key = (event: KeyboardEvent) => {
     const hit = hovered;
@@ -287,12 +394,16 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   element?.addEventListener("keydown", key, true);
   element?.addEventListener("mousedown", down, true);
   element?.addEventListener("mouseup", up, true);
+  view?.addEventListener("mousemove", move, true);
+  view?.addEventListener("blur", blur);
   return () => {
     render.dispose();
     selection.dispose();
     element?.removeEventListener("keydown", key, true);
     element?.removeEventListener("mousedown", down, true);
     element?.removeEventListener("mouseup", up, true);
+    view?.removeEventListener("mousemove", move, true);
+    view?.removeEventListener("blur", blur);
   };
 }
 
@@ -310,7 +421,8 @@ export function cellLinks(rows: readonly Cell[][], firstRow: number): CellLink[]
       x += width;
     }
   }
-  return findLinks(text).map(link => {
+  const links = findLinks(text);
+  return [...links, ...findCommitLinks(text, links)].sort((a, b) => a.start - b.start).map(link => {
     const start = positions[link.start]!;
     const end = positions[link.end - 1]!;
     return {

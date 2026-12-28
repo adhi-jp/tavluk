@@ -14,7 +14,7 @@ use std::{
 };
 use tavluk_lib::{
     folders::{Decision, Store},
-    git::{Change, LIMIT, Place, Report, Service, Status},
+    git::{Change, Commit, CommitReport, LIMIT, Place, Report, Service, Status},
     images::{Images, recent},
     paths::{Context, Environment, LocalFiles},
 };
@@ -38,6 +38,10 @@ fn files() -> LocalFiles {
 }
 
 fn git(dir: &Path, args: &[&str]) {
+    git_output(dir, args);
+}
+
+fn git_output(dir: &Path, args: &[&str]) -> String {
     run(
         Command::new("git.exe")
             .env("GIT_CONFIG_GLOBAL", "NUL")
@@ -46,7 +50,7 @@ fn git(dir: &Path, args: &[&str]) {
             .arg(dir)
             .args(args),
         true,
-    );
+    )
 }
 
 fn repo(path: &Path) {
@@ -1034,4 +1038,237 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
         done
     "#,
     );
+}
+
+fn inspected(report: CommitReport) -> Commit {
+    match report {
+        CommitReport::Commit(commit) => *commit,
+        error => panic!("{error:?}"),
+    }
+}
+
+#[test]
+fn preview_reads_loose_and_packed_objects_beyond_the_legacy_path_limit() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = RepositoryDir::new();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let src = base.join("src");
+    repo(&src);
+    let oid = git_output(&src, &["rev-parse", "HEAD"]);
+    let root = base.join("x".repeat(214usize.saturating_sub(base.as_os_str().len()).max(1)));
+    let directory = root.to_str().unwrap();
+    let service = Git::new(files());
+    let env = Environment::Windows;
+    service.trust(&env, directory, true);
+    for packed in [false, true] {
+        if packed {
+            git(&src, &["repack", "-ad"]);
+        }
+        fs::rename(&src, &root).unwrap();
+        let result =
+            service
+                .service
+                .commit(&env, directory, None, None, &oid, Instant::now() + LIMIT);
+        fs::rename(&root, &src).unwrap();
+        assert_eq!(inspected(result).id, oid);
+    }
+}
+
+#[test]
+fn preview_reads_the_exact_object_and_its_first_parent_without_repository_commands() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = RepositoryDir::new();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let dir = base.join("a;b");
+    let linked = base.join("b");
+    fs::create_dir(&dir).unwrap();
+    let run = |args: &[&str]| git(&dir, args);
+    let oid = |name: &str| git_output(&dir, &["rev-parse", name]);
+    run(&["init", "-b", "main", "--object-format=sha1"]);
+    run(&["config", "user.name", "0"]);
+    run(&["config", "user.email", "0@0.invalid"]);
+    run(&["config", "core.autocrlf", "false"]);
+    fs::write(dir.join("a"), b"1\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "1"]);
+    let first = oid("HEAD");
+    let blob = oid("HEAD:a");
+    let date = git_output(&dir, &["show", "-s", "--format=%aI", "HEAD"]);
+    run(&["branch", "b"]);
+    run(&["mv", "--", "a", "- x"]);
+    fs::write(dir.join("b"), [0, 1, 2]).unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-m", "2"]);
+    let second = oid("HEAD");
+    run(&["branch", &first[..8]]);
+    run(&["tag", "-a", "t", "-m", "0"]);
+    let tag = oid("t");
+    run(&["worktree", "add", "../b", "b"]);
+    fs::write(linked.join("c"), b"3\n").unwrap();
+    git(&linked, &["add", "."]);
+    git(&linked, &["commit", "-m", "3"]);
+    let side = oid("refs/heads/b");
+    run(&["merge", "--no-ff", "-m", "4", "refs/heads/b"]);
+    let merge = oid("HEAD");
+    let short = git_output(&dir, &["rev-parse", "--short=4", &first]);
+    run(&["replace", &first, &side]);
+    for name in ["diff.external", "diff.x.textconv", "core.fsmonitor"] {
+        run(&["config", name, "touch x.called"]);
+    }
+    fs::write(dir.join(".gitattributes"), b"* diff=x\n").unwrap();
+
+    let service = Git::new(files());
+    let env = Environment::Windows;
+    let root = dir.to_str().unwrap();
+    let other = linked.to_str().unwrap();
+    let read = |folder: &str, known: Option<&str>, hash: &str| {
+        service
+            .service
+            .commit(&env, folder, None, known, hash, Instant::now() + LIMIT)
+    };
+    let query = |hash: &str| read(root, None, hash);
+    assert!(matches!(query("abcd^"), CommitReport::Invalid));
+    assert!(matches!(query(&first), CommitReport::Untrusted));
+    service.trust(&env, root, true);
+    assert!(matches!(
+        read(root, Some(other), &first),
+        CommitReport::NoRepository
+    ));
+    assert!(matches!(read(other, None, &side), CommitReport::Untrusted));
+    assert!(matches!(query(&"a".repeat(41)), CommitReport::Invalid));
+    assert!(matches!(query(&"0".repeat(40)), CommitReport::Unknown));
+    for hash in [&tag, &blob] {
+        assert!(matches!(query(hash), CommitReport::NotCommit));
+    }
+    let commit = inspected(query(&first[..8].to_ascii_uppercase()));
+    assert_eq!(commit.root, root);
+    assert_eq!(commit.id, first);
+    assert_eq!(commit.message, "1\n");
+    assert_eq!(commit.author, "0 <0@0.invalid>");
+    assert_eq!(commit.date, date);
+    assert!(commit.parents.is_empty());
+    assert_eq!(commit.files.len(), 1);
+    assert_eq!(commit.files[0].state, 'A');
+    assert_eq!(commit.files[0].path, "a");
+    assert!(commit.files[0].patch.contains("\n+1\n"));
+    let commit = inspected(query(&second));
+    assert_eq!(commit.files.len(), 2);
+    assert_eq!(commit.files[0].state, 'R');
+    assert_eq!(commit.files[0].from.as_deref(), Some("a"));
+    assert_eq!(commit.files[0].path, "- x");
+    assert!(commit.files[1].binary);
+    let commit = inspected(read(root, Some(root), &merge));
+    assert_eq!(commit.parents, [second, side.clone()]);
+    assert_eq!(commit.files.len(), 1);
+    assert_eq!(commit.files[0].path, "c");
+    assert!(commit.files[0].patch.contains("\n+3\n"));
+    assert!(!dir.join("x.called").exists());
+
+    service.trust(&env, root, false);
+    service.trust(&env, other, true);
+    assert_eq!(inspected(read(other, None, &side)).id, side);
+    assert!(matches!(query(&first), CommitReport::Untrusted));
+    fs::write(
+        linked.join(".git"),
+        "gitdir: //s.invalid/x/.git/worktrees/b\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        read(other, None, &side),
+        CommitReport::Unsupported
+    ));
+
+    // A second loose object name with the same prefix must veto a lookup
+    // before Git can choose by type, even if that object is damaged.
+    service.trust(&env, root, true);
+    let objects = dir.join(".git/objects");
+    let loose = |id: &str| objects.join(&id[..2]).join(&id[2..]);
+    let duplicate = loose(&format!("{short}{}", "0".repeat(40 - short.len())));
+    fs::copy(loose(&blob), &duplicate).unwrap();
+    assert!(matches!(query(&short), CommitReport::Ambiguous));
+    fs::rename(duplicate, base.join("0")).unwrap();
+    assert_eq!(inspected(query(&short)).id, first);
+
+    // Neither a broken include nor a partial clone is a reason to consult a
+    // helper. Missing content must stay missing.
+    fs::write(dir.join(".git/invalid"), b"[\n").unwrap();
+    let config = dir.join(".git/config");
+    let mut contents = fs::read_to_string(&config).unwrap();
+    contents.push_str("[remote \"origin\"]\n promisor = true\n url = ext::touch fetch.called\n[include]\n path = invalid\n");
+    fs::write(config, contents).unwrap();
+    assert_eq!(inspected(query(&first)).id, first);
+    fs::rename(loose(&blob), base.join("1")).unwrap();
+    assert!(matches!(query(&first), CommitReport::Unavailable));
+    assert!(!loose(&blob).exists());
+    assert!(!dir.join("fetch.called").exists());
+    fs::write(objects.join("info/alternates"), b"../x\n").unwrap();
+    assert!(matches!(query(&first), CommitReport::Unsupported));
+}
+
+#[test]
+fn wsl_commit_objects_keep_raw_names_and_never_follow_a_link_to_another_store() {
+    if running_as_filter() {
+        return;
+    }
+    let temp = WslTemp::new();
+    let env = Environment::Wsl(temp.distro.clone());
+    let service = Git::new(LocalFiles::new(vec![temp.distro.clone()]));
+    let id = temp.shell(
+        r#"
+        export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+        export GIT_AUTHOR_DATE='@1000000000 +0000' GIT_COMMITTER_DATE='@1000000000 +0000'
+        git init -q --object-format=sha256 -b main
+        git config user.name 0
+        git config user.email 0@0.invalid
+        printf '1\n' > "$(printf 'a\tb\nc')"
+        git add .
+        git commit -qm 1
+        mkdir d
+        git repack -adq
+        git config diff.external 'touch x.called'
+        git config remote.origin.promisor true
+        git config remote.origin.url 'ext::touch fetch.called'
+        git rev-parse HEAD
+    "#,
+    );
+    let dir = format!("{}/d", temp.path);
+    let host = temp.shell("cat /proc/sys/kernel/hostname");
+    let read = |token: &str| {
+        service.service.commit(
+            &env,
+            &dir,
+            Some(&host),
+            Some(&temp.path),
+            token,
+            Instant::now() + LIMIT,
+        )
+    };
+    assert_eq!(id.len(), 64);
+    assert!(matches!(read(&id), CommitReport::Untrusted));
+    service.trust(&env, &temp.path, true);
+    assert!(matches!(
+        service.service.commit(
+            &env,
+            &dir,
+            Some("another-host.invalid"),
+            Some(&temp.path),
+            &id,
+            Instant::now() + LIMIT
+        ),
+        CommitReport::Unsupported
+    ));
+    for n in [4, 40, 63, 64] {
+        let commit = inspected(read(&id[..n]));
+        assert_eq!(commit.id, id);
+        assert_eq!(commit.files[0].path, "a\tb\nc");
+        assert!(commit.files[0].patch.contains("\n+1"));
+    }
+    assert!(matches!(read(&"a".repeat(65)), CommitReport::Invalid));
+    assert!(matches!(read(&"0".repeat(64)), CommitReport::Unknown));
+    temp.shell("test ! -e x.called && test ! -e fetch.called && ln -s ../.. .git/objects/x");
+    assert!(matches!(read(&id), CommitReport::Unsupported));
 }

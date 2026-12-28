@@ -27,6 +27,16 @@ export type Repository = {
 };
 export type GitReport = Repository | { kind: "untrusted"; root: string } |
   { kind: "noRepository" | "failed"; reason: string } | { kind: "timeout"; seconds: number };
+export type CommitFile = {
+  key: string; path: string; from?: string; state: string; binary: boolean; patch: string; truncated: boolean;
+};
+export type Commit = {
+  kind: "commit"; root: string; id: string; parents: string[]; author: string; date: string;
+  message: string; files: CommitFile[]; truncated: boolean;
+};
+export type CommitProblem = "invalid" | "noRepository" | "untrusted" | "unknown" | "ambiguous" |
+  "notCommit" | "unavailable" | "unsupported" | "timeout" | "tooLarge" | "failed";
+export type CommitReport = Commit | { kind: CommitProblem };
 // undecided: the user has not said yet whether Tavluk may work in this folder by itself.
 export type Checked = Profile & { undecided?: { path: string; repository: boolean } };
 export type ImageInfo = { id: string; width: number; height: number; size: number; modified: number };
@@ -37,6 +47,7 @@ export type LetterRow = Omit<Letter, "text"> & { text?: string };
 
 export const ipc = {
   git: (location: Location) => invoke<GitReport>("git_status", { location }),
+  gitCommit: (location: Location, token: string) => invoke<CommitReport>("git_commit", { location, token }),
   trustFolder: (location: Location, root: string, trusted: boolean) =>
     invoke<void>("trust_folder", { location, root, trusted }),
   recent: (location: Location) => invoke<Recent>("recent_images", { location }),

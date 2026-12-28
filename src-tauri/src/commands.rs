@@ -431,6 +431,18 @@ pub async fn git_status(
 }
 
 #[tauri::command]
+pub async fn git_commit(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    location: Location,
+    token: String,
+) -> Result<crate::git::CommitReport, String> {
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    blocking(move || Ok(projects.commit(&app, location, &token))).await
+}
+
+#[tauri::command]
 pub async fn trust_folder(
     app: App<'_>,
     projects: ProjectState<'_>,
