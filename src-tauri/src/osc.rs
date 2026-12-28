@@ -237,6 +237,20 @@ impl Scanner {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-osc.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -301,11 +315,11 @@ mod tests {
             let mut bytes = vec![];
             for body in [
                 b"7501;state=blocked".as_slice(),
-                "9;猫".as_bytes(),
+                STRINGS.get("osc9_message").as_bytes(),
                 b"9;12 cats",
-                "777;notify;題;猫;犬".as_bytes(),
-                "777;notify;完了;".as_bytes(),
-                "9;9;\"C:\\猫\"".as_bytes(),
+                STRINGS.get("osc777_notification").as_bytes(),
+                STRINGS.get("osc777_title_only").as_bytes(),
+                STRINGS.get("osc9_directory").as_bytes(),
                 b"9;4;1;50",
                 b"9;12",
                 b"9;",
@@ -331,11 +345,11 @@ mod tests {
                     serde_json::to_value(events).unwrap(),
                     json!([
                         {"state":"blocked"},
-                        {"notice":{"text":"猫"}},
+                        {"notice":{"text":STRINGS.get("osc9_body")}},
                         {"notice":{"text":"12 cats"}},
-                        {"notice":{"title":"題","text":"猫;犬"}},
-                        {"notice":{"text":"完了"}},
-                        {"cwd":"C:\\猫"}
+                        {"notice":{"title":STRINGS.get("osc777_title"),"text":STRINGS.get("osc777_body")}},
+                        {"notice":{"text":STRINGS.get("osc777_title_only_text")}},
+                        {"cwd":STRINGS.get("reported_directory")}
                     ])
                 );
             }
@@ -373,7 +387,7 @@ mod tests {
 
     #[test]
     fn every_split_and_terminator_preserve_bytes_and_events() {
-        let input="猫\x1b]7501;?\x07\x1b]7501;state=done\x1b\\\x1b]7501;state=done\x07\x1b]133;A\x07\x1b]133;C\x07\x1b]7;file:///a%20b\x07\x1b]9;9;\"C:\\猫\"\x07\x1b]7501;state=blocked\x07\x1b[!p\x1bc".as_bytes();
+        let input = STRINGS.get("mixed_stream").as_bytes();
         for i in 0..=input.len() {
             let mut s = Scanner::default();
             let mut replies = 0;
@@ -393,7 +407,7 @@ mod tests {
                     Event::Prompt('C'),
                     Event::State(State::Unknown.into()),
                     Event::Cwd("file:///a%20b".into()),
-                    Event::Cwd("C:\\猫".into()),
+                    Event::Cwd(STRINGS.get("reported_directory").into()),
                     Event::State(State::Blocked.into()),
                     Event::State(State::Unknown.into())
                 ]

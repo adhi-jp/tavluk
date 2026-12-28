@@ -195,6 +195,20 @@ impl Status {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-status.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
@@ -210,7 +224,7 @@ mod tests {
             Details {
                 state: State::Blocked,
                 kind: Some("auth".into()),
-                msg: Some("あ".into()),
+                msg: Some(STRINGS.get("child_status_message").into()),
             }
         );
         s.report(b"id=b:state=blocked:kind=question");
@@ -239,7 +253,7 @@ mod tests {
     #[test]
     fn limits_are_atomic_even_when_a_key_repeats() {
         let mut s = Status::default();
-        s.report(b"bad: state = done :state=idle:unknown=a:a=!:state=done");
+        s.report(STRINGS.get("malformed_report").as_bytes());
         for field in [
             "id=".into(),
             "id=a/".into(),

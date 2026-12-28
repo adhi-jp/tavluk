@@ -1,0 +1,9 @@
+{
+  "release_notes_with_controls": "猫\t\r\n\u001b<犬>\n\u0000",
+  "cleaned_release_notes": "猫\r\n<犬>\n",
+  "repeated_release_note_character": "猫",
+  "injected_launch_failure": "launch failed",
+  "unexpected_verification": "verified",
+  "unexpected_file_check": "checked files",
+  "unexpected_launch_without_record": "launched without a record"
+}

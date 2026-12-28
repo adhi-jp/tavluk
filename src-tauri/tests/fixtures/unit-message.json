@@ -1,0 +1,14 @@
+{
+  "full_width_sample": "犬",
+  "extra_character": "猫",
+  "ellipsis": "…",
+  "original_title": "\u0000 猫\t犬 ",
+  "clean_title": "猫 犬",
+  "padded_subject": " 題 ",
+  "collapsed_subject": "題",
+  "padded_body": " 本文 ",
+  "clean_body": "本文",
+  "non_ascii_whitespace": "　",
+  "repeated_title_character": "猫",
+  "repeated_emoji": "🐕"
+}

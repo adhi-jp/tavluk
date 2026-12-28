@@ -1,0 +1,1 @@
+Skipped directory symbolic links: {error}

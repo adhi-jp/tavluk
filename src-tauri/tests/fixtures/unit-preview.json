@@ -1,0 +1,10 @@
+{
+  "wsl_working_directory": "/home/猫 x/app",
+  "windows_wsl_working_directory": "\\\\wsl.localhost\\D\\home\\猫 x\\app",
+  "unicode_link_target": "猫 x/a",
+  "local_checkout_name": "repo 絵",
+  "local_image_name": "絵 1.png",
+  "short_image_name": "猫.png",
+  "matching_image_name": "1 猫.png",
+  "unmatched_image_name": "saved 1 猫.png"
+}

@@ -130,6 +130,20 @@ impl Launch {
     }
 }
 
+#[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-shell.json"
+)));
+
 #[test]
 fn new_wsl_shells_pass_the_current_language_to_windows_cli_programs() {
     let launch = Shell::Wsl.launch(Path::new("resources"), 1).unwrap();
@@ -477,11 +491,17 @@ fn list_text(bytes: Vec<u8>) -> String {
 
 #[test]
 fn the_default_distribution_is_marked_independently_of_order_and_language() {
-    let list = "\u{feff}  NAME STATE VERSION\r\n  Other 停止中 2\r\n* Ubuntu-24.04 実行中 2\r\n";
+    let list = STRINGS.get("wsl_list_japanese");
     let bytes = list.encode_utf16().flat_map(u16::to_le_bytes).collect();
     assert_eq!(default_name(&list_text(bytes)), Some("Ubuntu-24.04"));
-    assert_eq!(default_name("Other Running 2"), None);
-    assert_eq!(default_name("* --bad Running 2"), None);
+    assert_eq!(
+        default_name(STRINGS.get("english_unmarked_distribution")),
+        None
+    );
+    assert_eq!(
+        default_name(STRINGS.get("english_invalid_distribution")),
+        None
+    );
 }
 
 fn start_directory(output: Vec<u8>) -> Option<String> {
@@ -493,7 +513,10 @@ fn start_directory(output: Vec<u8>) -> Option<String> {
 #[test]
 fn the_folder_printed_by_wsl_is_one_plain_absolute_path() {
     let read = |bytes: &[u8]| start_directory(bytes.into());
-    assert_eq!(read("/home/猫 x\n".as_bytes()).unwrap(), "/home/猫 x");
+    assert_eq!(
+        read(STRINGS.get("unicode_home_output").as_bytes()).unwrap(),
+        STRINGS.get("unicode_home_path")
+    );
     for bad in [
         b"" as &[u8],
         b"/home/a",

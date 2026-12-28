@@ -1,0 +1,7 @@
+{
+  "wsl_list_japanese": "﻿  NAME STATE VERSION\r\n  Other 停止中 2\r\n* Ubuntu-24.04 実行中 2\r\n",
+  "english_unmarked_distribution": "Other Running 2",
+  "english_invalid_distribution": "* --bad Running 2",
+  "unicode_home_output": "/home/猫 x\n",
+  "unicode_home_path": "/home/猫 x"
+}

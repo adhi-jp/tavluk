@@ -83,10 +83,22 @@ pub fn installed_fonts() -> Result<Vec<Font>> {
     Ok(fonts.into_values().collect())
 }
 
+#[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
 #[test]
 fn the_fonts_of_windows_are_listed_with_their_width() {
+    static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/unit-fonts.json"
+    )));
     let fonts = installed_fonts().unwrap();
     let mono = |name: &str| fonts.iter().find(|font| font.name == name).unwrap().mono;
-    assert!(mono("Consolas"));
-    assert!(!mono("Segoe UI"));
+    assert!(mono(STRINGS.get("monospaced_font")));
+    assert!(!mono(STRINGS.get("proportional_font")));
 }

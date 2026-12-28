@@ -615,6 +615,20 @@ pub(crate) fn restart(app: &AppHandle, data: &Desktop) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-update.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -698,8 +712,8 @@ mod tests {
                     true,
                     stage.tried,
                     || Some(42),
-                    || panic!("verified"),
-                    || panic!("checked files")
+                    || panic!("{}", STRINGS.get("unexpected_verification")),
+                    || panic!("{}", STRINGS.get("unexpected_file_check"))
                 ),
                 Action::Exit(42)
             );
@@ -709,7 +723,7 @@ mod tests {
                     stage.tried,
                     || None,
                     || Some(()),
-                    || panic!("checked files")
+                    || panic!("{}", STRINGS.get("unexpected_file_check"))
                 ),
                 Action::Problem(Problem::PreviousFailure)
             );
@@ -724,8 +738,8 @@ mod tests {
                     auto,
                     false,
                     || Some(42),
-                    || panic!("verified"),
-                    || panic!("checked files")
+                    || panic!("{}", STRINGS.get("unexpected_verification")),
+                    || panic!("{}", STRINGS.get("unexpected_file_check"))
                 ),
                 Action::Exit(42)
             );
@@ -736,8 +750,8 @@ mod tests {
                     false,
                     tried,
                     || None,
-                    || panic!("verified"),
-                    || panic!("checked files")
+                    || panic!("{}", STRINGS.get("unexpected_verification")),
+                    || panic!("{}", STRINGS.get("unexpected_file_check"))
                 ),
                 Action::Open
             );
@@ -748,7 +762,13 @@ mod tests {
     fn only_a_verified_update_with_no_files_in_use_is_installed() {
         let installer = || None;
         assert_eq!(
-            decide::<()>(true, false, installer, || None, || panic!("checked files")),
+            decide::<()>(
+                true,
+                false,
+                installer,
+                || None,
+                || panic!("{}", STRINGS.get("unexpected_file_check"))
+            ),
             Action::Open
         );
         let verify = || Some(());
@@ -784,7 +804,8 @@ mod tests {
         assert!(
             stage
                 .attempt(&missing, File::open(&setup).unwrap(), |_| panic!(
-                    "launched without a record"
+                    "{}",
+                    STRINGS.get("unexpected_launch_without_record")
                 ))
                 .is_err()
         );
@@ -793,7 +814,7 @@ mod tests {
             assert!(Stage::read(dir).unwrap().tried);
             assert_eq!(cmd.get_program(), setup.as_os_str());
             assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["/P", "/UPDATE", "/R"]);
-            Err(io::Error::other("launch failed"))
+            Err(io::Error::other(STRINGS.get("injected_launch_failure")))
         });
         assert!(result.is_err());
         assert!(Stage::read(dir).unwrap().tried);
@@ -881,10 +902,19 @@ mod tests {
     #[test]
     fn notes_keep_line_breaks_and_count_characters_after_filtering() {
         assert_eq!(notes(None), "");
-        assert_eq!(notes(Some("猫\t\r\n\u{1b}<犬>\n\u{7f}\0")), "猫\r\n<犬>\n");
         assert_eq!(
-            notes(Some(&format!("\0{}犬", "猫".repeat(500)))),
-            "猫".repeat(500)
+            notes(Some(STRINGS.get("release_notes_with_controls"))),
+            STRINGS.get("cleaned_release_notes")
+        );
+        assert_eq!(
+            notes(Some(&format!(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/unit-update/release_notes_with_prefix_and_suffix.txt"
+                )),
+                STRINGS.get("repeated_release_note_character").repeat(500)
+            ))),
+            STRINGS.get("repeated_release_note_character").repeat(500)
         );
     }
 }

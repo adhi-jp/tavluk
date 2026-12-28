@@ -663,6 +663,20 @@ impl Service {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-git.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::folders::Decision;
@@ -686,14 +700,26 @@ mod tests {
     fn renamed_paths_are_opaque_and_missing_upstream_has_no_counts() {
         let Report::Repository(s) = parsed(&[
             b"# branch.upstream origin/main",
-            b"2 RM N... 100644 100644 100644 1a 1a R100 new  name",
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/unit-git/renamed_record.bin"
+            )),
             b"? old",
             b"2 .C N... 100644 100644 100644 1a 1a C75 copy",
             b"1 .M N... 0 0 0 1a 1a x",
             b"1 MD N... 100644 100644 000000 1a 2b a\nb ",
-            b"1 A. N... 000000 100644 100644 00 2b \xff\xe7\x8c\xab",
-            b"u UU N... 100644 100644 100644 100644 1a 2b 3c both sides",
-            b"? new folder/",
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/unit-git/record_with_invalid_utf8.bin"
+            )),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/unit-git/conflicted_record.bin"
+            )),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/unit-git/untracked_directory_record.bin"
+            )),
         ]) else {
             panic!()
         };
@@ -706,24 +732,24 @@ mod tests {
         assert_eq!(
             s.files,
             Files {
-                conflicted: vec![change("both sides", None, 'U')],
+                conflicted: vec![change(STRINGS.get("conflicting_name"), None, 'U')],
                 staged: vec![
-                    change("new  name", Some("? old"), 'R'),
+                    change(STRINGS.get("renamed_destination"), Some("? old"), 'R'),
                     change("a\nb ", None, 'M'),
-                    change("\u{fffd}猫", None, 'A'),
+                    change(STRINGS.get("name_with_replacement_character"), None, 'A'),
                 ],
                 unstaged: vec![
-                    change("new  name", None, 'M'),
+                    change(STRINGS.get("renamed_destination"), None, 'M'),
                     change("copy", Some("1 .M N... 0 0 0 1a 1a x"), 'C'),
                     change("a\nb ", None, 'D'),
                 ],
-                untracked: vec![change("new folder/", None, '?')],
+                untracked: vec![change(STRINGS.get("untracked_directory"), None, '?')],
             }
         );
         assert_eq!(
             serde_json::to_value(&s.files.staged[..2]).unwrap(),
             serde_json::json!([
-                { "path": "new  name", "from": "? old", "state": "R" },
+                { "path": STRINGS.get("renamed_destination"), "from": "? old", "state": "R" },
                 { "path": "a\nb ", "state": "M" },
             ])
         );

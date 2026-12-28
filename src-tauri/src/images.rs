@@ -662,6 +662,20 @@ pub(crate) fn recent_since(
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-images.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{os::windows::process::CommandExt, process::Command};
@@ -676,13 +690,16 @@ mod tests {
             ..LocalFiles::new(vec![])
         };
         let images = Images::new(files, |_| {});
-        for name in ["猫.png", "猫.cmd"] {
+        for name in [STRINGS.get("image_name"), STRINGS.get("command_name")] {
             let path = base.join(name);
             image::DynamicImage::new_rgb8(1, 1)
                 .save_with_format(&path, ImageFormat::Png)
                 .unwrap();
             let image = images.open(&path).unwrap();
-            assert_eq!(images.viewer_path(&image.id).is_ok(), name == "猫.png");
+            assert_eq!(
+                images.viewer_path(&image.id).is_ok(),
+                name == STRINGS.get("image_name")
+            );
             fs::write(path, []).unwrap();
             assert!(images.viewer_path(&image.id).is_err());
             images.clear();

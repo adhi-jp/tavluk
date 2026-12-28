@@ -56,6 +56,20 @@ impl Message {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-message.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -65,11 +79,13 @@ mod tests {
         let answer = Message::answer("  A\r\nB\rC\nD\tE\0F\u{7f}G\u{80}H").unwrap();
         assert_eq!(answer.text, "  A\nB\nC\nD E F G H");
         assert_eq!(Message::answer(" \r\n\0"), None);
-        let exact = "犬".repeat(4000);
+        let exact = STRINGS.get("full_width_sample").repeat(4000);
         assert_eq!(Message::answer(&exact).unwrap().text, exact);
         assert_eq!(
-            Message::answer(&(exact + "猫")).unwrap().text,
-            "犬".repeat(3999) + "…"
+            Message::answer(&(exact + STRINGS.get("extra_character")))
+                .unwrap()
+                .text,
+            STRINGS.get("full_width_sample").repeat(3999) + STRINGS.get("ellipsis")
         );
     }
 
@@ -77,23 +93,41 @@ mod tests {
     fn controls_become_spaces_and_a_lone_title_becomes_text() {
         let value = |title, text| serde_json::to_value(Message::new(title, text)).unwrap();
         assert_eq!(
-            value("\0 猫\t犬 ", "\r\n A\r\nB\u{7f}C\u{80}D \0"),
-            json!({"title":"猫 犬", "text":"A  B C D"})
+            value(
+                STRINGS.get("original_title"),
+                "\r\n A\r\nB\u{7f}C\u{80}D \0"
+            ),
+            json!({"title":STRINGS.get("clean_title"), "text":"A  B C D"})
         );
-        assert_eq!(value(" 題 ", "\0 \n"), json!({"text":"題"}));
-        assert_eq!(value("\t", " 本文 "), json!({"text":"本文"}));
-        assert_eq!(Message::new(" \r", "\u{85}　"), None);
+        assert_eq!(
+            value(STRINGS.get("padded_subject"), "\0 \n"),
+            json!({"text":STRINGS.get("collapsed_subject")})
+        );
+        assert_eq!(
+            value("\t", STRINGS.get("padded_body")),
+            json!({"text":STRINGS.get("clean_body")})
+        );
+        assert_eq!(
+            Message::new(" \r", STRINGS.get("non_ascii_whitespace")),
+            None
+        );
     }
 
     #[test]
     fn ellipses_count_toward_the_character_limits_only_when_cut() {
-        let title = "猫".repeat(100);
-        let text = "🐕".repeat(1000);
+        let title = STRINGS.get("repeated_title_character").repeat(100);
+        let text = STRINGS.get("repeated_emoji").repeat(1000);
         let exact = Message::new(&title, &text).unwrap();
         assert_eq!(exact.title, title);
         assert_eq!(exact.text, text);
         let cut = Message::new(&(title + "a"), &(text + "b")).unwrap();
-        assert_eq!(cut.title, "猫".repeat(99) + "…");
-        assert_eq!(cut.text, "🐕".repeat(999) + "…");
+        assert_eq!(
+            cut.title,
+            STRINGS.get("repeated_title_character").repeat(99) + STRINGS.get("ellipsis")
+        );
+        assert_eq!(
+            cut.text,
+            STRINGS.get("repeated_emoji").repeat(999) + STRINGS.get("ellipsis")
+        );
     }
 }

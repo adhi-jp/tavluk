@@ -1046,6 +1046,18 @@ fn main() {
 mod tests {
     use super::*;
 
+    mod test_data {
+        include!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/strings.rs"
+        ));
+    }
+
+    static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/unit-agent.json"
+    )));
+
     #[test]
     fn codex_rollout_accepts_only_fixed_width_utc_timestamps() {
         for valid in ["2000-02-29T00:00:00.000Z", "2026-12-31T23:59:59.999Z"] {
@@ -1192,6 +1204,6 @@ mod tests {
             exe,
         };
         // If spawned, the test harness rejects --thread before running tests.
-        assert!(!queue(&codex, "test", "notice"));
+        assert!(!queue(&codex, "test", STRINGS.get("queue.message")));
     }
 }

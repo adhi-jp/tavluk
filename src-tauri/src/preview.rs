@@ -412,6 +412,20 @@ impl Projects {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-preview.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
@@ -530,7 +544,13 @@ mod tests {
         ] {
             if let Err(e) = symlink_dir(target, base.join(name)) {
                 assert_eq!(e.raw_os_error(), Some(1314), "{e}");
-                eprintln!("Skipped directory symbolic links: {e}");
+                eprintln!(
+                    include_str!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/tests/fixtures/strings/skipped_symbolic_links.txt"
+                    )),
+                    error = e
+                );
                 return;
             }
             assert_eq!(link(name).unwrap_err(), refused);
@@ -544,10 +564,13 @@ mod tests {
             .windows_directory(
                 projects.files(),
                 &Environment::Wsl("D".into()),
-                "/home/猫 x/app",
+                STRINGS.get("wsl_working_directory"),
             )
             .unwrap();
-        assert_eq!(path.to_str().unwrap(), r"\\wsl.localhost\D\home\猫 x\app");
+        assert_eq!(
+            path.to_str().unwrap(),
+            STRINGS.get("windows_wsl_working_directory")
+        );
     }
 
     fn place(shell: &str, directory: &str) -> Profile {
@@ -692,10 +715,21 @@ mod tests {
         }
         let folder = Folder(wsl(&["mktemp", "-d", "/tmp/tavluk.XXXXXXXXXX"]));
         let base = &folder.0;
-        let repo = format!("{base}/猫 x");
+        let repo = format!(
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/unit-preview/unicode_checkout_path.txt"
+            )),
+            base = base
+        );
         wsl(&["mkdir", "-p", &format!("{repo}/.git"), &format!("{repo}/a")]);
         wsl(&["touch", &format!("{repo}/.git/HEAD")]);
-        wsl(&["ln", "-s", "猫 x/a", &format!("{base}/link")]);
+        wsl(&[
+            "ln",
+            "-s",
+            STRINGS.get("unicode_link_target"),
+            &format!("{base}/link"),
+        ]);
         let shell = format!("wsl:{}", wsl(&["printenv", "WSL_DISTRO_NAME"]));
         let data = tempfile::tempdir_in("target").unwrap();
         let projects = Projects::new(Store::load(data.path()));
@@ -703,7 +737,13 @@ mod tests {
         for reported in [false, true] {
             let start = Instant::now();
             let checked = projects.check(place("wsl", &link), reported).unwrap();
-            println!("checked in {:?}", start.elapsed());
+            println!(
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/fixtures/unit-preview/elapsed_check.txt"
+                )),
+                elapsed = start.elapsed()
+            );
             assert_eq!(checked.place.shell, shell);
             assert_eq!(checked.place.directory, link);
             assert_eq!(checked.undecided, question(&repo, true));
@@ -732,9 +772,9 @@ mod tests {
         let Some(repo) = std::env::var_os(REPOSITORY).map(PathBuf::from) else {
             let tmp = tempfile::tempdir_in("target").unwrap();
             let base = std::env::current_dir().unwrap().join(tmp.path());
-            let repo = base.join("repo 絵");
+            let repo = base.join(STRINGS.get("local_checkout_name"));
             fs::create_dir_all(repo.join("sub")).unwrap();
-            fs::write(repo.join("絵 1.png"), []).unwrap();
+            fs::write(repo.join(STRINGS.get("local_image_name")), []).unwrap();
             let run = |command: &mut Command| {
                 let output = command
                     .creation_flags(CREATE_NO_WINDOW.0)
@@ -758,7 +798,7 @@ mod tests {
         let projects = Projects::new(Store::load(repo.parent().unwrap()));
         let env = Environment::Windows;
         let root = repo.to_str().unwrap().to_owned();
-        let image = repo.join("絵 1.png");
+        let image = repo.join(STRINGS.get("local_image_name"));
         let location = |directory: &str, root: Option<&String>| Location {
             epoch: 1,
             key: Key {
@@ -786,7 +826,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(recent.images.len(), 1);
                 assert_eq!(recent.images[0].path, image);
-                let candidates = vec!["絵 1.png".into()];
+                let candidates = vec![STRINGS.get("local_image_name").into()];
                 let found = projects.resolve(&env, location(directory, known), candidates);
                 assert_eq!(found.unwrap(), image);
             }
@@ -827,15 +867,20 @@ mod tests {
                 options.iter().map(|s| s.to_string()).collect(),
             )
         };
-        fs::write(sub.join("猫.png"), []).unwrap();
-        fs::write(base.join("1 猫.png"), []).unwrap();
+        fs::write(sub.join(STRINGS.get("short_image_name")), []).unwrap();
+        fs::write(base.join(STRINGS.get("matching_image_name")), []).unwrap();
         assert_eq!(
-            lookup(&["saved 1 猫.png", "1 猫.png", "猫.png"]).unwrap(),
-            base.join("1 猫.png")
+            lookup(&[
+                STRINGS.get("unmatched_image_name"),
+                STRINGS.get("matching_image_name"),
+                STRINGS.get("short_image_name")
+            ])
+            .unwrap(),
+            base.join(STRINGS.get("matching_image_name"))
         );
         fs::write(sub.join("file.txt"), []).unwrap();
         assert_eq!(
-            lookup(&["file.txt", "猫.png"]).unwrap_err(),
+            lookup(&["file.txt", STRINGS.get("short_image_name")]).unwrap_err(),
             Text::SupportedImage.get()
         );
         let message = lookup(&["missing.png", "other.png"]).unwrap_err();

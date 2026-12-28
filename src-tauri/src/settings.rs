@@ -632,13 +632,27 @@ impl Watcher {
     }
 }
 
+#[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-settings.json"
+)));
+
 #[test]
 fn generated_settings_localize_comments_and_keep_the_same_examples() {
     let ja = template_for(Locale::Ja);
     let en = template_for(Locale::En);
-    assert!(ja.starts_with("# Tavluk 設定"));
-    assert!(en.starts_with("# Tavluk settings."));
-    assert!(ja.contains("# timeout = 10   # 秒"));
+    assert!(ja.starts_with(STRINGS.get("japanese_settings_header")));
+    assert!(en.starts_with(STRINGS.get("english_settings_header")));
+    assert!(ja.contains(STRINGS.get("japanese_timeout_example")));
     assert!(en.contains("# timeout = 10   # Seconds"));
     let examples = |text: &str| -> Vec<String> {
         text.lines()

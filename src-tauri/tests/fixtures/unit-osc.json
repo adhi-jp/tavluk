@@ -1,0 +1,12 @@
+{
+  "osc9_message": "9;猫",
+  "osc777_notification": "777;notify;題;猫;犬",
+  "osc777_title_only": "777;notify;完了;",
+  "osc9_directory": "9;9;\"C:\\猫\"",
+  "osc9_body": "猫",
+  "osc777_title": "題",
+  "osc777_body": "猫;犬",
+  "osc777_title_only_text": "完了",
+  "reported_directory": "C:\\猫",
+  "mixed_stream": "猫\u001b]7501;?\u0007\u001b]7501;state=done\u001b\\\u001b]7501;state=done\u0007\u001b]133;A\u0007\u001b]133;C\u0007\u001b]7;file:///a%20b\u0007\u001b]9;9;\"C:\\猫\"\u0007\u001b]7501;state=blocked\u0007\u001b[!p\u001bc"
+}

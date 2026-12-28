@@ -66,12 +66,26 @@ pub(crate) fn explorer(folder: &Path) -> Result<(), String> {
 }
 
 #[cfg(test)]
+mod test_data {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/strings.rs"
+    ));
+}
+
+#[cfg(test)]
+static STRINGS: test_data::Strings = test_data::Strings::new(include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/unit-open.json"
+)));
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn browser_accepts_only_explicit_web_urls() {
-        assert!(web_url("HTTPS://example.invalid/猫?a=1&b=2").is_some());
+        assert!(web_url(STRINGS.get("unicode_https_url")).is_some());
         assert!(web_url("https://example.invalid/@name").is_some());
         let long = format!("https://github.com{}@evil.example/x", "a".repeat(5000));
         for value in [
