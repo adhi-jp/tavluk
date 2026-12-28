@@ -117,6 +117,13 @@ pub enum Tool<'a> {
     ReadFrom(&'a str),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadTrigger {
+    User,
+    Queue,
+    Unknown,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Reply {
     Retry,
@@ -402,6 +409,8 @@ struct QueuedTurn {
     thread: String,
     state: QueueState,
     progress: Progress,
+    // A positive woken reply survives later changes to progress and attempt.
+    confirmed: bool,
     // Another caller may be waiting for the same screen report.
     conflict_until: Option<Instant>,
     // A guarded call in another thread matters only if no tool succeeds.
@@ -623,6 +632,7 @@ struct Link {
     // A foreground Codex helper needs its parent to look up a conversation.
     // The helper can still do that when our owner table is full.
     can_wake: bool,
+    draft: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -734,6 +744,7 @@ struct Tab {
     token: String,
     folder: String,
     state: State,
+    draft: Draft,
     /// Counts how often the work ended, in whatever way.
     ends: u64,
     /// Only while the last Done still belongs to the current program.
@@ -792,6 +803,64 @@ enum Way {
     NeedsUser,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DraftInput {
+    Edit,
+    Enter,
+    AcceptedEnter,
+    AcceptedEditEnter,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum DraftSubmission {
+    #[default]
+    None,
+    Accepted(Instant),
+    // An unaccepted Enter does not erase the earlier submission.
+    Retrying,
+    Ambiguous,
+}
+
+enum DraftQueue {
+    // The competing starts agree on the conversation even if their queue
+    // outcomes differ. Only a user read can resolve the draft's start.
+    Conversation(String),
+    Ambiguous,
+}
+
+struct DraftRead {
+    owner: usize,
+    began: Instant,
+    screen_reset: Instant,
+    read_id: Option<u64>,
+}
+
+#[derive(Default)]
+struct Draft {
+    possible: bool,
+    submission: DraftSubmission,
+    // The marker lasts until a parent is selected or the shell returns.
+    // The flag records edits still waiting for the first agent report or link.
+    startup_edit: Option<bool>,
+    carried: bool,
+    unbound_edit: bool,
+    parent: Option<CodexParent>,
+    owners: HashSet<usize>,
+    queues: HashMap<usize, DraftQueue>,
+    unknown_queue: bool,
+    read: Option<DraftRead>,
+}
+
+impl Draft {
+    fn remember_owner(&mut self, link: &mut Link) {
+        if let Some(owner) = link.owner {
+            self.owners.insert(owner);
+        } else {
+            link.draft = true;
+        }
+    }
+}
+
 // Even with six-byte JSON escapes, two copies of a label fit in a single
 // delivery report within SENT_RESERVE. Keep the original name on the page.
 fn tool_label(text: &str) -> Cow<'_, str> {
@@ -836,6 +905,7 @@ impl Tab {
             token,
             folder: String::new(),
             state: State::Unknown,
+            draft: Draft::default(),
             ends: 0,
             done_at: None,
             since: None,
@@ -941,6 +1011,191 @@ impl Tab {
         ready
             .filter(|_| !self.mixed_parents)
             .or_else(|| self.check_only().map(|(id, _)| id))
+    }
+
+    fn sole_ready_codex(&self) -> Option<(u64, CodexParent)> {
+        let (id, ready) = self.ready_link(Kind::Codex)?;
+        let parent = ready.parent(id);
+        self.links
+            .iter()
+            .all(|&(id, kind, link)| {
+                link.state == LinkState::Suspended
+                    || (kind == Kind::Codex && link.can_wake && link.parent(id) == parent)
+            })
+            .then_some((id, parent))
+    }
+
+    fn remember_unbound_draft(&mut self) {
+        if self.draft.unbound_edit {
+            return;
+        }
+        self.draft.unbound_edit = true;
+        let could_be_codex = self
+            .agent
+            .as_ref()
+            .map_or(self.session.is_none(), |agent| agent.kind == Kind::Codex);
+        if !could_be_codex {
+            return;
+        }
+        if self.draft.startup_edit.is_some() {
+            // A resumed program may still be reconnecting. The owner table
+            // keeps its process identity even when its previous link closed.
+            self.draft.owners.extend(0..self.codex_owners.len());
+        } else if self.agent.is_some() {
+            return;
+        }
+        for (_, kind, link) in &mut self.links {
+            if *kind == Kind::Codex && link.state == LinkState::Suspended {
+                self.draft.remember_owner(link);
+            }
+        }
+    }
+
+    fn remember_draft_edit(&mut self) {
+        self.draft.possible = true;
+        if self.draft.parent.is_none() {
+            self.remember_unbound_draft();
+            return;
+        }
+        self.draft.unbound_edit = false;
+        // A newly registered helper can overlap the program that still
+        // owns the terminal. Keep the edit with each possible owner.
+        for (_, kind, link) in &mut self.links {
+            if *kind == Kind::Codex && link.state != LinkState::Suspended {
+                self.draft.remember_owner(link);
+            }
+        }
+    }
+
+    fn confirm_startup_draft(&mut self) {
+        if let Some(edited) = &mut self.draft.startup_edit {
+            self.draft.possible |= std::mem::take(edited);
+        }
+    }
+
+    fn select_draft_parent(&mut self, parent: CodexParent) {
+        self.draft.parent = Some(parent);
+        self.draft.startup_edit = None;
+        self.draft.possible |= match parent {
+            CodexParent::Owner(owner) => {
+                self.draft.owners.contains(&owner) || self.draft.queues.contains_key(&owner)
+            }
+            CodexParent::Link(id) => self.links.iter().any(|link| link.0 == id && link.2.draft),
+            CodexParent::Unknown => false,
+        };
+        if self.draft.unbound_edit {
+            self.remember_draft_edit();
+        }
+    }
+
+    fn clear_started_draft(&mut self) {
+        if let Some((_, parent)) = self.sole_ready_codex()
+            && self.draft.parent == Some(parent)
+        {
+            match parent {
+                CodexParent::Owner(owner) => {
+                    self.draft.owners.remove(&owner);
+                }
+                CodexParent::Link(id) => {
+                    if let Some((_, _, link)) = self.links.iter_mut().find(|link| link.0 == id) {
+                        link.draft = false;
+                    }
+                }
+                CodexParent::Unknown => return,
+            }
+        } else if self.agent.is_some()
+            || self.session.is_some()
+            || self.draft.carried
+            || (self.draft.startup_edit.is_some() && self.draft.unbound_edit)
+        {
+            return;
+        }
+        self.draft.possible = false;
+        self.draft.carried = false;
+        self.draft.unbound_edit = false;
+    }
+
+    fn queued_codex_start(&self) -> bool {
+        let Some(agent) = self.agent.as_ref().filter(|agent| !agent.queued.is_empty()) else {
+            return false;
+        };
+        let Some((_, parent)) = self.sole_ready_codex() else {
+            return true;
+        };
+        // OSC does not identify the thread or the program. Only a sole
+        // active parent can rule out a queue for a distinct known owner.
+        agent
+            .queued
+            .iter()
+            .any(|turn| !turn.parent.distinct_owner(parent))
+    }
+
+    fn unresolved_draft_queue(&self) -> bool {
+        self.draft.unknown_queue
+            || match self.sole_ready_codex() {
+                Some((_, CodexParent::Owner(owner))) => self.draft.queues.contains_key(&owner),
+                _ => !self.draft.queues.is_empty(),
+            }
+    }
+
+    fn remember_draft_queues(&mut self) {
+        let parent = self.sole_ready_codex().map(|(_, parent)| parent);
+        let Some(agent) = &self.agent else { return };
+        for turn in &agent.queued {
+            if parent.is_some_and(|parent| turn.parent.distinct_owner(parent)) {
+                continue;
+            }
+            let CodexParent::Owner(owner) = turn.parent else {
+                self.draft.unknown_queue = true;
+                continue;
+            };
+            let queue = self
+                .draft
+                .queues
+                .entry(owner)
+                .or_insert_with(|| DraftQueue::Conversation(turn.thread.clone()));
+            if !matches!(queue, DraftQueue::Conversation(thread) if !thread.is_empty() && *thread == turn.thread)
+            {
+                *queue = DraftQueue::Ambiguous;
+            }
+        }
+    }
+
+    fn expect_draft_read(&mut self, now: Instant) {
+        if !matches!(self.state, State::Done | State::Idle) || self.refusals(now).latest.is_some() {
+            return;
+        }
+        let Some((_, CodexParent::Owner(owner))) = self.sole_ready_codex() else {
+            return;
+        };
+        if self.same_draft_thread(owner, self.session.as_deref()) {
+            self.draft.read = Some(DraftRead {
+                owner,
+                began: now,
+                screen_reset: self.screen_reset,
+                read_id: None,
+            });
+        }
+    }
+
+    fn same_draft_thread(&self, owner: usize, thread: Option<&str>) -> bool {
+        !self.draft.unknown_queue
+            && self.draft.parent == Some(CodexParent::Owner(owner))
+            && matches!(
+                self.draft.queues.get(&owner),
+                Some(DraftQueue::Conversation(expected))
+                    if Some(expected.as_str()) == thread && self.session.as_deref() == thread
+            )
+    }
+
+    fn same_draft_work(&self, read: &DraftRead, now: Instant) -> bool {
+        self.state == State::Working
+            && self.screen_reset == read.screen_reset
+            && !self.paused
+            && !self.mixed_parents
+            && !self.uncertain_registration()
+            && !self.different_parent(self.refusals(now).parent())
+            && matches!(self.sole_ready_codex(), Some((_, CodexParent::Owner(owner))) if owner == read.owner)
     }
 
     fn busy(&self) -> bool {
@@ -1168,6 +1423,7 @@ impl Tab {
             state: LinkState::Pending,
             owner: None,
             can_wake: origin.is_some(),
+            draft: false,
         };
         if let Some((owner, clear)) = origin {
             if let Some(index) = self.codex_owners.iter().position(|o| o == owner) {
@@ -1309,6 +1565,9 @@ impl Tab {
         self.change_session(thread);
         if let Some(parent) = caller {
             self.identify_parent(parent, now);
+            if !self.paused {
+                self.select_draft_parent(parent);
+            }
             self.waits
                 .retain(|_, wait| wait.started > started || wait.keep_for(parent));
         }
@@ -1383,6 +1642,10 @@ impl Tab {
         self.after_switch = AfterSwitch::Ready;
         self.agent = None;
         self.session = None;
+        self.draft.parent = None;
+        self.draft.unbound_edit = false;
+        self.draft.unknown_queue = false;
+        self.draft.read = None;
         self.hook = None;
         self.waits.clear();
     }
@@ -1504,9 +1767,15 @@ impl Tab {
         agent
             .check
             .take_if(|c| check_target != Some(c.wake.target) || stale(c.ends, c.started));
+        if self.draft.possible
+            && let Some(check) = &mut agent.check
+        {
+            check.can_start = false;
+        }
         if let Some(a) = &mut agent.attempt
             && a.stage == Stage::Lookup
-            && (self.paused
+            && (self.draft.possible
+                || self.paused
                 || self.mixed_parents
                 || self.done_at.is_none()
                 || target != Some(a.wake.target)
@@ -1549,6 +1818,12 @@ impl Tab {
         let can_start = self.done_at.is_some() && last.is_none();
         let refused = self.refusals(now);
         if agent.kind == Kind::Codex {
+            if called.is_none()
+                && self.draft.possible
+                && !last.is_some_and(|a| matches!(a.stage, Stage::Given(_)))
+            {
+                return Way::NeedsUser;
+            }
             if called.is_none() && self.uncertain_registration() {
                 return Way::NeedsUser;
             }
@@ -1771,9 +2046,57 @@ impl Desk {
         }
     }
 
+    pub(super) fn draft_input(&mut self, key: &Key, input: DraftInput) -> bool {
+        let Some(tab) = self.tabs.get_mut(key) else {
+            return false;
+        };
+        tab.draft.read = None;
+        let edited = matches!(input, DraftInput::Edit | DraftInput::AcceptedEditEnter);
+        // Shell launch input precedes the command marker. Later edits may
+        // belong to a new program, but cannot yet identify a submission.
+        if tab.state == State::Unknown && tab.agent.is_none() {
+            if edited && tab.draft.startup_edit.is_some() {
+                tab.draft.startup_edit = Some(true);
+                tab.remember_unbound_draft();
+            }
+            return false;
+        }
+        let before = tab.draft.possible;
+        let accepted = matches!(
+            input,
+            DraftInput::AcceptedEnter | DraftInput::AcceptedEditEnter
+        ) && matches!(tab.state, State::Idle | State::Done | State::Error);
+        tab.draft.submission = match (tab.draft.submission, edited, accepted) {
+            // The next Working could belong to a request already sent
+            // before this edit. A later Enter cannot identify that start.
+            (DraftSubmission::Ambiguous, _, _)
+            | (DraftSubmission::Accepted(_) | DraftSubmission::Retrying, true, _) => {
+                DraftSubmission::Ambiguous
+            }
+            (_, _, true) => DraftSubmission::Accepted(tab.screen_reset),
+            (DraftSubmission::Accepted(_), _, _) => DraftSubmission::Retrying,
+            (submission, _, _) => submission,
+        };
+        // A bare Enter can answer an existing terminal prompt while blocked.
+        // It cannot establish that an earlier draft was submitted.
+        if edited || tab.state == State::Working {
+            tab.remember_draft_edit();
+        }
+        before != tab.draft.possible && tab.agent.as_ref().is_some_and(|a| a.kind == Kind::Codex)
+    }
+
+    pub(super) fn shell_command(&mut self, key: &Key) {
+        if let Some(tab) = self.tabs.get_mut(key) {
+            tab.draft.startup_edit.get_or_insert(false);
+        }
+    }
+
     pub fn prompt(&mut self, key: &Key, now: Instant) {
         if let Some(tab) = self.tabs.get_mut(key) {
             tab.state = State::Unknown;
+            tab.draft.submission = DraftSubmission::None;
+            tab.draft.startup_edit = None;
+            tab.draft.carried = tab.draft.possible;
             tab.since = None;
             tab.screen_since = Some(now);
             tab.turn_boundary = now;
@@ -1797,13 +2120,18 @@ impl Desk {
         self.report_at(key, state, now, [2026, 12, 26, 0, 0, 0, 0]);
     }
 
-    pub(super) fn report_at(&mut self, key: &Key, state: State, now: Instant, utc: Utc) {
+    pub(super) fn report_at(&mut self, key: &Key, state: State, now: Instant, utc: Utc) -> bool {
         if state == State::Shell {
-            return self.prompt(key, now);
+            self.prompt(key, now);
+            return false;
         }
         let Some(tab) = self.tabs.get_mut(key) else {
-            return;
+            return false;
         };
+        if state != State::Unknown {
+            tab.confirm_startup_draft();
+        }
+        let mut user_work = false;
         tab.worked |= state == State::Working;
         if state == State::Working {
             tab.after_switch = AfterSwitch::Ready;
@@ -1813,6 +2141,32 @@ impl Desk {
             tab.since = Some(utc);
         }
         if state != tab.state {
+            tab.draft.read = None;
+            let submission = std::mem::take(&mut tab.draft.submission);
+            if state == State::Working
+                && !tab.busy()
+                && tab.agent.as_ref().is_none_or(|a| a.kind == Kind::Codex)
+            {
+                let submitted = submission == DraftSubmission::Accepted(tab.screen_reset)
+                    && !tab.paused
+                    && !tab.mixed_parents
+                    && !tab.uncertain_registration()
+                    && !tab.different_parent(tab.refusals(now).parent());
+                let competing = tab.draft.possible && submission != DraftSubmission::None;
+                let queued = (submitted || competing) && tab.queued_codex_start();
+                if competing && queued {
+                    // Queue delivery can retire its own guard based on this
+                    // screen transition. That does not identify the draft's turn.
+                    tab.remember_draft_queues();
+                }
+                let unresolved = submitted && tab.draft.possible && tab.unresolved_draft_queue();
+                user_work = submitted && !queued && !unresolved;
+                if unresolved {
+                    tab.expect_draft_read(now);
+                } else if user_work {
+                    tab.clear_started_draft();
+                }
+            }
             if !tab.busy() {
                 tab.expire_refusals(now);
             } else if !busy {
@@ -1843,6 +2197,7 @@ impl Desk {
         }
         tab.state = state;
         self.refresh(now);
+        user_work
     }
 
     pub fn blockers(&self, token: &str, kind: Kind) -> Vec<u64> {
@@ -1893,12 +2248,16 @@ impl Desk {
         let key = self.key(token)?;
         let id = self.next();
         let tab = self.tabs.get_mut(&key).unwrap();
+        if kind == Kind::Codex {
+            tab.confirm_startup_draft();
+        }
         let (mut link, sibling) = match kind {
             Kind::Claude => (
                 Link {
                     state: LinkState::Ready,
                     owner: None,
                     can_wake: true,
+                    draft: false,
                 },
                 false,
             ),
@@ -1932,11 +2291,17 @@ impl Desk {
         if tab.paused {
             link.state = LinkState::Pending;
         }
+        if !sibling {
+            tab.draft.read = None;
+        }
         let parent = link.parent(id);
         if tab.busy() && !sibling && !tab.new_parents.contains(&parent) {
             tab.new_parents.push(parent);
         }
         tab.links.push((id, kind, link));
+        if kind == Kind::Codex && !sibling && !tab.paused {
+            tab.select_draft_parent(parent);
+        }
         if kind == Kind::Codex
             && !tab.waits.is_empty()
             && let Some(client) = client
@@ -1975,6 +2340,9 @@ impl Desk {
                 .is_some_and(|a| tab.link(a.kind) == Some(id));
             let previous = tab.check_only();
             let (_, kind, removed) = tab.links.remove(i);
+            if removed.state != LinkState::Suspended {
+                tab.draft.read = None;
+            }
             // A newly eligible helper cannot recheck against the other program's Done.
             if active || previous != tab.check_only() {
                 tab.invalidate_done();
@@ -1987,6 +2355,13 @@ impl Desk {
                 tab.screen_reset = now;
             }
             let parent = removed.parent(id);
+            if tab.draft.parent == Some(parent)
+                && !tab.links.iter().any(|&(l, _, link)| {
+                    link.state != LinkState::Suspended && link.parent(l) == parent
+                })
+            {
+                tab.draft.parent = None;
+            }
             if tab.new_parents.contains(&parent)
                 && !tab.links.iter().any(|&(l, _, link)| {
                     link.state != LinkState::Suspended && link.parent(l) == parent
@@ -2307,6 +2682,7 @@ impl Desk {
         self.call_with_client(token, caller, tool, None, now)
     }
 
+    #[cfg(test)]
     pub fn call_with_client(
         &mut self,
         token: &str,
@@ -2315,10 +2691,39 @@ impl Desk {
         client: Option<u32>,
         now: Instant,
     ) -> Result<Reply, String> {
+        self.call_with_trigger(token, caller, tool, client, ReadTrigger::Unknown, now)
+    }
+
+    pub(super) fn call_with_trigger(
+        &mut self,
+        token: &str,
+        caller: Caller,
+        tool: Tool,
+        client: Option<u32>,
+        read_trigger: ReadTrigger,
+        now: Instant,
+    ) -> Result<Reply, String> {
         let key = self.key(token)?;
         let tab = self.tabs.get_mut(&key).unwrap();
+        // Match the conversation before a tool can replace the tab's
+        // session. Only successful tools can return this evidence to the tab.
+        let draft_read = tab.draft.read.take().filter(|read| {
+            read.read_id.is_none()
+                && read_trigger != ReadTrigger::Queue
+                && matches!(
+                    caller,
+                    Caller::Codex { thread, started, link: Some(link), user_turn: true }
+                        if tab.codex_parent(Target::Link(link)) == Some(CodexParent::Owner(read.owner))
+                            && started >= read.began
+                            && tab.same_draft_thread(read.owner, Some(thread))
+                            && tab.same_draft_work(read, now)
+                )
+        });
         if let Tool::Revise { id, priority } = tool {
             let result = self.revise(&key, caller, id, priority, now);
+            if result.is_ok() {
+                self.tabs.get_mut(&key).unwrap().draft.read = draft_read;
+            }
             return result.map(Reply::Result);
         }
         let (kind, link, session) = match caller {
@@ -2493,9 +2898,13 @@ impl Desk {
         self.refresh(now);
         let (wait_seconds, sent_from) = match tool {
             Tool::Invalid(reason) => return Err(reason.into()),
-            Tool::List => return Ok(Reply::Result(self.list(&key, 0, now))),
+            Tool::List => {
+                self.tabs.get_mut(&key).unwrap().draft.read = draft_read;
+                return Ok(Reply::Result(self.list(&key, 0, now)));
+            }
             Tool::ListAfter(after) => {
                 let after = self.ids.number(after, 'a').ok_or(AFTER)?;
+                self.tabs.get_mut(&key).unwrap().draft.read = draft_read;
                 return Ok(Reply::Result(self.list(&key, after, now)));
             }
             Tool::Send {
@@ -2516,6 +2925,9 @@ impl Desk {
                     now,
                 );
                 let result = self.send(&key, outgoing, origin, now);
+                if result.is_ok() {
+                    self.tabs.get_mut(&key).unwrap().draft.read = draft_read;
+                }
                 return result.map(Reply::Result);
             }
             Tool::Revise { .. } => unreachable!(),
@@ -2548,6 +2960,12 @@ impl Desk {
             }
         }
         let id = self.next();
+        if read_trigger == ReadTrigger::User
+            && let Some(mut read) = draft_read
+        {
+            read.read_id = Some(id);
+            self.tabs.get_mut(&key).unwrap().draft.read = Some(read);
+        }
         if wait_seconds == 0 {
             return Ok(self.read(&key, id, now, now, sent_from));
         }
@@ -2861,6 +3279,7 @@ impl Desk {
     pub fn cancel(&mut self, id: u64, now: Instant) {
         for tab in self.tabs.values_mut() {
             tab.waits.remove(&id);
+            tab.draft.read.take_if(|read| read.read_id == Some(id));
         }
         self.refresh(now);
     }
@@ -2983,6 +3402,14 @@ impl Desk {
         );
         result["messages"] = Value::Array(messages);
         result["sent"] = Value::Array(sent.into_values().collect());
+        let tab = self.tabs.get_mut(key).unwrap();
+        if let Some(read) = tab.draft.read.take_if(|read| read.read_id == Some(id))
+            && tab.same_draft_work(&read, now)
+            && tab.same_draft_thread(read.owner, tab.session.as_deref())
+        {
+            tab.draft.queues.remove(&read.owner);
+            tab.clear_started_draft();
+        }
         self.refresh(now);
         Reply::Read(id, result)
     }
@@ -3191,9 +3618,23 @@ impl Desk {
             }
             let (target, can_call) = if let Way::Call(target) = tab.way(None, now) {
                 (target, true)
-            } else if tab.done_at.is_some()
-                && let Some((link, _)) = tab.check_only()
-            {
+            } else if tab.done_at.is_some() {
+                let check = tab.check_only().or_else(|| {
+                    // A draft blocks paid work. A sole foreground program
+                    // can still confirm the conversation for its old queue.
+                    if tab.draft.possible
+                        && !tab.paused
+                        && !tab.mixed_parents
+                        && tab.refusals(now).latest.is_none()
+                    {
+                        tab.sole_ready_codex()
+                    } else {
+                        None
+                    }
+                });
+                let Some((link, _)) = check else {
+                    continue;
+                };
                 (Target::Link(link), false)
             } else {
                 continue;
@@ -3347,6 +3788,7 @@ impl Desk {
                 thread: thread.into(),
                 state: QueueState::Starting,
                 progress: Progress::Running(now),
+                confirmed: false,
                 conflict_until: None,
                 guarded_until: None,
                 manual_until: None,
@@ -3375,13 +3817,18 @@ impl Desk {
 
     pub fn woken(&mut self, token: &str, id: u64, ok: bool, now: Instant) -> Result<(), String> {
         let key = self.key(token)?;
-        if let Some(agent) = &mut self.tabs.get_mut(&key).unwrap().agent {
+        let tab = self.tabs.get_mut(&key).unwrap();
+        if let Some(agent) = &mut tab.agent {
+            if !ok && agent.queued.iter().any(|q| q.attempt == id && q.confirmed) {
+                return Ok(());
+            }
             let pending = agent.unconfirmed.take_if(|last| *last == id).is_some();
             if ok {
-                if let Some(q) = agent.queued.iter_mut().find(|q| q.attempt == id)
-                    && matches!(q.progress, Progress::Running(_))
-                {
-                    q.progress = Progress::Landed;
+                if let Some(q) = agent.queued.iter_mut().find(|q| q.attempt == id) {
+                    q.confirmed = true;
+                    if matches!(q.progress, Progress::Running(_)) {
+                        q.progress = Progress::Landed;
+                    }
                 }
             } else {
                 // Only the last unconfirmed handoff can release its letters.

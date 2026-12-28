@@ -98,6 +98,7 @@ impl From<InputData> for Vec<u8> {
 pub struct InputOptions {
     remaining: usize,
     bracketed_paste: bool,
+    explicit_enter: bool,
 }
 
 #[tauri::command]
@@ -119,7 +120,10 @@ pub async fn pty_input(
             data.into(),
             reply,
             options.remaining,
-            user_text && options.bracketed_paste,
+            (
+                user_text && options.bracketed_paste,
+                user_text && options.explicit_enter,
+            ),
         )
     })
     .await

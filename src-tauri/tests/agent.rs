@@ -662,6 +662,47 @@ fn codex_user_turn_requires_matching_metadata_from_the_main_conversation() {
 }
 
 #[test]
+fn codex_read_trigger_requires_a_main_turn_identity() {
+    let mut server = Server::new();
+    let mut client = server.start("mcp codex");
+    let _link = codex_link(&mut server, None);
+    let reply = client.replies();
+    for (thread, session, turn, trigger, expected_trigger) in [
+        ("main", "main", json!("first"), "user", Some("user")),
+        ("main", "main", json!("next"), "queue", Some("queue")),
+        ("main", "main", json!("unknown"), "other", None),
+        ("main", "main", json!(""), "user", None),
+        ("main", "main", Value::Null, "queue", None),
+        ("other", "main", json!("first"), "user", None),
+        ("main", "other", json!("next"), "queue", None),
+    ] {
+        let args = json!({"read_trigger":"user"});
+        client.request(
+            1,
+            "tools/call",
+            json!({"name":"read_tab_messages","arguments":args,"_meta":{
+                "threadId":"main","sessionId":"main","x-codex-turn-metadata":{
+                    "thread_id":thread,"session_id":session,"turn_id":turn,"turn_trigger":trigger
+                }
+            }}),
+        );
+        let mut expected = json!({
+            "op":"call","agent":"codex","thread":"main","tool":"read_tab_messages","args":args
+        });
+        if thread == "main" && session == "main" && trigger == "user" {
+            expected["user_turn"] = true.into();
+        }
+        if let Some(trigger) = expected_trigger {
+            expected["read_trigger"] = trigger.into();
+        }
+        let mut call = server.expect(expected);
+        call.send(json!({"result":{"messages":[]}}));
+        assert_eq!(reply()["result"]["isError"], false);
+        call.got();
+    }
+}
+
+#[test]
 fn overlapping_calls_cancel_only_the_pending_connection() {
     let mut server = Server::new();
     let mut client = server.start("mcp codex");

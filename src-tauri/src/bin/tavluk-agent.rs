@@ -727,9 +727,16 @@ fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
         if turn.is_object()
             && turn["thread_id"] == meta["threadId"]
             && turn["session_id"] == meta["sessionId"]
-            && turn["turn_trigger"] == "user"
         {
-            request["user_turn"] = true.into();
+            if turn["turn_trigger"] == "user" {
+                request["user_turn"] = true.into();
+            }
+            if params["name"] == "read_tab_messages"
+                && turn["turn_id"].as_str().is_some_and(|id| !id.is_empty())
+                && let Some(trigger @ ("user" | "queue")) = turn["turn_trigger"].as_str()
+            {
+                request["read_trigger"] = trigger.into();
+            }
         }
     } else if agent == "none" {
         return Err(MAIN_ONLY);

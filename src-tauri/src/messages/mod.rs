@@ -4,6 +4,7 @@ mod questions;
 mod requests;
 
 pub(crate) use access::ReviewOutcome;
+pub(crate) use desk::DraftInput;
 pub(crate) use questions::{Answer, Card};
 pub(crate) use requests::{Event as RequestEvent, RequestInput};
 
@@ -141,6 +142,7 @@ struct Service {
     room: Mutex<Room>,
     ready: Condvar,
     stopping: AtomicBool,
+    messages_enabled: AtomicBool,
     reader: Mutex<Watcher>,
     places: Box<dyn Fn() -> BTreeMap<u32, Place> + Send + Sync>,
 }
@@ -281,8 +283,9 @@ impl Messages {
             t.wSecond,
             t.wMilliseconds,
         ];
-        self.service
-            .change(|room, now| room.desk.report_at(&key, state, now, utc));
+        self.service.change(|room, now| {
+            room.desk.report_at(&key, state, now, utc);
+        });
     }
 
     pub fn prompt(&self, key: Key) {
@@ -294,12 +297,34 @@ impl Messages {
         self.service.change(|room, now| room.desk.prompt(&key, now));
     }
 
+    pub(crate) fn shell_command(&self, key: Key) {
+        self.service.room.lock().unwrap().desk.shell_command(&key);
+    }
+
     pub fn folder(&self, key: Key, folder: String) {
         self.service.room.lock().unwrap().desk.folder(&key, folder);
     }
 
     pub fn enter(&self, key: Key) {
-        self.service.room.lock().unwrap().desk.enter(&key);
+        self.terminal_input(key, None, true);
+    }
+
+    pub(crate) fn terminal_input(&self, key: Key, draft: Option<DraftInput>, counted_return: bool) {
+        if (draft.is_none() && !counted_return)
+            || !self.service.messages_enabled.load(Ordering::Acquire)
+        {
+            return;
+        }
+        let mut room = self.service.room.lock().unwrap();
+        if counted_return {
+            room.desk.enter(&key);
+        }
+        if let Some(draft) = draft
+            && room.desk.draft_input(&key, draft)
+        {
+            room.collect(Instant::now());
+            self.service.ready.notify_all();
+        }
     }
 
     pub(crate) fn start_requests(&self, notify: impl Fn(RequestEvent) + Send + Sync + 'static) {
@@ -362,6 +387,7 @@ impl Service {
             room: Mutex::new(Room::new(desk)),
             ready: Condvar::new(),
             stopping: AtomicBool::new(false),
+            messages_enabled: AtomicBool::new(false),
             reader: Mutex::new(Watcher::reader(dir)),
             places: Box::new(places),
         };
@@ -404,6 +430,7 @@ impl Service {
             room.on = on;
             room.auto_send = auto_send;
             room.desk.sweep(setting, places, now);
+            self.messages_enabled.store(on, Ordering::Release);
         })
     }
 
@@ -832,7 +859,20 @@ impl Service {
                         Err(reason) => Tool::Invalid(reason),
                     };
                     let send = matches!(tool, Tool::Send { .. });
-                    let reply = room.desk.call_with_client(token, caller, tool, client, now);
+                    let trigger = if matches!(caller, Caller::Codex { .. })
+                        && matches!(tool, Tool::Read { .. } | Tool::ReadFrom(_))
+                    {
+                        match request["read_trigger"].as_str() {
+                            Some("user") => desk::ReadTrigger::User,
+                            Some("queue") => desk::ReadTrigger::Queue,
+                            _ => desk::ReadTrigger::Unknown,
+                        }
+                    } else {
+                        desk::ReadTrigger::Unknown
+                    };
+                    let reply = room
+                        .desk
+                        .call_with_trigger(token, caller, tool, client, trigger, now);
                     if send && matches!(reply, Ok(Reply::Result(_))) {
                         PROFILER.record(Stage::Accepted, 1);
                     }

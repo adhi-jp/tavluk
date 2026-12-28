@@ -6,7 +6,7 @@ use super::{
 use crate::language::{Locale, Text, text};
 use crate::{
     message::Message,
-    messages::{Messages, RequestInput},
+    messages::{DraftInput, Messages, RequestInput},
     osc::{Event, Scanner},
     settings::Settings,
     shell::{Launch, Profile, Shell},
@@ -101,6 +101,31 @@ fn request_key(data: &[u8], bracketed_paste: bool) -> RequestInput {
     }
 }
 
+fn draft_input(
+    data: &[u8],
+    reply: bool,
+    within_paste: bool,
+    explicit_enter: bool,
+    accepted: bool,
+) -> Option<DraftInput> {
+    if reply || data.is_empty() || (!within_paste && terminal_reports(data, true)) {
+        return None;
+    }
+    if explicit_enter
+        && !within_paste
+        && let Some(prefix) = data.strip_suffix(b"\r")
+        && prefix.iter().all(|&b| b >= 0x20 && b != 0x7f)
+    {
+        return Some(match (accepted, prefix.is_empty()) {
+            (true, true) => DraftInput::AcceptedEnter,
+            (true, false) => DraftInput::AcceptedEditEnter,
+            (false, true) => DraftInput::Enter,
+            (false, false) => DraftInput::Edit,
+        });
+    }
+    Some(DraftInput::Edit)
+}
+
 fn submitted_input(bytes: &[u8], bracketed_paste: bool) -> Option<(RequestInput, bool)> {
     let newline = bytes.iter().position(|&b| matches!(b, b'\r' | b'\n'));
     let has_return = newline.is_some_and(|i| bytes[i..].contains(&b'\r'));
@@ -140,7 +165,7 @@ struct Input {
 
 impl Input {
     fn push(&self, bytes: Vec<u8>, reply: bool) -> Result<bool, String> {
-        self.chunk(bytes, reply, 0, false, |_| {})
+        self.chunk(bytes, reply, 0, false, false, |_, _| {})
     }
 
     fn chunk(
@@ -149,12 +174,13 @@ impl Input {
         reply: bool,
         remaining: usize,
         bracketed_paste: bool,
-        observe: impl FnOnce(Option<(RequestInput, bool)>),
+        explicit_enter: bool,
+        observe: impl FnOnce(Option<DraftInput>, Option<(RequestInput, bool)>),
     ) -> Result<bool, String> {
         let mut pending = self.pending.lock().unwrap();
         if pending.stopped {
             if !reply {
-                observe(None);
+                observe(None, None);
             }
             return Err(Text::TerminalExited.get().into());
         }
@@ -177,12 +203,14 @@ impl Input {
                 && pending.deferred.front().is_some_and(|b| b == REPLY)
                 && total <= INPUT_LIMIT + REPLY.len());
         if !reply {
+            let within_paste = bracketed_paste || remaining > 0 || pending.remaining > 0;
+            let draft = draft_input(&bytes, reply, within_paste, explicit_enter, accepted);
             let submitted = accepted
                 .then(|| submitted_input(&bytes, bracketed_paste))
                 .flatten();
             // Decide before the writer can see these bytes, including keys
             // the page must send again after the queue has drained.
-            observe(submitted);
+            observe(draft, submitted);
         }
         if !accepted {
             return Ok(false);
@@ -293,6 +321,7 @@ impl Control {
                             Event::Prompt(mark @ ('A' | 'D')) => {
                                 messages.shell_prompt(self.key, *mark == 'A');
                             }
+                            Event::Prompt('C') => messages.shell_command(self.key),
                             Event::Cwd(folder) => messages.folder(self.key, folder.clone()),
                             _ => {}
                         }
@@ -646,7 +675,7 @@ impl Sessions {
     }
 
     pub fn input(&self, epoch: u32, key: Key, data: Vec<u8>, reply: bool) -> Result<bool, String> {
-        self.input_chunk(epoch, key, data, reply, 0, false)
+        self.input_chunk(epoch, key, data, reply, 0, (false, false))
     }
 
     pub fn input_chunk(
@@ -656,19 +685,24 @@ impl Sessions {
         data: Vec<u8>,
         reply: bool,
         remaining: usize,
-        bracketed_paste: bool,
+        flags: (bool, bool),
     ) -> Result<bool, String> {
         let registry = self.registry.lock().unwrap();
         let control = self.control(&registry, epoch, key)?;
+        let (bracketed_paste, explicit_enter) = flags;
         let request = (!reply && !data.is_empty() && !passive_reports(&data))
             .then(|| request_key(&data, bracketed_paste));
-        control
-            .input
-            .chunk(data, reply, remaining, bracketed_paste, |submitted| {
+        control.input.chunk(
+            data,
+            reply,
+            remaining,
+            bracketed_paste,
+            explicit_enter,
+            |draft, submitted| {
                 if let Some(messages) = &self.messages {
                     let counted_return = submitted.is_some_and(|(_, cr)| cr);
-                    if counted_return {
-                        messages.enter(key);
+                    if draft.is_some() || counted_return {
+                        messages.terminal_input(key, draft, counted_return);
                     }
                     // Reject approvals conservatively even if a switch is
                     // going to be retried.
@@ -679,7 +713,8 @@ impl Sessions {
                         messages.request_input(key, kind);
                     }
                 }
-            })
+            },
+        )
     }
 
     pub fn resize(&self, epoch: u32, key: Key, cols: i16, rows: i16) -> Result<(), String> {
@@ -881,6 +916,130 @@ mod tests {
     }
 
     #[test]
+    fn codex_draft_only_an_explicit_final_return_can_submit() {
+        use crate::messages::DraftInput::{AcceptedEditEnter, AcceptedEnter, Edit, Enter};
+
+        assert_eq!(draft_input(b"\r", false, false, true, false), Some(Enter));
+        assert_eq!(
+            draft_input(b"\r", false, false, true, true),
+            Some(AcceptedEnter)
+        );
+        assert_eq!(
+            draft_input(b"xy\r", false, false, true, true),
+            Some(AcceptedEditEnter)
+        );
+        assert_eq!(
+            draft_input(b"\xc3\xa9\r", false, false, true, true),
+            Some(AcceptedEditEnter)
+        );
+        assert_eq!(draft_input(b"xy\r", false, false, true, false), Some(Edit));
+        assert_eq!(draft_input(b"\r", false, false, false, true), Some(Edit));
+        for data in [
+            b"x".as_slice(),
+            b"\r\r",
+            b"x\ry",
+            b"x\ry\r",
+            b"x\x7f\r",
+            b"x\0\r",
+            b"\t\r",
+            b"\n\r",
+            b"\x1b\r",
+            b"\x1b[13;2u",
+            b"\x1b[200~\r\x1b[201~",
+            b"\t",
+            b"\n",
+            b"\x1b",
+            b"\x1b[D",
+        ] {
+            assert_eq!(draft_input(data, false, false, true, true), Some(Edit));
+        }
+        assert_eq!(draft_input(b"\r", false, true, true, true), Some(Edit));
+    }
+
+    #[test]
+    fn codex_draft_ignores_only_complete_passive_input() {
+        use crate::messages::DraftInput::Edit;
+
+        for data in [
+            b"".as_slice(),
+            b"\x1b[I\x1b[O",
+            b"\x1b[<64;11;4M\x1b[<65;2;3M",
+            b"\x1b[<0;12;3M\x1b[<0;12;3m",
+            b"\x1b[<32;2;3M\x1b[<35;2;3M",
+        ] {
+            assert_eq!(draft_input(data, false, false, false, true), None);
+        }
+        assert_eq!(draft_input(b"\r", true, false, true, true), None);
+        assert_eq!(draft_input(REPLY, true, false, false, true), None);
+        for data in [
+            b"\x1b[<0;12;3".as_slice(),
+            b"\x1b[<0;12;3Mx",
+            b"\x1b[I\r",
+            b"\x1b[<0;12;0M",
+            b"\x1b[<0;12;3;2m",
+        ] {
+            assert_eq!(draft_input(data, false, false, false, true), Some(Edit));
+        }
+        assert!(!passive_reports(b"\x1b[<0;12;3M\x1b[<0;12;3m"));
+    }
+
+    #[test]
+    fn codex_draft_input_is_observed_before_the_queue_can_accept_it() {
+        use crate::messages::DraftInput::{AcceptedEnter, Edit, Enter};
+
+        let input = Input::default();
+        assert!(input.push(vec![b'x'; INPUT_LIMIT], false).unwrap());
+        let send = |data: &[u8], remaining, explicit_enter, draft, accepted| {
+            assert_eq!(
+                input
+                    .chunk(
+                        data.to_vec(),
+                        false,
+                        remaining,
+                        false,
+                        explicit_enter,
+                        |observed, _| assert_eq!(observed, Some(draft)),
+                    )
+                    .unwrap(),
+                accepted
+            );
+        };
+        send(b"x", 0, false, Edit, false);
+        send(b"\r", 0, true, Enter, false);
+        send(b"x\r", 0, true, Edit, false);
+        {
+            let mut pending = input.pending.lock().unwrap();
+            let drained = pending.queue.pop_front().unwrap();
+            pending.bytes -= drained.len();
+        }
+        send(b"x\r", 1, true, Edit, true);
+        send(b"\r", 0, true, Edit, true);
+        send(b"\r", 0, true, AcceptedEnter, true);
+    }
+
+    #[test]
+    fn codex_draft_stopped_writer_observes_only_request_cancellation() {
+        let input = Input::default();
+        input.stop();
+        let mut observed = 0;
+        assert!(
+            input
+                .chunk(b"x\r".to_vec(), false, 0, false, true, |draft, submit| {
+                    assert!(draft.is_none());
+                    assert!(submit.is_none());
+                    observed += 1;
+                })
+                .is_err()
+        );
+        assert_eq!(observed, 1);
+        assert!(
+            input
+                .chunk(b"\r".to_vec(), true, 0, false, false, |_, _| panic!())
+                .is_err()
+        );
+    }
+
+    #[test]
     fn only_a_dedicated_cancel_key_is_an_interrupt() {
         for data in [b"\x1b", b"\x03"] {
             assert!(request_key(data, false) == RequestInput::Interrupt);
@@ -922,7 +1081,9 @@ mod tests {
         let mut enters = Vec::new();
         let mut send = |bytes, reply| {
             input
-                .chunk(bytes, reply, 0, false, |submit| enters.extend(submit))
+                .chunk(bytes, reply, 0, false, false, |_, submit| {
+                    enters.extend(submit)
+                })
                 .unwrap()
         };
         let multiline: String = serde_json::from_str(include_str!(concat!(
@@ -954,7 +1115,7 @@ mod tests {
         for data in [b"\n".as_slice(), b"x/\t\n", b"x\ny\n", b"x/\t\n\r"] {
             assert!(
                 input
-                    .chunk(data.to_vec(), false, 0, false, |submit| submits
+                    .chunk(data.to_vec(), false, 0, false, false, |_, submit| submits
                         .extend(submit))
                     .unwrap()
             );
@@ -976,9 +1137,14 @@ mod tests {
         let mut submits = Vec::new();
         let mut send = |bytes: &[u8], reply, remaining, paste| {
             input
-                .chunk(bytes.to_vec(), reply, remaining, paste, |submit| {
-                    submits.extend(submit)
-                })
+                .chunk(
+                    bytes.to_vec(),
+                    reply,
+                    remaining,
+                    paste,
+                    false,
+                    |_, submit| submits.extend(submit),
+                )
                 .unwrap()
         };
         assert!(send(b"\x1b[200~\r", false, 8, true));
@@ -1003,11 +1169,22 @@ mod tests {
         let tail = 64 * 1024;
         assert!(
             input
-                .chunk(vec![1; INPUT_LIMIT - tail], false, tail, false, |_| {})
+                .chunk(
+                    vec![1; INPUT_LIMIT - tail],
+                    false,
+                    tail,
+                    false,
+                    false,
+                    |_, _| {}
+                )
                 .unwrap()
         );
         assert!(input.push(REPLY.to_vec(), true).unwrap());
-        assert!(input.chunk(vec![2; tail], false, 0, false, |_| {}).unwrap());
+        assert!(
+            input
+                .chunk(vec![2; tail], false, 0, false, false, |_, _| {})
+                .unwrap()
+        );
         // The writer has now drained the first chunk.
         let mut pending = input.pending.lock().unwrap();
         let sent = pending.queue.pop_front().unwrap();
@@ -1025,7 +1202,7 @@ mod tests {
         let input = Input::default();
         assert!(
             input
-                .chunk(vec![1], false, INPUT_LIMIT, false, |submit| {
+                .chunk(vec![1], false, INPUT_LIMIT, false, false, |_, submit| {
                     assert!(submit.is_none())
                 })
                 .unwrap()
@@ -1033,7 +1210,7 @@ mod tests {
         assert!(input.push(vec![2], true).unwrap());
         assert!(
             input
-                .chunk(vec![3], false, 1, false, |submit| {
+                .chunk(vec![3], false, 1, false, false, |_, submit| {
                     assert!(submit.is_none())
                 })
                 .unwrap()
@@ -1041,7 +1218,7 @@ mod tests {
         assert!(input.push(vec![4], true).unwrap());
         assert!(
             input
-                .chunk(vec![5], false, 0, false, |submit| {
+                .chunk(vec![5], false, 0, false, false, |_, submit| {
                     assert!(submit.is_none())
                 })
                 .unwrap()

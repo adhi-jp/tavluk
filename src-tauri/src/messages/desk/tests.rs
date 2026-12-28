@@ -457,6 +457,30 @@ fn codex_revision_explains_a_send_started_before_working() {
     assert_eq!(p.take(B)["messages"][0]["id"], id);
 }
 
+fn post_for_signal(p: &mut Pair, priority: Priority) -> Value {
+    let link = p.d.tabs[&key(A)].link(Claude);
+    let tool_use = format!("send-{}", p.d.letters);
+    p.d.use_tool_session(A, A, Some(&tool_use), Some(PriorityUse::Send), p.now)
+        .unwrap();
+    let Reply::Result(sent) =
+        p.d.call(
+            A,
+            claude(link, Some(&tool_use)),
+            Tool::Send {
+                to: "a2",
+                text: STRINGS.get("payload.first"),
+                time: stamp(),
+                priority,
+            },
+            p.now,
+        )
+        .unwrap()
+    else {
+        panic!();
+    };
+    sent
+}
+
 #[test]
 fn revision_before_and_after_waiting_handoff() {
     for (initial, changed) in [
@@ -3433,6 +3457,656 @@ fn looking() -> (Pair, Wake) {
     p.state(B, Done);
     let wake = p.wake();
     (p, wake)
+}
+
+fn codex_draft_enter(p: &mut Pair) {
+    p.d.draft_input(&key(B), DraftInput::Enter);
+    p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+}
+
+#[test]
+fn codex_draft_waits_for_a_manual_turn_after_work_finishes() {
+    let mut p = Pair::new(Claude, Codex);
+    p.sweep(Setting::Group, "same");
+    p.state(B, Working);
+    p.advance(10);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    let sent = post_for_signal(&mut p, Priority::Urgent);
+    assert_eq!(sent["arrives"], "needs_user");
+    p.advance(100);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    p.advance(1500);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert_eq!(p.d.page()[0]["arrives"], "needs_user");
+    assert_eq!(p.delivery(0), Delivery::Unread);
+    assert!(p.d.messages[0].called.is_none());
+
+    codex_draft_enter(&mut p);
+    assert!(p.calls().is_empty());
+    p.advance(10);
+    p.state(B, Working);
+    assert!(p.calls().is_empty());
+    p.advance(100);
+    p.state(B, Done);
+    let wake = p.wake();
+    assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, wake.id);
+}
+
+#[test]
+fn codex_draft_invalidates_a_lookup_before_go() {
+    for check_first in [false, true] {
+        let (mut p, wake) = looking();
+        assert!(p.d.looking(B, wake.id, p.now));
+        p.advance(20);
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        if check_first {
+            assert!(!p.d.looking(B, wake.id, p.now));
+        }
+        assert!(!p.d.go(B, wake.id, B, p.now).unwrap());
+        assert!(p.calls().is_empty());
+        assert!(p.d.messages[0].called.is_none());
+        assert_eq!(p.d.page()[0]["arrives"], "needs_user");
+        p.advance(10);
+        p.state(B, Working);
+        assert_eq!(p.take(B)["messages"][0]["id"], "m1");
+    }
+}
+
+#[test]
+fn codex_draft_keeps_a_waiting_read_and_claude_hook_available() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Working);
+    let wait = p.wait(B);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    let sent = post_for_signal(&mut p, Priority::Urgent);
+    assert_eq!(sent["arrives"], "now");
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    let Reply::Read(receipt, incoming) = p.poll(B, wait) else {
+        panic!();
+    };
+    assert_eq!(incoming["messages"][0]["id"], sent["id"]);
+    p.d.settle(receipt);
+
+    p.state(A, Working);
+    p.d.draft_input(&key(A), DraftInput::Edit);
+    let hook = p.rest(A, Source::Stop);
+    p.advance(10);
+    p.state(B, Working);
+    p.post(B, "a1");
+    p.state(A, Done);
+    assert_eq!(p.wake().target, Target::Hook(hook));
+}
+
+#[test]
+fn codex_draft_requires_an_accepted_enter_without_a_later_edit() {
+    for action in 0..3 {
+        let mut p = Pair::new(Claude, Codex);
+        p.state(B, Working);
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        if action == 0 {
+            codex_draft_enter(&mut p);
+        }
+        p.state(B, Done);
+        p.advance(10);
+        match action {
+            1 => {
+                p.d.draft_input(&key(B), DraftInput::Enter);
+            }
+            2 => {
+                codex_draft_enter(&mut p);
+                p.d.draft_input(&key(B), DraftInput::Edit);
+            }
+            _ => (),
+        }
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn codex_draft_a_later_enter_cannot_account_for_work_after_an_intervening_edit() {
+    for later in [DraftInput::Edit, DraftInput::AcceptedEditEnter] {
+        let mut p = Pair::new(Claude, Codex);
+        p.state(B, Done);
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+        if later == DraftInput::Edit {
+            p.d.draft_input(&key(B), DraftInput::Enter);
+        }
+        p.d.draft_input(&key(B), later);
+        p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+        p.state(B, Done);
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+        assert!(p.calls().is_empty());
+
+        p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        let wake = p.wake();
+        assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+    }
+}
+
+#[test]
+fn codex_draft_enters_without_intervening_edits_can_still_start_work() {
+    use DraftInput::{AcceptedEnter, Enter};
+    for enters in [
+        &[AcceptedEnter, AcceptedEnter][..],
+        &[Enter, AcceptedEnter],
+        &[AcceptedEnter, Enter, AcceptedEnter],
+    ] {
+        let mut p = Pair::new(Claude, Codex);
+        p.state(B, Done);
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        for &input in enters {
+            p.d.draft_input(&key(B), input);
+        }
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        p.post(A, "a2");
+        let wake = p.wake();
+        assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+    }
+}
+
+#[test]
+fn codex_draft_a_blocked_answer_keeps_the_previous_draft_state() {
+    for edited in [true, false] {
+        let mut p = Pair::new(Claude, Codex);
+        p.state(B, Working);
+        if edited {
+            p.d.draft_input(&key(B), DraftInput::Edit);
+        }
+        p.advance(10);
+        p.state(B, Blocked);
+        codex_draft_enter(&mut p);
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        p.post(A, "a2");
+        assert_eq!(p.calls().is_empty(), edited);
+    }
+}
+
+#[test]
+fn codex_draft_an_edit_during_a_blocked_answer_holds_until_new_work() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Blocked);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    let wake = p.wake();
+    assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+}
+
+#[test]
+fn codex_draft_is_local_to_a_generation_even_without_places() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Working);
+    p.d.sweep(Setting::Group, BTreeMap::new(), p.now);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.sweep(Setting::Group, "same");
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+
+    let next = Key {
+        generation: key(B).generation + 1,
+        ..key(B)
+    };
+    p.d.open(next, B.into(), p.now);
+    let link = p.d.link(B, Codex, p.now).unwrap();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.d.report(&next, Done, p.now);
+    p.post(A, "a3");
+    assert_eq!(p.wake().target, Target::Link(link));
+}
+
+#[test]
+fn codex_draft_does_not_clear_on_a_shell_launch_or_link_replacement() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Working);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.advance(10);
+    p.state(B, Done);
+    codex_draft_enter(&mut p);
+    p.d.prompt(&key(B), p.now);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.d.link(B, Codex, p.now).unwrap();
+    p.state(B, Working);
+    p.list(B);
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    let address = agents["agents"][0]["to"].as_str().unwrap();
+    assert_eq!(p.post(A, address)["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_clean_shell_launch_preserves_the_first_done() {
+    let mut p = Pair::new(Claude, Codex);
+    p.d.prompt(&key(B), p.now);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    let link = p.d.link(B, Codex, p.now).unwrap();
+    p.state(B, Working);
+    p.list(B);
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    p.post(A, agents["agents"][0]["to"].as_str().unwrap());
+    assert_eq!(p.wake().target, Target::Link(link));
+}
+
+#[test]
+fn codex_draft_only_edits_after_the_first_link_hold_the_first_done() {
+    for edited in [false, true] {
+        for starts_working in [false, true] {
+            let mut p = Pair::new(Claude, Codex);
+            p.d.open(key(B), B.into(), p.now);
+            p.d.prompt(&key(B), p.now);
+            assert!(p.d.tabs[&key(B)].agent.is_none());
+            p.d.draft_input(&key(B), DraftInput::Edit);
+            codex_draft_enter(&mut p);
+            let link = p.d.link(B, Codex, p.now).unwrap();
+            assert!(p.d.tabs[&key(B)].agent.is_some());
+            if edited {
+                p.advance(10);
+                p.d.draft_input(&key(B), DraftInput::Edit);
+            }
+            if starts_working {
+                p.advance(10);
+                p.state(B, Working);
+            }
+            p.advance(10);
+            p.state(B, Done);
+            let agents = p.list(A);
+            let sent = p.post(A, agents["agents"][0]["to"].as_str().unwrap());
+            if edited {
+                assert_eq!(sent["arrives"], "needs_user");
+                assert!(p.calls().is_empty());
+            } else {
+                assert_eq!(p.wake().target, Target::Link(link));
+            }
+        }
+    }
+}
+
+#[test]
+fn codex_draft_denies_paid_work_from_a_free_check() {
+    let (mut p, first, _, check) = checking();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.d.looking(B, check.id, p.now));
+    assert!(!p.d.go(B, check.id, "old", p.now).unwrap());
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+    assert!(p.d.messages[1].called.is_none());
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_checks_a_guarded_queue_on_the_ready_link_without_allowing_paid_work() {
+    let (mut p, main) = landed_main();
+    let first = p.d.messages[0].called.unwrap().attempt;
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    let user = user_main(Some(main), p.now);
+    assert!(matches!(
+        p.d.call(B, user, Tool::List, p.now),
+        Ok(Reply::Result(_))
+    ));
+    p.advance(10);
+    p.state(B, Done);
+    let tab = &p.d.tabs[&key(B)];
+    assert_eq!(tab.link(Codex), Some(main));
+    assert!(tab.draft.possible);
+    assert!(tab.agent.as_ref().unwrap().queued.iter().any(|queued| {
+        queued.attempt == first && matches!(queued.state, QueueState::NeedsCheck)
+    }));
+
+    let check = p.wake();
+    assert_eq!(check.target, Target::Link(main));
+    let agent = p.d.tabs[&key(B)].agent.as_ref().unwrap();
+    assert!(!agent.check.as_ref().unwrap().can_start);
+    assert!(
+        agent
+            .attempt
+            .as_ref()
+            .is_none_or(|attempt| attempt.wake.id != check.id)
+    );
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.d.looking(B, check.id, p.now));
+    assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+    p.d.woken(B, check.id, false, p.now).unwrap();
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first);
+    assert!(p.d.messages[1].called.is_none());
+    assert!(p.calls().is_empty());
+
+    p.advance(10);
+    p.state(B, Working);
+    assert!(matches!(
+        main_call(&mut p, main, Tool::List),
+        Ok(Reply::Result(_))
+    ));
+    p.advance(10);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert!(p.d.tabs[&key(B)].draft.possible);
+
+    codex_draft_submit_at_rest(&mut p);
+    p.state(B, Done);
+    assert!(p.calls().is_empty());
+    assert!(p.d.tabs[&key(B)].draft.possible);
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    let user = user_main(Some(main), p.now);
+    let Reply::Read(receipt, result) = codex_draft_read(&mut p, user, ReadTrigger::User).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(result["messages"][1]["id"], "m2");
+    p.d.settle(receipt);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "now");
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(main));
+    assert!(p.d.go(B, wake.id, "main", p.now).unwrap());
+    assert_eq!(p.d.messages[2].called.unwrap().attempt, wake.id);
+}
+
+#[test]
+fn codex_draft_after_go_keeps_the_handoff_without_resuming_on_automatic_work() {
+    let (mut p, first, link) = queued();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.d.woken(B, first.id, true, p.now).unwrap();
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+    p.advance(10);
+    p.state(B, Working);
+    p.d.call(B, codex("old", Some(link), p.now), Tool::List, p.now)
+        .unwrap();
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+    assert!(p.d.messages[1].called.is_none());
+}
+
+#[test]
+fn codex_draft_allows_manual_recovery_after_relaunch_with_an_unreported_queue() {
+    let (mut p, first, link) = queued();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.advance(10);
+    p.d.unlink(link, p.now);
+    p.d.prompt(&key(B), p.now);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    let replacement = p.d.link(B, Codex, p.now).unwrap();
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    let address = agents["agents"][0]["to"].as_str().unwrap();
+    assert_eq!(p.post(A, address)["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.wake().target, Target::Link(replacement));
+}
+
+#[test]
+fn codex_draft_allows_manual_recovery_after_the_owner_of_two_queues_changes() {
+    let (mut p, first, old_link) = queued();
+    p.state(B, Idle);
+    p.advance(10);
+    p.state(B, Done);
+    p.post(A, "a2");
+    let second = p.wake();
+    assert!(p.d.go(B, second.id, "old", p.now).unwrap());
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.advance(10);
+    p.d.unlink(old_link, p.now);
+    let replacement = p.d.link(B, Codex, p.now).unwrap();
+    p.state(B, Idle);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.wake().target, Target::Link(replacement));
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+    assert_eq!(p.d.messages[1].called.unwrap().attempt, second.id);
+}
+
+#[test]
+fn codex_draft_keeps_a_queued_start_ambiguous_while_the_old_owner_is_still_connected() {
+    let (mut p, old) = landed_main();
+    let first = p.d.messages[0].called.unwrap().attempt;
+    p.advance(10);
+    let replacement = origin_link(&mut p, 11, Some(true));
+    let tab = &p.d.tabs[&key(B)];
+    assert_eq!(tab.link(Codex), Some(replacement));
+    assert!(
+        tab.links
+            .iter()
+            .any(|&(id, _, link)| id == old && matches!(link.state, LinkState::CheckOnly))
+    );
+    p.state(B, Idle);
+    p.advance(10);
+    p.state(B, Done);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+
+    assert!(p.d.tabs[&key(B)].draft.possible);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first);
+    assert!(p.d.messages[1].called.is_none());
+}
+
+#[test]
+fn codex_draft_keeps_a_disconnected_queue_with_an_unknown_owner_ambiguous() {
+    let (mut p, _) = queued_without_owner();
+    let links: Vec<_> = p.d.tabs[&key(B)]
+        .links
+        .iter()
+        .map(|&(id, _, _)| id)
+        .collect();
+    for id in links {
+        p.d.unlink(id, p.now);
+    }
+    let replacement = origin_link(&mut p, 11, Some(true));
+    p.state(B, Idle);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.d.tabs[&key(B)].link(Codex), Some(replacement));
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_does_not_infer_the_thread_of_new_work_from_the_previous_turn() {
+    let (mut p, main) = landed_main();
+    p.state(B, Idle);
+    p.advance(10);
+    p.state(B, Working);
+    let other = codex("other", Some(main), p.now);
+    assert!(matches!(
+        p.d.call(B, other, Tool::List, p.now),
+        Ok(Reply::Result(_))
+    ));
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.d.tabs[&key(B)].session.as_deref(), Some("other"));
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_keeps_an_unreported_queue_ambiguous_after_the_grace_period() {
+    let (mut p, first, _) = queued();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.advance(70_001);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+}
+
+#[test]
+fn codex_draft_a_blocked_turn_cannot_consume_another_queued_start() {
+    let (mut p, first, _) = queued();
+    p.d.woken(B, first.id, true, p.now).unwrap();
+    p.state(B, Idle);
+    p.advance(10);
+    p.state(B, Done);
+    p.post(A, "a2");
+    let second = p.wake();
+    assert!(p.d.go(B, second.id, "old", p.now).unwrap());
+    p.d.woken(B, second.id, true, p.now).unwrap();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Blocked);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_does_not_treat_work_as_manual_after_a_late_negative_woken() {
+    let (mut p, first, _) = queued();
+    p.d.woken(B, first.id, true, p.now).unwrap();
+    p.d.woken(B, first.id, false, p.now).unwrap();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+}
+
+#[test]
+fn codex_draft_keeps_a_confirmed_queue_after_a_new_attempt_replaces_it() {
+    let (mut p, first, _) = queued();
+    p.state(B, Idle);
+    p.now += CODEX_GRACE;
+    p.state(B, Working);
+    p.d.woken(B, first.id, true, p.now).unwrap();
+    p.advance(10);
+    p.state(B, Done);
+    p.post(A, "a2");
+    let second = p.wake();
+    assert!(p.d.go(B, second.id, "other", p.now).unwrap());
+
+    p.d.woken(B, first.id, false, p.now).unwrap();
+    p.d.woken(B, second.id, false, p.now).unwrap();
+    assert_eq!(p.d.messages[0].called.unwrap().attempt, first.id);
+    assert!(p.d.messages[1].called.is_none());
+    assert!(
+        p.d.tabs[&key(B)]
+            .agent
+            .as_ref()
+            .unwrap()
+            .queued
+            .iter()
+            .any(|q| q.attempt == first.id)
+    );
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
 }
 
 #[test]
@@ -9556,5 +10230,788 @@ fn sequence(seed: u64) {
 fn randomized_sequences() {
     for seed in 1..=2048 {
         sequence(seed);
+    }
+}
+
+#[test]
+fn codex_draft_late_queue_reply_still_blocks_repeated_user_turns_after_reading() {
+    let (mut p, main) = with_main_link();
+    p.post(A, "a2");
+    p.state(B, Done);
+    let first = start_main(&mut p, main);
+    p.advance(10);
+    p.state(B, Working);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.advance(10);
+    p.state(B, Done);
+    p.d.woken(B, first, true, p.now).unwrap();
+
+    for read in [false, true, false] {
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        codex_draft_enter(&mut p);
+        p.advance(10);
+        p.state(B, Working);
+        let user = user_main(Some(main), p.now);
+        if read {
+            let Reply::Read(receipt, result) =
+                p.d.call(B, user, Tool::Read { wait_seconds: 0 }, p.now)
+                    .unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(result["messages"][0]["id"], "m1");
+            p.d.settle(receipt);
+        } else {
+            assert!(matches!(
+                p.d.call(B, user, Tool::List, p.now),
+                Ok(Reply::Result(_))
+            ));
+        }
+        p.advance(10);
+        p.state(B, Done);
+        let check = p.wake();
+        assert_eq!(check.target, Target::Link(main));
+        assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+        assert!(p.calls().is_empty());
+    }
+    assert_eq!(p.delivery(0), Delivery::Read);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_inherits_input_from_claude_after_a_shell_prompt() {
+    for edited in [false, true] {
+        let mut p = Pair::new(Claude, Claude);
+        p.state(B, Idle);
+        if edited {
+            assert!(!p.d.draft_input(&key(B), DraftInput::Edit));
+            assert!(!p.d.draft_input(&key(B), DraftInput::AcceptedEnter));
+        }
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        p.d.prompt(&key(B), p.now);
+        let main = p.d.link(B, Codex, p.now).unwrap();
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        let agents = p.list(A);
+        let address = agents["agents"][0]["to"].as_str().unwrap();
+        let sent = p.post(A, address);
+        if edited {
+            assert_eq!(sent["arrives"], "needs_user");
+            assert!(p.calls().is_empty());
+            p.d.draft_input(&key(B), DraftInput::Edit);
+            codex_draft_enter(&mut p);
+            p.advance(10);
+            p.state(B, Working);
+            p.advance(10);
+            p.state(B, Done);
+            let wake = p.wake();
+            assert_eq!(wake.target, Target::Link(main));
+            assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+        } else {
+            assert_eq!(p.wake().target, Target::Link(main));
+        }
+    }
+}
+
+#[test]
+fn codex_draft_a_claude_session_without_a_link_cannot_clear_an_edit() {
+    let mut p = Pair::new(Claude, Claude);
+    p.d.prompt(&key(B), p.now);
+    p.state(B, Idle);
+    p.rest(B, Source::Startup);
+    let tab = &p.d.tabs[&key(B)];
+    assert!(tab.agent.is_none());
+    assert_eq!(tab.session.as_deref(), Some(B));
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    p.d.prompt(&key(B), p.now);
+    p.d.link(B, Codex, p.now).unwrap();
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    let address = agents["agents"][0]["to"].as_str().unwrap();
+    assert_eq!(p.post(A, address)["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_startup_edits_wait_for_the_first_link_or_agent_state() {
+    for idle_first in [false, true] {
+        let mut p = Pair::new(Claude, Claude);
+        p.d.prompt(&key(B), p.now);
+        p.state(B, Unknown);
+        p.d.shell_command(&key(B));
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        p.advance(10);
+        if idle_first {
+            p.state(B, Idle);
+        }
+        let main = p.d.link(B, Codex, p.now).unwrap();
+        p.state(B, Done);
+        let agents = p.list(A);
+        let address = agents["agents"][0]["to"].as_str().unwrap();
+        assert_eq!(p.post(A, address)["arrives"], "needs_user");
+        assert!(p.calls().is_empty());
+
+        p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Link(main));
+    }
+}
+
+#[test]
+fn codex_draft_discards_edits_from_a_command_without_an_agent_report_or_link() {
+    for previous in [Claude, Codex] {
+        let mut p = Pair::new(Claude, previous);
+        p.d.prompt(&key(B), p.now);
+        p.state(B, Unknown);
+        p.d.shell_command(&key(B));
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+        p.d.prompt(&key(B), p.now);
+        p.d.prompt(&key(B), p.now);
+
+        p.state(B, Unknown);
+        p.d.shell_command(&key(B));
+        let main = p.d.link(B, Codex, p.now).unwrap();
+        p.state(B, Done);
+        let agents = p.list(A);
+        p.post(A, agents["agents"][0]["to"].as_str().unwrap());
+        assert_eq!(p.wake().target, Target::Link(main));
+    }
+}
+
+fn codex_draft_resume_without_a_tool(state: State, submit: bool) {
+    let (mut p, original) = with_main_link();
+    p.d.prompt(&key(B), p.now);
+    p.state(B, Unknown);
+    p.d.shell_command(&key(B));
+    p.advance(10);
+    p.state(B, state);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    if submit {
+        p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+        p.advance(10);
+        p.state(B, Working);
+    }
+    p.d.prompt(&key(B), p.now);
+    p.d.prompt(&key(B), p.now);
+
+    p.d.shell_command(&key(B));
+    let other = origin_link(&mut p, 11, Some(true));
+    p.state(B, Idle);
+    p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    p.post(A, agents["agents"][0]["to"].as_str().unwrap());
+    assert_eq!(p.wake().target, Target::Link(other));
+
+    p.d.prompt(&key(B), p.now);
+    p.d.shell_command(&key(B));
+    p.advance(10);
+    p.state(B, Working);
+    main_list(&mut p, original);
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    let address = agents["agents"][0]["to"].as_str().unwrap();
+    assert_eq!(p.post(A, address)["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_preserves_an_edit_before_the_first_report_of_a_resumed_program() {
+    codex_draft_resume_without_a_tool(Unknown, false);
+}
+
+#[test]
+fn codex_draft_preserves_an_idle_edit_before_identifying_a_resumed_program() {
+    codex_draft_resume_without_a_tool(Idle, false);
+}
+
+#[test]
+fn codex_draft_preserves_a_working_edit_before_identifying_a_resumed_program() {
+    codex_draft_resume_without_a_tool(Working, false);
+}
+
+#[test]
+fn codex_draft_preserves_an_edit_submitted_before_identifying_a_resumed_program() {
+    codex_draft_resume_without_a_tool(Idle, true);
+}
+
+#[test]
+fn codex_draft_a_startup_edit_is_kept_for_existing_and_first_registered_owners() {
+    let owner = |tab: &Tab, id| match tab.codex_parent(Target::Link(id)) {
+        Some(CodexParent::Owner(owner)) => owner,
+        _ => panic!(),
+    };
+    for (state, live, first) in [
+        (Unknown, true, 10),
+        (Unknown, true, 11),
+        (Idle, true, 11),
+        (Unknown, false, 11),
+        (Idle, false, 11),
+    ] {
+        let (mut p, original) = with_main_link();
+        let original_owner = owner(&p.d.tabs[&key(B)], original);
+        p.d.prompt(&key(B), p.now);
+        if !live {
+            p.d.unlink(original, p.now);
+        }
+        p.d.shell_command(&key(B));
+        p.state(B, state);
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        let registered = origin_link(&mut p, first, Some(true));
+        let tab = &p.d.tabs[&key(B)];
+        assert!(tab.draft.possible);
+        assert!(tab.draft.owners.contains(&original_owner));
+        assert!(tab.draft.owners.contains(&owner(tab, registered)));
+    }
+}
+
+fn codex_draft_preserved_across_an_unrelated_submission(disconnected: bool) {
+    let (mut p, original) = with_main_link();
+    if disconnected {
+        p.state(B, Working);
+        main_list(&mut p, original);
+        p.advance(10);
+        p.state(B, Done);
+        p.d.unlink(original, p.now);
+        p.state(B, Unknown);
+    } else {
+        p.d.prompt(&key(B), p.now);
+    }
+    p.d.shell_command(&key(B));
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    let registered = (!disconnected).then(|| origin_link(&mut p, 11, Some(true)));
+    p.advance(10);
+    p.d.prompt(&key(B), p.now);
+
+    p.d.shell_command(&key(B));
+    let unrelated = origin_link(&mut p, 12, Some(true));
+    p.state(B, Idle);
+    p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    p.post(A, agents["agents"][0]["to"].as_str().unwrap());
+    assert_eq!(p.wake().target, Target::Link(unrelated));
+
+    p.d.prompt(&key(B), p.now);
+    p.d.shell_command(&key(B));
+    let returning = registered.unwrap_or_else(|| origin_link(&mut p, 10, Some(true)));
+    p.advance(10);
+    p.state(B, Working);
+    main_list(&mut p, returning);
+    p.advance(10);
+    p.state(B, Done);
+    let agents = p.list(A);
+    let address = agents["agents"][0]["to"].as_str().unwrap();
+    assert_eq!(p.post(A, address)["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_a_program_registering_after_an_edit_still_has_a_draft_when_resumed() {
+    codex_draft_preserved_across_an_unrelated_submission(false);
+}
+
+#[test]
+fn codex_draft_a_disconnected_known_owner_still_has_a_draft_when_it_reconnects() {
+    codex_draft_preserved_across_an_unrelated_submission(true);
+}
+
+#[test]
+fn codex_draft_a_carried_edit_is_not_cleared_until_the_new_codex_is_identified() {
+    let (mut p, _) = with_main_link();
+    p.state(B, Working);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.advance(10);
+    p.d.prompt(&key(B), p.now);
+    p.d.prompt(&key(B), p.now);
+    p.state(B, Unknown);
+    p.d.shell_command(&key(B));
+    p.state(B, Idle);
+    p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.d.link(B, Codex, p.now).unwrap();
+    p.state(B, Done);
+    let agents = p.list(A);
+    assert_eq!(
+        p.post(A, agents["agents"][0]["to"].as_str().unwrap())["arrives"],
+        "needs_user"
+    );
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_restores_the_first_owners_edit_after_another_owner_submits() {
+    for (shell, clear) in [
+        (true, Some(true)),
+        (false, Some(true)),
+        (true, Some(false)),
+        (true, None),
+    ] {
+        let (mut p, main) = with_main_link();
+        let original = match clear {
+            Some(true) => main,
+            Some(false) => {
+                p.d.unlink(main, p.now);
+                origin_link(&mut p, 12, clear)
+            }
+            None => {
+                p.d.unlink(main, p.now);
+                link_over_owner_limit(&mut p)
+            }
+        };
+        p.state(B, Working);
+        p.d.draft_input(&key(B), DraftInput::Edit);
+        if shell && clear == Some(true) {
+            origin_link(&mut p, 10, Some(false));
+        }
+        p.advance(10);
+        p.state(B, Done);
+        if shell {
+            p.d.prompt(&key(B), p.now);
+            p.d.prompt(&key(B), p.now);
+        } else {
+            p.d.unlink(original, p.now);
+        }
+        p.advance(10);
+        let other = origin_link(&mut p, 11, Some(true));
+        p.state(B, Idle);
+        p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        let agents = p.list(A);
+        p.post(A, agents["agents"][0]["to"].as_str().unwrap());
+        assert_eq!(p.wake().target, Target::Link(other));
+
+        let returning = if shell {
+            p.d.prompt(&key(B), p.now);
+            p.d.prompt(&key(B), p.now);
+            original
+        } else {
+            p.d.unlink(other, p.now);
+            origin_link(&mut p, 10, Some(true))
+        };
+        p.advance(10);
+        p.state(B, Working);
+        main_list(&mut p, returning);
+        p.advance(10);
+        p.state(B, Done);
+        let agents = p.list(A);
+        let address = agents["agents"][0]["to"].as_str().unwrap();
+        assert_eq!(p.post(A, address)["arrives"], "needs_user");
+        assert!(p.calls().is_empty());
+
+        p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+        p.advance(10);
+        p.state(B, Working);
+        p.advance(10);
+        p.state(B, Done);
+        assert_eq!(p.wake().target, Target::Link(returning));
+    }
+}
+
+#[test]
+fn codex_draft_an_unidentified_turn_does_not_retire_a_landed_queue() {
+    let (mut p, _) = landed_main();
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert!(p.d.tabs[&key(B)].draft.possible);
+
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    codex_draft_enter(&mut p);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+fn codex_draft_submit_at_rest(p: &mut Pair) {
+    p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+}
+
+fn codex_draft_read(
+    p: &mut Pair,
+    caller: Caller<'_>,
+    trigger: ReadTrigger,
+) -> Result<Reply, String> {
+    p.d.call_with_trigger(
+        B,
+        caller,
+        Tool::Read { wait_seconds: 0 },
+        None,
+        trigger,
+        p.now,
+    )
+}
+
+#[test]
+fn codex_draft_a_confirmed_user_read_releases_the_overlapping_draft() {
+    for (woken_after, idle) in [(0, false), (1, false), (2, false), (0, true)] {
+        let (mut p, main) = with_main_link();
+        p.post(A, "a2");
+        p.state(B, Done);
+        let first = start_main(&mut p, main);
+        if woken_after == 0 {
+            p.d.woken(B, first, true, p.now).unwrap();
+        }
+        if idle {
+            p.state(B, Idle);
+        }
+        codex_draft_submit_at_rest(&mut p);
+        if woken_after == 1 {
+            p.d.woken(B, first, true, p.now).unwrap();
+        }
+        assert!(p.d.tabs[&key(B)].draft.possible);
+        let user = user_main(Some(main), p.now);
+        let Reply::Read(receipt, result) =
+            codex_draft_read(&mut p, user, ReadTrigger::User).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(result["messages"][0]["id"], "m1");
+        assert!(!p.d.tabs[&key(B)].draft.possible, "{woken_after}");
+        assert!(
+            p.d.tabs[&key(B)]
+                .agent
+                .as_ref()
+                .unwrap()
+                .queued
+                .iter()
+                .any(|q| { q.attempt == first && q.state == QueueState::NeedsCheck })
+        );
+        p.d.settle(receipt);
+        if woken_after == 2 {
+            p.d.woken(B, first, true, p.now).unwrap();
+        }
+        p.state(B, Done);
+        assert_eq!(p.post(A, "a2")["arrives"], "now");
+    }
+}
+
+#[test]
+fn codex_draft_a_confirmed_user_read_can_release_after_the_inbox_was_emptied() {
+    let (mut p, main) = landed_main();
+    for trigger in [ReadTrigger::Unknown, ReadTrigger::User] {
+        codex_draft_submit_at_rest(&mut p);
+        let user = user_main(Some(main), p.now);
+        let legacy = trigger == ReadTrigger::Unknown;
+        let reply = if legacy {
+            codex_draft_read(&mut p, user, trigger).unwrap()
+        } else {
+            let Reply::Wait(wait) =
+                p.d.call_with_trigger(
+                    B,
+                    user,
+                    Tool::Read { wait_seconds: 1 },
+                    None,
+                    trigger,
+                    p.now,
+                )
+                .unwrap()
+            else {
+                panic!()
+            };
+            assert!(p.d.tabs[&key(B)].draft.possible);
+            p.advance(1_000);
+            p.poll(B, wait)
+        };
+        let Reply::Read(receipt, result) = reply else {
+            panic!()
+        };
+        p.d.settle(receipt);
+        assert_eq!(
+            result["messages"].as_array().unwrap().len(),
+            usize::from(legacy)
+        );
+        assert_eq!(p.d.tabs[&key(B)].draft.possible, legacy);
+        p.state(B, Done);
+        if legacy {
+            let check = p.wake();
+            assert!(!p.d.go(B, check.id, "main", p.now).unwrap());
+        }
+    }
+}
+
+#[test]
+fn codex_draft_a_confirmed_user_read_releases_several_queues_for_one_conversation() {
+    for first_result in ["none", "queue_read", "queue_failed"] {
+        let (mut p, main, _, second) = consecutive_queues(true);
+        if first_result != "queue_failed" {
+            p.d.woken(B, second, true, p.now).unwrap();
+        }
+        codex_draft_submit_at_rest(&mut p);
+        if first_result == "queue_read" {
+            let queued = codex("main", Some(main), p.now);
+            let Reply::Read(receipt, _) =
+                codex_draft_read(&mut p, queued, ReadTrigger::Queue).unwrap()
+            else {
+                panic!()
+            };
+            p.d.settle(receipt);
+            assert!(p.d.tabs[&key(B)].draft.possible);
+            p.state(B, Done);
+            codex_draft_submit_at_rest(&mut p);
+        } else if first_result == "queue_failed" {
+            p.d.woken(B, second, false, p.now).unwrap();
+            assert!(p.d.tabs[&key(B)].draft.possible);
+        }
+        let user = user_main(Some(main), p.now);
+        assert!(matches!(
+            codex_draft_read(&mut p, user, ReadTrigger::User),
+            Ok(Reply::Read(..))
+        ));
+        assert!(!p.d.tabs[&key(B)].draft.possible, "{first_result}");
+        let agent = p.d.tabs[&key(B)].agent.as_ref().unwrap();
+        assert_eq!(
+            agent.queued.len(),
+            if first_result == "none" { 2 } else { 1 }
+        );
+    }
+}
+
+#[test]
+fn codex_draft_a_user_read_cannot_disambiguate_queues_for_different_conversations() {
+    for unknown_owner in [false, true] {
+        let (mut p, main) = if unknown_owner {
+            let (mut p, _) = queued_without_owner();
+            let links: Vec<_> = p.d.tabs[&key(B)].links.iter().map(|link| link.0).collect();
+            for link in links {
+                p.d.unlink(link, p.now);
+            }
+            let main = origin_link(&mut p, 11, Some(true));
+            (p, main)
+        } else {
+            landed_main()
+        };
+        p.state(B, Idle);
+        p.advance(10);
+        p.state(B, Done);
+        p.post(A, "a2");
+        let next = p.wake();
+        assert_eq!(next.target, Target::Link(main));
+        assert!(p.d.go(B, next.id, "other", p.now).unwrap());
+        codex_draft_submit_at_rest(&mut p);
+        let user = Caller::Codex {
+            thread: "other",
+            started: p.now,
+            link: Some(main),
+            user_turn: true,
+        };
+        assert!(matches!(
+            codex_draft_read(&mut p, user, ReadTrigger::User),
+            Ok(Reply::Read(..))
+        ));
+        assert!(p.d.tabs[&key(B)].draft.possible);
+    }
+}
+
+#[test]
+fn codex_draft_a_late_queue_failure_preserves_the_thread_for_a_confirmed_user_read() {
+    let (mut p, main) = with_main_link();
+    p.post(A, "a2");
+    p.state(B, Done);
+    let first = start_main(&mut p, main);
+    codex_draft_submit_at_rest(&mut p);
+    p.d.woken(B, first, false, p.now).unwrap();
+    assert!(p.d.tabs[&key(B)].agent.as_ref().unwrap().queued.is_empty());
+    assert!(p.d.messages[0].called.is_none());
+    assert!(p.d.tabs[&key(B)].draft.possible);
+
+    let user = user_main(Some(main), p.now);
+    assert!(matches!(
+        codex_draft_read(&mut p, user, ReadTrigger::User),
+        Ok(Reply::Read(..))
+    ));
+    assert!(!p.d.tabs[&key(B)].draft.possible);
+}
+
+#[test]
+fn codex_draft_only_a_successful_same_conversation_revision_keeps_read_evidence() {
+    for success in [false, true] {
+        let (mut p, main) = with_main_link();
+        p.state(B, Working);
+        let Reply::Result(sent) = main_call(
+            &mut p,
+            main,
+            Tool::Send {
+                to: "a1",
+                text: STRINGS.get("payload.urgent"),
+                time: stamp(),
+                priority: Priority::Important,
+            },
+        )
+        .unwrap() else {
+            panic!()
+        };
+        p.state(B, Done);
+        p.post(A, "a2");
+        let first = start_main(&mut p, main);
+        p.d.woken(B, first, true, p.now).unwrap();
+        codex_draft_submit_at_rest(&mut p);
+        let user = user_main(Some(main), p.now);
+        let revision = p.d.call(
+            B,
+            user,
+            Tool::Revise {
+                id: sent["id"].as_str().unwrap(),
+                priority: if success {
+                    Priority::Urgent
+                } else {
+                    Priority::Important
+                },
+            },
+            p.now,
+        );
+        assert_eq!(revision.is_ok(), success);
+        assert!(p.d.tabs[&key(B)].draft.possible);
+        assert!(matches!(
+            codex_draft_read(&mut p, user, ReadTrigger::User),
+            Ok(Reply::Read(..))
+        ));
+        assert_eq!(p.d.tabs[&key(B)].draft.possible, !success);
+    }
+}
+
+#[test]
+fn codex_draft_an_ambiguous_submission_keeps_the_guard_when_osc_retires_the_queue() {
+    let (mut p, _) = landed_main();
+    p.d.draft_input(&key(B), DraftInput::AcceptedEditEnter);
+    p.d.draft_input(&key(B), DraftInput::Edit);
+    p.d.draft_input(&key(B), DraftInput::AcceptedEnter);
+    p.advance(10);
+    p.state(B, Working);
+    p.advance(10);
+    p.state(B, Done);
+    assert!(p.d.tabs[&key(B)].agent.as_ref().unwrap().queued.is_empty());
+
+    codex_draft_submit_at_rest(&mut p);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_a_queue_read_cannot_clear_an_overlap_by_consuming_the_guard() {
+    let (mut p, main) = landed_main();
+    codex_draft_submit_at_rest(&mut p);
+    let queued = codex("main", Some(main), p.now);
+    let Reply::Read(receipt, _) = codex_draft_read(&mut p, queued, ReadTrigger::Queue).unwrap()
+    else {
+        panic!()
+    };
+    p.d.settle(receipt);
+    p.state(B, Done);
+    codex_draft_submit_at_rest(&mut p);
+    p.state(B, Done);
+    assert_eq!(p.post(A, "a2")["arrives"], "needs_user");
+    assert!(p.calls().is_empty());
+}
+
+#[test]
+fn codex_draft_requires_evidence_from_the_same_uninterrupted_start() {
+    for case in [
+        "prior_retry",
+        "new_input",
+        "blocked",
+        "queue",
+        "list",
+        "invalid",
+        "owner",
+        "thread",
+    ] {
+        let (mut p, mut main) = landed_main();
+        let early = user_main(Some(main), p.now);
+        if case == "prior_retry" {
+            assert_eq!(
+                codex_draft_read(&mut p, early, ReadTrigger::User),
+                Ok(Reply::Retry)
+            );
+        }
+        codex_draft_submit_at_rest(&mut p);
+        match case {
+            "new_input" => {
+                p.d.draft_input(&key(B), DraftInput::Enter);
+            }
+            "blocked" => {
+                p.state(B, Blocked);
+                p.state(B, Working);
+            }
+            "queue" => {
+                let queued = codex("main", Some(main), p.now);
+                assert!(matches!(
+                    codex_draft_read(&mut p, queued, ReadTrigger::Queue),
+                    Ok(Reply::Read(..))
+                ));
+            }
+            "list" | "invalid" => {
+                let tool = if case == "list" {
+                    Tool::List
+                } else {
+                    Tool::Read { wait_seconds: 101 }
+                };
+                let user = user_main(Some(main), p.now);
+                let result =
+                    p.d.call_with_trigger(B, user, tool, None, ReadTrigger::User, p.now);
+                assert_eq!(result.is_ok(), case == "list");
+                assert!(p.d.tabs[&key(B)].draft.possible, "{case}");
+                continue;
+            }
+            "owner" => main = origin_link(&mut p, 11, Some(true)),
+            _ => {}
+        }
+        p.advance(10);
+        let user = if case == "thread" {
+            Caller::Codex {
+                thread: "other",
+                started: p.now,
+                link: Some(main),
+                user_turn: true,
+            }
+        } else {
+            user_main(Some(main), p.now)
+        };
+        assert!(
+            matches!(
+                codex_draft_read(&mut p, user, ReadTrigger::User),
+                Ok(Reply::Read(..))
+            ),
+            "{case}"
+        );
+        assert!(p.d.tabs[&key(B)].draft.possible, "{case}");
     }
 }
