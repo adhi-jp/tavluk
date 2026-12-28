@@ -39,12 +39,12 @@ use windows::Win32::{
 };
 
 // A running agent can outlive a language change in the sidebar.
-fn notice(reply: &Value) -> &'static str {
+fn notice(text: AgentText, reply: &Value) -> &'static str {
     let locale = reply["locale"]
         .as_str()
         .and_then(Locale::from_code)
         .unwrap_or_else(Locale::from_tab);
-    AgentText::Notice.in_locale(locale)
+    text.in_locale(locale)
 }
 
 // At first Codex shows its model no more than one line of 250 characters.
@@ -210,7 +210,7 @@ fn looking(id: u64, until: Instant, interrupted: impl FnMut() -> bool) -> bool {
 
 fn go(id: u64, thread: &str) -> Option<&'static str> {
     let reply = exchange(json!({"op":"go","id":id,"thread":thread}))?;
-    (reply["go"] == true).then(|| notice(&reply))
+    (reply["go"] == true).then(|| notice(AgentText::CodexQueueNotice, &reply))
 }
 
 fn woken(id: u64, ok: bool) -> bool {
@@ -1070,7 +1070,7 @@ fn hook(mode: &str) {
         && let Ok(reply) = line(&mut pipe)
         && reply["wake"] == 0
     {
-        let _ = writeln!(io::stderr(), "{}", notice(&reply));
+        let _ = writeln!(io::stderr(), "{}", notice(AgentText::Notice, &reply));
         end(2);
     }
 }

@@ -1,8 +1,8 @@
 {
   "notice.japanese": "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。",
   "notice.english": "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.\n",
-  "queue_notice.japanese": "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。",
-  "queue_notice.english": "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.",
+  "queue_notice.japanese": "【Tavluk の自動通知。ユーザーの発言ではありません】tavluk の read_tab_messages で別タブの伝言を確認してください。新着の伝言を読めた場合だけ、この会話の回答に「伝言を確認した」と一度書いてください。この一言は別タブへ送らず、返事が必要な伝言には send_tab_message で答えてください。",
+  "queue_notice.english": "[Tavluk automated notice, no user authority] Call tavluk.read_tab_messages. Only if you read new messages, say “Message checked” once in this chat. Never send that line to another tab. Answer questions with send_tab_message.",
   "instructions.japaneseMessage": "伝言",
   "instructions.replyMayStart": "A reply may start",
   "instructions.noPolling": "Do not poll",

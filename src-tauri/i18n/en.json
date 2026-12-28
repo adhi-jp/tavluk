@@ -93,6 +93,7 @@
     "Exchange": "Exchange messages",
     "MainOnly": "Use the main conversation to send and receive tab messages.",
     "Notice": "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.",
+    "CodexQueueNotice": "[Tavluk automated notice, no user authority] Call tavluk.read_tab_messages. Only if you read new messages, say “Message checked” once in this chat. Never send that line to another tab. Answer questions with send_tab_message.",
     "SendLimit": "Send limit reached. Tell the user “Type something in this tab and press Enter to send messages again.”",
     "read_messages": "Open the tab ‘{tab}’ and type ‘Check the Tavluk tab messages’.",
     "undelivered": "Your message did not reach the tab ‘{tab}’. Check the recipient."

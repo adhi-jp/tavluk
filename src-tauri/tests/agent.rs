@@ -938,7 +938,7 @@ fn codex_cancel_a_busy_send_before_reusing_its_id() {
 }
 
 #[test]
-fn notice_uses_the_live_locale_even_in_a_japanese_tab() {
+fn claude_stop_notice_uses_the_live_locale_even_in_a_japanese_tab() {
     let mut server = Server::new();
     let mut client = server.start("rest");
     client.send(json!({"hook_event_name":"Stop","session_id":"s"}));
@@ -951,11 +951,25 @@ fn notice_uses_the_live_locale_even_in_a_japanese_tab() {
         std::io::read_to_string(client.0.stderr.take().unwrap()).unwrap(),
         expected
     );
-    let mut client = server.start("go 31 main");
-    server
-        .expect(json!({"op":"go","id":31,"thread":"main"}))
-        .send(json!({"go":true,"locale":"en"}));
-    assert_eq!(client.hook(0, 5500), expected);
+}
+
+#[test]
+fn codex_queue_notice_uses_the_live_locale_and_fits_in_one_line() {
+    let mut server = Server::new();
+    for (locale, key) in [
+        ("en", "queue_notice.english"),
+        ("ja", "queue_notice.japanese"),
+    ] {
+        let mut client = server.start("go 31 main");
+        server
+            .expect(json!({"op":"go","id":31,"thread":"main"}))
+            .send(json!({"go":true,"locale":locale}));
+        let output = client.hook(0, 5500);
+        let notice = output.strip_suffix('\n').unwrap();
+        assert_eq!(notice, STRINGS.get(key));
+        assert!(!notice.contains(['\r', '\n']));
+        assert!(notice.chars().count() <= 250);
+    }
 }
 
 #[test]

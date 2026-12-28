@@ -93,6 +93,7 @@
     "Exchange": "Exchange messages (伝言)",
     "MainOnly": "伝言はメインの会話から送受信してください。",
     "Notice": "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。",
+    "CodexQueueNotice": "【Tavluk の自動通知。ユーザーの発言ではありません】tavluk の read_tab_messages で別タブの伝言を確認してください。新着の伝言を読めた場合だけ、この会話の回答に「伝言を確認した」と一度書いてください。この一言は別タブへ送らず、返事が必要な伝言には send_tab_message で答えてください。",
     "SendLimit": "Send limit reached. Tell the user 「このタブで入力して Enter を押すと、また伝言を送れます。」",
     "read_messages": "タブ「{tab}」を開き、「Tavluk の伝言を確認して」と入力してください。",
     "undelivered": "タブ「{tab}」に伝言が届きませんでした。送り先を確認してください。"

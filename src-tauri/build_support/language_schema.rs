@@ -16,6 +16,7 @@ define_messages! {
     pub enum AgentText {
         messages {
             Notice,
+            CodexQueueNotice,
             Exchange,
             MainOnly,
             Confirmed,
