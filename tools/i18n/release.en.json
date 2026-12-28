@@ -1,0 +1,12 @@
+{
+  "unstableVersion": "Expected a stable version, got {version!r}",
+  "thresholdExceedsRelease": "important_below cannot exceed the version being released",
+  "outdatedLockfile": "Update Cargo.lock to match Cargo.toml",
+  "updaterSettingsRequired": "Set the updater public key and requireSignedVersion",
+  "useCargoVersion": "Use the Cargo version and the Tavluk installer name",
+  "unexpectedTag": "Expected tag v{version}",
+  "usePublicRepository": "The update URL must point to this public GitHub repository",
+  "updaterKeyRequired": "Set UPDATER_KEY in the release environment",
+  "releaseExists": "A release or draft already exists for {tag}. Inspect it before retrying.",
+  "releaseDownloads": "Windows x64 users can run **{setup}**. It installs Tavluk for the current user only. The app downloads **latest.json** for automatic updates."
+}

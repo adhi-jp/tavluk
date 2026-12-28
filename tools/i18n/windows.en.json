@@ -1,0 +1,21 @@
+{
+  "cannotReadCargo": "Cannot read Cargo.toml and Cargo.lock.",
+  "missingVersion": "Cannot find the Tavluk version.",
+  "installerBuildFailed": "The installer build failed.",
+  "installerPathRequired": "Give the absolute path of an existing installer.",
+  "unpackFailed": "7-Zip could not unpack the installer.",
+  "missingInstallerFile": "{0} is missing or empty in the installer.",
+  "installerFileHashMismatch": "The SHA-256 of {0} differs from the source file.",
+  "conptyHashMismatch": "Hash of ConPTY {0} does not match.",
+  "httpsRequired": "The update address and the download address must be https URLs.",
+  "invalidMinisign": "Check the format of the public key and the signature.",
+  "cannotReadPackage": "Cannot read the package. Check Cargo.toml and Cargo.lock.",
+  "invalidImportantBelow": "important_below must have the form 0.2.0.",
+  "updaterSettingsRequired": "Set the update address and the public key in plugins.updater.",
+  "signedVersionRequired": "Set requireSignedVersion to true.",
+  "signingKeyRequired": "Set TAURI_SIGNING_PRIVATE_KEY.",
+  "releaseBuildFailed": "The build failed. Check its output.",
+  "signingKeyMismatch": "The signing key does not match the public key. Check the key pair.",
+  "signatureVersionMismatch": "The version in the signature does not match. Check the build settings.",
+  "unexpectedInstallerName": "Unexpected installer name."
+}

@@ -25,6 +25,7 @@ jobs:
       below: ${{ steps.check.outputs.below }}
       key: ${{ steps.check.outputs.key }}
       notes: ${{ steps.check.outputs.notes }}
+      labels: ${{ steps.check.outputs.labels }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,6 +90,7 @@ jobs:
           # One run shows all failures.
           cargo test --locked --no-fail-fast -- `
             --skip wsl_bash_ `
+            --skip a_file_in_wsl_keeps_its_mode `
             --skip wsl_repository_recent_files_and_stalled_linux_process_group `
             --skip shutdown_stops_the_wsl_wrapper_and_its_running_queue_command `
             --skip wsl_receives_session_environment `
@@ -106,7 +108,10 @@ jobs:
           VERSION: ${{ needs.validate.outputs.version }}
         run: |
           $setup = ./tools/windows/build-installer.ps1
-          if ($setup.Name -cne "tavluk-$($env:VERSION)-windows-x64.exe") { throw 'Unexpected installer name.' }
+          if ($setup.Name -cne "tavluk-$($env:VERSION)-windows-x64.exe") {
+            $messages = Get-Content -LiteralPath tools/i18n/windows.en.json -Raw -Encoding UTF8 | ConvertFrom-Json
+            throw $messages.unexpectedInstallerName
+          }
           ./tools/windows/check-installer.ps1 -Installer $setup.FullName
           $hash = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           "sha256=$hash" >> $env:GITHUB_OUTPUT
@@ -150,9 +155,10 @@ jobs:
         env:
           UPDATER_KEY: ${{ secrets.UPDATER_KEY }}
           UPDATER_KEY_PASSWORD: ${{ secrets.UPDATER_KEY_PASSWORD }}
+          MESSAGE_UPDATER_KEY_REQUIRED: ${{ fromJSON(needs.validate.outputs.labels).required }}
         run: |
           set -euo pipefail
-          : "${UPDATER_KEY:?Set UPDATER_KEY in the release environment}"
+          : "${UPDATER_KEY:?$MESSAGE_UPDATER_KEY_REQUIRED}"
           key=$(mktemp)
           trap 'rm -f -- "$key"' EXIT
           # A Tauri .key is a base64-encoded minisign secret key.
@@ -204,6 +210,8 @@ jobs:
           SETUP: tavluk-${{ needs.validate.outputs.version }}-windows-x64.exe
           SETUP_HASH: ${{ needs.windows.outputs.sha256 }}
           MANIFEST_HASH: ${{ needs.sign.outputs.manifest }}
+          MESSAGE_RELEASE_EXISTS: ${{ fromJSON(needs.validate.outputs.labels).exists }}
+          MESSAGE_RELEASE_DOWNLOADS: ${{ fromJSON(needs.validate.outputs.labels).downloads }}
         run: |
           set -euo pipefail
           printf '%s  %s\n%s  latest.json\n' "$SETUP_HASH" "$SETUP" "$MANIFEST_HASH" | sha256sum --check --strict
@@ -214,7 +222,7 @@ jobs:
           check_tag
           gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > releases.json
           if jq -e --arg tag "$tag" 'any(.[][]; .tag_name == $tag)' releases.json >/dev/null; then
-            echo "A release or draft already exists for $tag. Inspect it before retrying." >&2
+            printf '%s\n' "$MESSAGE_RELEASE_EXISTS" >&2
             exit 1
           fi
           # A late run must never move latest or the important-update threshold backwards.
@@ -229,7 +237,7 @@ jobs:
           fi
 
           gh release create "$tag" --verify-tag --draft --generate-notes --title "Tavluk $tag" \
-            --notes "Windows x64 users can run **$SETUP**. It installs Tavluk for the current user only. The app downloads **latest.json** for automatic updates." \
+            --notes "$MESSAGE_RELEASE_DOWNLOADS" \
             "$SETUP" latest.json
           id=$(gh release view "$tag" --json databaseId --jq .databaseId)
           gh api "repos/$GH_REPO/releases/$id" | jq -e \

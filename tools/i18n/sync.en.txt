@@ -1,0 +1,2 @@
+Cannot read %LOCALAPPDATA% from Windows.
+Refusing to overwrite %s without %s.

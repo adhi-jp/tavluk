@@ -5,20 +5,21 @@
 )
 
 $ErrorActionPreference = 'Stop'
+$messages = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\i18n\windows.en.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $utf8 = [Text.UTF8Encoding]::new($false)
 
 function Assert-HttpsAddress([string]$Address) {
     $uri = $null
     if (-not [Uri]::TryCreate($Address, [UriKind]::Absolute, [ref]$uri) -or
         $uri.Scheme -ne 'https' -or -not $uri.Host) {
-        throw 'The update address and the download address must be https URLs.'
+        throw $messages.httpsRequired
     }
 }
 
 function Get-MinisignKeyId([string]$Line, [int]$Length) {
     $bytes = [Convert]::FromBase64String($Line)
     if ($bytes.Length -ne $Length) {
-        throw 'Check the format of the public key and the signature.'
+        throw $messages.invalidMinisign
     }
     # The eight bytes after the algorithm identify the signing key.
     [Convert]::ToBase64String($bytes, 2, 8)
@@ -28,12 +29,12 @@ Assert-HttpsAddress $BaseUrl
 $settings = Get-Content -LiteralPath 'src-tauri\tauri.conf.json' -Raw -Encoding UTF8 | ConvertFrom-Json
 $updater = $settings.plugins.updater
 $metadata = cargo metadata --offline --locked --no-deps --format-version 1 --manifest-path 'src-tauri\Cargo.toml'
-if ($LASTEXITCODE -ne 0) { throw 'Cannot read the package. Check Cargo.toml and Cargo.lock.' }
+if ($LASTEXITCODE -ne 0) { throw $messages.cannotReadPackage }
 $package = ($metadata | ConvertFrom-Json).packages | Where-Object { $_.name -eq 'tavluk' }
 $version = $package.version
 $below = $package.metadata.update.important_below
 # The application silently treats an unreadable threshold as "not important".
-if ($below -cnotmatch '^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$') { throw 'important_below must have the form 0.2.0.' }
+if ($below -cnotmatch '^(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$') { throw $messages.invalidImportantBelow }
 $product = $settings.productName
 $arguments = @()
 if ($Config) {
@@ -52,12 +53,12 @@ if ($Config) {
 }
 
 if (-not $updater.endpoints -or [string]::IsNullOrWhiteSpace($updater.pubkey)) {
-    throw 'Set the update address and the public key in plugins.updater.'
+    throw $messages.updaterSettingsRequired
 }
 foreach ($endpoint in $updater.endpoints) { Assert-HttpsAddress $endpoint }
-if (-not $updater.requireSignedVersion) { throw 'Set requireSignedVersion to true.' }
+if (-not $updater.requireSignedVersion) { throw $messages.signedVersionRequired }
 if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
-    throw 'Set TAURI_SIGNING_PRIVATE_KEY.'
+    throw $messages.signingKeyRequired
 }
 $public = $utf8.GetString([Convert]::FromBase64String($updater.pubkey)) -split '\r?\n'
 $publicId = Get-MinisignKeyId $public[1] 42
@@ -76,7 +77,7 @@ $artifacts = Join-Path $bundle "$([Guid]::NewGuid()).json"
 try {
     [IO.File]::WriteAllText($artifacts, '{"bundle":{"createUpdaterArtifacts":true}}', $utf8)
     pnpm tauri build @arguments --config $artifacts
-    if ($LASTEXITCODE -ne 0) { throw 'The build failed. Check its output.' }
+    if ($LASTEXITCODE -ne 0) { throw $messages.releaseBuildFailed }
 } finally {
     if (Test-Path -LiteralPath $artifacts) { Remove-Item -LiteralPath $artifacts -Force }
 }
@@ -85,11 +86,11 @@ $file = Get-Item -LiteralPath $installer
 $signature = (Get-Content -LiteralPath "$installer.sig" -Raw -Encoding UTF8).Trim()
 $lines = $utf8.GetString([Convert]::FromBase64String($signature)) -split '\r?\n'
 if ((Get-MinisignKeyId $lines[1] 74) -cne $publicId) {
-    throw 'The signing key does not match the public key. Check the key pair.'
+    throw $messages.signingKeyMismatch
 }
 if ($lines[2] -cnotmatch '^trusted comment: (?:[^\t]*\t)*?version:([^\t]+)(?:\t|$)' -or
     $Matches[1] -cne $version) {
-    throw 'The version in the signature does not match. Check the build settings.'
+    throw $messages.signatureVersionMismatch
 }
 
 $setupName = "tavluk-$version-windows-x64.exe"

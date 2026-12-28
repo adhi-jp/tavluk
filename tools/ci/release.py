@@ -9,9 +9,12 @@ import subprocess
 import tomllib
 
 
+MESSAGES = json.loads((Path(__file__).resolve().parents[1] / "i18n" / "release.en.json").read_text(encoding="utf-8"))
+
+
 def stable(version):
     if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", version):
-        raise SystemExit(f"Expected a stable version, got {version!r}")
+        raise SystemExit(MESSAGES["unstableVersion"].format(version=version))
     return tuple(map(int, version.split(".")))
 
 
@@ -26,29 +29,29 @@ def main():
     version = package["version"]
     below = package["metadata"]["update"]["important_below"]
     if stable(below) > stable(version):
-        raise SystemExit("important_below cannot exceed the version being released")
+        raise SystemExit(MESSAGES["thresholdExceedsRelease"])
     if [p["version"] for p in lock if p["name"] == "tavluk"] != [version]:
-        raise SystemExit("Update Cargo.lock to match Cargo.toml")
+        raise SystemExit(MESSAGES["outdatedLockfile"])
 
     config = json.loads((src / "tauri.conf.json").read_text())
     updater = config["plugins"]["updater"]
     key = updater["pubkey"]
     if not updater.get("requireSignedVersion") or not base64.b64decode(key, validate=True):
-        raise SystemExit("Set the updater public key and requireSignedVersion")
+        raise SystemExit(MESSAGES["updaterSettingsRequired"])
     if "version" in config or config["productName"] != "Tavluk":
-        raise SystemExit("Use the Cargo version and the Tavluk installer name")
+        raise SystemExit(MESSAGES["useCargoVersion"])
 
     notes = ""
     build = "true"
     if os.environ["GITHUB_REF_TYPE"] == "tag":
         tag = os.environ["GITHUB_REF_NAME"]
         if tag != "v" + version:
-            raise SystemExit(f"Expected tag v{version}")
+            raise SystemExit(MESSAGES["unexpectedTag"].format(version=version))
         git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main")
         repo = os.environ["GITHUB_REPOSITORY"]
         endpoint = f"https://github.com/{repo}/releases/latest/download/latest.json"
         if os.environ["PRIVATE"] != "false" or updater["endpoints"] != [endpoint]:
-            raise SystemExit("The update URL must point to this public GitHub repository")
+            raise SystemExit(MESSAGES["usePublicRepository"])
         # Only an annotated tag carries a message intended for the user.
         ref = "refs/tags/" + tag
         if git("cat-file", "-t", ref) == "tag":
@@ -59,6 +62,13 @@ def main():
         build = "false"
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"version={version}\nbuild={build}\nbelow={below}\nkey={key}\nnotes={notes}", file=output)
+        # Later jobs have no checkout. Pass rendered data through the environment.
+        labels = {
+            "required": MESSAGES["updaterKeyRequired"],
+            "exists": MESSAGES["releaseExists"].format(tag=f"v{version}"),
+            "downloads": MESSAGES["releaseDownloads"].format(setup=f"tavluk-{version}-windows-x64.exe"),
+        }
+        print("labels=" + json.dumps(labels), file=output)
 
 
 if __name__ == "__main__":

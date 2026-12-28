@@ -4,19 +4,17 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { format } from "node:util";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const messages = JSON.parse(readFileSync(new URL("./i18n/licenses.en.json", import.meta.url), "utf8"));
+const { copyright } = messages;
 const target = "x86_64-pc-windows-msvc";
 const output = "src-tauri/resources/licenses/THIRD-PARTY.txt";
 
 // Packages without a license file get the text of a package with the same license. Only the BSD text names
 // a copyright holder, and it is the right one: alloc-stdlib and alloc-no-stdlib share one repository.
 const standard = { MIT: "serde", "BSL-1.0": "error-code", "MPL-2.0": "cssparser", "BSD-3-Clause": "alloc-no-stdlib" };
-// Copyright lines that only the repository has, from its LICENSE.
-const copyright = {
-  "webview2-com": "Copyright (c) 2021 Bill Avery",
-  "webview2-com-sys": "Copyright (c) 2021 Bill Avery",
-};
 
 const compare = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const read = (path) => readFileSync(path, "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
@@ -82,7 +80,7 @@ function modules() {
     for (let dir = from; dir !== dirname(dir); dir = dirname(dir)) {
       if (existsSync(join(dir, name))) return join(dir, name);
     }
-    throw new Error(`${name} not found. Run pnpm install --frozen-lockfile.`);
+    throw new Error(format(messages.dependencyNotFound, name));
   };
   const resolve = (name, from) => {
     if (name.startsWith(".")) return join(dirname(from), name);
@@ -96,7 +94,7 @@ function modules() {
     const path = manifest.exports
       ? lookup(typeof manifest.exports === "string" ? { ".": manifest.exports } : manifest.exports, `.${rest}`)
       : rest || manifest.module || manifest.main;
-    if (!path) throw new Error(`${name} not found from ${relative(root, from)}`);
+    if (!path) throw new Error(format(messages.dependencyHasNoEntry, name, relative(root, from)));
     return join(dir, path);
   };
   const imports = (path) => {
@@ -145,7 +143,7 @@ function owner(path) {
 }
 
 function collect(item) {
-  if (!item.license) throw new Error(`${item.name} ${item.version} names no license.`);
+  if (!item.license) throw new Error(format(messages.missingLicenseName, item.name, item.version));
   const texts = files(item.dir)
     .map((path) => ({ name: relative(item.dir, path).split(sep).join("/"), path }))
     .filter(({ name }) => /^(un)?licen[cs]e|^copying|^notice|^copyright|^authors/i.test(name.split("/").at(-1)))
@@ -164,14 +162,14 @@ function collect(item) {
   item.missing = texts.length === 0;
   item.texts = [...kept, ...item.notices];
 }
-const isMit = (text) => squeeze(text).includes("Permission is hereby granted, free of charge, to any person");
+const isMit = (text) => squeeze(text).includes(messages.mitPermissionMarker);
 
 function render(sections) {
   const all = sections.flatMap(([, items]) => items);
   all.forEach(collect);
   for (const item of all.filter((item) => item.missing)) {
     const model = all.find(({ name }) => name === standard[item.license]);
-    if (!model?.texts.length) throw new Error(`${item.name} ${item.version} has no license file (${item.license}).`);
+    if (!model?.texts.length) throw new Error(format(messages.missingLicenseFile, item.name, item.version, item.license));
     item.texts.unshift(model.texts[0]);
   }
   const numbers = new Map();
@@ -184,39 +182,25 @@ function render(sections) {
   }
 
   const line = "=".repeat(80);
-  const out = [
-    "Third-party components of Tavluk",
-    "",
-    "Tavluk contains the components below. Each entry gives the license that the component names, its source",
-    "and the numbers of the texts that apply. The texts follow the lists.",
-    "",
-    "Other files next to this one:",
-    "  RUST-STANDARD-LIBRARY.html  Rust standard library, https://github.com/rust-lang/rust",
-    "  WEBVIEW2-LOADER.txt         WebView2 loader, https://www.nuget.org/packages/Microsoft.Web.WebView2",
-    "  TINY-INFLATE.txt            tiny-inflate in @xterm/addon-unicode-graphemes, https://github.com/foliojs/tiny-inflate",
-    "  UNICODE-TRIE.txt            unicode-trie in the same package, https://github.com/foliojs/unicode-trie",
-    "  NSIS.txt                    Installer and uninstaller, source code: https://nsis.sourceforge.io",
-    "  NSIS-TAURI-UTILS.txt        Plugin of the installer, https://github.com/tauri-apps/nsis-tauri-utils",
-    "ConPTY has its license in ..\\conpty\\LICENSE.txt.",
-  ];
+  const out = [...messages.header];
   for (const [title, items] of sections) {
     out.push("", line, title, line);
     for (const item of items) {
-      out.push("", `${item.name} ${item.version}`, `  License: ${item.license}`, `  Source: ${item.source}`);
+      out.push("", `${item.name} ${item.version}`, format(messages.license, item.license), format(messages.source, item.source));
       if (/MPL/.test(item.license)) {
-        out.push(`  The unmodified source code of exactly this version is available at ${item.download}`);
+        out.push(format(messages.download, item.download));
       }
       if (item.missing) {
-        out.push("  The package has no license file. The text is the standard text of its license.");
-        if (item.authors.length) out.push(`  Authors: ${item.authors.join(", ")}`);
+        out.push(messages.defaultLicense);
+        if (item.authors.length) out.push(format(messages.authors, item.authors.join(", ")));
         if (copyright[item.name]) out.push(`  ${copyright[item.name]}`);
       }
       out.push(...item.extra.map((text) => `  ${text}`));
-      out.push(`  Texts: ${[...new Set(item.texts.map((text) => numbers.get(squeeze(text)).number))].join(", ")}`);
+      out.push(format(messages.texts, [...new Set(item.texts.map((text) => numbers.get(squeeze(text)).number))].join(", ")));
     }
   }
   for (const { number, text, users } of numbers.values()) {
-    out.push("", line, `Text ${number}`, `For: ${[...users].join(", ")}`, line, "", text);
+    out.push("", line, format(messages.textNumber, number), format(messages.users, [...users].join(", ")), line, "", text);
   }
   return { text: `${out.join("\n")}\n`, count: numbers.size };
 }
@@ -225,19 +209,20 @@ const sort = (items) => items.sort((a, b) => compare(a.name, b.name) || compare(
 const path = join(root, output);
 try {
   const sections = [
-    ["Rust crates", sort(crates())],
-    ["npm packages in the page", sort(modules())],
+    [messages.rustCrates, sort(crates())],
+    [messages.npmPackages, sort(modules())],
   ];
   const { text, count } = render(sections);
   if (process.argv.includes("--check")) {
     if (!existsSync(path) || readFileSync(path, "utf8") !== text) {
-      throw new Error(`${output} does not match the lockfiles. Run node tools/licenses.mjs and commit the file.`);
+      throw new Error(format(messages.outdated, output));
     }
   } else {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, text);
   }
-  console.log(`${sections.map(([title, items]) => `${title}: ${items.length}`).join(", ")}, texts: ${count}`);
+  const summary = sections.map(([title, items]) => format(messages.summarySection, title, items.length)).join(", ");
+  console.log(format(messages.summary, summary, count));
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

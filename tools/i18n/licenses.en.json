@@ -1,0 +1,39 @@
+{
+  "copyright": {
+    "webview2-com": "Copyright (c) 2021 Bill Avery",
+    "webview2-com-sys": "Copyright (c) 2021 Bill Avery"
+  },
+  "header": [
+    "Third-party components of Tavluk",
+    "",
+    "Tavluk contains the components below. Each entry gives the license that the component names, its source",
+    "and the numbers of the texts that apply. The texts follow the lists.",
+    "",
+    "Other files next to this one:",
+    "  RUST-STANDARD-LIBRARY.html  Rust standard library, https://github.com/rust-lang/rust",
+    "  WEBVIEW2-LOADER.txt         WebView2 loader, https://www.nuget.org/packages/Microsoft.Web.WebView2",
+    "  TINY-INFLATE.txt            tiny-inflate in @xterm/addon-unicode-graphemes, https://github.com/foliojs/tiny-inflate",
+    "  UNICODE-TRIE.txt            unicode-trie in the same package, https://github.com/foliojs/unicode-trie",
+    "  NSIS.txt                    Installer and uninstaller, source code: https://nsis.sourceforge.io",
+    "  NSIS-TAURI-UTILS.txt        Plugin of the installer, https://github.com/tauri-apps/nsis-tauri-utils",
+    "ConPTY has its license in ..\\conpty\\LICENSE.txt."
+  ],
+  "dependencyNotFound": "%s not found. Run pnpm install --frozen-lockfile.",
+  "dependencyHasNoEntry": "%s not found from %s",
+  "missingLicenseName": "%s %s names no license.",
+  "missingLicenseFile": "%s %s has no license file (%s).",
+  "license": "  License: %s",
+  "source": "  Source: %s",
+  "download": "  The unmodified source code of exactly this version is available at %s",
+  "authors": "  Authors: %s",
+  "texts": "  Texts: %s",
+  "textNumber": "Text %s",
+  "users": "For: %s",
+  "outdated": "%s does not match the lockfiles. Run node tools/licenses.mjs and commit the file.",
+  "summarySection": "%s: %s",
+  "mitPermissionMarker": "Permission is hereby granted, free of charge, to any person",
+  "defaultLicense": "  The package has no license file. The text is the standard text of its license.",
+  "rustCrates": "Rust crates",
+  "npmPackages": "npm packages in the page",
+  "summary": "%s, texts: %s"
+}
