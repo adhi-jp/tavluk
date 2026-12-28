@@ -475,6 +475,7 @@ pub fn run() {
         std::env::remove_var("TAVLUK_AGENT_TEXT");
         std::env::remove_var("TAVLUK_MESSAGES");
         std::env::remove_var("TAVLUK_REQUESTS");
+        std::env::remove_var("TAVLUK_EARLY_MESSAGES");
         for name in shell::SCROLL_ENV {
             std::env::remove_var(name);
         }

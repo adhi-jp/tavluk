@@ -378,7 +378,7 @@ fn wsl_bash_requests_only_register_with_the_turn_hook_on_verified_launches() {
     expected.extend([vec!["probe"], vec!["start"], vec!["probe"]]);
     let combined = expected.len();
     let message_config = calls[combined][3];
-    let request_config = calls[combined][7];
+    let request_config = calls[combined][9];
     assert!(message_config.starts_with("mcp_servers.tavluk="));
     assert!(request_config.starts_with("mcp_servers.tavluk_requests="));
     let other_options = [
@@ -388,6 +388,8 @@ fn wsl_bash_requests_only_register_with_the_turn_hook_on_verified_launches() {
         message_config,
         "-c",
         "tui.mouse_scroll_speed=3.0",
+        "-c",
+        EARLY_HOOK,
     ];
     expected.extend([
         [
@@ -472,6 +474,82 @@ fn powershell_requests_only_register_with_the_turn_hook_on_verified_launches() {
     }
 }
 
+const EARLY_HOOK: &str = "hooks.PostToolUse=[{matcher='^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$',hooks=[{type='mcp_tool',server='tavluk',tool='check_tab_delivery',input={session='${session_id}',turn='${turn_id}',name='${tool_name}'},timeout=2}]}]";
+
+#[test]
+fn wsl_early_messages_only_probe_eligible_interactive_codex_calls() {
+    let integration = include_str!("../resources/shell/integration.bash")
+        .replace("[[ -r /etc/profile ]] && . /etc/profile\n", "");
+    let output = Command::new("wsl.exe")
+        .args([
+            "--exec",
+            "/usr/bin/env",
+            "-i",
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            include_str!("fixtures/shell/codex_early.bash"),
+            "test",
+            &integration,
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let calls: Vec<Vec<&str>> = stdout
+        .lines()
+        .map(|line| line.split_terminator('\0').collect())
+        .collect();
+    assert!(calls[1][3].starts_with("mcp_servers.tavluk="));
+    let config = calls[1][3];
+    let start = ["start", "--no-daemon", "-c", config];
+    let with_hook = [start.as_slice(), &["-c", EARLY_HOOK]].concat();
+    let mut expected = vec![
+        vec!["probe"],
+        with_hook.clone(),
+        vec!["probe"],
+        [
+            with_hook.as_slice(),
+            &[
+                "resume",
+                "--last",
+                "-s",
+                "read-only",
+                "-c",
+                "history.persistence=none",
+                "-c",
+                "mcp_servers.other={command='probe'}",
+                "--profile",
+                "probe",
+            ],
+        ]
+        .concat(),
+    ];
+    for args in [
+        &["-c", "hooks.PostToolUse=[]"][..],
+        &["--config", "hooks.PostToolUse=[]"],
+        &["-c", "mcp_servers.tavluk.command=\"other\""],
+        &["--unknown"],
+        &["Queue"],
+    ] {
+        expected.push([start.as_slice(), args].concat());
+    }
+    for arg in ["exec", "e", "review"] {
+        expected.push(vec!["start", arg]);
+    }
+    for arg in ["queue", "remote-control", "--remote=host", "--no-daemon"] {
+        expected.push(vec!["start", "-c", config, arg]);
+    }
+    expected.extend(std::iter::repeat_n(start.to_vec(), 6));
+    expected.push(vec!["start"]);
+    for _ in 0..4 {
+        expected.extend([vec!["probe"], start.to_vec()]);
+    }
+    expected.extend([vec!["probe"], with_hook, vec!["status=37"], start.to_vec()]);
+    assert_eq!(calls, expected);
+}
+
 #[test]
 fn wsl_scroll_speed_respects_profiles_and_an_eligible_codex_call() {
     let integration = include_str!("../resources/shell/integration.bash")
@@ -521,6 +599,7 @@ fn wsl_scroll_speed_respects_profiles_and_an_eligible_codex_call() {
     assert_eq!(calls.next(), Some("probe"));
     let combined = calls.next().unwrap();
     assert!(combined.starts_with("<start><--no-daemon><-c><mcp_servers.tavluk="));
+    assert!(combined.contains(&format!("<-c><{EARLY_HOOK}>")));
     assert_eq!(
         combined.matches("<-c><tui.mouse_scroll_speed=3.0>").count(),
         1
@@ -612,7 +691,7 @@ fn run_codex_fixture(shell: Shell, dir: &Path, fixture: &str, env: &[(&str, &str
 }
 
 #[test]
-fn powershell_scroll_speed_preserves_literal_argv() {
+fn powershell_early_messages_probe_only_native_interactive_codex_and_keep_literal_argv() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     compile_codex_fixture(dir.path());
     for shell in [Shell::PowerShell, Shell::Pwsh] {
@@ -620,7 +699,13 @@ fn powershell_scroll_speed_preserves_literal_argv() {
             shell,
             dir.path(),
             include_str!("fixtures/shell/codex_early.ps1"),
-            &[],
+            &[
+                ("TAVLUK_TEST_HOOK", EARLY_HOOK),
+                (
+                    "TAVLUK_TEST_MCP",
+                    "mcp_servers.tavluk={command='tavluk-agent.exe',args=['mcp','codex'],env_vars=['TAVLUK_MESSAGES','TAVLUK_LANGUAGE','CODEX_HOME','CODEX_SQLITE_HOME'],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}",
+                ),
+            ],
         );
         std::fs::rename(dir.path().join("fixture.exe"), dir.path().join("codex.exe")).unwrap();
     }
@@ -729,7 +814,17 @@ meta() {
 }
 startup() {
     local clear status=0 started=${EPOCHREALTIME:-$SECONDS.000000}
-    clear=$(TAVLUK_TEST_STARTUP=1 timeout -s KILL 5 ./codex -c 'bash codex-mcp.bash; exit $?' </dev/null 2>/dev/null) || status=$?
+    clear=$(TAVLUK_TEST_STARTUP=1 timeout -s KILL 5 ./codex -c '
+        bash codex-mcp.bash &
+        helper=$!
+        case $1 in
+            close) sleep 0.3; exec 10>&- ;;
+            close-late) sleep 1.4; exec 10>&- ;;
+            close-both) sleep 0.3; exec 9>&- 10>&- ;;
+            walk) for ((i=0; i<4096; i++)); do exec 10<"$2"; exec 10<&-; done ;;
+        esac
+        wait "$helper"
+    ' test "${2-}" "$sessions" </dev/null 2>/dev/null) || status=$?
     [[ $status == 0 && $clear == "$1" ]] && return 0
     local ended=${EPOCHREALTIME:-$SECONDS.000000}
     local elapsed=$(( (${ended/./} - ${started/./}) / 1000 ))
@@ -800,7 +895,23 @@ delivered 4
 exec 9>&-
 send 5
 expect woken 5 0
-exec 9>>"$main"
+
+# Every open rollout needs a writer, including a rollout that only names a child.
+exec 10>&- 9<"$sessions/rollout-closed.jsonl"
+send 18
+expect looking 18
+exec 10<>"$other"
+echo 18 >&7
+expect looking 18
+exec 9>>"$main" 10<"$other"
+echo 18 >&7
+expect looking 18
+# Descriptor 10 is visited first. Here it supplies the writer, unlike wake 1.
+exec 10<>"$main" 9<"$main"
+echo 18 >&7
+delivered 18
+
+exec 10>&- 9>>"$main"
 for id in 6 7 8; do
     send "$id"
     expect go "$id" main
@@ -909,7 +1020,38 @@ mv -- "$sessions/active.jsonl" "$sessions/active"
 startup 0
 exec 10<"$sessions"
 startup 1
-exec 10<&-
+exec 10<&- 9>&-
+
+# Codex reads history at startup. Only the synthetic parent closes descriptor 10.
+exec 10<"$main"
+startup 1 close
+startup 0
+exec 10<"$sessions/rollout-closed.jsonl"
+exec 9<>"$main"
+startup 1 close
+startup 0 close-both
+exec 10>&9
+startup 0
+exec 10<"$sessions/rollout-closed.jsonl"
+exec 9>"$other"
+meta sub main >&9; echo >&9
+startup 0 close
+exec 9>&- 10>>"$other"
+startup 0 close
+exec 10>&-
+startup 1 walk
+
+# Archived readers also block startup, even before sessions exists.
+history=$dir/history
+archive=$history/archived_sessions/rollout-old.jsonl
+mkdir -p "${archive%/*}"
+meta old old > "$archive"; echo >> "$archive"
+exec 10<"$archive"
+CODEX_HOME=$history startup 1 close-late
+CODEX_HOME=$history startup 0
+exec 10>>"$archive"
+CODEX_HOME=$history startup 0 close
+exec 10>&-
 echo passed
 "###;
     let result = std::process::Command::new("wsl.exe")

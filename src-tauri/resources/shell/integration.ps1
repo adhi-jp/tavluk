@@ -238,11 +238,15 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 if ($integrations -and $env:TAVLUK_MESSAGES) {
                     $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''TAVLUK_LANGUAGE'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}"'
                 }
+                $early = $integrations -and $env:TAVLUK_MESSAGES -and !$daemonExcepted -and $env:TAVLUK_EARLY_MESSAGES -ceq '1'
                 $useRequests = $integrations -and $useRequests -and !$daemonExcepted
-                if (($scroll -or $useRequests) -and $type -eq 'Application' -and $extension -eq '.exe') {
+                if (($early -or $scroll -or $useRequests) -and $type -eq 'Application' -and $extension -eq '.exe') {
                     try {
                         if ((& $simpleCodex $ast $command) -and (& $knownCodex $resolved.Path)) {
                             if ($scroll) { $options += " -c tui.mouse_scroll_speed=$scroll.0" }
+                            if ($early) {
+                                $options += ' -c ''hooks.PostToolUse=[{matcher=''''^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$'''',hooks=[{type=''''mcp_tool'''',server=''''tavluk'''',tool=''''check_tab_delivery'''',input={session=''''${session_id}'''',turn=''''${turn_id}'''',name=''''${tool_name}''''},timeout=2}]}]'''
+                            }
                             if ($useRequests) {
                                 if (!$noDaemon) { $options = ' --no-daemon' + $options }
                                 $options += ' -c "mcp_servers.tavluk_requests={command=''tavluk-agent.exe'',args=[''requests'',''codex''],env_vars=[''TAVLUK_REQUESTS'',''TAVLUK_LANGUAGE'',''CODEX_HOME''],tool_timeout_sec=135}" -c ''hooks.UserPromptSubmit=[{hooks=[{type=''''mcp_tool'''',server=''''tavluk_requests'''',tool=''''confirm_tavluk_turn'''',input={session=''''${session_id}'''',turn=''''${turn_id}''''},timeout=2}]}]'''

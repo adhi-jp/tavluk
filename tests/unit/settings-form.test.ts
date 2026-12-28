@@ -76,6 +76,17 @@ test("agent settings access starts off and is saved independently from messaging
   expect(t.form.value("agents.messages")).toBe("off");
 });
 
+test("early messages start disabled and can be saved without changing the message range", async () => {
+  const key = "agents.early_messages";
+  const t = await open(settingsForm({ values: { "agents.messages": "group" }, stamps: { [key]: "1" } }));
+  expect(t.form.value(key)).toBe(false);
+  t.form.set(key, true);
+  t.answer();
+  await t.form.save();
+  expect(t.save).toHaveBeenCalledExactlyOnceWith({ values: { [key]: true }, stamps: t.stamps });
+  expect(t.form.value("agents.messages")).toBe("group");
+});
+
 const claudeScroll = "agents.claude_scroll_speed";
 const codexScroll = "agents.codex_scroll_speed";
 

@@ -287,6 +287,7 @@ struct Message {
     session: Option<String>,
     origin: Option<Origin>,
     bound: Option<String>,
+    signalled: bool,
     called: Option<Called>,
     read: Option<u64>,
     answered: bool,
@@ -3189,6 +3190,7 @@ impl Desk {
             session: tab.session.clone(),
             origin,
             bound: answer.and_then(|r| r.session),
+            signalled: false,
             called: None,
             read: None,
             answered: false,
@@ -3604,6 +3606,79 @@ impl Desk {
                 }
             }
         }
+    }
+
+    /// Offer an in-turn signal without taking a tool or delivery opportunity.
+    pub(super) fn signal(
+        &mut self,
+        token: &str,
+        link: u64,
+        thread: &str,
+        started: Instant,
+    ) -> Option<Priority> {
+        let key = self.key(token).ok()?;
+        let tab = &self.tabs[&key];
+        let agent = tab.agent.as_ref().filter(|a| a.kind == Kind::Codex)?;
+        let (ready, registration) = tab.ready_link(Kind::Codex)?;
+        let parent = registration.parent(ready);
+        if thread.is_empty()
+            || ready != link
+            || !matches!(parent, CodexParent::Owner(_))
+            || tab.state != State::Working
+            || !tab.waits.is_empty()
+            || !matches!(tab.way(None, started), Way::AfterTurn)
+            || started < tab.turn_boundary
+            || started < tab.screen_reset
+            || tab.screen_since.is_none_or(|at| started < at)
+            || tab
+                .screen_parent
+                .is_none_or(|(owner, at)| owner != parent || started < at)
+            || tab.late_readers.overtook(parent, started)
+            || tab.links.iter().any(|&(id, kind, other)| {
+                other.state != LinkState::Suspended
+                    && (kind != Kind::Codex
+                        || other.parent(id) != parent
+                        || (id != link && other.state == LinkState::Ready))
+            })
+            || tab.session.as_deref().is_some_and(|name| name != thread)
+            || tab
+                .screen_thread
+                .as_ref()
+                .is_some_and(|(name, at)| name != thread || started < *at)
+            || agent.ambiguous_queue(parent, thread)
+            || agent.queued.iter().any(|turn| {
+                turn.parent == parent && turn.thread == thread && turn.state != QueueState::Starting
+            })
+        {
+            return None;
+        }
+
+        let candidates = self
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                let letter = &m.letter;
+                letter.to.key == key
+                    && letter.to.address == agent.address
+                    && letter.state == Delivery::Unread
+                    && letter.priority != Priority::Normal
+                    && !m.signalled
+                    && m.bound.as_deref().is_none_or(|name| name == thread)
+                    && self.in_range(&letter.from.key, &key)
+            })
+            .map(|(i, m)| (i, m.letter.priority))
+            .collect::<Vec<_>>();
+        // One signal prompts a read of the inbox. A later tool boundary only
+        // needs another signal for a letter that has since become eligible.
+        let mut highest = None;
+        for (i, priority) in candidates {
+            self.messages[i].signalled = true;
+            if highest != Some(Priority::Urgent) {
+                highest = Some(priority);
+            }
+        }
+        highest
     }
 
     pub fn calls(&mut self, now: Instant, accept: impl Fn(Target) -> bool) -> Vec<Wake> {

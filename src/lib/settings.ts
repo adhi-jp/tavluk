@@ -20,7 +20,7 @@ export type Settings = {
 };
 
 export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `new_tab.${keyof Profile}` | "update.auto" |
-  `agents.${"messages" | "auto_send" | "claude_scroll_speed" | "codex_scroll_speed" | "settings" | "replies" | "codex_questions"}` |
+  `agents.${"messages" | "auto_send" | "early_messages" | "claude_scroll_speed" | "codex_scroll_speed" | "settings" | "replies" | "codex_questions"}` |
   `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout" | "sound_volume" | `sound_${SoundKind}`}`;
 export type SettingValue = string | number | boolean | string[] | null;
 // from: the place in the list of the file.

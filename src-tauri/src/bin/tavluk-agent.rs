@@ -58,6 +58,7 @@ const UNCONFIRMED: &str = wording::REQUEST_UNCONFIRMED;
 const TIMEOUT: Duration = Duration::from_secs(5);
 const SEND: &str = "send_tab_message";
 const REVISE: &str = "revise_tab_message";
+const CHECK: &str = "check_tab_delivery";
 const CLAUDE_TOOL_PREFIX: &str = "mcp__plugin_tavluk-messages_tavluk__";
 static QUEUE: Mutex<Option<Child>> = Mutex::new(None);
 
@@ -711,6 +712,11 @@ fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
     if params["name"] == review::CONFIRM_TURN {
         return Ok(json!({"op":"skip"}));
     }
+    if params["name"] == CHECK {
+        // A hook is a separate operation, not an agent tool. In particular,
+        // checking an empty inbox must not look like a manual message read.
+        return Ok(delivery_check(agent, params).unwrap_or_else(|| json!({"op":"skip"})));
+    }
     let mut request = json!({
         "op":"call","agent":agent,"tool":params["name"],
         "args":params.get("arguments").cloned().unwrap_or_else(|| json!({}))
@@ -745,6 +751,37 @@ fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
     }
 
     Ok(request)
+}
+
+fn delivery_check(agent: &str, params: &Value) -> Option<Value> {
+    let meta = &params["_meta"];
+    let args = &params["arguments"];
+    let thread = question::session_id(&meta["threadId"])?;
+    let turn = question::session_id(&args["turn"])?;
+    // Codex adds the owning thread ID to a hook. A subagent inherits the
+    // parent's session_id in its event but runs in a different thread.
+    if agent != "codex"
+        || args.as_object()?.len() != 3
+        || args["session"] != thread
+        || meta.get("sessionId").is_some_and(|v| v != thread)
+        || meta.get("callId").is_some()
+        || meta.get("x-codex-turn-metadata").is_some()
+    {
+        return None;
+    }
+    let name = args["name"].as_str()?;
+    let eligible = match name {
+        "Bash" | "Edit" | "Write" | "exec_command" | "shell_command" | "apply_patch" => true,
+        _ => name
+            .strip_prefix("mcp__")?
+            .split_once("__")
+            .is_some_and(|(server, tool)| {
+                !matches!(server, "tavluk" | "tavluk_requests" | "")
+                    && !tool.is_empty()
+                    && name.len() <= 256
+            }),
+    };
+    eligible.then(|| json!({"op":"signal","thread":thread,"turn":turn}))
 }
 
 fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
@@ -1146,6 +1183,76 @@ mod tests {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/unit-agent.json"
     )));
+
+    #[test]
+    fn a_hook_is_not_advertised_or_converted_into_a_message_read() {
+        let thread = "01940984-0234-7456-8abc-000000000001";
+        let turn = "01940984-0234-7456-8abc-000000000002";
+        let base = json!({
+            "name":CHECK, "_meta":{"threadId":thread},
+            "arguments":{"session":thread,"turn":turn,"name":"mcp__workbench__finish"}
+        });
+        assert!(
+            !tools()
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == CHECK)
+        );
+        let request = |agent, value: &Value| tool_request(agent, value).unwrap();
+        let signal = json!({"op":"signal","thread":thread,"turn":turn});
+        let skip = json!({"op":"skip"});
+        assert_eq!(request("codex", &base), signal);
+        assert_eq!(request("claude", &base), skip);
+        assert_eq!(request("none", &base), skip);
+        for name in [
+            "Bash",
+            "Edit",
+            "Write",
+            "exec_command",
+            "shell_command",
+            "apply_patch",
+        ] {
+            let mut args = base.clone();
+            args["arguments"]["name"] = name.into();
+            assert_eq!(request("codex", &args), signal);
+        }
+        for name in [
+            "mcp__tavluk__read_tab_messages",
+            "mcp__tavluk_requests__ask_tavluk",
+            "mcp__tavluk__check_tab_delivery",
+            "mcp__foo__",
+            "mcp____foo",
+            "request_user_input",
+            "",
+        ] {
+            let mut args = base.clone();
+            args["arguments"]["name"] = name.into();
+            assert_eq!(request("codex", &args), skip);
+        }
+        for (key, value) in [
+            ("threadId", json!(turn)),
+            ("threadId", Value::Null),
+            ("sessionId", json!(turn)),
+            ("callId", json!("123")),
+            ("x-codex-turn-metadata", json!({})),
+        ] {
+            let mut args = base.clone();
+            args["_meta"][key] = value;
+            assert_eq!(request("codex", &args), skip);
+        }
+        for (key, value) in [
+            ("session", json!(turn)),
+            ("extra", json!(0)),
+            ("turn", Value::Null),
+            ("turn", json!("not-uuid")),
+            ("turn", json!("01940984-0234-7456-8abc-00000000000g")),
+        ] {
+            let mut args = base.clone();
+            args["arguments"][key] = value;
+            assert_eq!(request("codex", &args), skip);
+        }
+    }
 
     #[test]
     fn codex_rollout_accepts_only_fixed_width_utc_timestamps() {

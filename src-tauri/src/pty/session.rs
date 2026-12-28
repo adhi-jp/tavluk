@@ -606,6 +606,7 @@ impl Sessions {
             let mut access = crate::shell::AgentAccess::default();
             if let Some(service) = &self.messages {
                 access.messages = service.open(key);
+                access.early_messages = access.messages.is_some() && service.early_messages(&key);
                 access.requests = service.request_address(key);
                 if access.messages.is_some() || access.requests.is_some() {
                     mailbox = Some(Mailbox {

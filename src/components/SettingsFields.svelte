@@ -185,6 +185,7 @@
         <Hint id="agents.messages" note={words.messagesNote}/>
       </div>
       {@render toggle("agents.auto_send", words.autoSendNote, form.value("agents.messages") === "off")}
+      {@render toggle("agents.early_messages", words.earlyMessagesNote, form.value("agents.messages") === "off")}
       {@render scrollSpeed("agents.claude_scroll_speed", words.claudeScrollSpeedNote)}
       {@render scrollSpeed("agents.codex_scroll_speed", words.codexScrollSpeedNote)}
       {@render toggle("agents.settings", words.agentSettingsNote)}

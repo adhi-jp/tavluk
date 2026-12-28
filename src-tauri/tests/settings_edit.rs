@@ -281,6 +281,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
         "update.auto": false,
         "agents.messages": "group",
         "agents.auto_send": false,
+        "agents.early_messages": true,
         "agents.claude_scroll_speed": 5,
         "agents.codex_scroll_speed": 3,
         "agents.settings": true,
@@ -313,7 +314,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
         ("[update]", "auto = false\n"),
         (
             "[agents]",
-            "messages = \"group\"\nauto_send = false\nclaude_scroll_speed = 5\ncodex_scroll_speed = 3\nsettings = true\nreplies = true\ncodex_questions = true\n",
+            "messages = \"group\"\nauto_send = false\nearly_messages = true\nclaude_scroll_speed = 5\ncodex_scroll_speed = 3\nsettings = true\nreplies = true\ncodex_questions = true\n",
         ),
         (
             "[notifications]",
@@ -326,7 +327,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     let ai = "url = \"https://example.invalid/v1\"\nmodel = \"qwen\"\ntimeout = 30\n";
     assert_eq!(screen.text(), format!("{expected}{section}{ai}"));
     assert_eq!(json!(outcome.form.values), all);
-    assert_eq!(outcome.form.set.len(), 26);
+    assert_eq!(outcome.form.set.len(), 27);
 
     let mut nothing = all;
     nothing
@@ -663,6 +664,7 @@ fn a_wrong_value_is_named_and_nothing_is_written() {
         ("new_tab.shell", json!("cmd")),
         ("new_tab.directory", json!("relative")),
         ("agents.messages", json!("on")),
+        ("agents.early_messages", json!("true")),
         ("notifications.enabled", json!("false")),
         ("notifications.ai.url", json!("http://user:secret@host")),
         ("notifications.ai.url", Value::Null),

@@ -482,6 +482,185 @@ fn post_for_signal(p: &mut Pair, priority: Priority) -> Value {
 }
 
 #[test]
+fn early_signal_prioritizes_pending_letters_without_changing_delivery() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Working);
+    p.advance(1);
+    let link = p.d.tabs[&key(B)].link(Codex).unwrap();
+    post_for_signal(&mut p, Priority::Normal);
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    post_for_signal(&mut p, Priority::Important);
+    post_for_signal(&mut p, Priority::Urgent);
+
+    let mut renamed = places("same");
+    renamed.get_mut(&key(A).id).unwrap().tab = STRINGS.get("place.secondTab").into();
+    renamed.get_mut(&key(B).id).unwrap().tab = STRINGS.get("place.firstTab").into();
+    p.d.sweep(Setting::Group, renamed, p.now);
+    let before = p.d.page();
+    assert!(p.d.take_changed());
+    let serial = p.d.serial;
+
+    assert_eq!(p.d.signal(B, link, B, p.now), Some(Priority::Urgent));
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    assert_eq!(p.d.page(), before);
+    assert!(!p.d.take_changed());
+    assert_eq!(p.d.serial, serial);
+    assert_eq!(p.d.tabs[&key(A)].sent, 3);
+    let recipient = &p.d.tabs[&key(B)];
+    assert_eq!(recipient.sent, 0);
+    assert_eq!(recipient.state, Working);
+    assert!(recipient.session.is_none());
+    assert!(recipient.screen_thread.is_none());
+    assert!(recipient.accepted.latest.is_none());
+    assert!(recipient.waits.is_empty());
+    assert!(recipient.agent.as_ref().unwrap().attempt.is_none());
+    assert!(p.d.messages.iter().all(|m| m.called.is_none()));
+    assert!(p.calls().is_empty());
+
+    post_for_signal(&mut p, Priority::Important);
+    assert_eq!(p.d.signal(B, link, B, p.now), Some(Priority::Important));
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    let result = p.take(B);
+    let messages = result["messages"].as_array().unwrap();
+    let priorities = [
+        Priority::Normal,
+        Priority::Important,
+        Priority::Urgent,
+        Priority::Important,
+    ];
+    assert_eq!(messages.len(), priorities.len());
+    for (index, priority) in priorities.into_iter().enumerate() {
+        assert_eq!(messages[index]["id"], name(index as u64 + 1));
+        assert_eq!(messages[index]["priority"], json!(priority));
+    }
+}
+
+#[test]
+fn early_signal_survives_revisions_and_the_existing_delivery_retry() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Working);
+    let link = p.d.tabs[&key(B)].link(Codex).unwrap();
+    let sender_link = p.d.tabs[&key(A)].link(Claude);
+    let sent = post_for_signal(&mut p, Priority::Normal);
+    let id = sent["id"].as_str().unwrap();
+    let revise = |p: &mut Pair, session, tool_use, priority| {
+        p.d.use_tool_session(A, session, Some(tool_use), Some(PriorityUse::Revise), p.now)
+            .unwrap();
+        p.d.call(
+            A,
+            claude(sender_link, Some(tool_use)),
+            Tool::Revise { id, priority },
+            p.now,
+        )
+    };
+
+    assert!(revise(&mut p, B, "wrong-session", Priority::Urgent).is_err());
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    assert!(revise(&mut p, A, "escalate", Priority::Important).is_ok());
+    assert_eq!(p.d.signal(B, link, B, p.now), Some(Priority::Important));
+    assert!(revise(&mut p, A, "downgrade", Priority::Normal).is_ok());
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    assert!(revise(&mut p, A, "escalate-again", Priority::Urgent).is_ok());
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+
+    p.advance(1);
+    let (read, incoming) = p.read(B);
+    assert_eq!(incoming["messages"][0]["id"], id);
+    assert_eq!(incoming["messages"][0]["priority"], "urgent");
+    assert_eq!(
+        incoming["messages"][0]["text"],
+        STRINGS.get("payload.first")
+    );
+    assert!(revise(&mut p, A, "during-read", Priority::Normal).is_err());
+    p.d.undo(read, p.now);
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+
+    p.advance(1);
+    p.state(B, Done);
+    let wake = p.wake();
+    assert_eq!(wake.target, Target::Link(link));
+    assert!(p.d.go(B, wake.id, B, p.now).unwrap());
+    p.d.woken(B, wake.id, false, p.now).unwrap();
+    assert!(p.d.messages[0].called.is_none());
+    assert!(p.calls().is_empty());
+
+    p.advance(1);
+    p.state(B, Working);
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    assert_eq!(p.take(B)["messages"], incoming["messages"]);
+    assert!(revise(&mut p, A, "after-read", Priority::Normal).is_err());
+    assert_eq!(p.d.tabs[&key(A)].sent, 1);
+}
+
+#[test]
+fn early_signal_requires_the_active_codex_link_and_screen() {
+    let mut p = Pair::new(Claude, Codex);
+    let link = p.d.tabs[&key(B)].link(Codex).unwrap();
+    let claude_link = p.d.tabs[&key(A)].link(Claude).unwrap();
+    post_for_signal(&mut p, Priority::Urgent);
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    p.state(B, Working);
+    p.advance(1);
+    p.list(B);
+    let earlier = p.now;
+    assert_eq!(p.d.signal(A, link, B, p.now), None);
+    assert_eq!(p.d.signal(A, claude_link, A, p.now), None);
+    assert_eq!(p.d.signal(B, claude_link, B, p.now), None);
+    assert_eq!(p.d.signal(B, link, A, p.now), None);
+
+    p.advance(1);
+    p.state(B, Blocked);
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    p.advance(1);
+    p.state(B, Idle);
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    p.advance(1);
+    p.state(B, Working);
+    assert_eq!(p.d.signal(B, link, B, earlier), None);
+
+    let owner = p.d.tabs[&key(B)].codex_owners[0].clone();
+    let (alias, _) =
+        p.d.register(B, Codex, Some((&owner, Some(true))), p.now)
+            .unwrap();
+    assert_eq!(p.d.signal(B, alias, B, p.now), None);
+    p.d.unlink(alias, p.now);
+
+    let (overlap, _) =
+        p.d.register(B, Codex, Some(("overlap", Some(true))), p.now)
+            .unwrap();
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    assert_eq!(p.d.signal(B, overlap, B, p.now), None);
+    p.d.unlink(overlap, p.now);
+    p.d.call(B, codex(B, Some(link), p.now), Tool::List, p.now)
+        .unwrap();
+    assert_eq!(p.d.signal(B, link, B, p.now), Some(Priority::Urgent));
+}
+
+#[test]
+fn early_signal_leaves_a_waiting_read_and_range_changes_to_existing_delivery() {
+    let mut p = Pair::new(Claude, Codex);
+    p.state(B, Working);
+    let link = p.d.tabs[&key(B)].link(Codex).unwrap();
+    let wait = p.wait(B);
+    let sent = post_for_signal(&mut p, Priority::Urgent);
+    assert_eq!(sent["arrives"], "now");
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    let Reply::Read(receipt, incoming) = p.poll(B, wait) else {
+        panic!();
+    };
+    assert_eq!(incoming["messages"][0]["id"], sent["id"]);
+    p.d.undo(receipt, p.now);
+
+    p.sweep(Setting::Group, "different");
+    assert_eq!(p.delivery(0), Delivery::Undelivered);
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    p.sweep(Setting::Group, "same");
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+    p.sweep(Setting::Off, "same");
+    assert_eq!(p.d.signal(B, link, B, p.now), None);
+}
+
+#[test]
 fn revision_before_and_after_waiting_handoff() {
     for (initial, changed) in [
         (Priority::Normal, Priority::Urgent),

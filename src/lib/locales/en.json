@@ -496,6 +496,7 @@
         "notifications.ai.model": "Model",
         "notifications.ai.timeout": "Seconds to wait",
         "agents.messages": "Messages between agents",
+        "agents.early_messages": "Alert working Codex to important or urgent messages",
         "agents.claude_scroll_speed": "Claude Code mouse wheel speed",
         "agents.codex_scroll_speed": "Codex mouse wheel speed",
         "agents.settings": "Allow agents to request settings access",
@@ -525,6 +526,7 @@
         "all": "All tabs"
       },
       "messagesNote": "When you turn this on, it works in tabs that you open afterwards.",
+      "earlyMessagesNote": "In new tabs with agent messages on, Codex can get a short alert after its Tavluk delivery check when an important or urgent message from Claude Code is waiting. Requires Codex 0.180.0, launched directly as codex.exe in PowerShell or on its own in WSL bash. In /hooks, open the PostToolUse entry under Session flags and trust only Tavluk’s check_tab_delivery hook. Without a verified version and trusted hook, delivery works as usual. Idle delivery and ordinary messages are unaffected. The alert creates no additional turn.",
       "agentScrollSpeeds": {
         "0": "Use CLI settings (default)",
         "2": "2×",

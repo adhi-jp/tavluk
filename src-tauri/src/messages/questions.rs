@@ -115,6 +115,14 @@ pub(super) enum Delivery {
 }
 
 impl Questions {
+    pub fn busy(&self, key: Key) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.origin.tab == key && matches!(e.phase, Phase::Waiting | Phase::Reserved(_)))
+    }
+
     pub fn begin(&self, origin: Origin, request: &Value, now: Instant) -> Option<Card> {
         if origin.agent == "codex" && request.as_object()?.len() != 2 {
             return None;

@@ -6,7 +6,7 @@ export function settingsForm({ values = {}, ...more }: Partial<Omit<Form, "value
   const defaults: Form["defaults"] = {
     "app.font_families": fixture.fonts.rustAppDefaults, "terminal.scrollback": 1000, "terminal.font_size": 15, "terminal.line_height": 1,
     "terminal.font_families": ["Consolas", "monospace"], "new_tab.shell": "pwsh", "new_tab.directory": "~", "update.auto": true,
-    "agents.messages": "off", "agents.auto_send": true,
+    "agents.messages": "off", "agents.auto_send": true, "agents.early_messages": false,
     "agents.claude_scroll_speed": 0, "agents.codex_scroll_speed": 0, "agents.settings": false, "agents.replies": fixture.replies.off,
     "agents.codex_questions": fixture.codexQuestions.off, "notifications.enabled": true, "notifications.agent_text": true,
     "notifications.sound_volume": 40, "notifications.sound_question": false, "notifications.sound_blocked": false, "notifications.sound_done": false,

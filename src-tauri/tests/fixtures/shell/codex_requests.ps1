@@ -3,6 +3,7 @@ $env:TAVLUK_TEST_LOG = "$PWD\probes"
 $env:TAVLUK_TEST_ARGUMENTS = "$PWD\arguments"
 $env:TAVLUK_AGENT_TEXT = $null
 $env:TAVLUK_MESSAGES = $null
+$env:TAVLUK_EARLY_MESSAGES = $null
 $env:TAVLUK_CODEX_SCROLL = $null
 $env:TAVLUK_TEST_VERSION = $null
 [IO.File]::WriteAllText($env:TAVLUK_TEST_LOG, '')
@@ -68,13 +69,15 @@ $env:TAVLUK_TEST_VERSION = 'old'
 if ((Test-TavlukLine 'codex' 1 $false) -cne 'codex') { throw $labels.unknownVersion }
 $env:TAVLUK_TEST_VERSION = $null
 $env:TAVLUK_MESSAGES = '1'
+$env:TAVLUK_EARLY_MESSAGES = '1'
 $env:TAVLUK_CODEX_SCROLL = '3'
 $edited = Test-TavlukLine 'codex' 1 $true
-if (!$edited.Contains('tui.mouse_scroll_speed=3.0')) { throw $edited }
+if (!$edited.Contains('check_tab_delivery') -or !$edited.Contains('tui.mouse_scroll_speed=3.0')) { throw $edited }
 $edited = Test-TavlukLine 'codex -c "mcp_servers.tavluk_requests.command=''other''"' 1 $false
-if (!$edited.Contains('tui.mouse_scroll_speed=3.0')) { throw $edited }
+if (!$edited.Contains('check_tab_delivery') -or !$edited.Contains('tui.mouse_scroll_speed=3.0')) { throw $edited }
 
 $env:TAVLUK_MESSAGES = $null
+$env:TAVLUK_EARLY_MESSAGES = $null
 $env:TAVLUK_CODEX_SCROLL = $null
 Set-Alias codex codex.exe
 if ((Test-TavlukLine 'codex' 0 $false) -cne 'codex') { throw $labels.aliasChanged }

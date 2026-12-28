@@ -44,7 +44,7 @@ codex > /dev/null
 export TAVLUK_TEST_VERSION=0.180.1
 codex
 unset TAVLUK_TEST_VERSION
-export TAVLUK_MESSAGES=1
+export TAVLUK_MESSAGES=1 TAVLUK_EARLY_MESSAGES=1
 codex
 exit
 INPUT

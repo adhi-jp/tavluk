@@ -94,6 +94,14 @@ impl Approval {
 }
 
 impl Reviews {
+    pub(super) fn busy(&self, key: Key) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .values()
+            .any(|p| p.preview["tab"] == key.id && p.preview["generation"] == key.generation)
+    }
+
     pub(super) fn list(&self) -> Vec<Value> {
         let now = Instant::now();
         self.pending

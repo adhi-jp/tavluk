@@ -82,6 +82,8 @@ pub struct Settings {
     #[serde(skip)]
     pub auto_send: bool,
     #[serde(skip)]
+    pub early_messages: bool,
+    #[serde(skip)]
     pub claude_scroll_speed: u8,
     #[serde(skip)]
     pub codex_scroll_speed: u8,
@@ -239,6 +241,7 @@ impl Default for Settings {
             sound_volume: 40,
             messages: Setting::Off,
             auto_send: true,
+            early_messages: false,
             claude_scroll_speed: 0,
             codex_scroll_speed: 0,
             agent_settings: false,
@@ -287,6 +290,7 @@ fn template_for(locale: Locale) -> String {
 [agents]
 # messages = "group"   # {messages}
 # auto_send = true   # {auto_send}
+# early_messages = false   # {early_messages}
 # claude_scroll_speed = 0   # {claude_scroll_speed}
 # codex_scroll_speed = 0   # {codex_scroll_speed}
 # settings = false   # {agent_settings}
@@ -321,6 +325,7 @@ fn template_for(locale: Locale) -> String {
         update = label(Text::SettingsUpdate),
         messages = label(Text::SettingsMessages),
         auto_send = label(Text::SettingsAutoSend),
+        early_messages = label(Text::SettingsEarlyMessages),
         claude_scroll_speed = label(Text::SettingsClaudeScrollSpeed),
         codex_scroll_speed = label(Text::SettingsCodexScrollSpeed),
         agent_settings = label(Text::SettingsAgentAccess),
@@ -624,6 +629,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                     _ => result.errors.push(Diagnostic::invalid(&key)),
                 },
                 ("agents.auto_send", Value::Boolean(b)) => result.auto_send = *b,
+                ("agents.early_messages", Value::Boolean(b)) => result.early_messages = *b,
                 ("agents.claude_scroll_speed" | "agents.codex_scroll_speed", Value::Integer(n)) => {
                     if let Some(speed) = agent_scroll_speed(*n) {
                         let speed_setting = if name == "claude_scroll_speed" {
@@ -669,6 +675,12 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         for (section, key, value, prior) in [
             ("update", "auto", &mut result.auto_update, old.auto_update),
             ("agents", "auto_send", &mut result.auto_send, old.auto_send),
+            (
+                "agents",
+                "early_messages",
+                &mut result.early_messages,
+                old.early_messages,
+            ),
             (
                 "notifications",
                 "agent_text",
@@ -740,6 +752,10 @@ impl Watcher {
 
     pub(crate) fn auto_send(&self) -> bool {
         self.settings.auto_send
+    }
+
+    pub(crate) fn early_messages(&self) -> bool {
+        self.settings.early_messages
     }
 
     pub(crate) fn requests(&self) -> (bool, bool, bool) {

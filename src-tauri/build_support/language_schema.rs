@@ -17,6 +17,8 @@ define_messages! {
         messages {
             Notice,
             CodexQueueNotice,
+            ImportantMessage,
+            UrgentMessage,
             Exchange,
             MainOnly,
             Confirmed,
@@ -119,6 +121,7 @@ define_messages! {
             SettingsUpdate,
             SettingsMessages,
             SettingsAutoSend,
+            SettingsEarlyMessages,
             SettingsClaudeScrollSpeed,
             SettingsCodexScrollSpeed,
             SettingsAgentAccess,

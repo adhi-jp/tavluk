@@ -496,6 +496,7 @@
         "notifications.ai.model": "モデル",
         "notifications.ai.timeout": "待つ秒数",
         "agents.messages": "エージェント同士の伝言",
+        "agents.early_messages": "作業中の Codex に重要・至急の伝言を知らせる",
         "agents.claude_scroll_speed": "Claude Code のマウスホイール速度",
         "agents.codex_scroll_speed": "Codex のマウスホイール速度",
         "agents.settings": "エージェントからの設定アクセスのリクエストを許可する",
@@ -525,6 +526,7 @@
         "all": "すべてのタブ"
       },
       "messagesNote": "オンにしたときは、新しく開いたタブから使えます。",
+      "earlyMessagesNote": "伝言をオンにした新しいタブで、Claude Code から重要・至急の伝言が届いていれば、Codex の Tavluk 配信チェック後に定型文で知らせます。対象は Codex 0.180.0 を PowerShell で codex.exe として直接起動するか、WSL の bash で単独起動した場合です。/hooks の Session flags で PostToolUse の対象行を開き、Tavluk の check_tab_delivery だけを信頼してください。版を確認できない場合やフックが未信頼の場合、伝言は通常どおり届きます。待機中の配信や通常の伝言は従来どおりで、新しいターンは始まりません。",
       "agentScrollSpeeds": {
         "0": "CLI の設定を使う（既定）",
         "2": "2 倍",

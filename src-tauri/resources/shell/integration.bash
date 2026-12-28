@@ -85,7 +85,7 @@ if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
    ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
     function codex {
         local options=() arg messages=${TAVLUK_MESSAGES-} no_daemon=1
-        local executable= version verified= scroll=${TAVLUK_CODEX_SCROLL-}
+        local executable= version verified= early= scroll=${TAVLUK_CODEX_SCROLL-}
         local after_options= ambiguous_daemon= requests= flags=${TAVLUK_REQUESTS-}
         flags=${flags##*,}
         if __tavluk_codex_requests "$flags"; then
@@ -122,11 +122,14 @@ if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
             command codex "$@"
             return
         fi
+        if [[ -n $messages && -n $no_daemon && ${TAVLUK_EARLY_MESSAGES-} == 1 ]]; then
+            early=1
+        fi
         [[ -n $no_daemon ]] || requests=
         case "$scroll" in 2|3|5) ;; *) scroll= ;; esac
         # Bash exposes the call's file descriptors and execution context inside the function.
         # The marker after --version preserves trailing newlines for an exact check.
-        if [[ -n $scroll$requests && $- == *i* && $BASH_SUBSHELL == 0 && ${#FUNCNAME[@]} == 1 &&
+        if [[ -n $early$scroll$requests && $- == *i* && $BASH_SUBSHELL == 0 && ${#FUNCNAME[@]} == 1 &&
               -z ${BASH_SOURCE[1]-}${BASH_EXECUTION_STRING-} && -t 0 && -t 1 && -t 2 &&
               /dev/fd/0 -ef /dev/fd/1 && /dev/fd/0 -ef /dev/fd/2 && -x /usr/bin/timeout ]] &&
            __tavluk_codex_interactive_arguments "$@" &&
@@ -151,6 +154,9 @@ if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
         if [[ -n $verified ]]; then
             if [[ -n $scroll ]]; then
                 options+=(-c "tui.mouse_scroll_speed=$scroll.0")
+            fi
+            if [[ -n $early ]]; then
+                options+=(-c "hooks.PostToolUse=[{matcher='^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$',hooks=[{type='mcp_tool',server='tavluk',tool='check_tab_delivery',input={session='\${session_id}',turn='\${turn_id}',name='\${tool_name}'},timeout=2}]}]")
             fi
             if [[ -n $requests ]]; then
                 options+=(-c "$requests" -c "hooks.UserPromptSubmit=[{hooks=[{type='mcp_tool',server='tavluk_requests',tool='confirm_tavluk_turn',input={session='\${session_id}',turn='\${turn_id}'},timeout=2}]}]")

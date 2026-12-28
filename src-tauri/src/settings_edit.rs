@@ -30,7 +30,7 @@ mod text;
 
 /// All that the page may change besides `keys.<action>` and the profiles.
 /// `api_key_command` starts a program: it must never come from the page.
-const KEYS: [&str; 26] = [
+const KEYS: [&str; 27] = [
     "app.font_families",
     "terminal.scrollback",
     "terminal.font_size",
@@ -41,6 +41,7 @@ const KEYS: [&str; 26] = [
     "update.auto",
     "agents.messages",
     "agents.auto_send",
+    "agents.early_messages",
     "agents.claude_scroll_speed",
     "agents.codex_scroll_speed",
     "agents.settings",
@@ -249,6 +250,7 @@ fn values(settings: &Settings, table: &Table) -> BTreeMap<&'static str, Json> {
                 Setting::All => "all",
             }),
             json!(settings.auto_send),
+            json!(settings.early_messages),
             json!(settings.claude_scroll_speed),
             json!(settings.codex_scroll_speed),
             json!(settings.agent_settings),

@@ -1,5 +1,6 @@
 mod access;
 mod desk;
+mod early;
 mod questions;
 mod requests;
 
@@ -12,7 +13,7 @@ pub use desk::{Place, RetainedIds, Setting};
 
 use crate::profiling::{PROFILER, Stage};
 use crate::{
-    language::{Locale, LocalizedText, fixed::desk as wording},
+    language::{AgentText, Locale, LocalizedText, fixed::desk as wording},
     pty::transport::Key,
     settings::Watcher,
     status::State,
@@ -72,6 +73,7 @@ fn stamp() -> Stamp {
 #[cfg_attr(test, derive(Default))]
 struct Room {
     desk: Desk,
+    signals: early::Signals,
     wakes: Vec<Wake>,
     /// The link of each connected program, by its process id.
     links: BTreeMap<u32, u64>,
@@ -85,6 +87,7 @@ impl Room {
     fn new(desk: Desk) -> Self {
         Self {
             desk,
+            signals: early::Signals::default(),
             wakes: Vec::new(),
             links: BTreeMap::new(),
             pipes: BTreeMap::new(),
@@ -260,15 +263,23 @@ impl Messages {
                 return None;
             }
             room.desk.open(key, token.clone(), now);
+            room.signals.open(key);
             // The program in the tab gives its agent another text then.
             let asked = if room.auto_send { "" } else { ",asked" };
             Some(format!("{token},{}{asked}", self.name))
         })
     }
 
+    pub(crate) fn early_messages(&self, key: &Key) -> bool {
+        self.service.room.lock().unwrap().signals.active(key)
+    }
+
     pub fn close(&self, key: Key) {
         self.service.requests.close(key);
-        self.service.change(|room, now| room.desk.close(&key, now));
+        self.service.change(|room, now| {
+            room.signals.close(&key);
+            room.desk.close(&key, now);
+        });
     }
 
     pub fn report(&self, key: Key, state: State) {
@@ -284,7 +295,8 @@ impl Messages {
             t.wMilliseconds,
         ];
         self.service.change(|room, now| {
-            room.desk.report_at(&key, state, now, utc);
+            let user_work = room.desk.report_at(&key, state, now, utc);
+            room.signals.report(&key, state, user_work);
         });
     }
 
@@ -294,7 +306,10 @@ impl Messages {
 
     pub(crate) fn shell_prompt(&self, key: Key, at_prompt_start: bool) {
         self.service.requests.prompt(key, at_prompt_start);
-        self.service.change(|room, now| room.desk.prompt(&key, now));
+        self.service.change(|room, now| {
+            room.signals.report(&key, State::Shell, false);
+            room.desk.prompt(&key, now);
+        });
     }
 
     pub(crate) fn shell_command(&self, key: Key) {
@@ -319,11 +334,12 @@ impl Messages {
         if counted_return {
             room.desk.enter(&key);
         }
-        if let Some(draft) = draft
-            && room.desk.draft_input(&key, draft)
-        {
-            room.collect(Instant::now());
-            self.service.ready.notify_all();
+        if let Some(draft) = draft {
+            room.signals.input(&key);
+            if room.desk.draft_input(&key, draft) {
+                room.collect(Instant::now());
+                self.service.ready.notify_all();
+            }
         }
     }
 
@@ -426,6 +442,8 @@ impl Service {
         let places = (self.places)();
         self.try_change(|room, now| {
             let on = setting != Setting::Off;
+            let early = on && reader.early_messages();
+            room.signals.configure(early);
             room.dirty |= room.on != on;
             room.on = on;
             room.auto_send = auto_send;
@@ -777,6 +795,9 @@ impl Service {
                     let id = id()?;
                     let thread = field(request, "thread")?;
                     let (go, owner) = room.desk.go_with_owner(token, id, thread, now)?;
+                    if go {
+                        room.signals.input(&key);
+                    }
                     Ok((go, key, owner, thread))
                 })?;
                 if go {
@@ -789,11 +810,44 @@ impl Service {
                 self.change(|room, now| room.desk.woken(token, id()?, ok, now))?;
                 json!({})
             }
+            "signal" => {
+                let result = self
+                    .signal(pipe, token, request, started)
+                    .unwrap_or_else(|| json!({}));
+                json!({"result":result})
+            }
             "call" => return self.call(pipe, token, request, started),
             _ => return Err(INVALID.into()),
         };
         write(pipe, answer);
         Ok(())
+    }
+
+    fn signal(&self, pipe: &File, token: &str, request: &Value, started: Instant) -> Option<Value> {
+        let pid = client(pipe)?;
+        let thread = request["thread"].as_str()?;
+        let turn = request["turn"].as_str()?;
+        let key = self.room.lock().ok()?.desk.key(token).ok()?;
+        if self.requests.questions.busy(key) || self.requests.reviews.busy(key) {
+            return None;
+        }
+        // Do not run the normal call path. A hook cannot take ownership of
+        // the screen, alter the send budget or displace a waiting read.
+        let priority = self
+            .room
+            .lock()
+            .ok()?
+            .signal(token, pid, thread, turn, started)?;
+        PROFILER.record(Stage::Signal, 1);
+        let message = match priority {
+            Priority::Important => AgentText::ImportantMessage,
+            Priority::Urgent => AgentText::UrgentMessage,
+            Priority::Normal => return None,
+        };
+        Some(json!({"hookSpecificOutput":{
+            "hookEventName":"PostToolUse",
+            "additionalContext":message.in_locale(Locale::current())
+        }}))
     }
 
     fn follow(&self, mut pipe: &File, target: Option<Target>) {

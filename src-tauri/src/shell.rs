@@ -33,6 +33,7 @@ pub struct Launch {
 #[derive(Default)]
 pub struct AgentAccess {
     pub messages: Option<String>,
+    pub early_messages: bool,
     pub requests: Option<String>,
 }
 
@@ -49,6 +50,7 @@ fn wslenv(inherited: &str) -> String {
         "TAVLUK_NOTIFY",
         "TAVLUK_AGENT_TEXT",
         "TAVLUK_MESSAGES",
+        "TAVLUK_EARLY_MESSAGES",
         "TAVLUK_REQUESTS",
         "TAVLUK_WSL_SHELL",
         SCROLL_ENV[0],
@@ -125,9 +127,15 @@ impl Launch {
         address: String,
         bin: &Path,
         agent_text: bool,
-        AgentAccess { messages, requests }: AgentAccess,
+        AgentAccess {
+            messages,
+            early_messages,
+            requests,
+        }: AgentAccess,
         inherited_plugins: Option<OsString>,
     ) {
+        self.env
+            .retain(|(key, _)| !key.eq_ignore_ascii_case("TAVLUK_EARLY_MESSAGES"));
         self.env.push(("TAVLUK_NOTIFY".into(), address.into()));
         let pass = match self.env.iter_mut().find(|(k, _)| k == "WSLENV") {
             Some((_, value)) => value,
@@ -156,6 +164,7 @@ impl Launch {
             "TAVLUK_NOTIFY",
             "TAVLUK_BIN",
             "TAVLUK_MESSAGES",
+            "TAVLUK_EARLY_MESSAGES",
             "TAVLUK_REQUESTS",
             "TAVLUK_AGENT_TEXT",
         ];
@@ -176,6 +185,9 @@ impl Launch {
         }
         if messages.is_some() {
             pass.push(":TAVLUK_MESSAGES");
+            if early_messages {
+                pass.push(":TAVLUK_EARLY_MESSAGES");
+            }
         }
         if has_requests {
             pass.push(":TAVLUK_REQUESTS");
@@ -203,6 +215,9 @@ impl Launch {
             if let Some(address) = messages {
                 append(r"resources\claude-messages");
                 self.env.push(("TAVLUK_MESSAGES".into(), address.into()));
+                if early_messages {
+                    self.env.push(("TAVLUK_EARLY_MESSAGES".into(), "1".into()));
+                }
             }
             if settings {
                 append(match shell {
@@ -425,6 +440,61 @@ fn agent_scroll_sets_only_the_opted_in_environment_for_the_selected_shell() {
 }
 
 #[test]
+fn early_messages_require_message_access_and_do_not_inherit_the_flag() {
+    assert_eq!(
+        wslenv("A/l:tavluk_early_messages/w:TAVLUK_EARLY_MESSAGES:B"),
+        "A/l:B"
+    );
+    let bin = Path::new(r"C:\Program Files\Tavluk");
+    for shell in [Shell::PowerShell, Shell::Pwsh, Shell::Wsl] {
+        for messages in [None, Some("token,pipe")] {
+            for early_messages in [false, true] {
+                let mut launch = shell.launch(Path::new("resources"), 3).unwrap();
+                let pass = launch
+                    .env
+                    .iter_mut()
+                    .find(|(key, _)| key == "WSLENV")
+                    .unwrap();
+                pass.1 = "A/p:tavluk_early_messages/u:TAVLUK_EARLY_MESSAGES/w:B".into();
+                launch
+                    .env
+                    .push(("tavluk_early_messages".into(), "1".into()));
+                launch.notifications(
+                    shell,
+                    "3,1,notify".into(),
+                    bin,
+                    false,
+                    AgentAccess {
+                        messages: messages.map(str::to_owned),
+                        early_messages,
+                        ..AgentAccess::default()
+                    },
+                    None,
+                );
+                let enabled = messages.is_some() && early_messages;
+                let flag = "TAVLUK_EARLY_MESSAGES";
+                let vars: Vec<_> = launch
+                    .env
+                    .iter()
+                    .filter(|(key, _)| key.eq_ignore_ascii_case(flag))
+                    .map(|(key, value)| (key.as_str(), value.to_str().unwrap()))
+                    .collect();
+                assert_eq!(vars, enabled.then_some((flag, "1")).as_slice());
+                let pass = launch.env.iter().find(|(key, _)| key == "WSLENV").unwrap();
+                let entries: Vec<_> = pass.1.to_str().unwrap().split(':').collect();
+                let forwarded: Vec<_> = entries
+                    .iter()
+                    .copied()
+                    .filter(|entry| entry.split('/').next().unwrap().eq_ignore_ascii_case(flag))
+                    .collect();
+                assert_eq!(forwarded, enabled.then_some(flag).as_slice());
+                assert_eq!(entries[..2], ["A/p", "B"]);
+            }
+        }
+    }
+}
+
+#[test]
 fn request_access_crosses_wsl_independently_of_messages_and_notification_text() {
     let bin = Path::new(r"C:\Program Files\Tavluk");
     let token = "0123456789abcdef0123456789abcdef";
@@ -454,6 +524,7 @@ fn request_access_crosses_wsl_independently_of_messages_and_notification_text() 
                         AgentAccess {
                             messages: messages.map(str::to_owned),
                             requests: requests.clone(),
+                            ..AgentAccess::default()
                         },
                         Some(r"C:\Mine".into()),
                     );

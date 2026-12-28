@@ -276,6 +276,28 @@ fn agents_may_write_on_their_own_unless_switched_off() {
 }
 
 #[test]
+fn early_messages_default_to_off_and_accept_only_booleans() {
+    assert!(template().contains("\n# early_messages = false"));
+    assert!(!parse("").early_messages);
+    assert!(!parse(&template()).early_messages);
+    for value in [false, true] {
+        let s = parse(&format!("[agents]\nearly_messages = {value}"));
+        assert!(s.errors.is_empty());
+        assert_eq!(s.early_messages, value);
+        assert!(
+            serde_json::to_value(s)
+                .unwrap()
+                .get("early_messages")
+                .is_none()
+        );
+    }
+    let s = parse("[agents]\nearly_messages = 'true'");
+    assert!(!s.early_messages);
+    assert_eq!(s.errors.len(), 1);
+    assert!(japanese(&s.errors[0]).contains("agents.early_messages"));
+}
+
+#[test]
 fn agent_scroll_speeds_accept_only_supported_toml_integers() {
     type Speed = fn(&tavluk_lib::settings::Settings) -> u8;
     let fields: [(&str, Speed); 2] = [
@@ -547,13 +569,14 @@ fn a_partial_save_can_look_like_a_valid_reset_to_defaults() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let path = tmp.path().join("tavluk.toml");
     let prefix = "[terminal]\nfont_size = 19\n";
-    let complete = "[update]\nauto = false\n[agents]\nmessages = 'group'\nauto_send = false";
+    let complete = "[update]\nauto = false\n[agents]\nmessages = 'group'\nauto_send = false\nearly_messages = true";
     fs::write(&path, complete).unwrap();
     let mut watcher = Watcher::new(tmp.path());
     fs::write(&path, prefix).unwrap();
     let pending = watcher.refresh().unwrap().unwrap();
     assert_eq!(pending.terminal.font_size, 19);
     assert!(!pending.auto_update && !pending.auto_send);
+    assert!(pending.early_messages);
     assert_eq!(pending.messages, Setting::Group);
 
     fs::write(&path, format!("{prefix}{complete}")).unwrap();
@@ -570,6 +593,7 @@ fn a_partial_save_can_look_like_a_valid_reset_to_defaults() {
     std::thread::sleep(std::time::Duration::from_millis(300));
     let settings = watcher.refresh().unwrap().unwrap();
     assert!(settings.auto_update && settings.auto_send);
+    assert!(!settings.early_messages);
     assert_eq!(settings.messages, Setting::Off);
     assert!(watcher.refresh().unwrap().is_none());
 }
