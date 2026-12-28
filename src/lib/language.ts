@@ -41,6 +41,7 @@ function load(locale: Locale) {
   const letters = format("letters");
   const settings = format("settings");
   const number = (value: number) => value.toLocaleString(locale);
+  const relativeTime = new Intl.RelativeTimeFormat(locale, { numeric: "always" });
   const ordinals = ["nthTabFirst", "nthTabSecond", "nthTabThird"] as const;
 
   return {
@@ -114,6 +115,15 @@ function load(locale: Locale) {
     unclaimedCount: (count: number) => letters("unclaimedCount", { count }),
     unclaimedMessages: (count: number) => count === 1
       ? letters("unclaimedMessagesOne") : letters("unclaimedMessages", { count }),
+    lettersCount: (count: number) => count === 1 ? letters("letterCountOne") : letters("lettersCount", { count: number(count) }),
+    letterAge: (time: number, now: number) => {
+      const minutes = Math.max(0, Math.floor((now - time) / 60000));
+      if (minutes === 0) return words.letterJustNow;
+      if (minutes < 60) return relativeTime.format(-minutes, "minute");
+      const hours = Math.floor(minutes / 60);
+      if (hours < 24) return relativeTime.format(-hours, "hour");
+      return relativeTime.format(-Math.floor(hours / 24), "day");
+    },
     agentLabel: (agent: string) => letters("agentLabel", { agent }),
     range: (from: string, to: string, usual: string) => settings("range", { from, to, usual }),
     confirmKeyTarget: (url: string) => settings("confirmKeyTarget", { url }),

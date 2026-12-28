@@ -5,16 +5,40 @@
       "id": 3, "time": 120000, "from": { "tab": 2, "name": "Build log", "agent": "codex" },
       "to": { "tab": 1, "name": "検索タブ", "agent": "claude" },
       "text": "確認しました。 <check>", "state": "unread"
-    }
+    },
+    "original": {
+      "id": 2, "time": 60000, "from": { "tab": 1, "name": "検索タブ", "agent": "claude" },
+      "to": { "tab": 2, "name": "Build log", "agent": "codex" },
+      "text": "Check the result", "state": "read"
+    },
+    "failure": "接続を確認してください"
   },
   "expected": {
     "en": {
       "counts": ["Working 2", "Question 1", "Idle 1", "Unknown 1", "Exited 1", "Not started 1"],
-      "attention": "1 tab needs attention"
+      "attention": "1 tab needs attention",
+      "age": "2 minutes ago",
+      "claimed": "Claimed",
+      "recovery": {
+        "connecting": "Connecting…",
+        "disabled": "Agent messages are disabled.",
+        "failed": "Could not refresh messages.",
+        "retry": "Retry",
+        "empty": "No messages"
+      }
     },
     "ja": {
       "counts": ["作業中 2 件", "質問 1 件", "待機 1 件", "不明 1 件", "終了 1 件", "未起動 1 件"],
-      "attention": "1 件の要確認"
+      "attention": "1 件の要確認",
+      "age": "2 分前",
+      "claimed": "取得済み",
+      "recovery": {
+        "connecting": "接続中…",
+        "disabled": "エージェント間の伝言は無効です。",
+        "failed": "伝言を更新できませんでした。",
+        "retry": "再試行",
+        "empty": "伝言はありません"
+      }
     }
   }
 }

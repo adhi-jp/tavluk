@@ -5,6 +5,7 @@ type Party = { tab: number; name: string; agent: "claude" | "codex" };
 export type Letter = {
   id: number; time: number; from: Party; to: Party; text: string; state: "unread" | "read" | "undelivered";
 };
+export type LetterSurface = "notices" | "pane";
 export type LetterSide = "from" | "to";
 type LetterPosition = { id: number; side: LetterSide; offset: number };
 type Unlisten = () => void;
@@ -30,10 +31,13 @@ export class Letters {
   list = $state.raw<Letter[]>([]);
   selected = $state(false);
   error = $state<string>();
-  private expanded = new SvelteSet<number>();
+  loaded = $state(false);
+  failed = $state(false);
+  listenerFailed = $state(false);
+  paneScroll = 0;
+  private expanded = { notices: new SvelteSet<number>(), pane: new SvelteSet<number>() };
   private returnTo?: LetterPosition & { newest: number };
   private pending?: { again: boolean };
-  private failed = false;
   private listen?: Listen;
   private subscription?: Subscription;
   private counts = $derived.by(() => {
@@ -51,11 +55,12 @@ export class Letters {
     return tab === undefined ? this.counts.total : this.counts.tabs.get(tab) ?? 0;
   }
 
-  isExpanded(id: number) { return this.expanded.has(id); }
+  isExpanded(id: number, surface: LetterSurface = "notices") { return this.expanded[surface].has(id); }
 
-  expand(id: number, open: boolean) {
-    if (open) this.expanded.add(id);
-    else this.expanded.delete(id);
+  expand(id: number, open: boolean, surface: LetterSurface = "notices") {
+    const expanded = this.expanded[surface];
+    if (open) expanded.add(id);
+    else expanded.delete(id);
   }
 
   rememberReturn(position: LetterPosition) {
@@ -72,7 +77,7 @@ export class Letters {
 
   resetView() {
     this.selected = false;
-    this.expanded.clear();
+    this.expanded.notices.clear();
     this.returnTo = undefined;
   }
 
@@ -99,9 +104,11 @@ export class Letters {
         return;
       }
       subscription.unlisten = unlisten;
+      this.listenerFailed = false;
     } catch (error) {
       if (this.subscription !== subscription) return;
       this.subscription = undefined;
+      this.listenerFailed = true;
       this.error = String(error);
     }
     // Load anything missed before the listener was ready.
@@ -147,11 +154,14 @@ export class Letters {
           }
         }
         this.failed = false;
+        this.loaded = true;
         this.on = reply.on;
         this.list = list;
-        if (this.expanded.size) {
+        if (this.expanded.notices.size || this.expanded.pane.size) {
           const ids = new Set(list.map(letter => letter.id));
-          for (const id of this.expanded) if (!ids.has(id)) this.expanded.delete(id);
+          for (const expanded of Object.values(this.expanded)) {
+            for (const id of expanded) if (!ids.has(id)) expanded.delete(id);
+          }
         }
       } catch (error) {
         if (this.pending !== request) return;

@@ -181,6 +181,7 @@ struct Letter {
     answers: Option<u64>,
     text: String,
     state: Delivery,
+    arrives: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -191,6 +192,10 @@ pub(super) struct PageLetter {
     to: PageSide,
     #[serde(skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answers: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    arrives: Option<&'static str>,
     state: Delivery,
 }
 
@@ -1619,6 +1624,8 @@ impl Desk {
                 from: l.from.page(),
                 to: l.to.page(),
                 text: (!known.contains(&l.id)).then(|| l.text.clone()),
+                answers: l.answers,
+                arrives: (l.state == Delivery::Unread).then_some(l.arrives).flatten(),
                 state: l.state,
             })
             .collect()
@@ -2598,6 +2605,7 @@ impl Desk {
                 answers: answer.as_ref().map(|r| r.id),
                 text,
                 state: Delivery::Unread,
+                arrives: None,
             },
             session: tab.session.clone(),
             bound: answer.and_then(|r| r.session),
@@ -2895,8 +2903,14 @@ impl Desk {
                 self.changed = true;
                 continue;
             };
+            let way = tab.way(m.called, now);
+            let arrives = Some(way.arrives());
+            if letter.arrives != arrives {
+                letter.arrives = arrives;
+                self.changed = true;
+            }
             // A sweep may cross both the grace period and the sender's wait.
-            m.needs_at = match tab.way(m.called, now) {
+            m.needs_at = match way {
                 Way::Soon(end) | Way::Grace(end) => Some(end),
                 Way::NeedsUser => Some(m.needs_at.unwrap_or(now).min(now)),
                 _ => None,

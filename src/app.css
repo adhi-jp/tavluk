@@ -66,7 +66,7 @@ header { border-bottom: 1px solid var(--line); }
 .new { flex: 1; justify-content: start; padding-left: 10px; white-space: nowrap; }
 .split button + button { border-left-color: var(--line); border-radius: 0 5px 5px 0; }
 footer { color: var(--secondary); padding-block: 6px; border-top: 1px solid var(--line); }
-nav footer { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); gap: 2px; container-type: inline-size; }
+nav footer { display: grid; grid-template-columns: minmax(0, 1fr) repeat(5, auto); gap: 2px; container-type: inline-size; }
 nav footer button { flex-shrink: 0; padding-inline: 4px; gap: 3px; }
 nav footer .jump { min-height: 41px; justify-content: start; gap: 6px; padding-inline: 5px; text-align: start; }
 .jump-target { display: grid; min-width: 0; line-height: 1.25; }
@@ -171,6 +171,9 @@ nav .language select {
 .tab .mail { grid-column: 4; }
 .row .mail {
   display: flex;
+  min-width: 0;
+  min-height: 0;
+  padding: 1px 2px;
   flex: none;
   align-items: center;
   gap: 2px;
@@ -249,7 +252,7 @@ main:has(> #notices) {
 #notices h2 { margin: 0; }
 #notices .notice-group { margin-top: 16px; }
 #notices h3 { margin: 0; font-size: 14px; font-weight: 600; }
-#notices .notice-empty { margin: 8px 0; color: var(--secondary); font-size: 12px; }
+:where(#notices, .letter-pane) .notice-empty { margin: 8px 0; color: var(--secondary); font-size: 12px; }
 #notices .waiting {
   margin: 8px 0 0;
   padding: 0;
@@ -272,9 +275,9 @@ main:has(> #notices) {
 #notices .history-tools { font-size: 12px; }
 #notices .unread-filter { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; cursor: pointer; }
 #notices .unread-filter input { width: auto; margin: 0; accent-color: var(--working); }
-#notices .read-all, #notices .go { border-color: var(--line); }
+#notices .read-all, :where(#notices, .letter-pane) .go { border-color: var(--line); }
 #notices .read-all[aria-disabled="true"] { color: var(--secondary); background: transparent; cursor: default; }
-#notices article {
+:where(#notices, .letter-pane) article {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -286,32 +289,39 @@ main:has(> #notices) {
   background: var(--sidebar);
   overflow-wrap: anywhere;
 }
-#notices article + article { margin-top: 6px; }
-#notices article.letter { content-visibility: auto; contain-intrinsic-block-size: auto 96px; }
-#notices article.letter:has(.fold[aria-expanded="true"]) { content-visibility: visible; }
-#notices .notice-meta {
+:where(#notices, .letter-pane) article + article { margin-top: 6px; }
+:where(#notices, .letter-pane) article.letter { content-visibility: auto; contain-intrinsic-block-size: auto 96px; }
+:where(#notices, .letter-pane) article.letter:has(.fold[aria-expanded="true"]) { content-visibility: visible; }
+:where(#notices, .letter-pane) .notice-meta {
   position: relative;
   display: flex;
   align-items: center;
   min-height: 30px;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 3px 8px;
   color: var(--secondary);
   font-size: 12px;
   white-space: nowrap;
 }
-#notices .notice-meta .name { flex: 0 1 auto; color: var(--text); font-weight: 600; }
-#notices .letter .notice-meta { flex-wrap: wrap; gap: 3px 8px; }
-#notices .party { display: flex; min-width: 0; }
-#notices .letter[data-state="unread"] .state { color: var(--working); }
-#notices .letter[data-state="undelivered"] .state { color: var(--error); }
-#notices time { font-variant-numeric: tabular-nums; }
+:where(#notices, .letter-pane) .notice-meta .name { flex: 0 1 auto; color: var(--text); font-weight: 600; }
+:where(#notices, .letter-pane) .party { display: flex; min-width: 0; }
+:where(#notices, .letter-pane) .letter[data-state="unread"] .state { color: var(--working); }
+:where(#notices, .letter-pane) .letter[data-state="undelivered"] .state { color: var(--error); }
+:where(#notices, .letter-pane) time { font-variant-numeric: tabular-nums; }
 #notices .unread { position: absolute; left: -15px; }
-#notices .notice-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 3px 6px; font-size: 12px; }
-#notices .fold { justify-content: start; min-width: 106px; color: var(--secondary); }
-#notices :is(strong, .text) { grid-column: 1 / -1; white-space: pre-wrap; user-select: text; }
+:where(#notices, .letter-pane) .notice-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 3px 6px; font-size: 12px; }
+:where(#notices, .letter-pane) .fold { justify-content: start; min-width: 106px; color: var(--secondary); }
+:where(#notices, .letter-pane) :is(strong, .text) { grid-column: 1 / -1; white-space: pre-wrap; user-select: text; }
 #notices strong { font-weight: 600; }
-#notices .text { line-height: 1.65; }
-#notices .folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+:where(#notices, .letter-pane) .text { line-height: 1.65; }
+:where(#notices, .letter-pane) .folded { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.letter-pane { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 12px; scrollbar-gutter: stable; }
+.letter-pane article.letter { grid-template-columns: minmax(0, 1fr); padding: 7px 8px; contain-intrinsic-block-size: auto 150px; }
+.letter-pane .notice-meta { white-space: normal; }
+.letter-pane .notice-actions { justify-content: start; }
+.letter-pane .letter-status { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 8px; }
+.letter-pane .letter-status button { border-color: var(--line); }
+.side .letter-pane-title { justify-content: start; color: var(--secondary); font-variant-numeric: tabular-nums; }
 @container (width < 680px) {
   #notices article.letter {
     grid-template-columns: minmax(0, 1fr);

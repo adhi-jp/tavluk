@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import type { Workspace } from "../lib/workspace.svelte";
   import Icon from "./Icon.svelte";
-  import Letter from "./Letter.svelte";
+  import LetterList from "./LetterList.svelte";
   import NoticeEntry from "./NoticeEntry.svelte";
 
   let { ws }: { ws: Workspace } = $props();
@@ -108,11 +108,7 @@
     {#if switchable}
       <div role="tabpanel" id="letters" aria-labelledby="letters-title" tabindex="0" hidden={!letters}>
         {#if letters}
-          {#each ws.letters.list as letter (letter.id)}
-            <Letter {ws} {letter}/>
-          {:else}
-            <p class="notice-empty">{ws.words.noMessages}</p>
-          {/each}
+          <LetterList {ws} surface="notices"/>
         {/if}
       </div>
     {/if}

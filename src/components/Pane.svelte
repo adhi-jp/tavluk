@@ -3,6 +3,7 @@
   import Changes from "./Changes.svelte";
   import CommitDetail from "./CommitDetail.svelte";
   import Icon from "./Icon.svelte";
+  import LettersPane from "./LettersPane.svelte";
   import Preview from "./Preview.svelte";
   import Search from "./Search.svelte";
 
@@ -10,11 +11,12 @@
   const views = $derived<{ id: View; name: string }[]>([
     { id: "search", name: ws.words.search },
     { id: "git", name: ws.words.git },
+    { id: "letters", name: ws.words.messages },
     ...(ws.commit ? [{ id: "commit" as const, name: ws.words.commitView }] : []),
     ...(ws.picture ? [{ id: "image" as const, name: ws.words.image }] : []),
   ]);
   const close = $derived(ws.view === "image" ? ws.words.closePreview
-    : ws.view === "search" ? ws.words.closeSearch
+    : ws.view === "search" ? ws.words.closeSearch : ws.view === "letters" ? ws.words.closeLetters
     : ws.view === "commit" ? ws.words.closeCommit : ws.words.closeGit);
   const label = $derived(ws.view === "image" ? ws.words.imagePreview
     : views.find(view => view.id === ws.view)?.name);
@@ -68,6 +70,8 @@
     {/key}
   {:else if ws.view === "search"}
     <Search {ws}/>
+  {:else if ws.view === "letters"}
+    <LettersPane {ws}/>
   {:else if ws.view === "commit" && ws.commit}
     {#key ws.commit.token}
       <CommitDetail words={ws.words} token={ws.commit.token} report={ws.commit.report}/>

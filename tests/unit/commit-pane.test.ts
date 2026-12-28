@@ -70,10 +70,13 @@ test("commit-pane.historical-location-and-image-precedence", async () => {
   expect(ws.view).toBe("image");
   ws.closeView();
   expect(ws.view).toBe("commit");
+  ws.show("letters");
+  expect(ws.view).toBe("letters");
+  expect(ws.commit).toBeUndefined();
   ws.stop();
 });
 
-test.each(["tab", "cwd", "host", "trust", "epoch", "close", "retire"] as const)(
+test.each(["tab", "cwd", "host", "trust", "epoch", "view", "close", "retire"] as const)(
   "commit-pane.stale.%s", async change => {
     const { ws, tab, open } = setup();
     const request = deferred<CommitReport>();
@@ -86,6 +89,7 @@ test.each(["tab", "cwd", "host", "trust", "epoch", "close", "retire"] as const)(
       case "host": tab.git.change({ directory: current, hostname: oldHost }); break;
       case "trust": tab.git.forget(commit.root); break;
       case "epoch": ws.sessions.epoch++; break;
+      case "view": ws.show("letters"); break;
       case "close": ws.closeView(); break;
       case "retire":
         vi.spyOn(ipc, "close").mockResolvedValue();
@@ -95,7 +99,7 @@ test.each(["tab", "cwd", "host", "trust", "epoch", "close", "retire"] as const)(
     request.resolve(commit);
     await request.promise;
     expect(ws.commit).toBeUndefined();
-    expect(ws.view).toBe(undefined);
+    expect(ws.view).toBe(change === "view" ? "letters" : undefined);
     ws.stop();
   },
 );

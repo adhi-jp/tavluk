@@ -425,6 +425,11 @@
       "messages": "伝言",
       "noMessages": "伝言はありません",
       "lettersFailed": "伝言の一覧を更新できませんでした。一覧が表示されないか古い場合は、ベルを押して再試行してください。",
+      "closeLetters": "伝言を閉じる",
+      "lettersDisabled": "エージェント間の伝言は無効です。",
+      "lettersPaneFailed": "伝言を更新できませんでした。",
+      "retryLetters": "再試行",
+      "letterJustNow": "たった今",
       "letter": {
         "unread": "未取得",
         "read": "取得済み",
@@ -434,6 +439,8 @@
       "openRecipient": "宛先を開く"
     },
     "templates": {
+      "letterCountOne": "伝言 1 件",
+      "lettersCount": "伝言 {count} 件",
       "unclaimedCount": "未取得 {count} 件",
       "unclaimedMessagesOne": "未取得の伝言 1 件",
       "unclaimedMessages": "未取得の伝言 {count} 件",

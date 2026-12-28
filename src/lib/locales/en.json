@@ -425,6 +425,11 @@
       "messages": "Messages",
       "noMessages": "No messages",
       "lettersFailed": "Could not update tab messages. If the list is missing or out of date, click the bell to try again.",
+      "closeLetters": "Close messages",
+      "lettersDisabled": "Agent messages are disabled.",
+      "lettersPaneFailed": "Could not refresh messages.",
+      "retryLetters": "Retry",
+      "letterJustNow": "Just now",
       "letter": {
         "unread": "Unclaimed",
         "read": "Claimed",
@@ -434,6 +439,8 @@
       "openRecipient": "Open recipient tab"
     },
     "templates": {
+      "letterCountOne": "1 message",
+      "lettersCount": "{count} messages",
       "unclaimedCount": "{count} unclaimed",
       "unclaimedMessagesOne": "1 unclaimed message",
       "unclaimedMessages": "{count} unclaimed messages",

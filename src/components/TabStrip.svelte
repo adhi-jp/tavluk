@@ -15,6 +15,7 @@
   let { ws }: { ws: Workspace } = $props();
   let groups = $derived(ws.layout.groups);
   const bell = $derived(ws.notices.unread ? ws.words.noticesWithUnread(ws.notices.unread) : ws.words.notices);
+  const mail = $derived(ws.letters.unread() ? ws.words.unclaimedMessages(ws.letters.unread()) : ws.words.messages);
   const next = $derived(ws.nextAttention);
   const nextTab = $derived(next && ws.sessions.get(next.id));
   const nextLabel = $derived(nextTab && label(nextTab, ws.locale));
@@ -75,6 +76,9 @@
           run: () => ws.startAll(g) },
         { get label() { return ws.words.deleteGroup; }, disabled: groups.length === 1, run: () => ws.deleteGroup(g) },
       );
+    }
+    if (ws.ready && (t ? ws.letters.unread(t.id) : g.tabs.some(tab => ws.letters.unread(tab.id)))) {
+      list.unshift({ get label() { return ws.words.messages; }, run: () => ws.openLetterPane() });
     }
     return list;
   }
@@ -197,7 +201,8 @@
 {#snippet mailBadge(count: number)}
   {#if count}
     {@const description = ws.words.unclaimedMessages(count)}
-    <span class="mail" role="img" aria-label={description} title={description}><Icon name="mail" size={14}/>{count}</span>
+    <button class="mail" aria-label={description} title={description} tabindex="-1"
+      onclick={() => ws.openLetterPane()}><Icon name="mail" size={14}/>{count}</button>
   {/if}
 {/snippet}
 
@@ -317,6 +322,10 @@
     <button title={bell} aria-label={bell} disabled={!ws.ready} onclick={() => ws.openNotices()}>
       <Icon name="bell" size={18}/>
       {#if ws.notices.unread}<span class="count">{ws.notices.unread}</span>{/if}
+    </button>
+    <button class="open-mail" title={mail} aria-label={mail} aria-pressed={ws.view === "letters"} disabled={!ws.ready}
+      onclick={() => ws.openLetterPane()}>
+      <Icon name="mail" size={18}/>
     </button>
     <button title={ws.withKey(ws.words.searchTabs, "search")} aria-label={ws.words.searchTabs} disabled={!ws.ready}
       onclick={() => ws.show("search")}><Icon name="search" size={18}/></button>

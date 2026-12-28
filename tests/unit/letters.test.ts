@@ -102,8 +102,8 @@ test("letters show local times and fold the entire plain text", () => {
     { ...letter, time: new Date(2026, 0, 1, 23, 59).getTime() },
   ];
   const html = page(ws);
-  expect(html).toContain(`<time>${fixture.list.today}</time>`);
-  expect(html).toContain(`<time>${fixture.list.yesterday}</time>`);
+  expect(html).toContain(`<time datetime="${new Date(ws.letters.list[0]!.time).toISOString()}">${fixture.list.today}</time>`);
+  expect(html).toContain(`<time datetime="${new Date(ws.letters.list[1]!.time).toISOString()}">${fixture.list.yesterday}</time>`);
   expect(html).toContain(fixture.list.unclaimed);
   expect(html).toMatch(/class="text folded" id="letter-2">&lt;img/);
   expect(html).toContain("\n" + fixture.body.wideCharacter.repeat(3994));
@@ -321,8 +321,9 @@ test.each([false, true])("incoming letters leave notifications and attention unc
   const after = sidebar();
   const row = (id: number) => after.slice(after.indexOf(`id="tab-${id}"`), after.indexOf(`id="tab-${id + 1}"`));
   expect(row(1)).toContain(fixture.counts.oneUnclaimedLabel);
-  expect(row(2)).toMatch(/aria-label="未取得の伝言 2 件" title="未取得の伝言 2 件"><svg.*<\/svg>2<\/span>/);
-  expect(after.replace(/<span class="mail".*?<\/span>/g, "")).toBe(before);
+  expect(row(2)).toMatch(new RegExp(fixture.counts.twoUnclaimedPattern));
+  const withoutMail = (s: string) => s.replace(/<button class="(?:open-)?mail"[^>]*>.*?<\/button>/gs, "");
+  expect(withoutMail(after)).toBe(withoutMail(before));
   expect(ws.letters.unread()).toBe(3);
   expect(ws.notices.list).toEqual(notices);
   expect(ws.notices.unread).toBe(Number(waiting));
@@ -357,7 +358,7 @@ test("a collapsed group shows its unclaimed letters beside its status breakdown"
   expect(groupRow(sidebar())).not.toContain('class="mail"');
   group.collapsed = true;
   const collapsed = sidebar();
-  expect(groupRow(collapsed)).toMatch(/aria-label="未取得の伝言 2 件" title="未取得の伝言 2 件"><svg.*<\/svg>2<\/span>/);
+  expect(groupRow(collapsed)).toMatch(new RegExp(fixture.counts.twoUnclaimedPattern));
   expect(groupRow(collapsed)).toContain('class="group-count" data-state="blocked"');
   expect(groupRow(collapsed)).not.toContain(fixture.counts.attentionLabel);
   expect(collapsed).not.toContain('id="tab-2"');

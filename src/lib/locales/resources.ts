@@ -108,6 +108,8 @@ const argumentsByFeature = {
     unclaimedMessagesOne: [],
     unclaimedMessages: ["count"],
     agentLabel: ["agent"],
+    letterCountOne: [],
+    lettersCount: ["count"],
   },
   settings: {
     range: ["from", "to", "usual"],

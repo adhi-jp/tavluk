@@ -204,6 +204,7 @@ fn tools_and_page() {
     assert!(p.d.take_changed());
     let mut page = json!({
         "id": 1, "time": 1798167780000u64, "text": STRINGS.get("payload.hello"), "state": "unread",
+        "arrives": "after_turn",
         "from": {"tab": 1, "name": STRINGS.get("place.firstTab"), "agent": "claude"},
         "to": {"tab": 2, "name": STRINGS.get("place.secondTab"), "agent": "codex"}
     });
@@ -226,6 +227,7 @@ fn tools_and_page() {
     );
     assert!(p.d.take_changed());
     page["state"] = "read".into();
+    page.as_object_mut().unwrap().remove("arrives");
     assert_eq!(p.d.page(), [page]);
     let v = p.post(B, "m1");
     assert_eq!(v["arrives"], "needs_user");
@@ -236,6 +238,28 @@ fn tools_and_page() {
             .contains(STRINGS.get("guidance.firstTab"))
     );
     assert_eq!(p.take(A)["messages"][0]["answers"], "m1");
+}
+
+#[test]
+fn opportunity_changes_refresh_the_page_without_repeating_the_body() {
+    let mut p = Pair::new(Claude, Claude);
+    p.state(B, Working);
+    p.post(A, "a2");
+    assert!(p.d.take_changed());
+    assert_eq!(p.d.page()[0]["arrives"], "after_turn");
+
+    let (read, _) = p.read(B);
+    assert!(p.d.take_changed());
+    assert_eq!(p.d.page()[0]["state"], "read");
+    p.d.undo(read, p.now);
+    assert!(p.d.take_changed());
+
+    p.state(B, Error);
+    assert!(p.d.take_changed());
+    let page = serde_json::to_value(p.d.snapshot(&HashSet::from([1]))).unwrap();
+    assert_eq!(page[0]["arrives"], "needs_user");
+    assert_eq!(page[0]["state"], "unread");
+    assert!(page[0].get("text").is_none());
 }
 
 #[test]

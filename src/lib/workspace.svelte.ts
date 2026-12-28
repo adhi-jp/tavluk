@@ -2,7 +2,7 @@ import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { ipc, type Checked, type CommitReport, type Directory, type Location,
   type Shell, type Status, type Toast, type ToastGroup, type ToastOwner as WindowsToastOwner, type Update } from "./ipc";
-import { Letters, type Letter, type LetterSide } from "./letters.svelte";
+import { Letters, type Letter, type LetterSide, type LetterSurface } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { NoticeSound } from "./notice-sound";
 import { isQuestion, tidy } from "./notice-text";
@@ -29,7 +29,7 @@ type Confirmation = { message: string; action: string; accept: () => void; cance
 type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string | OperationMessage };
 // field: the field of the key for the AI gets the focus.
 type Configuring = { section: Section; field?: "key"; unsaved?: () => boolean };
-type Tool = "search" | "git" | "commit";
+type Tool = "search" | "git" | "letters" | "commit";
 type CommitRequest = {
   tab: Tab; location: Location; directory: Directory; revision: number; exited: boolean; stale: boolean;
   token: string; report?: CommitReport;
@@ -313,7 +313,13 @@ export class Workspace implements Actions {
       return;
     }
     this.search.close();
-    if (this.active) this.sessions.get(this.active.id)?.git.request();
+    if (view === "letters") this.letters.retry();
+    else if (this.active) this.sessions.get(this.active.id)?.git.request();
+  }
+
+  openLetterPane() {
+    this.show("letters");
+    void tick().then(() => { if (this.view === "letters") this.focus("pane"); });
   }
 
   // The results stay in view, also if an image belongs to the tab.
@@ -803,7 +809,12 @@ export class Workspace implements Actions {
     this.showTab(id, focus);
   }
 
-  openLetterTab(letter: Letter, side: LetterSide, button: HTMLButtonElement) {
+  openLetterTab(letter: Letter, side: LetterSide, button: HTMLButtonElement, surface: LetterSurface = "notices") {
+    if (surface === "pane") {
+      this.select(letter[side].tab);
+      if (this.picture) this.front.delete(this.picture.tab);
+      return;
+    }
     const panel = document.getElementById("notices");
     if (panel) {
       const offset = button.getBoundingClientRect().top - panel.getBoundingClientRect().top;
