@@ -3,7 +3,7 @@
   import type { Workspace } from "../lib/workspace.svelte";
   import { moveGroup, moveTab, rename as renameItem, shellName, type Group, type Entry } from "../lib/model";
   import GitLine from "./GitLine.svelte";
-  import { label, priority } from "../lib/attention";
+  import { groupStatus, groupStatusLabel, label, priority, tabStatus } from "../lib/attention";
   import { keyName, sidebarAction } from "../lib/keys";
   import { drop, type Item, type Action, type Menu } from "../lib/drag";
   import type { Shell } from "../lib/ipc";
@@ -218,8 +218,15 @@
 
   <div role="tree" aria-label={ws.words.groupsAndTabs} class="tree" bind:this={tree}>
     {#each groups as group, gi (group.id)}
-      {@const count = group.tabs.filter(t => priority(ws.sessions.get(t.id))).length}
+      {@const counts = group.collapsed ? groupStatus(group.tabs, id => ws.sessions.get(id)) : []}
+      {@const attention = group.collapsed ? 0 : group.tabs.filter(t => priority(ws.sessions.get(t.id))).length}
+      {@const unread = group.collapsed ? group.tabs.reduce((total, tab) => total + ws.letters.unread(tab.id), 0) : 0}
+      {@const detail = ws.words.statusCounts([
+        ...counts.map(({ state, count }) => ws.words.statusCount(groupStatusLabel(state, ws.locale), count)),
+        ...(unread ? [ws.words.unclaimedMessages(unread)] : []),
+      ])}
       <div class="group row" id={"group-" + group.id} role="treeitem" aria-level="1" aria-selected="false" aria-expanded={!group.collapsed}
+        aria-label={group.collapsed ? group.name : undefined} aria-describedby={detail ? "group-status-" + group.id : undefined}
         aria-posinset={gi + 1} aria-setsize={groups.length} tabindex="0"
         class:before={target === group && !after} class:after={target === group && after}
         draggable={!ws.editing} ondragstart={e => begin(e, group)} ondragend={end}
@@ -234,14 +241,23 @@
         {:else}
           <span class="name" title={group.name}>{group.name}</span>
         {/if}
-        {#if count}<span class="count" aria-label={ws.words.attentionCount(count)}>{count}</span>{/if}
-        {#if group.collapsed}
-          {@render mailBadge(group.tabs.reduce((total, tab) => total + ws.letters.unread(tab.id), 0))}
-        {/if}
+        {#if attention}<span class="count" aria-label={ws.words.attentionCount(attention)}>{attention}</span>{/if}
+        {@render mailBadge(unread)}
         <button class="minor" title={ws.words.addToGroup} aria-label={ws.words.addToNamedGroup(group.name)}
           disabled={!ws.ready} tabindex="-1" onclick={() => ws.newTab(group)}><Icon name="plus"/></button>
         <button class="minor" aria-label={ws.words.namedGroupMenu(group.name)} title={ws.words.groupMenu} tabindex="-1"
           disabled={!ws.ready} onclick={e => context(e, group)}><Icon name="more"/></button>
+        {#if detail}<span id={"group-status-" + group.id} hidden>{detail}</span>{/if}
+        {#if counts.length}
+          <span class="group-counts" aria-hidden="true">
+            {#each counts as { state, count } (state)}
+              {@const name = groupStatusLabel(state, ws.locale)}
+              <span class="group-count" data-state={state} title={ws.words.statusCount(name, count)}>
+                <span class="mark"><Icon name={state} size={14}/></span><span class="group-count-name">{name}</span>{count.toLocaleString(ws.locale)}
+              </span>
+            {/each}
+          </span>
+        {/if}
       </div>
       {#if !group.collapsed}
         {#each group.tabs as entry, ti (entry.id)}
@@ -259,7 +275,7 @@
             onclick={e => {
               if (!ws.editing && !(e.target as Element).closest("button,input")) ws.select(entry.id, e.detail === 1);
             }}>
-            <span class="mark"><Icon name={state === "blocked" && (tab?.kind === "auth" || tab?.kind === "question") ? tab.kind : state}/></span>
+            <span class="mark"><Icon name={entry.kind ? "bell" : tabStatus(tab)}/></span>
             {#if ws.editing === entry}
               {@render rename(entry)}
             {:else}

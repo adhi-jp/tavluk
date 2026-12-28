@@ -128,6 +128,22 @@ nav .language select {
 .group { padding: 4px 8px 4px 11px; gap: 5px; margin-top: 5px; min-height: 34px; }
 .group > svg, .minor, .directory, .mark, .state, .note { color: var(--secondary); }
 .group .name { font-weight: 600; }
+.group:has(.group-counts) { flex-wrap: wrap; }
+.group:has(.group-counts) .name { min-width: 3em; }
+.group-counts { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 3px 4px; padding-left: 19px; }
+.group-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-inline: 4px;
+  border-radius: 4px;
+  background: var(--line);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.group-count:is([data-state="auth"], [data-state="question"]) .mark { color: var(--accent); }
+.group-count-name { display: none; }
+.group:focus-visible .group-count-name { display: inline; }
 .name, .directory, .note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .name, .rename { flex: 1; }
 .count {

@@ -14,6 +14,7 @@ const argumentsByFeature = {
     addToNamedGroup: ["name"],
     attentionCountOne: [],
     attentionCount: ["count"],
+    statusCount: ["state", "count"],
     nextAttentionDetail: ["name", "state"],
   },
   terminal: {

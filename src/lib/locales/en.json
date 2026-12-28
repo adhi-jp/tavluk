@@ -48,6 +48,7 @@
       "addToNamedGroup": "Add tab to {name}",
       "attentionCountOne": "1 tab needs attention",
       "attentionCount": "{count} tabs need attention",
+      "statusCount": "{state} {count}",
       "nextAttentionDetail": "Next tab needing attention · {name} ({state})"
     }
   },

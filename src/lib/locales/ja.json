@@ -48,6 +48,7 @@
       "addToNamedGroup": "{name} にタブを追加",
       "attentionCountOne": "1 件の要確認",
       "attentionCount": "{count} 件の要確認",
+      "statusCount": "{state} {count} 件",
       "nextAttentionDetail": "次の要確認タブ：{name}（{state}）"
     }
   },

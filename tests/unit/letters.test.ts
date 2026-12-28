@@ -332,7 +332,7 @@ test.each([false, true])("incoming letters leave notifications and attention unc
   expect(ipc.keepNotices).toHaveBeenCalledTimes(Number(waiting));
 });
 
-test("a collapsed group shows the unclaimed letters of its tabs beside its attention count", () => {
+test("a collapsed group shows its unclaimed letters beside its status breakdown", () => {
   vi.spyOn(ipc, "notice").mockResolvedValue();
   vi.spyOn(ipc, "keepNotices").mockResolvedValue();
   const ws = new Workspace();
@@ -357,7 +357,8 @@ test("a collapsed group shows the unclaimed letters of its tabs beside its atten
   group.collapsed = true;
   const collapsed = sidebar();
   expect(groupRow(collapsed)).toMatch(/aria-label="未取得の伝言 2 件" title="未取得の伝言 2 件"><svg.*<\/svg>2<\/span>/);
-  expect(groupRow(collapsed)).toContain('aria-label="1 件の要確認"');
+  expect(groupRow(collapsed)).toContain('class="group-count" data-state="blocked"');
+  expect(groupRow(collapsed)).not.toContain(fixture.counts.attentionLabel);
   expect(collapsed).not.toContain('id="tab-2"');
   expect(collapsed).toContain(fixture.counts.notificationsLabel);
   expect(ws.nextAttention?.id).toBe(sender.key.id);

@@ -1,0 +1,20 @@
+{
+  "names": ["検索タブ", "Build log", "端末", "Analysis", "検証", "Messages", "保留", "Result"],
+  "letters": {
+    "reply": {
+      "id": 3, "time": 120000, "from": { "tab": 2, "name": "Build log", "agent": "codex" },
+      "to": { "tab": 1, "name": "検索タブ", "agent": "claude" },
+      "text": "確認しました。 <check>", "state": "unread"
+    }
+  },
+  "expected": {
+    "en": {
+      "counts": ["Working 2", "Question 1", "Idle 1", "Unknown 1", "Exited 1", "Not started 1"],
+      "attention": "1 tab needs attention"
+    },
+    "ja": {
+      "counts": ["作業中 2 件", "質問 1 件", "待機 1 件", "不明 1 件", "終了 1 件", "未起動 1 件"],
+      "attention": "1 件の要確認"
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import type { Details, Status } from "./ipc";
+import type { Entry } from "./model";
 
 import { messages, type Locale } from "./language";
 
@@ -24,6 +25,41 @@ export function next<T>(tabs: T[], current: T | undefined, signal: (t: T) => Sig
     .filter(item => item.rank > 0)
     .sort((a, b) => b.rank - a.rank);
   return (ranked.find(item => !visited(item.tab)) ?? ranked[0])?.tab;
+}
+
+const groupStates = ["working", "blocked", "auth", "question", "done", "error",
+  "idle", "shell", "unknown", "exited", "stopped"] as const;
+type GroupState = typeof groupStates[number];
+type TabStatus = Details & { exited: boolean };
+
+export function tabStatus(tab?: TabStatus): GroupState {
+  if (!tab) return "stopped";
+  if (tab.exited) return "exited";
+  if (tab.state === "blocked" && (tab.kind === "auth" || tab.kind === "question")) return tab.kind;
+  return tab.state;
+}
+
+export function groupStatus(tabs: Entry[], find: (id: number) => TabStatus | undefined) {
+  const counts = new Map<GroupState, number>();
+  for (const tab of tabs) {
+    if (tab.kind === "notices") continue;
+    const state = tabStatus(find(tab.id));
+    counts.set(state, (counts.get(state) ?? 0) + 1);
+  }
+  return groupStates.flatMap(state => {
+    const count = counts.get(state);
+    return count ? [{ state, count }] : [];
+  });
+}
+
+export function groupStatusLabel(state: GroupState, locale: Locale) {
+  const words = messages[locale];
+  switch (state) {
+    case "stopped": return words.notStarted;
+    case "exited": return words.exited(0);
+    case "auth": case "question": return words.wait[state];
+    default: return words.state[state];
+  }
 }
 
 // A status query or an OSC report alone isn't printable output. Carry escape

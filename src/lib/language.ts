@@ -39,6 +39,8 @@ function load(locale: Locale) {
     addToNamedGroup: (name: string) => workspace("addToNamedGroup", { name }),
     attentionCount: (count: number) => count === 1
       ? workspace("attentionCountOne") : workspace("attentionCount", { count }),
+    statusCount: (state: string, count: number) => workspace("statusCount", { state, count: number(count) }),
+    statusCounts: (counts: string[]) => list(counts),
     nextAttentionDetail: (name: string, state: string) => workspace("nextAttentionDetail", { name, state }),
     withKey: (label: string, key: string) => shortcuts("withKey", { label, key }),
     wrongKey: (action: string) => shortcuts("wrongKey", { action }),
