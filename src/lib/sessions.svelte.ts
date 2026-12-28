@@ -11,6 +11,7 @@ import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
 import { bindLinks, type LinkHint } from "./links";
 import { messages, type DisplayText, type Locale } from "./language";
+import type { Profiling } from "./profiling.svelte";
 import type { Font } from "./settings";
 import { createKeymap, type Keymap } from "./keys";
 
@@ -39,6 +40,7 @@ function canPair(message: Pick<Notification, "heading" | "text">, status: Status
 }
 
 export interface Actions {
+  readonly profiling?: Profiling;
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true): void;
   focused: boolean;
   readonly noticeReceipt?: NoticeReceipt;
@@ -434,7 +436,7 @@ export class Sessions {
     await tick();
     // A retry shares the previous session's key until the page is reloaded.
     this.stream = new Stream(this.epoch, id => this.closing.has(id) ? undefined : this.get(id),
-      { poll, ack: ipc.ack }, () => this.actions.locale ?? "ja");
+      { poll, ack: ipc.ack }, () => this.actions.locale ?? "ja", this.actions.profiling);
     void this.stream.run(message => { this.streamFailure = message; });
   }
 

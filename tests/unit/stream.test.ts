@@ -1,5 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { decode, Stream } from "../../src/lib/stream";
+import { Profiling } from "../../src/lib/profiling.svelte";
+import { ipc } from "../../src/lib/ipc";
 import { messages } from "../../src/lib/language";
 import fixture from "../fixtures/stream.json";
 
@@ -20,6 +22,43 @@ function packet(batch: number, frames: [number, number[]][]) {
 }
 
 const key = { id: 300, generation: 2 };
+
+test.each([true, false])("recording %s never changes the exact acknowledged output", async enabled => {
+  vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
+  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  const now = vi.spyOn(performance, "now").mockReturnValue(20);
+  const prof = new Profiling();
+  const seen: number[] = [];
+  const deferred: (() => void)[] = [];
+  const receiver = { key, write: (_data: Uint8Array, done: () => void) => deferred.push(done), event: vi.fn(), exit: vi.fn() };
+  const channel = {
+    ack: vi.fn(async (_epoch, [total]) => { seen.push(total.bytes); }),
+    poll: vi.fn().mockResolvedValue(packet(1, [[0, [3, 4]], [0, [7]]])),
+  };
+  try {
+    vi.spyOn(ipc, "setProfiling").mockResolvedValue(9);
+    if (enabled) await prof.toggle(4);
+    const stream = new Stream(4, () => receiver, channel, () => "en", prof);
+    await stream.poll();
+    expect(seen).toEqual([]);
+    now.mockReturnValue(200);
+    deferred.shift()!();
+    await Promise.resolve();
+    if (enabled) {
+      expect(prof.timeline?.snapshot().rows).toEqual([[0, 11, 2, 0], [0, 11, 1, 0], [180, 12, 2, 180000], [180, 13, 2, 0]]);
+    } else expect(prof.timeline).toBeUndefined();
+    const previous = prof.timeline;
+    prof.stop();
+    deferred.shift()!();
+    await Promise.resolve();
+    expect(previous?.snapshot().rows ?? []).toEqual([]);
+    expect(seen).toEqual([2, 3]);
+  } finally {
+    prof.stop();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
 
 test("raw output, UTF-8 events and final exit decode in order", () => {
   const json = [...new TextEncoder().encode(fixture.event.wireJson)];

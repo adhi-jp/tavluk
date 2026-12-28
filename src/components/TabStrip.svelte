@@ -300,6 +300,9 @@
   </div>
 
   <Update {ws}/>
+  {#if ws.profiling.session}
+    <button class="recording" onclick={() => ws.openSettings("general")}>{ws.words.recording}</button>
+  {/if}
 
   <footer>
     <button class="jump" aria-label={jumpLabel} title={ws.withKey(jumpLabel, "next_attention")}

@@ -40,6 +40,11 @@
     "ReportedFolderRefused": "ローカルのフォルダーか確認できないため、開きません。信頼できる場所なら、パスを入力し直してください。",
     "folders_save_failed": "フォルダーの記録を保存できません。Tavluk を終了すると、前の選択に戻ります。空き容量と書き込み権限を確認してください。({error})"
   },
+  "profiling": {
+    "SaveProfile": "計測データを保存",
+    "ProfileSaveFailed": "計測データを保存できません。書き込みできるフォルダーで、未使用のファイル名を指定してください。",
+    "ProfileExpired": "この計測は終了しました。もう一度計測を始めてください。"
+  },
   "git": {
     "GitInterrupted": "Git の処理が中断されました",
     "GitInvalidOutput": "Git の出力を読み取れません",

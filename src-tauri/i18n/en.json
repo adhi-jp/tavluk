@@ -40,6 +40,11 @@
     "ReportedFolderRefused": "Could not confirm that this folder is local. If you trust the location, type its path.",
     "folders_save_failed": "Could not save your folder choices. After you quit Tavluk, the earlier ones apply again. Check free space and write permissions. ({error})"
   },
+  "profiling": {
+    "SaveProfile": "Save performance measurements",
+    "ProfileSaveFailed": "Could not save measurements. Choose an unused name in a writable folder.",
+    "ProfileExpired": "This recording ended. Start a new one to save measurements."
+  },
   "git": {
     "GitInterrupted": "The Git operation was interrupted.",
     "GitInvalidOutput": "Could not read Git output.",

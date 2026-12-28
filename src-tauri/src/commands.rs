@@ -1,4 +1,5 @@
 use crate::language::Text;
+use crate::profiling::{self, PROFILER, Stage};
 use crate::{
     pty::{
         Attached, Sessions,
@@ -42,6 +43,7 @@ pub async fn pty_attach(
     let data = data.inner().clone();
     blocking(move || {
         let attached = app.attach();
+        app.transport.set_profiling(attached.epoch, false)?;
         if let Some(images) = projects.images.get() {
             images.clear();
         }
@@ -623,7 +625,8 @@ pub async fn notify_tab(
 ) -> Result<NoticeReply, String> {
     let data = data.inner().clone();
     let transport = sessions.transport.clone();
-    blocking(move || {
+    let start = PROFILER.mark();
+    let result = blocking(move || {
         let resumed = notice.as_ref().and_then(|n| {
             n.resume_exit_sequence.map(|sequence| {
                 sequence == n.exit_sequence && transport.set_page_exit(epoch, sequence, false)
@@ -636,6 +639,52 @@ pub async fn notify_tab(
                 resumed,
             }),
         )
+    })
+    .await;
+    PROFILER.finish(
+        start,
+        Stage::Windows,
+        matches!(
+            &result,
+            Ok(NoticeReply::Route(None) | NoticeReply::Resync { route: None, .. })
+        ) as u64,
+    );
+    result
+}
+
+#[tauri::command]
+pub fn set_profiling(app: App<'_>, epoch: u32, enabled: bool) -> Result<u32, String> {
+    app.transport.set_profiling(epoch, enabled)
+}
+
+#[tauri::command]
+pub async fn save_profile(
+    app: AppHandle,
+    session: u32,
+    page: profiling::Page,
+) -> Result<bool, String> {
+    blocking(move || {
+        let snapshot = PROFILER
+            .snapshot(session, page)
+            .ok_or(Text::ProfileExpired.get())?;
+        let path = app
+            .dialog()
+            .file()
+            .set_title(Text::SaveProfile.get())
+            .set_file_name("tavluk-timings.json")
+            .add_filter("JSON", &["json"])
+            .blocking_save_file();
+        let Some(path) = path else { return Ok(false) };
+        if !PROFILER.current(session) {
+            return Err(Text::ProfileExpired.get().into());
+        }
+        let path = path
+            .into_path()
+            .map_err(|_| Text::ProfileSaveFailed.get())?;
+        snapshot
+            .write(&path)
+            .map_err(|_| Text::ProfileSaveFailed.get())?;
+        Ok(true)
     })
     .await
 }

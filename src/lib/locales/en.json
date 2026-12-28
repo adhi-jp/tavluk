@@ -528,6 +528,13 @@
       "confirmDiscard": "Close without saving your changes?",
       "discard": "Close without saving",
       "wrongValue": "This value cannot be used.",
+      "performance": "Performance measurements",
+      "recordPerformance": "Start measuring",
+      "clearPerformance": "Stop and clear",
+      "savePerformance": "Save measurements…",
+      "recording": "Recording performance",
+      "performanceNote": "Keep recent timings, counts and sizes for terminal output, frames, notifications and messages in memory. Text and paths are excluded. Save to a new JSON file before stopping or closing Tavluk.",
+      "performanceSaved": "Measurements saved. Recording continues.",
       "fontSample": "user@pc:~$ git status  0O 1lI",
       "wideFontSample": "漢字 かな カナ ｶﾅ ─│┌ ✓ 😀"
     },

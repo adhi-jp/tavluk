@@ -1,6 +1,7 @@
 import { ipc, type Details, type Key, type Total } from "./ipc";
 
 import { isLocalizedText, messages, type DisplayText, type Locale, type LocalizedText } from "./language";
+import { stage, type Profiling } from "./profiling.svelte";
 
 const HEADER = 13;
 const RETRY_MS = 100;
@@ -64,6 +65,7 @@ export class Stream {
     private readonly receiver: (id: number) => Receiver | undefined,
     private readonly channel: Pick<typeof ipc, "poll" | "ack"> = ipc,
     private readonly locale: () => Locale = () => "ja",
+    private readonly profiling?: Profiling,
   ) {}
 
   forget(id: number) {
@@ -105,13 +107,21 @@ export class Stream {
       else if (frame.kind === "event") tab.event(frame.value);
       else {
         const length = frame.bytes.byteLength;
+        const trace = this.profiling?.timeline;
+        const started = trace && performance.now();
+        trace?.record(stage.output, length);
         tab.write(frame.bytes, () => {
           if (this.stopped || this.receiver(key.id) !== tab) return;
           const bytes = (this.totals.get(key.id)?.bytes ?? 0) + length;
           const total = { key, bytes };
           this.totals.set(key.id, total);
           // A lost acknowledgement is repeated with the next poll.
-          void this.channel.ack(this.epoch, [total]).catch(() => {});
+          const sent = this.channel.ack(this.epoch, [total]);
+          if (trace) {
+            trace.record(stage.write, length, started);
+            const at = performance.now();
+            void sent.then(() => trace.record(stage.ack, length, at), () => trace.record(stage.ack, 0, at));
+          } else void sent.catch(() => {});
         });
       }
     }

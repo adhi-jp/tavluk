@@ -2,6 +2,7 @@ mod desk;
 
 pub use desk::{Place, RetainedIds, Setting};
 
+use crate::profiling::{PROFILER, Stage};
 use crate::{
     language::{Locale, LocalizedText, fixed::desk as wording},
     pty::transport::Key,
@@ -702,6 +703,7 @@ impl Service {
                     self.change(|room, now| room.desk.unwritten(wake.id, now));
                     break;
                 }
+                PROFILER.record(Stage::Signal, 1);
                 if hook {
                     break;
                 }
@@ -743,7 +745,12 @@ impl Service {
                     let caller = caller(request, started, link)?;
                     // Even a malformed tool call can identify who is working in the tab.
                     let tool = tool(request).unwrap_or_else(Tool::Invalid);
-                    room.desk.call_with_client(token, caller, tool, client, now)
+                    let send = matches!(tool, Tool::Send { .. });
+                    let reply = room.desk.call_with_client(token, caller, tool, client, now);
+                    if send && matches!(reply, Ok(Reply::Result(_))) {
+                        PROFILER.record(Stage::Accepted, 1);
+                    }
+                    reply
                 }
             };
             let pending = room.wakes.len();
@@ -767,6 +774,9 @@ impl Service {
                 }
                 Reply::Read(id, result) => {
                     drop(room);
+                    let count = result["messages"].as_array().map_or(0, Vec::len) as u64;
+                    let start = PROFILER.mark();
+                    PROFILER.record(Stage::Read, count);
                     // Even if messages are switched off during the write, only
                     // this pipe can acknowledge the result already sent to it.
                     let got = write(pipe, json!({"result":result}))
@@ -776,6 +786,7 @@ impl Service {
                     self.change(|room, now| {
                         if got {
                             room.desk.settle(id);
+                            PROFILER.finish(start, Stage::Receipt, count);
                         } else {
                             room.desk.undo(id, now);
                         }

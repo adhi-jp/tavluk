@@ -528,6 +528,13 @@
       "confirmDiscard": "変更を保存せずに閉じますか？",
       "discard": "保存せずに閉じる",
       "wrongValue": "この値は使えません。",
+      "performance": "パフォーマンス計測",
+      "recordPerformance": "計測を開始",
+      "clearPerformance": "停止して消去",
+      "savePerformance": "計測データを保存…",
+      "recording": "パフォーマンスを計測中",
+      "performanceNote": "端末出力・画面更新・通知・伝言の直近の処理時間、件数、サイズをメモリに記録します。本文やパスは含みません。残すには計測を停止する前か Tavluk の終了前に、新しい JSON ファイルに保存してください。",
+      "performanceSaved": "保存しました。計測は続いています。",
       "fontSample": "user@pc:~$ git status  0O 1lI",
       "wideFontSample": "漢字 かな カナ ｶﾅ ─│┌ ✓ 😀"
     },

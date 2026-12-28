@@ -55,6 +55,11 @@ define_messages! {
             PickFolder,
             ReportedFolderRefused,
         }
+        profiling {
+            SaveProfile,
+            ProfileSaveFailed,
+            ProfileExpired,
+        }
         git {
             GitInvalidOutput,
             GitOutputInterrupted,

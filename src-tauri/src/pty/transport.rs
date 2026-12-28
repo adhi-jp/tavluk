@@ -1,4 +1,5 @@
 use crate::language::Text;
+use crate::profiling::{Mark, PROFILER, Stage};
 use crate::{
     osc::{Event, PrivateModes},
     status::Details,
@@ -66,6 +67,8 @@ struct Lane {
     sent: u64,
     ack: u64,
     paused: bool,
+    // First unacknowledged sample in this lane. No lane ID leaves the transport.
+    probe: Option<(u64, Mark)>,
 }
 
 impl Lane {
@@ -101,6 +104,10 @@ impl Lane {
                 let n = data.len().min(room).min(output_limit);
                 self.sent += n as u64;
                 self.queued -= n as u64;
+                if self.probe.is_none() {
+                    self.probe = PROFILER.mark().map(|at| (self.sent, at));
+                }
+                PROFILER.record(Stage::Dispatch, n as u64);
                 let bytes = data.drain(..n).collect::<Vec<_>>();
                 self.modes.feed(&bytes);
                 (OUTPUT, bytes)
@@ -190,6 +197,12 @@ impl Inner {
                 && t.bytes <= lane.sent
             {
                 lane.ack = lane.ack.max(t.bytes);
+                if let Some((through, start)) = lane.probe
+                    && lane.ack >= through
+                {
+                    lane.probe = None;
+                    PROFILER.finish(Some(start), Stage::Ack, lane.sent - lane.ack);
+                }
                 lane.pressure();
             }
         }
@@ -251,6 +264,15 @@ pub struct Transport {
 }
 
 impl Transport {
+    pub fn set_profiling(&self, epoch: u32, enabled: bool) -> Result<u32, String> {
+        let mut inner = self.inner.lock().unwrap();
+        inner.check(epoch)?;
+        for lane in inner.lanes.values_mut() {
+            lane.probe = None;
+        }
+        Ok(PROFILER.start(enabled))
+    }
+
     pub fn attach(&self) -> (u32, BTreeMap<u32, Screen>) {
         let mut inner = self.inner.lock().unwrap();
         inner.epoch += 1;
@@ -266,6 +288,7 @@ impl Transport {
             .map(|(&id, l)| {
                 l.sent = 0;
                 l.ack = 0;
+                l.probe = None;
                 l.pressure();
                 (
                     id,
@@ -379,12 +402,15 @@ impl Transport {
         }
         l.output(&data[start..]);
         l.pressure();
+        PROFILER.record(Stage::Queue, l.queued + l.sent - l.ack);
+        let paused = if l.paused { PROFILER.mark() } else { None };
         if wake {
             self.changed.notify_all();
         }
         while inner.lane(key).is_some_and(|l| l.paused) {
             inner = self.changed.wait(inner).unwrap();
         }
+        PROFILER.finish(paused, Stage::Pressure, 1);
     }
 
     pub(super) fn exit(&self, key: Key, state: Option<Details>, code: u32) {

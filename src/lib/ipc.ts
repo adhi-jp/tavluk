@@ -1,4 +1,5 @@
 import type { DisplayText, Language, LanguagePreference } from "./language";
+import type { MeasurementPage } from "./profiling.svelte";
 import type { Layout, Profile } from "./model";
 import type { Letter } from "./letters.svelte";
 import type { Notice } from "./notices.svelte";
@@ -87,6 +88,8 @@ export const ipc = {
   recentFolders: () => invoke<Profile[]>("recent_folders"),
   letters: (known: number[]) => invoke<{ on: boolean; list: LetterRow[] }>("letters", { known }),
   keepNotices: (epoch: number, list: Notice[]) => invoke<void>("keep_notices", { epoch, list }),
+  setProfiling: (epoch: number, enabled: boolean) => invoke<number>("set_profiling", { epoch, enabled }),
+  saveProfile: (session: number, page: MeasurementPage) => invoke<boolean>("save_profile", { session, page }),
   writeNotice: (answer: string) => invoke<string | null>("write_notice", { answer }),
   notice: (id: number, notice: Toast | null, context: {
     epoch: number; exitSequence?: number; group?: ToastGroup; owner?: Omit<ToastOwner, "id">; agentText?: boolean;

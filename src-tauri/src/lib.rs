@@ -17,6 +17,7 @@ mod open;
 mod osc;
 pub mod paths;
 mod preview;
+mod profiling;
 pub mod pty;
 pub mod settings;
 pub mod settings_edit;
@@ -363,6 +364,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::pty_attach,
+            commands::set_profiling,
+            commands::save_profile,
             commands::pty_start,
             commands::pty_input,
             commands::pty_resize,

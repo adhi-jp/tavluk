@@ -99,6 +99,22 @@
     {#if form.section === "general"}
       <SettingsFonts {form} {words} key="app.font_families" note={words.appFontNote}/>
       {@render toggle("update.auto")}
+      <div class="field">
+        <h3>{ws.profiling.session ? words.recording : words.performance}</h3>
+        <p class="hint" id="profiling-note">{words.performanceNote}</p>
+        <div class="performance-controls">
+          <button type="button" id="toggle-profiling" aria-describedby="profiling-note" disabled={ws.profiling.busy}
+            onclick={() => ws.profiling.toggle(ws.sessions.epoch)}>
+            {ws.profiling.session ? words.clearPerformance : words.recordPerformance}
+          </button>
+          {#if ws.profiling.session}
+            <button type="button" id="save-measurements" disabled={ws.profiling.busy}
+              onclick={() => ws.profiling.save()}>{words.savePerformance}</button>
+          {/if}
+        </div>
+        {#if ws.profiling.error}<p class="problem" role="alert">{ws.profiling.error}</p>
+        {:else if ws.profiling.saved}<p role="status">{words.performanceSaved}</p>{/if}
+      </div>
     {:else if form.section === "terminal"}
       <div class="sample" aria-hidden="true" style:font-family={fontFamily(form.list("terminal.font_families"))}
         style:font-size={form.number("terminal.font_size") + "px"}>

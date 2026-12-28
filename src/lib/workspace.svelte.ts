@@ -6,6 +6,7 @@ import { Letters, type Letter, type LetterSide } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { NoticeSound } from "./notice-sound";
 import { isQuestion, tidy } from "./notice-text";
+import { Profiling, stage } from "./profiling.svelte";
 import { classifyTarget, isCommitToken } from "./links";
 import { Previews } from "./preview.svelte";
 import { Search } from "./search.svelte";
@@ -82,6 +83,7 @@ export class Workspace implements Actions {
   size = $state<number>();
   font = $derived({ ...this.settings.terminal, font_size: this.size ?? this.settings.terminal.font_size });
   sessions = new Sessions(this);
+  profiling = new Profiling();
   notices = new Notices();
   private noticeSound = new NoticeSound();
   tabs = $derived(entries(this.layout));
@@ -461,6 +463,7 @@ export class Workspace implements Actions {
     clearInterval(this.gitInterval);
     this.letters.stop();
     this.clearCommit();
+    this.profiling.stop();
     this.notices.clearCards();
     this.noticeSound.stop();
     this.search.close();
@@ -678,6 +681,8 @@ export class Workspace implements Actions {
   }
 
   notify(tab: Tab, notice: Notification) {
+    const trace = this.profiling.timeline;
+    const start = trace && performance.now();
     const entry = this.tabs.find(t => t.id === tab.key.id);
     if (!entry) return;
     const { state, status, kind, heading } = notice;
@@ -687,6 +692,7 @@ export class Workspace implements Actions {
       tab: entry.id, generation: tab.key.generation, name: entry.name, label: notice.label,
       text: text ?? "", unread, state, status, kind, heading,
     });
+    trace?.record(stage.notice, 1, start);
     if (state) {
       if (tab.stateNotice !== "pending") return;
       tab.stateNotice = unread ? added.id : undefined;

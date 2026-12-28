@@ -565,6 +565,9 @@ main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-ma
 .settings :is(.hint, .missing, .summary, .built-in) { color: var(--secondary); font-size: 12px; }
 .settings .path { margin-top: 0; }
 .settings .path button { flex: none; }
+.settings .performance-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.recording { color: var(--working); font-size: 12px; }
+.recording::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .settings fieldset > h3 { margin-bottom: -8px; }
 .settings .switch ~ p { margin-left: 21px; }
 .settings .number { width: 130px; }
