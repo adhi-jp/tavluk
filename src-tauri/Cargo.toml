@@ -1,13 +1,13 @@
 [package]
 name = "tavluk"
-version = "0.2.0"
+version = "0.3.0"
 description = "Agent terminal for Windows"
 edition = "2024"
 publish = false
 default-run = "tavluk"
 
 [package.metadata.update]
-important_below = "0.0.0"
+important_below = "0.3.0"
 
 [lib]
 name = "tavluk_lib"
