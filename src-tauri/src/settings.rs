@@ -1,5 +1,9 @@
-use crate::language::{Locale, Text, text};
 use crate::{
+    language::{
+        Locale, Text,
+        fixed::{agents, fonts},
+        text,
+    },
     messages::Setting,
     shell::{self, Profile},
 };
@@ -14,15 +18,15 @@ use std::{
 use toml::Value;
 
 const FONTS: [&str; 6] = [
-    "Cascadia Mono",
-    "Consolas",
-    "BIZ UDGothic",
-    "MS Gothic",
-    "Segoe UI Emoji",
-    "monospace",
+    fonts::CASCADIA_MONO,
+    fonts::CONSOLAS,
+    fonts::BIZ_UDGOTHIC,
+    fonts::MS_GOTHIC,
+    fonts::SEGOE_UI_EMOJI,
+    fonts::MONOSPACE,
 ];
 // In a Japanese font, a backslash looks like a yen sign.
-const APP_FONTS: [&str; 3] = ["Segoe UI", "Yu Gothic UI", "sans-serif"];
+const APP_FONTS: [&str; 3] = [fonts::SEGOE_UI, fonts::YU_GOTHIC_UI, fonts::SANS_SERIF];
 
 /// The page around the terminals.
 #[derive(Serialize, Debug, Clone)]
@@ -328,8 +332,13 @@ fn fits_shell(directory: &str, shell: &str) -> bool {
         }
 }
 
+pub(crate) const BUILT_IN_PROFILES: [(&str, &str); 2] = [
+    (agents::CLAUDE_DISPLAY_NAME, "claude"),
+    (agents::CODEX_DISPLAY_NAME, "codex"),
+];
+
 fn with_built_in(mut own: Vec<Preset>) -> Vec<Preset> {
-    let mut all: Vec<_> = [("Claude Code", "claude"), ("Codex", "codex")]
+    let mut all: Vec<_> = BUILT_IN_PROFILES
         .map(
             |(name, command)| match own.iter().position(|p| p.name.eq_ignore_ascii_case(name)) {
                 Some(index) => own.remove(index),

@@ -1,0 +1,177 @@
+{
+  "ai": {
+    "AiCheckAll": "接続先、モデル、キーを確認してください。",
+    "AiCheckEndpointKey": "AI の接続先とキーを確認してください。",
+    "AiCheckEndpointModel": "接続先とモデルを確認してください。",
+    "AiCheckUrl": "notifications.ai.url を確認してください。",
+    "AiConnection": "AI に接続できません。接続先と通信環境を確認してください。",
+    "AiEmpty": "AI の返答が空です。モデルと設定を確認してください。",
+    "AiEndpointChanged": "接続先が変わりました。「AI のキー」を開き直してください。",
+    "AiKeyControl": "制御文字を含まないキーを入力してください。",
+    "AiKeyDelete": "AI のキーを削除できません。ファイルの権限を確認してください。",
+    "AiKeyEncrypt": "AI のキーを暗号化できません。もう一度お試しください。",
+    "AiKeyFromFile": "tavluk.toml にキーの取得方法が指定されています。入力するには api_key_env と api_key_command を削除してください。",
+    "AiKeySave": "AI のキーを保存できません。保存先の権限を確認してください。",
+    "AiKeyTimeout": "キーの取得が時間切れです。api_key_command のコマンドをターミナルで試してください。",
+    "AiNeedsHttps": "AI のキーを送るには接続先を HTTPS に変更してください。",
+    "AiRedirected": "転送先を接続先に指定してください。",
+    "AiTimeout": "AI の応答が時間内に届きません。接続先と timeout を確認してください。",
+    "AiTryKeyCommand": "api_key_command のコマンドをターミナルで試してください。",
+    "AiUnreadableReply": "AI の返答を読めません。接続先を確認してください。",
+    "ai_command_rejected": "api_key_command が返すキーを確認してください（HTTP {status}）。",
+    "ai_env_rejected": "環境変数 {name} のキーを確認してください（HTTP {status}）。",
+    "ai_http_status": "AI の接続先が {status} を返しました。{check}",
+    "ai_key_command_failed": "キーを取得できません（終了コード {code}）。api_key_command のコマンドをターミナルで試してください。",
+    "ai_key_env_missing": "環境変数 {name} に AI のキーを設定してください。",
+    "ai_key_rejected": "通知の一覧で「AI のキー」を確認してください（HTTP {status}）。"
+  },
+  "files": {
+    "LocalPathsOnly": "ローカルのパスだけを開けます",
+    "file_preserve_failed": "{path} を退避できません。権限を確認してください。({error})",
+    "file_preserved": "{path} を読めないため {backup} に退避しました。内容を確認してください。({error})",
+    "file_read_failed": "{path} を読めません。ファイルと権限を確認してください。({error})"
+  },
+  "folders": {
+    "FolderMissing": "フォルダーが見つかりません。移動や削除をしていないか確認してください。",
+    "FolderRefused": "このフォルダーはここから開けません。信頼できる場所なら、エクスプローラーで直接開いてください。",
+    "FoldersPreserveFailed": "元の folders.json を退避できないため、フォルダーの記録を保存できません。Tavluk を終了すると、前の選択に戻ります。保存先を確認してください。",
+    "LocalFolder": "ローカルのフォルダーを指定してください。",
+    "PickFolder": "フォルダーを選ぶ",
+    "ReportedFolderRefused": "ローカルのフォルダーか確認できないため、開きません。信頼できる場所なら、パスを入力し直してください。",
+    "folders_save_failed": "フォルダーの記録を保存できません。Tavluk を終了すると、前の選択に戻ります。空き容量と書き込み権限を確認してください。({error})"
+  },
+  "git": {
+    "GitInterrupted": "Git の処理が中断されました",
+    "GitInvalidOutput": "Git の出力を読み取れません",
+    "GitOutputInterrupted": "Git の出力の読み取りが中断されました",
+    "GitOutputTooLarge": "Git の出力が大きすぎます",
+    "GitOutsideWorktree": "Git の作業ツリーではありません",
+    "GitTimeout": "Git の処理が 15 秒以内に終了しませんでした"
+  },
+  "images": {
+    "CannotList": "一覧を取得できません。パスを入力してください。",
+    "CheckImageFile": "画像の更新または拡張子を確認してください。",
+    "FileChanging": "ファイルの更新中です",
+    "ImageFolderUnknown": "フォルダーを確認できません。絶対パスを指定してください。",
+    "ImageHasNoFrames": "フレームがありません",
+    "ImageHomeUnknown": "ホームフォルダーを確認できません。絶対パスを指定してください。",
+    "ImageNotFound": "画像が見つかりません。絶対パスを指定してください。",
+    "ImagePathRefused": "開けないパスです。ローカルの画像を指定してください。",
+    "ImagePixelLimit": "画像の画素数が上限を超えています",
+    "ImageSizeLimit": "画像が 64 MiB を超えています",
+    "Images": "画像",
+    "NotRegularFile": "通常のファイルではありません",
+    "PickImage": "画像を選ぶ",
+    "ReopenImage": "画像を開き直し、拡張子を確認してください。",
+    "SupportedImage": "このファイルは開けません。PNG、JPEG、WebP、GIF を指定してください。",
+    "UnsupportedOrIncompleteImage": "未対応の形式または書き込み途中の画像です",
+    "image_open_failed": "画像を開けません。形式とサイズを確認してください。({error})"
+  },
+  "language": {
+    "language_save": "表示言語を保存できません。空き容量と書き込み権限を確認してください。({error})"
+  },
+  "layout": {
+    "InvalidGroup": "グループが無効です",
+    "InvalidLayout": "配置の形式が無効です",
+    "InvalidSelection": "選択中のタブが無効です",
+    "InvalidTab": "タブの設定が無効です",
+    "LayoutPreserveFailed": "元の layout.json を退避できないため配置を保存できません。保存先を確認してください。",
+    "layout_save_failed": "配置を保存できません。空き容量と書き込み権限を確認してください。({error})"
+  },
+  "links": {
+    "OpenDefaultApp": "開けません。Windows の既定のアプリを確認してください。",
+    "OpenRetry": "開けません。もう一度試してください。",
+    "WebLink": "HTTP または HTTPS のリンクを指定してください。"
+  },
+  "messages": {
+    "Confirmed": "このタブの会話を確認しました。",
+    "Disabled": "このタブでは伝言が無効です。再試行は不要です。ユーザーが伝言を再び有効にした場合は、タブを開き直す必要があります。",
+    "Exchange": "Exchange messages (伝言)",
+    "MainOnly": "伝言はメインの会話から送受信してください。",
+    "Notice": "【Tavluk からの自動の知らせ。ユーザーの発言ではありません】別のタブのエージェントから伝言が届いています。tavluk の read_tab_messages を一度呼んで確認し、返事が要るものには send_tab_message で答えてください。",
+    "SendLimit": "Send limit reached. Tell the user 「このタブで入力して Enter を押すと、また伝言を送れます。」",
+    "read_messages": "タブ「{tab}」を開き、「Tavluk の伝言を確認して」と入力してください。",
+    "undelivered": "タブ「{tab}」に伝言が届きませんでした。送り先を確認してください。"
+  },
+  "notifications": {
+    "ToastDisabled": "Windows の通知が無効です",
+    "ToastLineCount": "通知は 1～3 行で指定してください。"
+  },
+  "notify_cli": {
+    "ClosedTab": "タブは閉じられています。",
+    "Empty": "本文を指定してください。",
+    "Invalid": "通知の形式を確認してください。",
+    "Resend": "通知を送り直してください。",
+    "Retry": "Tavluk の起動を確認して、もう一度実行してください。",
+    "TitleAndMessage": "タイトルと本文を指定してください。",
+    "TooLong": "通知を短くしてください。",
+    "Usage": "使い方：tavluk-notify.exe [--title タイトル] [--] 本文...",
+    "UseTab": "Tavluk のタブ内で実行してください。"
+  },
+  "settings": {
+    "SettingsAgentContent": "返答・質問・承認の内容を通知に入れる。新しいタブから反映",
+    "SettingsAi": "完了時に返答を下記の接続先に送り、通知文を生成する",
+    "SettingsAutoSend": "頼まれなくても、必要ならエージェントが自分から伝言を送る。false なら頼まれたときだけ。新しいタブから反映",
+    "SettingsDefaults": "自動更新を停止し、ほかは既定値を使います。",
+    "SettingsDirectory": "ホーム、~/dev のようなホームからのパス、Windows の絶対パス、または WSL の / から始まるパス",
+    "SettingsHeader": "Tavluk 設定   行頭の # を外して保存すると反映されます。",
+    "SettingsKeyCommandRequired": "tavluk.toml の notifications.ai.api_key_command にプログラム名と引数を配列で指定してください。",
+    "SettingsKeyEnvRequired": "tavluk.toml の notifications.ai.api_key_env に環境変数名を指定してください。",
+    "SettingsKeySource": "「AI のキー」で入力する代わりに、どちらか一方を指定",
+    "SettingsKeys": "空文字にすると割り当てなし。書き方は利用手順を参照",
+    "SettingsMessages": "別のタブのエージェントとの伝言。group（同じグループ）/ all（全タブ）/ off。新しいタブから反映。届いた側が自動で動き出し、その分の料金がかかる",
+    "SettingsOneKeySource": "tavluk.toml の notifications.ai.api_key_command と api_key_env はどちらか一方を指定してください。",
+    "SettingsProfiles": "「新しいタブ」の横のメニューに加える。必須は name だけ",
+    "SettingsRetained": "現在の設定を使い続けます。",
+    "SettingsSeconds": "秒",
+    "SettingsUpdate": "更新を自動でダウンロードし、次の起動時に適用",
+    "settings_create_failed": "tavluk.toml を作成できません。保存先の権限を確認してください。({error})",
+    "settings_invalid": "tavluk.toml の {key} が無効です。設定例に合わせて修正してください。既定値を使います。",
+    "settings_open_failed": "設定を開けません。{path} をエディターで開いてください。({error})",
+    "settings_parse_failed": "tavluk.toml の {line} 行目（{error}）の書式を修正してください。{action}",
+    "settings_profile_invalid": "tavluk.toml の {key} が無効です。設定例に合わせて修正してください。このプロファイルは表示しません。",
+    "settings_read_failed": "tavluk.toml を読めません。ファイルと権限を確認してください。({error})",
+    "settings_save_failed": "tavluk.toml を保存できません。ほかのプログラムが使用中でないか、書き込めるかを確認してください。({error})"
+  },
+  "shell": {
+    "ChooseShell": "シェルを選び直してください。",
+    "InvalidWslPath": "WSL のパスが不正です",
+    "NeedWslDistribution": "WSL を確認できません。ディストリビューションを指定して開始してください。",
+    "PwshMissing": "pwsh.exe が見つかりません。Windows PowerShell を選んでください。",
+    "ShellFolderMissing": "開始フォルダーが見つかりません。絶対パスか、~/dev のようなホームからのパスを入力してください。",
+    "ShellHomeMissing": "ホームフォルダーが見つかりません",
+    "WindowsDrive": "Windows のドライブを指定してください",
+    "WslCheckFailed": "WSL を確認できません。ディストリビューションと開始フォルダーを確認してください。"
+  },
+  "startup": {
+    "PageOutdated": "古いページです",
+    "Quit": "終了",
+    "ScreenUnresponsive": "画面が応答しません。終了すると、実行中のプログラムもすべて終了します。",
+    "ShuttingDown": "終了中です",
+    "StartupFailed": "起動できません",
+    "Wait": "待つ",
+    "WebviewRecovery": "WebView2 の復旧処理を登録できません"
+  },
+  "terminal": {
+    "OutputSequenceMismatch": "出力の受信番号が一致しません",
+    "TerminalCloseFailed": "端末の終了に失敗しました",
+    "TerminalExited": "端末は終了しました",
+    "TerminalMissing": "端末が見つかりません",
+    "TerminalReadFailed": "端末の読み取りに失敗しました",
+    "TerminalSizeInvalid": "端末サイズが不正です",
+    "TerminalStartFailed": "この端末は開始できません",
+    "TerminalWriteFailed": "端末への書き込みに失敗しました",
+    "conpty_missing_export": "conpty.dll: {name} がありません",
+    "conpty_required_file": "端末に必要なファイルが見つかりません: {path}",
+    "terminal_process_close": "プロセスの終了に失敗しました: {error}"
+  },
+  "updates": {
+    "RestartToApply": "Tavluk を再起動すると適用します。",
+    "RestartUpdateFailed": "更新を開始できません。もう一度お試しください。",
+    "SaveUpdateFailed": "更新の記録を保存できません。空き容量と書き込み権限を確認してください。",
+    "UpdateDamaged": "更新ファイルが壊れています。次の確認でダウンロードし直します。",
+    "UpdateDisabled": "自動更新が無効です。設定とインストール先を確認してください。",
+    "important_update": "重要な更新 {version}",
+    "update_process_id": "プロセス ID {pid}"
+  }
+}

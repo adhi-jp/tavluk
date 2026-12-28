@@ -1,5 +1,5 @@
 use crate::folders::Store;
-use crate::language::Text;
+use crate::language::{Text, fixed::git as git_text};
 use crate::paths::{Environment, LocalFiles};
 use serde::Serialize;
 use std::{
@@ -400,9 +400,9 @@ fn git_status(
     if output.timed_out {
         Err(timeout())
     } else if !output.status.success() {
-        if output.stderr.contains("not a git repository")
-            || output.stderr.contains("cannot use bare repository")
-            || output.stderr.contains("must be run in a work tree")
+        if output.stderr.contains(git_text::NOT_A_REPOSITORY)
+            || output.stderr.contains(git_text::BARE_REPOSITORY)
+            || output.stderr.contains(git_text::WORK_TREE_REQUIRED)
         {
             Err(no_repository())
         } else {

@@ -215,7 +215,7 @@ pub fn in_use(dir: &Path) -> io::Result<Vec<String>> {
                 let name = String::from_utf16_lossy(&info.strAppName);
                 let name = name.trim_end_matches('\0');
                 if name.is_empty() {
-                    format!("PID {pid}")
+                    text::update_process_id(Locale::current(), pid)
                 } else {
                     name.to_owned()
                 }

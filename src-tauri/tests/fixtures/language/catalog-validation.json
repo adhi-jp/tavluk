@@ -1,0 +1,73 @@
+{
+  "invalid": [
+    {
+      "group": "messages",
+      "key": "read_messages",
+      "expected": "ja/messages/read_messages [missing]"
+    },
+    {
+      "group": "messages",
+      "key": "unexpected",
+      "value": "余分な項目",
+      "expected": "ja/messages/unexpected [extra]"
+    },
+    {
+      "group": "messages",
+      "key": "read_messages",
+      "value": "　 \n",
+      "expected": "ja/messages/read_messages [blank]"
+    },
+    {
+      "group": "messages",
+      "key": "read_messages",
+      "value": "タブ「{name}」を開いてください。",
+      "expected": "ja/messages/read_messages [arguments] expected {\"tab\"}, found {\"name\"}"
+    },
+    {
+      "group": "messages",
+      "key": "SendLimit",
+      "value": "タブ「{tab}」を開いてください。",
+      "expected": "ja/messages/SendLimit [arguments] expected {}, found {\"tab\"}"
+    },
+    {
+      "group": "messages",
+      "key": "read_messages",
+      "value": "タブ「{tab:?}」を開いてください。",
+      "expected": "ja/messages/read_messages [placeholder]"
+    },
+    {
+      "group": "messages",
+      "key": "read_messages",
+      "value": "タブ「{tab」を開いてください。",
+      "expected": "ja/messages/read_messages [brace]"
+    },
+    {
+      "group": "messages",
+      "key": "read_messages",
+      "value": "タブ「{tab}」を開いてください。 }",
+      "expected": "ja/messages/read_messages [brace]"
+    }
+  ],
+  "duplicate_name": "messages",
+  "duplicate_error_fragment": "ja [json] duplicate key \"messages\"",
+  "escaped": [
+    {
+      "group": "messages",
+      "key": "SendLimit",
+      "value": "制限の表示 {{上限}}",
+      "generated": "(Self::SendLimit, Locale::Ja) => \"制限の表示 {上限}\","
+    },
+    {
+      "group": "messages",
+      "key": "read_messages",
+      "value": "タブ {{{tab}}} を開いてください。",
+      "generated": "Locale::Ja => format!(\"タブ {{{tab}}} を開いてください。\"),"
+    },
+    {
+      "group": "files",
+      "key": "file_preserved",
+      "value": "退避先 {backup}（元のファイル {path}、詳細 {error}）",
+      "generated": "Locale::Ja => format!(\"退避先 {backup}（元のファイル {path}、詳細 {error}）\"),"
+    }
+  ]
+}

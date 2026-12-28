@@ -1,0 +1,177 @@
+{
+  "ai": {
+    "AiCheckAll": "Check the endpoint, model, and key.",
+    "AiCheckEndpointKey": "Check the AI endpoint and key.",
+    "AiCheckEndpointModel": "Check the endpoint and model.",
+    "AiCheckUrl": "Check notifications.ai.url.",
+    "AiConnection": "Could not connect to the AI service. Check the endpoint and your connection.",
+    "AiEmpty": "The AI returned an empty reply. Check the model and settings.",
+    "AiEndpointChanged": "The endpoint changed. Close and reopen AI key.",
+    "AiKeyControl": "Enter a key without control characters.",
+    "AiKeyDelete": "Could not delete the AI key. Check the file permissions.",
+    "AiKeyEncrypt": "Could not encrypt the AI key. Try again.",
+    "AiKeyFromFile": "tavluk.toml says where the key comes from. Remove api_key_env and api_key_command to enter a key.",
+    "AiKeySave": "Could not save the AI key. Check write permissions for the destination.",
+    "AiKeyTimeout": "Getting the key timed out. Try running api_key_command in a terminal.",
+    "AiNeedsHttps": "Use an HTTPS endpoint to send an AI key.",
+    "AiRedirected": "Set the endpoint to the redirect destination.",
+    "AiTimeout": "The AI service timed out. Check the endpoint and the timeout setting.",
+    "AiTryKeyCommand": "Try running api_key_command in a terminal.",
+    "AiUnreadableReply": "Could not read the AI reply. Check the endpoint.",
+    "ai_command_rejected": "Check the key returned by api_key_command (HTTP {status}).",
+    "ai_env_rejected": "Check the key in the {name} environment variable (HTTP {status}).",
+    "ai_http_status": "The AI endpoint returned HTTP {status}. {check}",
+    "ai_key_command_failed": "Could not get the key (exit code {code}). Try running api_key_command in a terminal.",
+    "ai_key_env_missing": "Set the AI key in the {name} environment variable.",
+    "ai_key_rejected": "Check AI key in the notifications list (HTTP {status})."
+  },
+  "files": {
+    "LocalPathsOnly": "Use a local path.",
+    "file_preserve_failed": "Could not back up {path}. Check its permissions. ({error})",
+    "file_preserved": "Could not read {path}. Check the backup at {backup}. ({error})",
+    "file_read_failed": "Could not read {path}. Check the file and its permissions. ({error})"
+  },
+  "folders": {
+    "FolderMissing": "Could not find the folder. Check whether it was moved or deleted.",
+    "FolderRefused": "Tavluk cannot open this folder. If you trust the location, open it directly in File Explorer.",
+    "FoldersPreserveFailed": "Could not back up folders.json before saving your folder choices. After you quit Tavluk, the earlier ones apply again. Check the destination.",
+    "LocalFolder": "Choose a local folder.",
+    "PickFolder": "Choose a folder",
+    "ReportedFolderRefused": "Could not confirm that this folder is local. If you trust the location, type its path.",
+    "folders_save_failed": "Could not save your folder choices. After you quit Tavluk, the earlier ones apply again. Check free space and write permissions. ({error})"
+  },
+  "git": {
+    "GitInterrupted": "The Git operation was interrupted.",
+    "GitInvalidOutput": "Could not read Git output.",
+    "GitOutputInterrupted": "Reading Git output was interrupted.",
+    "GitOutputTooLarge": "Git output is too large.",
+    "GitOutsideWorktree": "This folder is outside a Git working tree.",
+    "GitTimeout": "Git did not finish within 15 seconds."
+  },
+  "images": {
+    "CannotList": "Could not list the files. Enter a path.",
+    "CheckImageFile": "Check whether the image has changed and verify its file extension.",
+    "FileChanging": "The file is being updated.",
+    "ImageFolderUnknown": "Could not find the folder. Enter an absolute path.",
+    "ImageHasNoFrames": "The image has no frames.",
+    "ImageHomeUnknown": "Could not find the home folder. Enter an absolute path.",
+    "ImageNotFound": "Could not find the image. Enter an absolute path.",
+    "ImagePathRefused": "Could not open this path. Choose a local image.",
+    "ImagePixelLimit": "The image exceeds the pixel limit.",
+    "ImageSizeLimit": "The image exceeds 64 MiB.",
+    "Images": "Images",
+    "NotRegularFile": "This path does not refer to a regular file.",
+    "PickImage": "Choose an image",
+    "ReopenImage": "Reopen the image and check its file extension.",
+    "SupportedImage": "Could not open this file. Choose a PNG, JPEG, WebP, or GIF image.",
+    "UnsupportedOrIncompleteImage": "The image is in an unsupported format or is still being written.",
+    "image_open_failed": "Could not open the image. Check the format and size. ({error})"
+  },
+  "language": {
+    "language_save": "Could not save the display language. Check free space and write permissions. ({error})"
+  },
+  "layout": {
+    "InvalidGroup": "The group is invalid.",
+    "InvalidLayout": "The layout format is invalid.",
+    "InvalidSelection": "The selected tab is invalid.",
+    "InvalidTab": "The tab settings are invalid.",
+    "LayoutPreserveFailed": "Could not back up layout.json before saving the layout. Check the destination.",
+    "layout_save_failed": "Could not save the layout. Check free space and write permissions. ({error})"
+  },
+  "links": {
+    "OpenDefaultApp": "Could not open this item. Check your default apps in Windows.",
+    "OpenRetry": "Could not open this item. Try again.",
+    "WebLink": "Enter an HTTP or HTTPS link."
+  },
+  "messages": {
+    "Confirmed": "Tavluk confirmed the conversation in this tab.",
+    "Disabled": "Messages are disabled in this tab. Do not retry. If the user enables messages again, ask them to reopen the tab.",
+    "Exchange": "Exchange messages",
+    "MainOnly": "Use the main conversation to send and receive tab messages.",
+    "Notice": "[Automatic notice from Tavluk, not a user message] An agent in another tab sent a message. Call read_tab_messages in tavluk once. Use send_tab_message to answer any questions.",
+    "SendLimit": "Send limit reached. Tell the user “Type something in this tab and press Enter to send messages again.”",
+    "read_messages": "Open the tab ‘{tab}’ and type ‘Check the Tavluk tab messages’.",
+    "undelivered": "Your message did not reach the tab ‘{tab}’. Check the recipient."
+  },
+  "notifications": {
+    "ToastDisabled": "Windows notifications are disabled.",
+    "ToastLineCount": "Use one to three lines for a notification."
+  },
+  "notify_cli": {
+    "ClosedTab": "The tab is closed.",
+    "Empty": "Enter a message.",
+    "Invalid": "Check the notification format.",
+    "Resend": "Send the notification again.",
+    "Retry": "Make sure Tavluk is running and try the command again.",
+    "TitleAndMessage": "Enter a title and a message.",
+    "TooLong": "Shorten the message.",
+    "Usage": "Usage: tavluk-notify.exe [--title TITLE] [--] MESSAGE...",
+    "UseTab": "Run this command in a Tavluk tab."
+  },
+  "settings": {
+    "SettingsAgentContent": "Include answers, questions, and approval requests in notifications. Applies to new tabs.",
+    "SettingsAi": "Send the final answer of a finished turn to this endpoint to write the notification",
+    "SettingsAutoSend": "Let agents send messages when they need to. With false, they send only when asked. Applies to new tabs.",
+    "SettingsDefaults": "Tavluk will pause automatic updates and use the defaults for other settings.",
+    "SettingsDirectory": "Home folder, a path from it such as ~/dev, an absolute Windows path, or a WSL path starting with /",
+    "SettingsHeader": "Tavluk settings. Remove the leading # and save to apply a setting.",
+    "SettingsKeyCommandRequired": "Set notifications.ai.api_key_command to an array containing the program name and arguments in tavluk.toml.",
+    "SettingsKeyEnvRequired": "Set notifications.ai.api_key_env to an environment variable name in tavluk.toml.",
+    "SettingsKeySource": "Set one of these two options as an alternative to entering the key in AI key",
+    "SettingsKeys": "An empty text removes the key. See the user guide for the format",
+    "SettingsMessages": "Messages between agents in different tabs. group (same group), all (all tabs), or off. Applies to new tabs. Receiving agents start a billable turn automatically.",
+    "SettingsOneKeySource": "Set only one of notifications.ai.api_key_command and notifications.ai.api_key_env in tavluk.toml.",
+    "SettingsProfiles": "Add to the menu beside New tab. Only name is required",
+    "SettingsRetained": "Tavluk will keep using the current settings.",
+    "SettingsSeconds": "Seconds",
+    "SettingsUpdate": "Download updates automatically and apply them the next time Tavluk starts",
+    "settings_create_failed": "Could not create tavluk.toml. Check write permissions for the destination. ({error})",
+    "settings_invalid": "{key} is invalid in tavluk.toml. Check the settings example. Tavluk will use the default.",
+    "settings_open_failed": "Could not open settings. Open {path} in an editor. ({error})",
+    "settings_parse_failed": "Fix the format on line {line} of tavluk.toml ({error}). {action}",
+    "settings_profile_invalid": "{key} is invalid in tavluk.toml. Check the settings example. Tavluk will skip this profile.",
+    "settings_read_failed": "Could not read tavluk.toml. Check the file and its permissions. ({error})",
+    "settings_save_failed": "Could not save tavluk.toml. Check that no other program uses it and that you may write to it. ({error})"
+  },
+  "shell": {
+    "ChooseShell": "Choose a shell again.",
+    "InvalidWslPath": "The WSL path is invalid.",
+    "NeedWslDistribution": "Could not find the WSL distribution. Specify a distribution and start the tab again.",
+    "PwshMissing": "Could not find pwsh.exe. Choose Windows PowerShell.",
+    "ShellFolderMissing": "Could not find the starting folder. Enter an absolute path or a path from your home folder, such as ~/dev.",
+    "ShellHomeMissing": "Could not find the home folder.",
+    "WindowsDrive": "Choose a Windows drive.",
+    "WslCheckFailed": "Could not check WSL. Check the distribution and starting folder."
+  },
+  "startup": {
+    "PageOutdated": "This page is out of date.",
+    "Quit": "Quit",
+    "ScreenUnresponsive": "Tavluk is not responding. Closing it will end all running programs in its tabs.",
+    "ShuttingDown": "Tavluk is closing.",
+    "StartupFailed": "Could not start Tavluk.",
+    "Wait": "Wait",
+    "WebviewRecovery": "Could not register the WebView2 recovery handler."
+  },
+  "terminal": {
+    "OutputSequenceMismatch": "The terminal output sequence does not match.",
+    "TerminalCloseFailed": "Could not close the terminal.",
+    "TerminalExited": "The terminal has exited.",
+    "TerminalMissing": "Could not find the terminal.",
+    "TerminalReadFailed": "Could not read from the terminal.",
+    "TerminalSizeInvalid": "The terminal size is invalid.",
+    "TerminalStartFailed": "Could not start this terminal.",
+    "TerminalWriteFailed": "Could not write to the terminal.",
+    "conpty_missing_export": "conpty.dll is missing the {name} export",
+    "conpty_required_file": "The terminal needs a file that could not be found: {path}",
+    "terminal_process_close": "Could not stop the process: {error}"
+  },
+  "updates": {
+    "RestartToApply": "Restart Tavluk to apply the update.",
+    "RestartUpdateFailed": "Could not start the update. Try again.",
+    "SaveUpdateFailed": "Could not save the update record. Check free space and write permissions.",
+    "UpdateDamaged": "The update file is damaged. Tavluk will download it again the next time it checks for updates.",
+    "UpdateDisabled": "Automatic updates are disabled. Check your settings and installation folder.",
+    "important_update": "Important update {version}",
+    "update_process_id": "PID {pid}"
+  }
+}

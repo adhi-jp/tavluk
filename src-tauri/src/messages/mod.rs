@@ -2,7 +2,12 @@ mod desk;
 
 pub use desk::{Place, RetainedIds, Setting};
 
-use crate::{language::Locale, pty::transport::Key, settings::Watcher, status::State};
+use crate::{
+    language::{Locale, fixed::desk as wording},
+    pty::transport::Key,
+    settings::Watcher,
+    status::State,
+};
 use desk::{Caller, Desk, Kind, PageLetter, Reply, Source, Stamp, Target, Tool, Wake};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -37,7 +42,7 @@ const BUFFER: u32 = 256 * 1024;
 const SWEEP: Duration = Duration::from_millis(500);
 const TICK: Duration = Duration::from_millis(10);
 const EVENT: Duration = Duration::from_millis(100);
-const INVALID: &str = "Check the tool name and arguments.";
+const INVALID: &str = wording::INVALID_TOOL;
 
 fn stamp() -> Stamp {
     let millis = SystemTime::now()
@@ -192,7 +197,7 @@ impl Messages {
     }
 
     pub fn page(&self) -> Value {
-        serde_json::to_value(self.snapshot(&[])).expect("message history is serializable")
+        serde_json::to_value(self.snapshot(&[])).expect(wording::HISTORY_SERIALIZABLE)
     }
 
     pub fn snapshot(&self, known: &[u64]) -> Page {
@@ -306,7 +311,7 @@ impl Service {
     }
 
     fn change<T>(&self, f: impl FnOnce(&mut Room, Instant) -> T) -> T {
-        self.try_change(f).expect("message room poisoned")
+        self.try_change(f).expect(wording::ROOM_POISONED)
     }
 
     fn try_change<T>(&self, f: impl FnOnce(&mut Room, Instant) -> T) -> Result<T, ()> {
@@ -321,7 +326,7 @@ impl Service {
     fn sweep(&self) {
         // Keep concurrent sweeps in order without holding the desk across the layout lock.
         let mut reader = self.reader.lock().unwrap();
-        self.sweep_with(&mut reader).expect("message room poisoned");
+        self.sweep_with(&mut reader).expect(wording::ROOM_POISONED);
     }
 
     fn sweep_with(&self, reader: &mut Watcher) -> Result<(), ()> {
@@ -820,14 +825,12 @@ fn tool(request: &Value) -> Result<Tool<'_>, &'static str> {
         }),
         "read_tab_messages" => {
             let wait_seconds = match args.get("wait_seconds") {
-                Some(n) => n.as_u64().ok_or("Set wait_seconds between 0 and 100.")?,
+                Some(n) => n.as_u64().ok_or(wording::WAIT_RANGE)?,
                 None => 0,
             };
             match &args["sent_from"] {
                 Value::Null => Ok(Tool::Read { wait_seconds }),
-                _ if wait_seconds != 0 => {
-                    Err("Omit wait_seconds or set it to 0 with sent_from. To wait, omit sent_from.")
-                }
+                _ if wait_seconds != 0 => Err(wording::INVALID_WAIT_WITH_SENT_CURSOR),
                 from => from.as_str().map(Tool::ReadFrom).ok_or(desk::SENT_FROM),
             }
         }

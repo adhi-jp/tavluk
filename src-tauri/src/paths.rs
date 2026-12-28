@@ -1,5 +1,5 @@
 use crate::git;
-use crate::language::Text;
+use crate::language::{Text, fixed::wsl as wsl_text};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
@@ -227,9 +227,9 @@ impl LocalFiles {
             return Err(io::ErrorKind::TimedOut.into());
         }
         if !output.status.success() {
-            return if output.stderr.ends_with("No such file or directory") {
+            return if output.stderr.ends_with(wsl_text::FILE_NOT_FOUND) {
                 Err(io::ErrorKind::NotFound.into())
-            } else if output.stderr.ends_with("Not a directory") {
+            } else if output.stderr.ends_with(wsl_text::NOT_A_DIRECTORY) {
                 Err(io::ErrorKind::NotADirectory.into())
             } else {
                 Err(refused())

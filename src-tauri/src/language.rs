@@ -11,6 +11,11 @@ pub(crate) mod text;
 pub(crate) use text::Text;
 pub use text::{AgentText, NotifyText};
 
+/// Fixed wording shared by the application and the agent bridge.
+pub mod fixed {
+    include!(concat!(env!("OUT_DIR"), "/fixed_catalog.rs"));
+}
+
 pub const ENV: &str = "TAVLUK_LANGUAGE";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -156,27 +161,62 @@ mod tests {
     use std::os::windows::fs::OpenOptionsExt;
     use windows::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
+    const RENDERING: &str = include_str!("../tests/fixtures/language/rendering.json");
+
+    fn rendering_fixture() -> serde_json::Value {
+        serde_json::from_str(RENDERING).unwrap()
+    }
+
     #[test]
-    fn english_message_guidance_preserves_the_tab_name() {
-        let tab = "窓 two";
-        assert_eq!(
-            text::read_messages(Locale::En, tab),
-            "Open the tab ‘窓 two’ and type ‘Check the Tavluk tab messages’."
-        );
-        assert_eq!(
-            text::undelivered(Locale::En, tab),
-            "Your message did not reach the tab ‘窓 two’. Check the recipient."
-        );
-        assert!(
-            Text::SendLimit
-                .in_locale(Locale::En)
-                .contains("press Enter")
-        );
-        assert!(
-            Text::SendLimit
-                .in_locale(Locale::Ja)
-                .contains("Enter を押す")
-        );
+    fn unnamed_update_holder_has_a_localized_process_id() {
+        let sample = rendering_fixture();
+        for locale in [Locale::En, Locale::Ja] {
+            assert_eq!(
+                text::update_process_id(locale, 8421),
+                sample[locale.code()]["update_process_id"].as_str().unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn message_guidance_preserves_the_tab_name_in_both_locales() {
+        let sample = rendering_fixture();
+        let tab = sample["tab"].as_str().unwrap();
+        let tab_with_braces = sample["tab_with_braces"].as_str().unwrap();
+        for locale in [Locale::En, Locale::Ja] {
+            let expected = &sample[locale.code()];
+            assert_eq!(
+                text::read_messages(locale, tab),
+                expected["read_messages"].as_str().unwrap()
+            );
+            assert_eq!(
+                text::read_messages(locale, tab_with_braces),
+                expected["read_messages_with_braces"].as_str().unwrap()
+            );
+            assert_eq!(
+                text::undelivered(locale, tab),
+                expected["undelivered"].as_str().unwrap()
+            );
+            assert!(
+                Text::SendLimit
+                    .in_locale(locale)
+                    .contains(expected["send_limit_fragment"].as_str().unwrap())
+            );
+        }
+    }
+
+    #[test]
+    fn file_diagnostics_preserve_each_interpolated_value() {
+        let sample = rendering_fixture();
+        let path = sample["file_path"].as_str().unwrap();
+        let backup = sample["backup_path"].as_str().unwrap();
+        let error = sample["file_error"].as_str().unwrap();
+        for locale in [Locale::En, Locale::Ja] {
+            assert_eq!(
+                text::file_preserved(locale, path, backup, error),
+                sample[locale.code()]["file_preserved"].as_str().unwrap()
+            );
+        }
     }
 
     #[test]

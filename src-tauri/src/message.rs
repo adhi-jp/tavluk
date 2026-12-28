@@ -1,3 +1,4 @@
+use crate::language::fixed::common::ELLIPSIS;
 use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -19,7 +20,7 @@ fn truncate(value: &str, limit: usize) -> String {
     let mut line: String = chars.by_ref().take(limit).collect();
     if chars.next().is_some() {
         line.pop();
-        line.push('…');
+        line.push_str(ELLIPSIS);
     }
     line
 }

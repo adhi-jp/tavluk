@@ -1,0 +1,24 @@
+{
+  "tab": "窓 two",
+  "tab_with_braces": "調査 {tab} {{message}}",
+  "file_path": "設定/{name}.json",
+  "backup_path": "退避/{{date}}.broken",
+  "file_error": "error {code}",
+  "en": {
+    "update_process_id": "PID 8421",
+    "read_messages": "Open the tab ‘窓 two’ and type ‘Check the Tavluk tab messages’.",
+    "read_messages_with_braces": "Open the tab ‘調査 {tab} {{message}}’ and type ‘Check the Tavluk tab messages’.",
+    "undelivered": "Your message did not reach the tab ‘窓 two’. Check the recipient.",
+    "send_limit_fragment": "press Enter",
+    "file_preserved": "Could not read 設定/{name}.json. Check the backup at 退避/{{date}}.broken. (error {code})",
+    "backup_fragment": "Check the backup"
+  },
+  "ja": {
+    "update_process_id": "プロセス ID 8421",
+    "read_messages": "タブ「窓 two」を開き、「Tavluk の伝言を確認して」と入力してください。",
+    "read_messages_with_braces": "タブ「調査 {tab} {{message}}」を開き、「Tavluk の伝言を確認して」と入力してください。",
+    "undelivered": "タブ「窓 two」に伝言が届きませんでした。送り先を確認してください。",
+    "send_limit_fragment": "Enter を押す",
+    "file_preserved": "設定/{name}.json を読めないため 退避/{{date}}.broken に退避しました。内容を確認してください。(error {code})"
+  }
+}
