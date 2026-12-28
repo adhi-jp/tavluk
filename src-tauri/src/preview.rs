@@ -621,7 +621,13 @@ mod tests {
     fn each_place_is_asked_about_until_the_user_decides() {
         // Outside of the checkout, which can itself be a repository.
         let tmp = tempfile::tempdir().unwrap();
-        let path = |name: &str| tmp.path().join(name).to_str().unwrap().to_owned();
+        // A question names the folder as the disk spells it. TEMP can hold a short name.
+        let real = |path: &Path| {
+            let real = path.canonicalize().unwrap();
+            PathBuf::from(real.to_str().unwrap().trim_start_matches(r"\\?\"))
+        };
+        let root = real(tmp.path());
+        let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
         for name in [r"repo\.git", r"repo\a", r"repo\b", r"plain\child", "beside"] {
             fs::create_dir_all(path(name)).unwrap();
         }
@@ -648,10 +654,15 @@ mod tests {
         for name in ["repo", r"repo\a", r"repo\b"] {
             assert_eq!(check(&path(name)), question(&repo, true));
         }
+        // The spelling of TEMP leads to the same question and the same decision.
+        let spelled = tmp.path().join(r"repo\b");
+        let spelled = spelled.to_str().unwrap();
+        assert_eq!(check(spelled), question(&repo, true));
         decide(&path(r"repo\a"), &repo, true);
         for name in ["repo", r"repo\a", r"repo\b"] {
             assert_eq!(check(&path(name)), None);
         }
+        assert_eq!(check(spelled), None);
         assert_eq!(check(&plain), question(&plain, false));
         decide(&plain, &plain, false);
         assert_eq!(check(&plain), None);
@@ -668,7 +679,7 @@ mod tests {
 
         let checked = projects.check(place("powershell", "~"), false).unwrap();
         assert_eq!(checked.place.directory, "~");
-        let home = std::env::home_dir().unwrap();
+        let home = real(&std::env::home_dir().unwrap());
         assert!(home.starts_with(checked.undecided.unwrap().path));
         assert_eq!(
             serde_json::to_value(projects.check(place("powershell", &repo), true).unwrap())
