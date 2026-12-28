@@ -85,6 +85,9 @@ pub struct Settings {
     pub claude_scroll_speed: u8,
     #[serde(skip)]
     pub codex_scroll_speed: u8,
+    pub agent_settings: bool,
+    pub agent_replies: bool,
+    pub codex_questions: bool,
     pub auto_update: bool,
     #[serde(serialize_with = "ai_for_page")]
     pub ai: Option<Ai>,
@@ -238,6 +241,9 @@ impl Default for Settings {
             auto_send: true,
             claude_scroll_speed: 0,
             codex_scroll_speed: 0,
+            agent_settings: false,
+            agent_replies: false,
+            codex_questions: false,
             auto_update: true,
             ai: None,
             errors: vec![],
@@ -283,6 +289,9 @@ fn template_for(locale: Locale) -> String {
 # auto_send = true   # {auto_send}
 # claude_scroll_speed = 0   # {claude_scroll_speed}
 # codex_scroll_speed = 0   # {codex_scroll_speed}
+# settings = false   # {agent_settings}
+# replies = false   # {agent_replies}
+# codex_questions = false   # {codex_questions}
 
 [notifications]
 # enabled = true
@@ -314,6 +323,9 @@ fn template_for(locale: Locale) -> String {
         auto_send = label(Text::SettingsAutoSend),
         claude_scroll_speed = label(Text::SettingsClaudeScrollSpeed),
         codex_scroll_speed = label(Text::SettingsCodexScrollSpeed),
+        agent_settings = label(Text::SettingsAgentAccess),
+        agent_replies = label(Text::SettingsAgentReplies),
+        codex_questions = label(Text::SettingsCodexQuestions),
         agent_text = label(Text::SettingsAgentContent),
         ai = label(Text::SettingsAi),
         seconds = label(Text::SettingsSeconds),
@@ -624,6 +636,9 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                         result.errors.push(Diagnostic::invalid(&key));
                     }
                 }
+                ("agents.settings", Value::Boolean(b)) => result.agent_settings = *b,
+                ("agents.replies", Value::Boolean(b)) => result.agent_replies = *b,
+                ("agents.codex_questions", Value::Boolean(b)) => result.codex_questions = *b,
                 ("update.auto", Value::Boolean(b)) => result.auto_update = *b,
                 ("notifications.ai", Value::Table(t)) => {
                     result.ai = parse_ai(t, &mut result.errors)

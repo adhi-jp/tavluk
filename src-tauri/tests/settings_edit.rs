@@ -218,7 +218,9 @@ fn each_setting_goes_into_its_section_of_the_untouched_template() {
 }
 
 #[test]
-fn agent_scroll_speeds_round_trip_as_integers() {
+fn agent_scroll_speeds_round_trip_as_integers_and_are_not_agent_fields() {
+    use tavluk_lib::settings_edit::agent::Field;
+
     let keys = ["agents.claude_scroll_speed", "agents.codex_scroll_speed"];
     let mut screen = Screen::new(&template());
     for key in keys {
@@ -226,6 +228,7 @@ fn agent_scroll_speeds_round_trip_as_integers() {
         assert_eq!(form.defaults[key], 0);
         assert_eq!(form.values[key], 0);
         assert!(!form.set.contains(&key));
+        assert!(Field::parse(key).is_err());
     }
     for (claude, codex) in [(2, 5), (3, 2), (5, 3), (0, 0)] {
         let values = json!({(keys[0]): claude, (keys[1]): codex});
@@ -280,6 +283,9 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
         "agents.auto_send": false,
         "agents.claude_scroll_speed": 5,
         "agents.codex_scroll_speed": 3,
+        "agents.settings": true,
+        "agents.replies": true,
+        "agents.codex_questions": true,
         "notifications.enabled": false,
         "notifications.agent_text": false,
         "notifications.sound_volume": 73,
@@ -307,7 +313,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
         ("[update]", "auto = false\n"),
         (
             "[agents]",
-            "messages = \"group\"\nauto_send = false\nclaude_scroll_speed = 5\ncodex_scroll_speed = 3\n",
+            "messages = \"group\"\nauto_send = false\nclaude_scroll_speed = 5\ncodex_scroll_speed = 3\nsettings = true\nreplies = true\ncodex_questions = true\n",
         ),
         (
             "[notifications]",
@@ -320,7 +326,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     let ai = "url = \"https://example.invalid/v1\"\nmodel = \"qwen\"\ntimeout = 30\n";
     assert_eq!(screen.text(), format!("{expected}{section}{ai}"));
     assert_eq!(json!(outcome.form.values), all);
-    assert_eq!(outcome.form.set.len(), 23);
+    assert_eq!(outcome.form.set.len(), 26);
 
     let mut nothing = all;
     nothing

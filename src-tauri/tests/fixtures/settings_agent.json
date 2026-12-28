@@ -1,0 +1,73 @@
+{
+  "source": "# agent-settings-fixture\n[agents]\nsettings = true\n\n[app]\nfont_families = [\"源ノ角ゴシック\", \"sans-serif\"]\n\n[terminal]\nfont_size = 18 # existing font size\nline_height = 1.25\n\n[new_tab]\nshell = \"powershell\"\ndirectory = 'C:\\private-start-fixture'\n\n[keys]\nnew_tab = \"ctrl+alt+z\"\nsearch = [\"Ctrl+Alt+Z\", \"Alt+F9\"]\nunknown_action = \"unknown-key-fixture\"\n\n# existing profile stays exactly as written\n[[profiles]]\nname = \"Existing Fixture\"\ncommand = \"private-command-fixture\"\ndirectory = 'C:\\private-profile-fixture'\n\n# skipped profiles still reserve their name\n[[profiles]]\nname = \"Skipped Fixture\"\ncommand = true\n\n[notifications.ai]\nurl = \"https://private-endpoint-fixture.invalid/v1\"\nmodel = \"private-model-fixture\"\napi_key_command = [\"private-key-command-fixture\"]\n\n[private_metadata]\nlimit = nan\n",
+  "protected": [
+    "private-start-fixture",
+    "private-profile-fixture",
+    "private-command-fixture",
+    "private-endpoint-fixture",
+    "private-model-fixture",
+    "private-key-command-fixture",
+    "unknown-key-fixture"
+  ],
+  "collision_names": [
+    "cOdEx",
+    "Ｃｏｄｅｘ",
+    "Ｃlaude Code",
+    "Cod​ex",
+    " Codex",
+    "eXISTING Fixture",
+    "sKIPPED Fixture"
+  ],
+  "new_name": "開発シェル",
+  "command": "  [IO.File]::WriteAllText('tavluk-review-sentinel.txt', '日本語')  ",
+  "escaped_command": "\"\\x20\\x20[IO.File]::WriteAllText(\\'tavluk-review-sentinel.txt\\',\\x20\\'\\u{65e5}\\u{672c}\\u{8a9e}\\')\\x20\\x20\"",
+  "sentinel": "tavluk-review-sentinel.txt",
+  "malformed_source": "[terminal]\nfont_size = \"private-parse-fixture\n",
+  "unknown_fields": [
+    "profiles",
+    "new_tab.directory",
+    "notifications.ai.api_key_command",
+    "terminal.scrollback",
+    "keys.unknown_action"
+  ],
+  "dirs": [
+    "C:\\private-profile-fixture",
+    "\\\\server-fixture\\share",
+    "/tmp",
+    "~/project"
+  ],
+  "proj": {
+    "app.font_families": [
+      "源ノ角ゴシック",
+      "sans-serif"
+    ],
+    "terminal.font_size": 18,
+    "terminal.line_height": 1.25,
+    "keys.new_tab": [
+      "Ctrl+Alt+Z"
+    ],
+    "keys.search": [
+      "Alt+F9"
+    ],
+    "keys.larger_text": [
+      "Ctrl++",
+      "Ctrl+="
+    ]
+  },
+  "fallback": "C:\\private-start-fixture",
+  "changed_elsewhere": "# edit from another program\n",
+  "rejected_shortcuts": [
+    "ctrl+alt+f",
+    "Ctrl+C",
+    "Shift+Space",
+    "Ctrl+F25",
+    "Alt+Alt+T",
+    "Alt+​"
+  ],
+  "profile_blocks": "# existing profile stays exactly as written\n[[profiles]]\nname = \"Existing Fixture\"\ncommand = \"private-command-fixture\"\ndirectory = 'C:\\private-profile-fixture'\n\n# skipped profiles still reserve their name\n[[profiles]]\nname = \"Skipped Fixture\"\ncommand = true\n",
+  "shortcut_changed_source": "# agent-settings-fixture\n[agents]\nsettings = true\n\n[app]\nfont_families = [\"源ノ角ゴシック\", \"sans-serif\"]\n\n[terminal]\nfont_size = 18 # existing font size\nline_height = 1.25\n\n[new_tab]\nshell = \"powershell\"\ndirectory = 'C:\\private-start-fixture'\n\n[keys]\nnew_tab = \"ctrl+alt+z\"\nsearch = [\"Ctrl+Alt+Z\", \"Alt+F9\"]\nunknown_action = \"unknown-key-fixture\"\nopen_image = \"Ctrl+Shift+D\"\n\n# existing profile stays exactly as written\n[[profiles]]\nname = \"Existing Fixture\"\ncommand = \"private-command-fixture\"\ndirectory = 'C:\\private-profile-fixture'\n\n# skipped profiles still reserve their name\n[[profiles]]\nname = \"Skipped Fixture\"\ncommand = true\n\n[notifications.ai]\nurl = \"https://private-endpoint-fixture.invalid/v1\"\nmodel = \"private-model-fixture\"\napi_key_command = [\"private-key-command-fixture\"]\n\n[private_metadata]\nlimit = nan\n",
+  "wsl_names": [
+    "Test-A",
+    "Test-B"
+  ]
+}

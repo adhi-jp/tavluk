@@ -15,18 +15,22 @@ use std::{
     fs::{self, File},
     hash::{BuildHasher, Hash, Hasher},
     io::{self, ErrorKind, Read},
-    os::windows::fs::OpenOptionsExt,
+    os::windows::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
     sync::LazyLock,
 };
 use text::{Slot, arrange, put, take};
 use toml::{Table, Value};
-use windows::Win32::Storage::FileSystem::{FILE_SHARE_DELETE, FILE_SHARE_READ};
+use windows::Win32::Storage::FileSystem::{
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+};
 
+pub mod agent;
 mod text;
 
 /// All that the page may change besides `keys.<action>` and the profiles.
 /// `api_key_command` starts a program: it must never come from the page.
-const KEYS: [&str; 23] = [
+const KEYS: [&str; 26] = [
     "app.font_families",
     "terminal.scrollback",
     "terminal.font_size",
@@ -39,6 +43,9 @@ const KEYS: [&str; 23] = [
     "agents.auto_send",
     "agents.claude_scroll_speed",
     "agents.codex_scroll_speed",
+    "agents.settings",
+    "agents.replies",
+    "agents.codex_questions",
     "notifications.enabled",
     "notifications.agent_text",
     "notifications.sound_volume",
@@ -130,6 +137,20 @@ struct Step {
     saved: bool,
     changed: Vec<&'static str>,
     invalid: Vec<String>,
+}
+
+struct Rendered {
+    reading: Reading,
+    invalid: Vec<String>,
+    content: Option<String>,
+}
+
+/// An agent approval covers the exact source and result and may expire before replacement.
+struct ApprovedFile<'a> {
+    path: &'a Path,
+    before: &'a [u8],
+    after: &'a [u8],
+    still_authorized: &'a mut dyn FnMut() -> bool,
 }
 
 fn action(key: &str) -> Option<&str> {
@@ -230,6 +251,9 @@ fn values(settings: &Settings, table: &Table) -> BTreeMap<&'static str, Json> {
             json!(settings.auto_send),
             json!(settings.claude_scroll_speed),
             json!(settings.codex_scroll_speed),
+            json!(settings.agent_settings),
+            json!(settings.agent_replies),
+            json!(settings.codex_questions),
             json!(settings.enabled),
             json!(settings.agent_text),
             json!(settings.sound_volume),
@@ -628,7 +652,10 @@ impl Watcher {
         let step = if edits {
             // An editor can put a new file there at any time.
             (0..3)
-                .find_map(|_| self.attempt(change, &touched, before_replacing).transpose())
+                .find_map(|_| {
+                    self.attempt(change, &touched, before_replacing, None)
+                        .transpose()
+                })
                 .unwrap_or_else(|| Err(save_error(io::Error::from(ErrorKind::ResourceBusy))))?
         } else {
             let reading = self.look();
@@ -660,28 +687,37 @@ impl Watcher {
         change: &Change,
         touched: &BTreeSet<&'static str>,
         before_replacing: &mut dyn FnMut(),
+        mut approval: Option<ApprovedFile<'_>>,
     ) -> Result<Option<Step>, String> {
-        // Behind a link, only the real file may be replaced.
-        let real = present(fs::canonicalize(&self.path)).map_err(read_error)?;
-        if real.is_none() && fs::symlink_metadata(&self.path).is_ok() {
-            return Err(read_error(io::Error::from(ErrorKind::NotFound)));
-        }
+        let real = if let Some(approval) = &approval {
+            Some(approval.path.to_path_buf())
+        } else {
+            // Behind a link, only the real file may be replaced.
+            let real = present(fs::canonicalize(&self.path)).map_err(read_error)?;
+            if real.is_none() && fs::symlink_metadata(&self.path).is_ok() {
+                return Err(read_error(io::Error::from(ErrorKind::NotFound)));
+            }
+            real
+        };
         // Until the end, nobody else can write into the file.
         let mut held: Option<File> = None;
         let mut bytes = None;
         if let Some(real) = &real {
-            let opened = File::options()
+            let mut options = File::options();
+            options
                 .read(true)
-                .share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0)
-                .open(real);
-            let Some(mut file) = present(opened).map_err(save_error)? else {
+                .share_mode((FILE_SHARE_READ | FILE_SHARE_DELETE).0);
+            if approval.is_some() {
+                options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0);
+            }
+            let Some(mut file) = present(options.open(real)).map_err(save_error)? else {
                 return Ok(None);
             };
-            if file
-                .metadata()
-                .map_err(read_error)?
-                .permissions()
-                .readonly()
+            let metadata = file.metadata().map_err(read_error)?;
+            if metadata.permissions().readonly()
+                || (approval.is_some()
+                    && (!metadata.is_file()
+                        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0))
             {
                 return Err(save_error(io::Error::from(ErrorKind::PermissionDenied)));
             }
@@ -689,6 +725,12 @@ impl Watcher {
             file.read_to_end(&mut content).map_err(read_error)?;
             bytes = Some(content);
             held = Some(file);
+        }
+        if approval
+            .as_ref()
+            .is_some_and(|approval| bytes.as_deref() != Some(approval.before))
+        {
+            return Ok(None);
         }
         let source = match &bytes {
             Some(bytes) => std::str::from_utf8(bytes).map_err(read_error)?.to_owned(),
@@ -707,37 +749,44 @@ impl Watcher {
             }));
         }
 
-        let body = source.trim_start_matches('\u{feff}');
-        let mark = &source[..source.len() - body.len()];
-        let windows =
-            body.contains("\r\n") && body.matches("\r\n").count() == body.matches('\n').count();
-        let body = body.replace("\r\n", "\n");
-        let draft = edit(&body, &old, change)?;
-        let text = draft.text.clone();
-        let new = self.reading(&text);
-        if let Some(error) = new.error {
-            return Err(error);
-        }
-        let invalid = check(draft, &old.settings, &new.settings, change)?;
-        if !invalid.is_empty() || text == body {
+        let Rendered {
+            reading,
+            invalid,
+            content,
+        } = self.render(&source, &old, change)?;
+        let Some(content) = content else {
             return Ok(Some(Step {
                 reading: Some(old),
                 invalid,
                 ..Step::default()
             }));
+        };
+        if approval
+            .as_ref()
+            .is_some_and(|approval| content.as_bytes() != approval.after)
+        {
+            return Ok(None);
         }
-
-        let ends = if windows { "\r\n" } else { "\n" };
-        let content = format!("{mark}{}", text.replace('\n', ends));
         let place = real.unwrap_or_else(|| self.path.clone());
         let staged =
             Staged::write(&place, content.as_bytes(), held.as_ref()).map_err(save_error)?;
         let mut file = staged.metadata().map_err(save_error)?;
         before_replacing();
-        if present(fs::read(&self.path)).map_err(save_error)? != bytes {
+        let current = if let Some(approval) = approval.as_mut() {
+            if !(approval.still_authorized)() {
+                return Ok(None);
+            }
+            agent::read_local(approval.path).ok()
+        } else {
+            present(fs::read(&self.path)).map_err(save_error)?
+        };
+        if current != bytes || approval.as_mut().is_some_and(|p| !(p.still_authorized)()) {
             return Ok(None);
         }
         if let Err(error) = staged.commit() {
+            if approval.is_some() {
+                return Err(save_error(error));
+            }
             // WSL replaces no open file, and in a new one more users could read.
             let Some(old) = held.filter(|file| !files::has_permissions(file)) else {
                 return Err(save_error(error));
@@ -749,12 +798,35 @@ impl Watcher {
             }
             file = fs::metadata(&place).map_err(save_error)?;
         }
-        self.adopt(new.settings.clone(), &file);
+        self.adopt(reading.settings.clone(), &file);
         Ok(Some(Step {
-            reading: Some(new),
+            reading: Some(reading),
             saved: true,
             ..Step::default()
         }))
+    }
+
+    fn render(&self, source: &str, old: &Reading, change: &Change) -> Result<Rendered, String> {
+        let body = source.trim_start_matches('\u{feff}');
+        let mark = &source[..source.len() - body.len()];
+        let windows =
+            body.contains("\r\n") && body.matches("\r\n").count() == body.matches('\n').count();
+        let body = body.replace("\r\n", "\n");
+        let draft = edit(&body, old, change)?;
+        let text = draft.text.clone();
+        let new = self.reading(&text);
+        if let Some(error) = &new.error {
+            return Err(error.clone());
+        }
+        let invalid = check(draft, &old.settings, &new.settings, change)?;
+        let ends = if windows { "\r\n" } else { "\n" };
+        let content = (invalid.is_empty() && text != body)
+            .then(|| format!("{mark}{}", text.replace('\n', ends)));
+        Ok(Rendered {
+            reading: new,
+            invalid,
+            content,
+        })
     }
 }
 
