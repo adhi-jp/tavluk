@@ -240,7 +240,7 @@ impl Projects {
         env: &Environment,
         profile: &mut Profile,
         validate: impl FnOnce(&Profile) -> Result<String, String>,
-        locate: impl FnOnce(&str) -> Option<Place>,
+        mut locate: impl FnMut(&str) -> Option<Place>,
     ) -> Result<Place, String> {
         // WSL root discovery already ran cd and pwd -P. Reuse that check only
         // for the exact directory, keeping the original spelling for launch.
@@ -250,9 +250,13 @@ impl Projects {
             && let Ok(directory) = self.directory(env, path)
             && (path == "~" || path == directory)
         {
-            let found = locate(&directory);
+            let mut found = locate(&directory);
             if found.as_ref().is_none_or(|p| p.directory != directory) {
                 profile.directory = validate(profile)?;
+                // A typed path can activate a mount that discovery skipped.
+                if found.is_none() {
+                    found = locate(&directory);
+                }
             }
             (directory, found)
         } else {
@@ -651,6 +655,30 @@ mod tests {
     }
 
     #[test]
+    fn validation_can_make_a_wsl_repository_visible() {
+        let projects = projects();
+        let mut profile = place("wsl:D", "/mount/repo/sub");
+        let mounted = std::cell::Cell::new(false);
+        let found = projects
+            .locate_start(
+                &Environment::Wsl("D".into()),
+                &mut profile,
+                |p| {
+                    mounted.set(true);
+                    Ok(p.directory.clone())
+                },
+                |dir| {
+                    mounted.get().then(|| Place {
+                        directory: dir.into(),
+                        root: Some("/mount/repo".into()),
+                    })
+                },
+            )
+            .unwrap();
+        assert_eq!(found.root.as_deref(), Some("/mount/repo"));
+    }
+
+    #[test]
     fn an_exact_wsl_location_already_checked_the_start_directory() {
         let projects = projects();
         let env = Environment::Wsl("D".into());
@@ -687,11 +715,11 @@ mod tests {
             directory: "/real".into(),
             root: None,
         };
-        for result in [None, Some(target)] {
+        for mut result in [None, Some(target)] {
             let mut profile = place("wsl:D", "/link");
             assert!(
                 projects
-                    .locate_start(&env, &mut profile, reject, |_| result)
+                    .locate_start(&env, &mut profile, reject, |_| result.take())
                     .is_err()
             );
         }

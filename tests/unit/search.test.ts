@@ -304,7 +304,7 @@ describe("search", () => {
     vi.stubGlobal("document", { getElementById: () => null, querySelector: () => null,
       get activeElement() { return { id: focused }; } });
     vi.spyOn(ipc, "validate").mockImplementation(async profile => profile.directory);
-    vi.spyOn(ipc, "start").mockResolvedValue();
+    vi.spyOn(ipc, "start").mockResolvedValue(null);
     vi.spyOn(ipc, "close").mockResolvedValue();
     vi.spyOn(ipc, "background").mockResolvedValue([]);
   });

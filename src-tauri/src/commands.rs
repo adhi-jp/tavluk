@@ -67,7 +67,7 @@ pub async fn pty_start(
     profile: Profile,
     cols: i16,
     rows: i16,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let app = app.inner().clone();
     let data = data.inner().clone();
     blocking(move || {

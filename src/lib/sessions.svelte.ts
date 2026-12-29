@@ -94,7 +94,8 @@ export class Tab implements Receiver {
   private readonly modes: string;
   started = false;
   private closing = false;
-  private opening?: Promise<void>;
+  private opening?: Promise<string | null>;
+  shell = $state<Shell>()!;
   private resizing = Promise.resolve();
   private pending?: string;
   private deadline?: number;
@@ -104,13 +105,15 @@ export class Tab implements Receiver {
   private waiting?: { notice: Notification; pairOnly: boolean; timer: ReturnType<typeof setTimeout>; questions: Notification[] };
   private watchedWait?: { focused: true; receipt?: NoticeReceipt; until: number };
 
-  constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
+  constructor(private readonly epoch: number, readonly key: Key, shell: Shell, old?: Existing,
               private readonly entry?: Entry, private readonly actions?: Actions,
               private readonly checked?: Checked, private readonly previousClose?: Promise<void>,
               private inherited?: string) {
+    // The layout can keep "wsl" while this session stays in its original distribution.
+    this.shell = old?.distro ? `wsl:${old.distro}` : checked?.shell ?? shell;
     this.restored = !!old;
     this.modes = old?.modes ?? "";
-    const last = reported(shell, old?.cwd ?? "");
+    const last = reported(this.shell, old?.cwd ?? "");
     this.stale = !last;
     this.git = new Git(epoch, key, last ?? { directory: entry?.directory ?? "~" });
     this.input = new InputQueue(epoch, key, ipc.input, this.report, this.restored);
@@ -174,9 +177,7 @@ export class Tab implements Receiver {
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {
-      // Use the distribution resolved by the folder check for this launch.
-      // The layout still follows the default distribution on the next start.
-      const profile = { shell: this.checked?.shell ?? this.shell, directory: this.entry?.directory ?? "~" };
+      const profile = { shell: this.shell, directory: this.entry?.directory ?? "~" };
       const start = async () => {
         if (this.previousClose) {
           await this.previousClose;
@@ -189,7 +190,8 @@ export class Tab implements Receiver {
         this.git.change({ directory: profile.directory });
         trackDirectory();
         this.opening = ipc.start(this.epoch, this.key, profile, { cols, rows });
-        await this.opening;
+        const distro = await this.opening;
+        if (distro) this.shell = `wsl:${distro}`;
         this.started = true;
         this.input.start();
         if (!this.closing && !this.exited) this.git.start();

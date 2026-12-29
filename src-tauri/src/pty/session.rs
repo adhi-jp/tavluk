@@ -455,6 +455,7 @@ pub struct Attached {
 pub struct Existing {
     pub key: Key,
     pub shell: Shell,
+    pub distro: Option<String>,
     #[serde(flatten)]
     pub screen: Screen,
 }
@@ -521,6 +522,7 @@ impl Sessions {
             .map(|s| Existing {
                 key: s.control.key,
                 shell: s.shell,
+                distro: s.distro.clone(),
                 screen: screens.remove(&s.control.key.id).unwrap(),
             })
             .collect();
@@ -534,7 +536,7 @@ impl Sessions {
         mut profile: Profile,
         size: (i16, i16),
         settings: &Settings,
-    ) -> Result<(), String> {
+    ) -> Result<Option<String>, String> {
         let distro = bind_distribution(&mut profile, crate::shell::default_distribution);
         let (shell, mut launch) = profile.launch(&self.resources, key.id)?;
         launch.agent_scroll(
@@ -546,11 +548,12 @@ impl Sessions {
         self.register(
             epoch,
             key,
-            (shell, distro),
+            (shell, distro.clone()),
             size,
             launch,
             settings.agent_text,
-        )
+        )?;
+        Ok(distro)
     }
 
     pub(crate) fn environment(
@@ -916,7 +919,9 @@ mod tests {
     fn wsl_jobs_survive_reload_and_the_distribution_survives_exit_for_images_only() {
         let (app, epoch, key, finish) = running_wsl();
         assert!(app.has_work(epoch, key).unwrap());
-        let epoch = app.attach().epoch;
+        let attached = app.attach();
+        assert_eq!(attached.sessions[0].distro.as_deref(), Some("First"));
+        let epoch = attached.epoch;
         assert!(app.has_work(epoch, key).unwrap());
         let expected = Environment::Wsl("First".into());
         assert_eq!(app.environment(epoch, key, true).unwrap(), expected);

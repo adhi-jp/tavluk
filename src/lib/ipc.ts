@@ -13,7 +13,7 @@ export type Status = "unknown" | "shell" | "idle" | "done" | "error" | "working"
 export type Key = Readonly<{ id: number; generation: number }>;
 export type Size = { cols: number; rows: number };
 export type Details = { state: Status; kind?: "permission" | "question" | "auth"; msg?: string };
-export type Existing = Details & { key: Key; shell: Shell; modes: string; exited: boolean; code?: number; running?: boolean; cwd?: string };
+export type Existing = Details & { key: Key; shell: Shell; distro?: string | null; modes: string; exited: boolean; code?: number; running?: boolean; cwd?: string };
 export type Total = { key: Key; bytes: number };
 export type Toast = { lines: string[] };
 type NoticeRoute = "foreground" | "failed" | "suppressed" | "content-hidden" | null;
@@ -130,7 +130,7 @@ export const ipc = {
     }),
   attach: () => invoke<{ epoch: number; sessions: Existing[]; toastOwners?: ToastOwner[] }>("pty_attach"),
   start: (epoch: number, key: Key, profile: Profile, size: Size) =>
-    invoke<void>("pty_start", { epoch, key, profile, ...size }),
+    invoke<string | null>("pty_start", { epoch, key, profile, ...size }),
   resize: (epoch: number, key: Key, size: Size) =>
     invoke<void>("pty_resize", { epoch, key, ...size }),
   input: (epoch: number, key: Key, data: string | number[], reply: boolean, remaining = 0,

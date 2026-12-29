@@ -105,7 +105,7 @@ test("live terminal errors and command warnings follow the locale and remain dis
 test.each(["/tmp/a b", "/saved"])("repeat stores only the directory Rust chose (%s) and keeps early input", async used => {
   let choose!: (directory: string) => void;
   vi.mocked(ipc.validate).mockReturnValueOnce(new Promise(resolve => choose = resolve));
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
   ws.settings.new_tab = { shell: "wsl:Ubuntu", directory: "/saved" };
@@ -141,7 +141,7 @@ test("two quick repeats both validate the pending directory against the original
   const ws = new Workspace();
   ws.settings.new_tab = { shell: "wsl", directory: "~" };
   ws.sessions.get(ws.repeat()!)!.event({ cwd: "/work" });
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   const first = ws.sessions.get(ws.repeat()!)!.mount(host);
   const second = ws.sessions.get(ws.repeat()!)!.mount(host);
   try {
@@ -156,7 +156,7 @@ test("two quick repeats both validate the pending directory against the original
 test("new tabs select immediately and drain their own input after independent checks", async () => {
   let release!: () => void;
   vi.mocked(ipc.validate).mockReturnValueOnce(new Promise(resolve => release = () => resolve("~")));
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
   ws.settings.new_tab.shell = "wsl";
@@ -186,7 +186,7 @@ test("closing during directory validation prevents the shell from starting", asy
   let release!: () => void;
   const validation = new Promise<string>(resolve => release = () => resolve("~"));
   vi.mocked(ipc.validate).mockReturnValueOnce(validation);
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   const ws = new Workspace();
   const tab = ws.sessions.get(ws.repeat()!)!;
   const display = tab.mount(host);
@@ -206,7 +206,7 @@ test.each(["validate", "start"] as const)("%s failure drops typing without focus
     if (phase === "validate") throw fixture.launch.invalidFolder;
     return profile.directory;
   });
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   if (phase === "start") start.mockRejectedValueOnce(fixture.launch.invalidFolder);
   vi.spyOn(ipc, "close").mockResolvedValue();
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
@@ -240,7 +240,7 @@ test("a retry queues typing and ignores the old exit until the failed session cl
   const close = vi.spyOn(ipc, "close").mockReturnValue(new Promise(resolve => finish = resolve));
   const poll = vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}))
     .mockReturnValueOnce(new Promise(resolve => deliver = resolve));
-  const start = vi.spyOn(ipc, "start").mockRejectedValueOnce(fixture.launch.startFailure).mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockRejectedValueOnce(fixture.launch.startFailure).mockResolvedValue(null);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
   await ws.sessions.connect();
@@ -338,7 +338,7 @@ test.each([
 });
 
 test("starting a group focuses the active terminal after it mounts", async () => {
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   const ws = new Workspace();
   const group = ws.current;
   const profile = { shell: "powershell" as const, directory: "~" };
@@ -357,7 +357,7 @@ test("starting a group focuses the active terminal after it mounts", async () =>
 
 test("a successful dialog check is not repeated during startup", async () => {
   const ws = new Workspace();
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   const id = await openTab(ws, { shell: "wsl", directory: "~" });
   const display = ws.sessions.get(id!)!.mount(host);
   try {
@@ -369,7 +369,7 @@ test("a successful dialog check is not repeated during startup", async () => {
 
 test("the first keys wait for registration", async () => {
   let register!: () => void;
-  vi.spyOn(ipc, "start").mockReturnValue(new Promise(resolve => { register = resolve; }));
+  vi.spyOn(ipc, "start").mockReturnValue(new Promise(resolve => { register = () => resolve("Ubuntu"); }));
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const tab = new Tab(2, key, "wsl");
   const display = tab.mount(host);
@@ -378,6 +378,7 @@ test("the first keys wait for registration", async () => {
     expect(send).not.toHaveBeenCalled();
     register();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(2, key, "a", false, 0));
+    expect(tab.shell).toBe("wsl:Ubuntu");
     expect(tab.error).toBe("");
   } finally {
     display.dispose();
@@ -434,7 +435,7 @@ test("attach restores modes before output and replaces details on each state eve
 });
 
 test("only the first prompt starts a command, ahead of early typing and never on reattach", async () => {
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const entry = { id: key.id, name: "A", shell: "wsl" as const, directory: "~", command: "ls" };
   const tab = new Tab(2, key, "wsl", undefined, entry);
@@ -454,7 +455,7 @@ test("only the first prompt starts a command, ahead of early typing and never on
 
 test("a delayed prompt does not execute the command or lose the user's input", async () => {
   vi.useFakeTimers();
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const tab = new Tab(2, key, "wsl", undefined, { id: 7, name: "A", shell: "wsl", directory: "/", command: "ls" });
   const display = tab.mount(host);
@@ -468,7 +469,7 @@ test("a delayed prompt does not execute the command or lose the user's input", a
 });
 
 test("only unknown output counts, prompt redraws are quiet, exit shows a nonzero code", async () => {
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   const tab = new Tab(2, key, "powershell");
   const display = tab.mount(host);
   const write = (s: string) => new Promise<void>(resolve => tab.write(new TextEncoder().encode(s), resolve));
@@ -491,7 +492,7 @@ test("only unknown output counts, prompt redraws are quiet, exit shows a nonzero
 });
 
 test("a suspended page rejects a late prompt even before its timer can fire", async () => {
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const clock = vi.spyOn(performance, "now").mockReturnValue(0);
   const tab = new Tab(2, key, "wsl", undefined, { id: 7, name: "A", shell: "wsl", directory: "/", command: "ls" });

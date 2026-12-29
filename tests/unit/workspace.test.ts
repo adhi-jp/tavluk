@@ -457,7 +457,7 @@ test("held new and close shortcuts are consumed without repeating", () => {
 });
 
 test("Ctrl+Shift+D copies the shell and current folder, not the name or command, directly below the tab", async () => {
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   const ws = new Workspace();
   ws.ready = true;
   await openTab(ws, { shell: "wsl:Ubuntu", directory: "/start", command: "claude", name: "agent" });
@@ -844,7 +844,7 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
 test("copy errors stay visible on the last screen after a shell exits", async () => {
   const ws = new Workspace();
   stubDisplay();
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   vi.spyOn(ipc, "copy").mockRejectedValue("busy");
   const attach = vi.spyOn(Terminal.prototype, "attachCustomKeyEventHandler");
   const tab = ws.sessions.get(ws.repeat()!)!;
@@ -863,7 +863,7 @@ test("the dialog starts and saves the folder that a path from home stands for", 
   const ws = new Workspace();
   ws.saver = new Saver(1, ws.report);
   const save = vi.spyOn(ipc, "save").mockResolvedValue();
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   vi.mocked(ipc.checkFolder).mockResolvedValueOnce({ shell: "wsl:Ubuntu", directory: "/home/me/dev/app" });
   stubDisplay();
   const id = await openTab(ws, { shell: "wsl", directory: "~/dev/app" });
@@ -882,9 +882,27 @@ test("the dialog starts and saves the folder that a path from home stands for", 
   }
 });
 
+test("profiles and trust use the live distribution after the WSL default changes", async () => {
+  const ws = new Workspace();
+  const checked = { shell: "wsl:Ubuntu" as const, directory: "/app" };
+  const id = ws.open({ shell: "wsl", directory: "/app" }, checked, ws.current);
+  const tab = ws.sessions.get(id)!;
+  tab.event({ cwd: "/app" });
+  ws.defaultWsl = "wsl:Debian";
+  tab.git.untrusted = "/app";
+  ws.askTrust(tab);
+  expect(ws.confirm?.environment).toBe(ws.words.wslDistribution("Ubuntu"));
+  ws.confirm = undefined;
+  await ws.openProfile(claude);
+  expect(ipc.checkFolder).toHaveBeenCalledWith(checked, true);
+  expect(ws.tabs[0]!.shell).toBe("wsl");
+  ws.duplicate(ws.tabs[0]);
+  expect(ws.active?.shell).toBe("wsl:Ubuntu");
+});
+
 test("no shell starts elsewhere if the folder disappears during the question", async () => {
   const ws = new Workspace();
-  const start = vi.spyOn(ipc, "start").mockResolvedValue();
+  const start = vi.spyOn(ipc, "start").mockResolvedValue(null);
   vi.mocked(ipc.validate).mockRejectedValueOnce(fixture.profile.gone);
   stubDisplay();
   const checked = { shell: "wsl:Ubuntu" as const, directory: "/app", undecided: { path: "/app", repository: true } };
@@ -1564,7 +1582,7 @@ test("removing a nonempty group waits for confirmation and does not end its sess
 
 function pasteTabs() {
   stubDisplay();
-  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
   const read = vi.spyOn(ipc, "paste").mockResolvedValue(fixture.paste.linesWithTrailingNewline);
   const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();

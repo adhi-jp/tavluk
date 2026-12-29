@@ -1193,8 +1193,10 @@ export class Workspace implements Actions {
 
   repeat(group = this.current, source = this.active, at?: number) {
     if (source?.kind === "notices") source = undefined;
-    const { shell, directory } = source ?? this.settings.new_tab;
-    const cwd = source && this.sessions.get(source.id)?.repeatDirectory;
+    const { directory } = source ?? this.settings.new_tab;
+    const live = source && this.sessions.get(source.id);
+    const shell = live?.shell ?? source?.shell ?? this.settings.new_tab.shell;
+    const cwd = live?.repeatDirectory;
     return this.create({ shell, directory }, group, undefined, cwd === directory ? undefined : cwd, at);
   }
 
