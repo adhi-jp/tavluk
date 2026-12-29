@@ -658,6 +658,11 @@ mod tests {
         let spelled = tmp.path().join(r"repo\b");
         let spelled = spelled.to_str().unwrap();
         assert_eq!(check(spelled), question(&repo, true));
+        // A typed path with the verbatim prefix means the folder without it.
+        let typed = place("powershell", &format!(r"\\?\{}", path(r"repo\a")));
+        let checked = projects.check(typed, false).unwrap();
+        assert_eq!(checked.place.directory, path(r"repo\a"));
+        assert_eq!(checked.undecided, question(&repo, true));
         decide(&path(r"repo\a"), &repo, true);
         for name in ["repo", r"repo\a", r"repo\b"] {
             assert_eq!(check(&path(name)), None);

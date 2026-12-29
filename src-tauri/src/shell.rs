@@ -966,7 +966,8 @@ impl Profile {
         self.validate()
     }
 
-    /// Returns the folder to start in. Only a path below the home folder changes: it becomes absolute.
+    /// Returns the folder to start in. A path below the home folder becomes absolute, and a drive path
+    /// loses the prefix `\\?\`.
     pub fn validate(&self) -> Result<String, String> {
         let (shell, distro) = parse_shell(&self.shell).ok_or(Text::ChooseShell.get())?;
         let dir = &self.directory;
@@ -1005,7 +1006,7 @@ impl Profile {
         } else {
             let used = match below_home(dir, false) {
                 Some(rest) => home_path(rest).ok_or(bad)?,
-                None => dir.clone(),
+                None => plain_drive_path(dir).unwrap_or(dir).to_owned(),
             };
             let path = Path::new(&used);
             if dir != "~" && !(path.is_absolute() && path.is_dir()) {
@@ -1023,6 +1024,32 @@ impl Profile {
         let (shell, distro) = parse_shell(&self.shell).ok_or(Text::ChooseShell.get())?;
         let launch = shell.at(resources, id, distro, &self.directory)?;
         Ok((shell, launch))
+    }
+}
+
+// `\\?\C:\folder` without the prefix. Trust, Git and images know a folder only by its plain name.
+fn plain_drive_path(dir: &str) -> Option<&str> {
+    let plain = dir.strip_prefix(r"\\?\")?;
+    let drive =
+        matches!(plain.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic());
+    // Without the prefix Windows reads a name such as `work.` differently and limits the length.
+    let same = std::path::absolute(plain).is_ok_and(|path| path.as_os_str() == plain);
+    (drive && same && plain.encode_utf16().count() < 248).then_some(plain)
+}
+
+#[test]
+fn only_a_drive_path_that_windows_reads_as_written_loses_the_prefix() {
+    assert_eq!(plain_drive_path(r"\\?\C:\Work\Repo"), Some(r"C:\Work\Repo"));
+    for kept in [
+        r"\\?\C:\Work\..\Repo",
+        r"\\?\C:\Work\Repo.",
+        r"\\?\C:/Work/Repo",
+        r"\\?\C:",
+        r"\\?\UNC\server\share\folder",
+        r"\\?\Volume{11111111-1111-1111-1111-111111111111}\folder",
+        r"C:\Work\Repo",
+    ] {
+        assert_eq!(plain_drive_path(kept), None, "{kept}");
     }
 }
 

@@ -95,7 +95,7 @@ fn explicit_windows_shell_and_directory_are_independent_of_default() {
     profile.directory.push_str(r"\missing-folder");
     assert!(profile.validate().is_err());
     profile.directory = format!(r"\\?\{dir}");
-    profile.validate().unwrap();
+    assert_eq!(profile.validate().unwrap(), dir);
     profile.directory = format!(r"{dir}\Cargo.toml");
     assert!(profile.validate().is_err());
 }
