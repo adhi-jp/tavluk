@@ -499,7 +499,20 @@ fn is_root(directory: &Path) -> io::Result<bool> {
 }
 
 // The same search inside a distribution. Prints the folder and the root, if there is one.
+// A name from terminal text must not make an automounter contact a server, so the search stops
+// below a mount point that still waits for its first use. A share that is mounted already is a
+// later row of the mount table ($2) and stays usable. The table writes a space in a name as \040.
 const FIND_ROOT: &str = r#"
+unset m t
+while read -r a b c e mount rest; do
+    case $mount in *\\*) mount=$(printf '%b' "$(printf '%s' "$mount" | sed 's/\\\([0-7][0-7][0-7]\)/\\0\1/g')") ;; esac
+    case $1/ in "${mount%/}"/*) ;; *) continue ;; esac
+    [ ${#mount} -lt ${#m} ] && continue
+    m=$mount
+    t=${rest#* - }
+    t=${t%% *}
+done < "$2"
+[ "$t" = autofs ] && exit 77
 cd -- "$1" && d=$(pwd -P && echo .) || exit 1
 d=${d%??}
 r=${d%/}
@@ -509,6 +522,16 @@ until [ -L "$r/.git" ] || [ -f "$r/.git" ] || [ -L "$r/.git/HEAD" ] || [ -e "$r/
 done
 printf '%s\0' "$d" "${r:-/}"
 "#;
+
+const AUTOMOUNT: i32 = 77;
+const MOUNTS: &str = "/proc/self/mountinfo";
+
+// FIND_ROOT compares the name with mount points, so "/./" and "//" must not hide one.
+fn plain_linux(dir: &str) -> String {
+    let parts = dir.split('/').filter(|part| !matches!(*part, "" | "."));
+    let plain = parts.fold(String::new(), |path, part| path + "/" + part);
+    if plain.is_empty() { "/".into() } else { plain }
+}
 
 pub struct Service {
     files: LocalFiles,
@@ -570,10 +593,14 @@ impl Service {
             return Err(invalid());
         }
         let mut command = wsl(distro, "/", remaining(deadline)?);
-        command.args(["env", "LC_ALL=C", "sh", "-c", FIND_ROOT, "sh", dir]);
+        let dir = plain_linux(dir);
+        command.args(["env", "LC_ALL=C", "sh", "-c", FIND_ROOT, "sh", &dir, MOUNTS]);
         let output = run(&mut command, deadline).map_err(failed)?;
         if output.timed_out {
             return Err(timeout());
+        }
+        if output.status.code() == Some(AUTOMOUNT) {
+            return Err(invalid());
         }
         if !output.status.success() {
             return Err(unsuccessful(output));
@@ -853,6 +880,59 @@ mod tests {
             rx.recv().unwrap();
             service.status(&Environment::Windows, root, Instant::now() + LIMIT)
         })
+    }
+
+    #[test]
+    fn a_name_cannot_hide_a_mount_point_from_the_root_search() {
+        assert_eq!(plain_linux("/./net//host/./repo/"), "/net/host/repo");
+        assert_eq!(plain_linux("/home/user"), "/home/user");
+        assert_eq!(plain_linux("/"), "/");
+    }
+
+    #[test]
+    fn wsl_root_search_stops_below_an_automount_that_waits_for_its_first_use() {
+        let distro = crate::shell::default_distribution().unwrap();
+        let sh = |script: &str, arguments: &[&str]| {
+            let mut command = wsl(&distro, "/", LIMIT);
+            command.args(["env", "LC_ALL=C", "sh", "-c", script, "sh"]);
+            command.args(arguments);
+            run(&mut command, Instant::now() + LIMIT).unwrap()
+        };
+        // The first table holds an automount that nothing has used yet, the second the share on it.
+        let made = sh(
+            r#"
+            set -e
+            t=$(cd "$(mktemp -d)" && pwd -P)
+            mkdir -p "$t/net/host/repo/.git"
+            : > "$t/net/host/repo/.git/HEAD"
+            printf '%s\n' "1 0 0:1 / / rw - ext4 /dev/root rw" "2 1 0:2 / $t/net rw - autofs /etc/auto.net rw" > "$t/waiting"
+            cat "$t/waiting" > "$t/mounted"
+            printf '%s\n' "3 2 0:3 / $t/net/host rw shared:1 - nfs4 host:/ rw" >> "$t/mounted"
+            mkdir -p "$t/auto net/repo/.git"
+            : > "$t/auto net/repo/.git/HEAD"
+            printf '%s\n' "1 0 0:1 / / rw - ext4 /dev/root rw" "4 1 0:4 / $t/auto\\040net rw - autofs /etc/auto.net rw" > "$t/spaced"
+            cat "$t/spaced" > "$t/direct"
+            printf '%s\n' "5 4 0:5 / $t/auto\\040net rw - nfs4 host:/ rw" >> "$t/direct"
+            printf '%s' "$t"
+            "#,
+            &[],
+        );
+        assert!(made.status.success());
+        let tmp = String::from_utf8(made.stdout).unwrap();
+        let repo = format!("{tmp}/net/host/repo");
+        let find = |table: &str| sh(FIND_ROOT, &[&repo, &format!("{tmp}/{table}")]);
+        assert_eq!(find("waiting").status.code(), Some(AUTOMOUNT));
+        let found = find("mounted");
+        assert!(found.status.success());
+        assert_eq!(found.stdout, format!("{repo}\0{repo}\0").into_bytes());
+        // A mount point with a space, and the share that is mounted on the automount itself.
+        let spaced = format!("{tmp}/auto net/repo");
+        let find = |table: &str| sh(FIND_ROOT, &[&spaced, &format!("{tmp}/{table}")]);
+        assert_eq!(find("spaced").status.code(), Some(AUTOMOUNT));
+        assert!(find("direct").status.success());
+        // Without a readable table the search works as before.
+        assert!(find("missing").status.success());
+        assert!(sh(r#"rm -rf -- "$1""#, &[&tmp]).status.success());
     }
 
     #[test]
