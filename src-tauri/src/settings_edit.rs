@@ -212,6 +212,8 @@ fn stamp(table: &Table, group: &str) -> String {
     let mut hasher = SEED.build_hasher();
     let keys: &[&str] = match group {
         "new_tab" => &["new_tab.shell", "new_tab.directory"],
+        // A different default shell can make a skipped profile part of the list.
+        "profiles" => &["profiles", "new_tab.shell"],
         // A key from the file goes to the address on the screen, which has to ask before.
         "notifications.ai" => &[
             "notifications.ai.url",

@@ -910,6 +910,33 @@ fn a_file_that_cannot_be_replaced_stays_as_it_was() {
 }
 
 #[test]
+fn an_external_shell_change_can_bring_a_skipped_profile_back() {
+    let text = "[new_tab]\nshell = 'wsl'\n[[profiles]]\nname = 'A'\ndirectory = 'C:\\work'\n\
+                [[profiles]]\nname = 'B'\n";
+    let mut screen = Screen::new(text);
+    let form = screen.form();
+    assert_eq!(json!(form.profiles), json!([{"from": 1, "name": "B"}]));
+    let outside = text.replace("'wsl'", "'powershell'");
+    fs::write(&screen.path, &outside).unwrap();
+    let outcome = screen
+        .send(json!({
+            "profiles": [{"from": 1, "name": "C"}],
+            "stamps": form.stamps,
+        }))
+        .unwrap();
+    assert_eq!(outcome.changed, ["profiles"]);
+    assert_eq!(screen.text(), outside);
+    let mut profiles = outcome.form.profiles;
+    assert_eq!(profiles.len(), 2);
+    profiles[1].name = "C".into();
+    let saved = screen
+        .send(json!({"profiles": profiles, "stamps": outcome.form.stamps}))
+        .unwrap();
+    assert!(saved.saved.is_some());
+    assert_eq!(screen.text(), outside.replace("'B'", "\"C\""));
+}
+
+#[test]
 fn a_new_shell_has_to_fit_the_folder_and_the_profiles() {
     let text = "[new_tab]\nshell = 'wsl'\ndirectory = '/home'\n";
     let mut screen = Screen::new(text);
