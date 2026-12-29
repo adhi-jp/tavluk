@@ -221,11 +221,15 @@ function pasting(clipboard: string, written: Record<string, string[]> = {}) {
   const answer = deferred<boolean>();
   const ask = vi.fn<AskPaste>().mockReturnValue(answer.promise);
   const host = new EventTarget();
+  const element = new EventTarget();
+  vi.spyOn(terminal, "element", "get").mockReturnValue(element as HTMLElement);
   // Listeners of xterm sit below the host and must not see a click that belongs to Tavluk.
-  const mouse = (type: string, button: number, shiftKey = false) => {
-    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button, shiftKey });
+  const mouse = (type: string, button: number, shiftKey = false, ctrlKey = false) => {
+    const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { button, shiftKey, ctrlKey });
     const stop = vi.spyOn(event, "stopPropagation");
     host.dispatchEvent(event);
+    // The link handler consumes a Ctrl+click before xterm can start a selection.
+    if (!ctrlKey && !event.defaultPrevented) element.dispatchEvent(event);
     return stop.mock.calls.length === 0;
   };
   const report = vi.fn();
@@ -369,6 +373,33 @@ test.each(["Ctrl+c", "mouse"])("a failed copy with %s leaves the selection for a
     expect(t.type("Ctrl+c")).toEqual(taken);
     await Promise.resolve();
     expect(t.copy).toHaveBeenCalledTimes(2);
+    expect(t.terminal.hasSelection()).toBe(false);
+  } finally { t.close(); }
+});
+
+test("a deliberate second copy of a selection follows an intervening link copy", async () => {
+  const t = pasting("");
+  t.copy.mockRestore();
+  const invoke = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  try {
+    t.select("text");
+    t.type("Ctrl+c");
+    void ipc.copy("target");
+    t.rightClick();
+    await vi.waitFor(() => expect(invoke.mock.calls.map(([, arg]) => arg.text)).toEqual(["text", "target", "text"]));
+    await Promise.resolve();
+    expect(t.terminal.hasSelection()).toBe(false);
+  } finally { t.close(); vi.unstubAllGlobals(); }
+});
+
+test("opening a link during a copy leaves the original selection eligible for clearing", async () => {
+  const t = pasting("");
+  try {
+    t.select("text");
+    t.type("Ctrl+c");
+    t.mouse("mousedown", 0, false, true);
+    await Promise.resolve();
     expect(t.terminal.hasSelection()).toBe(false);
   } finally { t.close(); }
 });

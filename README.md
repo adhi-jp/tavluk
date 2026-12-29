@@ -232,6 +232,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | Menu key (`≣`) | Menu of the selected tab. With **Focus sidebar** you can move keyboard control to the sidebar |
 
 - A successful copy clears the selection. If copying fails, the selection stays so you can try again. Pressing `Ctrl+C` a second time while the copy is still in progress interrupts the program.
+- If you paste in a terminal while Tavluk is still copying, the paste waits, even in another tab. If the copy fails, Tavluk cancels that paste and discards keys already queued behind it, including `Enter`.
 - Programs that turn on bracketed paste, such as Claude Code and Codex, receive several lines as one paste. While it is off, a shell runs a command at every line break. Tavluk therefore asks before it pastes text with a line break while bracketed paste is off.
 - When you paste text with a line break by right-click, Tavluk always asks.
 - A program that uses the mouse gets the right-click. Hold `Shift` while you right-click to copy or paste with Tavluk instead. If there is a selection, a right-click copies it even without `Shift`.

@@ -56,6 +56,16 @@ export type QuestionNotice = {
 };
 export type LetterRow = Omit<Letter, "text"> & { text?: string };
 
+// All tabs share the clipboard. The native commands run on independent threads.
+let clipboardReady = Promise.resolve();
+let pendingCopy: Promise<void> | undefined;
+
+function onClipboard<T>(operation: () => Promise<T>) {
+  const result = clipboardReady.then(operation);
+  clipboardReady = result.then(() => {}, () => {});
+  return result;
+}
+
 export const ipc = {
   git: (location: Location) => invoke<GitReport>("git_status", { location }),
   gitCommit: (location: Location, token: string) => invoke<CommitReport>("git_commit", { location, token }),
@@ -128,6 +138,20 @@ export const ipc = {
   ack: (epoch: number, totals: Total[]) => invoke<void>("pty_ack", { epoch, totals }),
   background: (epoch: number, keys: Key[]) => invoke<number[]>("pty_background", { epoch, keys }),
   close: (epoch: number, key: Key) => invoke<void>("pty_close", { epoch, key }),
-  copy: (text: string) => invoke<void>("copy_text", { text }),
-  paste: () => invoke<string | null>("paste_text"),
+  get pendingCopy() { return pendingCopy; },
+  copy(text: string) {
+    const write = onClipboard(() => invoke<void>("copy_text", { text }));
+    pendingCopy = write;
+    return write.finally(() => {
+      if (pendingCopy === write) pendingCopy = undefined;
+    });
+  },
+  paste() {
+    // A failed copy cancels the pastes waiting for it. A later copy can still succeed.
+    const write = pendingCopy;
+    return onClipboard(async () => {
+      await write;
+      return invoke<string | null>("paste_text");
+    });
+  },
 };

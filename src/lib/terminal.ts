@@ -50,18 +50,21 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
   });
   terminal.onBinary(data => input.push(Array.from(data, c => c.charCodeAt(0))));
   let selection = 0;
-  let copying: number | undefined;
+  let copying: { version: number; write?: Promise<void> } | undefined;
   terminal.onSelectionChange(() => { selection++; });
   const copy = async (text: string, version = selection) => {
-    if (copying === version) return;
-    if (selection === version) copying = version;
+    // Another tab or a link may have queued a write between two copies of the same selection.
+    if (copying?.version === version && copying.write === ipc.pendingCopy) return;
+    const write = ipc.copy(text);
+    const request = { version, write: ipc.pendingCopy };
+    if (selection === version) copying = request;
     try {
-      await ipc.copy(text);
-      if (selection === version) terminal.clearSelection();
+      await write;
+      if (copying === request && selection === version) terminal.clearSelection();
     } catch (reason) {
       error(reason);
     } finally {
-      if (copying === version) copying = undefined;
+      if (copying === request) copying = undefined;
     }
   };
   const paste = (withoutText: string, askAlways: boolean) => {
@@ -105,7 +108,7 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     }
     const name = keyName(event);
     // A fresh Ctrl+C can interrupt even while the clipboard is still busy.
-    if (name === "Ctrl+C" && copying === selection) {
+    if (name === "Ctrl+C" && copying?.version === selection) {
       terminal.clearSelection();
       return true;
     }
@@ -133,10 +136,12 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
 
   // The program can change its mouse mode or the selection before the release.
   let click: { selected?: string; version: number } | undefined;
+  // Count a drag before mouseup, but only if the link handler let the press reach xterm.
+  terminal.element?.addEventListener("mousedown", event => {
+    if (event.button === 0) selection++;
+  });
   host.addEventListener("mousedown", e => {
     const event = e as MouseEvent;
-    // A drag can change the selection before xterm reports it on mouseup.
-    if (event.button === 0) selection++;
     if (event.button !== 2) return;
     const selected = terminal.hasSelection() ? terminal.getSelection() : undefined;
     const owned = event.shiftKey || selected !== undefined || terminal.modes.mouseTrackingMode === "none";
@@ -207,8 +212,8 @@ export class Display {
               keymap: () => Keymap, font = defaults) {
     this.terminal.options = terminalOptions(font);
     this.terminal.loadAddon(this.fit);
-    bindInput(this.terminal, input, error, ask, host, keymap);
     this.terminal.open(host);
+    bindInput(this.terminal, input, error, ask, host, keymap);
     // Keep the image store with the terminal when switching renderers.
     this.terminal.loadAddon(this.images);
     fitGraphics(this.terminal, this.images);
