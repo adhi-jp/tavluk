@@ -596,6 +596,10 @@ export class Workspace implements Actions {
     this.notices.read();
   }
 
+  commandStarted(id: number) {
+    this.notices.startTurn(id);
+  }
+
   stateChanged(tab: Tab) {
     const id = tab.key.id;
     this.visited.delete(id);
@@ -637,7 +641,9 @@ export class Workspace implements Actions {
       const toasts = this.tabToasts(id);
       const group = toastGroup(status);
       toasts.delivered.set(group, owner);
-      if (!this.settings.enabled || row?.unread === false || (status && tab?.key.generation !== generation)) {
+      // History without a recorded kind cannot identify which wait Windows showed.
+      const staleWait = row?.status === "blocked" && row.kind !== undefined && row.kind !== (tab?.kind ?? "permission");
+      if (!this.settings.enabled || row?.unread === false || staleWait || (status && tab?.key.generation !== generation)) {
         toasts.queue.set(group, null);
       }
     }

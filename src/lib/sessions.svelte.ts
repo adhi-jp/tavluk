@@ -50,6 +50,7 @@ export interface Actions {
   notify(tab: Tab, notice: Notification): void;
   askPaste(tab: Tab, text: string, runs: boolean): Promise<boolean>;
   stateChanged(tab: Tab): void;
+  commandStarted(id: number): void;
   failed(tab: Tab, error: unknown, droppedInput: boolean): void;
 }
 
@@ -249,6 +250,10 @@ export class Tab implements Receiver {
   private flushNotice() {
     const pending = this.takeNotice();
     if (!pending) return;
+    if (pending.notice.status === "blocked" && this.stateNotice === "pending" && this.kind !== pending.notice.kind) {
+      pending.notice.kind = this.kind;
+      pending.notice.label = this.label;
+    }
     if (!pending.pairOnly) this.actions?.notify(this, pending.notice);
     for (const question of pending.questions) this.actions?.notify(this, question);
   }
@@ -272,6 +277,8 @@ export class Tab implements Receiver {
       const changed = value.state !== this.state;
       const questionWait = value.state === "blocked" && value.kind === "question";
       const upgraded = questionWait && canBecomeQuestion(this.state, this.kind);
+      const replacedWait = !changed && !upgraded && value.state === "blocked" &&
+        (this.kind ?? "permission") !== (value.kind ?? "permission");
       const notify = upgraded || notifies(this.state, value.state, !questionWait && !!this.actions?.looking(this.key.id));
       const splitAnswer = changed && value.state === "done" && !value.msg && !answer;
       const watchedEnd = !notify && !splitAnswer && (value.state === "done" || value.state === "error");
@@ -297,6 +304,8 @@ export class Tab implements Receiver {
         this.output = new Output();
         this.answer = undefined;
       }
+      // Withdraw a delivered alert, but let the pairing timer announce the current wait.
+      if (replacedWait && this.stateNotice !== "pending") this.stateNotice = undefined;
       this.state = value.state;
       this.kind = value.kind;
       this.msg = value.msg;
@@ -322,7 +331,7 @@ export class Tab implements Receiver {
             answer: mayWrite ? answer.text : undefined, agentText: tidy(answer.text, this.locale) || undefined });
         } else this.waitForPair(notice);
       }
-      if (changed || upgraded) this.actions?.stateChanged(this);
+      if (changed || upgraded || replacedWait) this.actions?.stateChanged(this);
       this.git.stateChanged();
     } else if ("notice" in value) {
       const message = value.notice;
@@ -334,6 +343,18 @@ export class Tab implements Receiver {
       }
       if (!message.title) {
         const content = untitled(message.text);
+        if (this.waiting?.notice.status === "blocked" &&
+            (this.waiting.notice.kind ?? "permission") !== (this.kind ?? "permission")) {
+          if (this.stateNotice === "pending" && permissionWait(this.state, this.kind) && !content.heading) {
+            // Join the operation to the current wait before publishing its alert.
+            this.waiting.notice.kind = this.kind;
+            this.waiting.notice.label = this.label;
+          } else {
+            // A late question brings its own alert. Keep the original question in history.
+            if (this.waiting.notice.kind === "question" && content.heading === "question") this.stateNotice = undefined;
+            this.flushNotice();
+          }
+        }
         const prior = this.waiting;
         const matches = canPair(content, prior?.notice.status, prior?.notice.kind);
         if (content.heading && !matches) {
@@ -371,6 +392,9 @@ export class Tab implements Receiver {
       this.git.request();
       this.completePrompt(this.deadline === undefined || performance.now() < this.deadline);
     } else if (value.prompt === "C") {
+      if (this.waiting?.notice.state) this.stateNotice = undefined;
+      this.flushNotice();
+      this.actions?.commandStarted(this.key.id);
       this.running = true;
     } else if (value.prompt === "D") this.running = false;
   }

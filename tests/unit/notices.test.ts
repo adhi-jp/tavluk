@@ -288,6 +288,98 @@ test("a completion routed to a card can still show unread text from its own turn
   expect(ws.notices.cards.find(c => c.kind === "done")?.text).toBe(samples.other);
 });
 
+test("starting another command does not deliver a completion still waiting for text", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  terminal(ws, "B");
+  ws.focused = true;
+  tab.event({ state: "done" });
+  tab.event({ prompt: "C" });
+  tab.event({ state: "unknown" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toMatchObject([{ status: "done" }]);
+  expect(ws.notices.cards).toEqual([]);
+});
+
+test.each([true, false])("a new shell command cannot borrow an earlier message (pending %s)", async pending => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ notice: { text: samples.other } });
+  if (!pending) await vi.advanceTimersByTimeAsync(300);
+  tab.event({ prompt: "A" });
+  tab.event({ state: "shell" });
+  tab.event({ prompt: "C" });
+  tab.event({ state: "unknown" });
+  tab.event({ state: "blocked", kind: "auth" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toMatchObject([{ text: "", kind: "auth" }, { text: samples.other, unread: true }]);
+  expect(windowsCalls().at(-1)).toEqual([1, { lines: ["A", fixture.labels.signIn] }]);
+});
+
+test.each(["question", "permission"] as const)("a sign-in replaces a visible %s wait without losing history", async kind => {
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  terminal(ws, "B");
+  tab.event({ state: "blocked", kind, msg: samples.other });
+  tab.event({ state: "blocked", kind: "auth" });
+  await tick();
+  expect(windowsCalls()).toEqual([[1, { lines: ["A", fixture.labels[kind], samples.other] }], [1, null]]);
+  expect(ws.notices.list).toMatchObject([{ kind, unread: true }]);
+  expect(ws.nextAttention?.id).toBe(1);
+});
+
+test.each(["permission", "question"] as const)("a %s wait refined before its first alert shows the current kind once", async kind => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ state: "blocked", kind });
+  await vi.advanceTimersByTimeAsync(100);
+  tab.event({ state: "blocked", kind: "auth" });
+  await vi.advanceTimersByTimeAsync(200);
+  expect(windowsCalls()).toEqual([[1, { lines: ["A", fixture.labels.signIn] }]]);
+  expect(ws.notices.list).toMatchObject([{ kind: "auth", unread: true }]);
+});
+
+test("an approval prompt joins the permission wait that replaced a pending question", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ state: "blocked", kind: "question" });
+  tab.event({ state: "blocked", kind: "permission" });
+  tab.event({ notice: { text: fixture.message.approval } });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(windowsCalls()).toEqual([[1, { lines: ["A", fixture.labels.permission, fixture.message.approval] }]]);
+  expect(ws.notices.list).toMatchObject([{ kind: "permission", text: fixture.message.approval }]);
+});
+
+test("a late question is separate from a sign-in that superseded its wait", async () => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  tab.event({ state: "blocked", kind: "question" });
+  tab.event({ state: "blocked", kind: "auth" });
+  tab.event({ notice: { text: samples.question } });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toMatchObject([{ heading: "question", text: samples.body }, { kind: "question", text: "" }]);
+  expect(windowsCalls()).toEqual([[1, { lines: ["A", fixture.labels.question, samples.body] }]]);
+});
+
+test.each(["close", "auth"])("a live question card disappears on %s while its history stays unread", async action => {
+  const ws = new Workspace();
+  const tab = terminal(ws);
+  ws.focused = true;
+  tab.event({ state: "blocked", kind: "question", msg: samples.other });
+  expect(ws.notices.cards).toHaveLength(1);
+  if (action === "close") {
+    await ws.close(ws.active!);
+    ws.confirm!.accept();
+  } else tab.event({ state: "blocked", kind: "auth" });
+  expect(ws.notices.cards).toEqual([]);
+  expect(ws.notices.list).toMatchObject([{ kind: "question", unread: true }]);
+});
+
 const boundaryCases = (["working", "done", "error"] as const).flatMap(boundary =>
   (["blocked", "done", "error"] as const).flatMap(state => [true, false].map(foreground =>
     ({ boundary, state, foreground }))));
@@ -1305,6 +1397,29 @@ test.each([
       ws.select(key.id);
       expect(windowsCalls()).toEqual([[key.id, null]]);
     }
+  } finally { ws.stop(); }
+});
+
+test.each(["auth", "question"] as const)("reloading with a %s wait checks the kind of a Windows question", async kind => {
+  vi.useFakeTimers();
+  const ws = new Workspace();
+  const key = { id: 2, generation: 5 };
+  const row = {
+    id: 1, name: "A", tab: key.id, generation: key.generation, label: "", time: 1, text: samples.other,
+    unread: true, state: true, status: "blocked" as const, kind: "question" as const,
+  };
+  vi.spyOn(ipc, "attach").mockResolvedValue({
+    epoch: 7, sessions: [{ key, shell: "wsl", state: "blocked", kind, modes: "", exited: false }],
+    toastOwners: [{ ...key, entry: row.id, status: "blocked" }],
+  });
+  vi.spyOn(ipc, "desktop").mockResolvedValue({
+    language: ws.language, settings: ws.settings, layout: null, notices: [row], update: null, retained: { tab: 0, group: 0 },
+  });
+  vi.spyOn(ipc, "poll").mockReturnValue(new Promise(() => {}));
+  try {
+    await ws.attach();
+    expect(windowsCalls()).toEqual(kind === "auth" ? [[key.id, null]] : []);
+    expect(ws.notices.unread).toBe(1);
   } finally { ws.stop(); }
 });
 

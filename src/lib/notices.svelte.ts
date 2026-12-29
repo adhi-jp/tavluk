@@ -169,6 +169,7 @@ export class Notices {
 
   closeTab(tab: number) {
     this.turnStarts.delete(tab);
+    this.withdrawCards(tab);
     this.read(tab, false);
   }
 
