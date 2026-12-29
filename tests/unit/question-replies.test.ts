@@ -3,7 +3,7 @@ import { expect, test, vi } from "vitest";
 import QuestionRepliesCard from "../../src/components/QuestionReplies.svelte";
 import { Workspace } from "../../src/lib/workspace.svelte";
 import { messages } from "../../src/lib/language";
-import { QuestionReplies, questionText, validReplyText, type Draft, type LiveQuestion,
+import { QuestionReplies, questionText, submitsReply, validReplyText, type Draft, type LiveQuestion,
   type QuestionAnswer, type ReplyOutcome } from "../../src/lib/question-replies.svelte";
 import fixture from "../fixtures/question-replies.json";
 import { deferred } from "./deferred";
@@ -245,6 +245,14 @@ test("a native dispatch that is still sending or unknown prevents a second dispa
 
 test("question display preserves line breaks and exposes invisible formatting controls", () => {
   expect(questionText(fixture.display.input)).toBe(fixture.display.output);
+});
+
+test("Enter sends a reply, but not the Enter that ends an IME conversion", () => {
+  const press = (key: string, isComposing = false, keyCode = 13) => submitsReply({ key, isComposing, keyCode });
+  expect(press("Enter")).toBe(true);
+  expect(press("Enter", true)).toBe(false);
+  expect(press("Enter", false, 229)).toBe(false);
+  expect(press("a", false, 65)).toBe(false);
 });
 
 test("free text accepts Unicode code points and rejects blank or multiline answers and controls", () => {

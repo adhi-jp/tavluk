@@ -578,7 +578,7 @@ There is only one list tab. You can move and rename it like other tabs. If you c
 
 Under **Agents** in [settings](#settings), turn on **Reply to Claude Code questions in Tavluk** (`replies = true` in `[agents]`) or **Reply to Codex questions in Tavluk** (`codex_questions = true`). Each is off by default and can be enabled independently. Open a new tab and start the agent after enabling its option. For Codex, follow [Set up Codex requests](#set-up-codex-requests).
 
-Open **Reply to questions** when a live question is available. Pick one option or type a one-line answer, then select **Send reply**. Handle CLI permission requests in the terminal.
+Open **Reply to questions** when a live question is available. Pick one option or type a one-line answer, then select **Send reply**. `Enter` in the answer field sends it too. Handle CLI permission requests in the terminal.
 
 You have up to 120 seconds to answer a supported Claude Code question or a Codex `ask_tavluk` question. Each question gets its own notification when shown in Windows. When the notification shows reply controls, use **Choose an answer** and **Send choice**, or **Type an answer** and **Send text**. Press the notification or **Open in Tavluk** to open the reply card. Answer there if you turned off notification content or if the question or its choices are too long to answer in the notification.
 

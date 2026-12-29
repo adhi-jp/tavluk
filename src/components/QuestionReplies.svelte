@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { questionText, validReplyText, type LiveQuestion } from "../lib/question-replies.svelte";
+  import { questionText, submitsReply, validReplyText, type LiveQuestion } from "../lib/question-replies.svelte";
   import type { Workspace } from "../lib/workspace.svelte";
   import Icon from "./Icon.svelte";
 
@@ -49,6 +49,12 @@
     else ws.focus();
   }
 
+  // A held Enter must not run on into the control that gets the focus next.
+  function keys(event: KeyboardEvent) {
+    if (event.key === "Enter" && event.repeat && card?.contains(document.activeElement)) event.preventDefault();
+    escape(event);
+  }
+
   function escape(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 || blocked()) return;
     const focused = document.activeElement;
@@ -79,7 +85,7 @@
     return !!source(question) && !ws.sessions.get(question.tab)?.exited;
   }
 
-  async function send(question: LiveQuestion, button: HTMLButtonElement, terminal = false) {
+  async function send(question: LiveQuestion, button: HTMLElement, terminal = false) {
     if (blocked() || !hasLiveTab(question) || replies.composing === question.id || !terminal && !replies.canSend) return;
     const originalCard = card;
     const sending = replies.send(question.id, terminal);
@@ -97,7 +103,7 @@
   }
 </script>
 
-<svelte:window onkeydown={escape}/>
+<svelte:window onkeydown={keys}/>
 
 {#if replies.visible}
   <section bind:this={card} id="question-replies" aria-labelledby="question-replies-title">
@@ -158,6 +164,11 @@
               oncompositionend={event => {
                 replies.composing = undefined;
                 replies.compose(question.id, { type: "text", text: event.currentTarget.value });
+              }}
+              onkeydown={event => {
+                if (!submitsReply(event) || replies.composing === question.id) return;
+                event.preventDefault();
+                if (!event.repeat) void send(question, event.currentTarget);
               }}
               oninput={event => replies.compose(question.id, { type: "text", text: event.currentTarget.value })}></textarea>
           </label>

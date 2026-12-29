@@ -26,6 +26,11 @@ export function validReplyText(text: string) {
   return !!text.trim() && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(text) && Array.from(text).length <= 1000;
 }
 
+// A reply is one line, so Enter sends it. The Enter that ends an IME conversion only confirms the text.
+export function submitsReply(event: Pick<KeyboardEvent, "key" | "isComposing" | "keyCode">) {
+  return event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
+}
+
 // Keep line breaks and tabs, and make other controls visible inside the isolated text.
 export function questionText(text: string) {
   return text.replace(/[\p{Cc}\p{Bidi_Control}]/gu, character =>
