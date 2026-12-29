@@ -1605,6 +1605,23 @@ test("an accepted paste goes to the tab of the click and a cancelled one nowhere
   } finally { close(); }
 });
 
+test("a long paste shortens only the displayed line and still sends the full text", async () => {
+  const { ws, read, send, first, close } = pasteTabs();
+  try {
+    ws.select(first.tab.key.id);
+    const prefix = "x".repeat(255);
+    const long = prefix + fixture.paste.emoji + "a".repeat(8000);
+    const next = "b".repeat(256);
+    read.mockResolvedValueOnce(long + "\r\n" + next);
+    await first.rightClick();
+    expect(ws.confirm?.message).toBe(fixture.paste.confirmTwoLines);
+    expect(ws.confirm?.detail).toBe(prefix + "…\n" + next);
+    ws.confirm!.accept();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(
+      ws.sessions.epoch, first.tab.key, long + "\r" + next, false, 0));
+  } finally { close(); }
+});
+
 test.each([fixture.paste.interruptedByTab, fixture.paste.interruptedByDialog, fixture.paste.interruptedByQuestion, fixture.paste.interruptedByRename, "quitting", "exited"])(
   "a paste that needs a question is dropped during: %s", async reason => {
   const { ws, read, send, first, second, close } = pasteTabs();

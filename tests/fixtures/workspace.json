@@ -91,6 +91,7 @@
     "signIn": "認証待ち"
   },
   "paste": {
+    "emoji": "🐈",
     "linesWithTrailingNewline": "one\ntwo\n",
     "confirmTwoLines": "2 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。",
     "confirmAction": "貼り付け",

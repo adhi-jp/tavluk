@@ -49,6 +49,24 @@ type TabToasts = {
   delivered: Map<ToastGroup, ToastOwner>;
 };
 
+function pastePreview(text: string) {
+  const preview: string[] = [];
+  let lines = 0;
+  // Count the entire paste without allocating a string for every line.
+  for (let start = 0; start < text.length;) {
+    let end = start;
+    while (end < text.length && text[end] !== "\r" && text[end] !== "\n") end++;
+    if (++lines <= 5) {
+      let cut = start + 256;
+      if (cut < end && /[\uD800-\uDBFF]/.test(text[cut - 1]!)) cut--;
+      preview.push(cut < end ? text.slice(start, cut) + "…" : text.slice(start, end));
+    }
+    start = end + (text[end] === "\r" && text[end + 1] === "\n" ? 2 : 1);
+  }
+  if (lines > 5) preview.push("…");
+  return { lines, detail: preview.join("\n") };
+}
+
 function toastGroup(status?: Status): ToastGroup {
   return status === "blocked" || status === "error" ? "waits" : "tabs";
 }
@@ -1020,11 +1038,10 @@ export class Workspace implements Actions {
       this.reportOperation({ key: "pasteDropped" });
       return false;
     }
-    const lines = text.split(/\r\n|\n|\r/);
-    if (!lines.at(-1)) lines.pop();
+    const { lines, detail } = pastePreview(text);
     return new Promise<boolean>(answer => {
       const question = this.confirmation(
-        words => words.confirmPaste(lines.length) + (runs ? words.pasteMayRun : ""),
+        words => words.confirmPaste(lines) + (runs ? words.pasteMayRun : ""),
         words => words.paste,
         () => {
           answer(true);
@@ -1032,7 +1049,7 @@ export class Workspace implements Actions {
         },
       );
       question.cancel = () => answer(false);
-      question.detail = lines.slice(0, 5).join("\n") + (lines.length > 5 ? "\n…" : "");
+      question.detail = detail;
       this.confirm = question;
     });
   }
