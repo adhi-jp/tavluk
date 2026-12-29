@@ -355,6 +355,37 @@ describe("search", () => {
     expect(search).toMatchObject({ found: [], busy: false, outcome: undefined });
   });
 
+  test("an idle worker releases the snapshots even when nothing matched", async () => {
+    const { ws, search } = await workspace(fixture.results.otherText);
+    await type(ws, fixture.matching.error);
+    const idle = worker();
+    idle.answer();
+    expect(search.found).toEqual([]);
+    expect(idle.onmessage).toBeNull();
+    expect(idle.onerror).toBeNull();
+    await type(ws, fixture.results.otherText);
+    expect(worker()).toBe(idle);
+    idle.answer();
+    expect(search.found).toHaveLength(1);
+  });
+
+  test("changing the search clears its colour and cancels a jump still waiting for the page", async () => {
+    const { ws, search, tabs: [a] } = await workspace(fixture.matching.error);
+    await type(ws, fixture.matching.error);
+    worker().answer();
+    await search.step(1);
+    expect(coloured(a!.terminal)).toEqual([fixture.matching.error]);
+    search.set({ regex: true, query: fixture.matching.invalidPattern });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(coloured(a!.terminal)).toEqual([]);
+    await type(ws, fixture.matching.error);
+    worker().answer();
+    const jump = search.step(1);
+    search.set({ query: "" });
+    await jump;
+    expect(coloured(a!.terminal)).toEqual([]);
+  });
+
   test("ends a search after three seconds, and the next one gets a new worker", async () => {
     const { ws, search } = await workspace(fixture.matching.error);
     await type(ws, fixture.matching.error);
@@ -446,7 +477,6 @@ describe("search", () => {
     expect(worker().ended).toBe(false);
     ws.closeView();
     expect(search).toMatchObject({ found: [], busy: false });
-    // The worker would keep the lines of every tab.
     expect(worker().ended).toBe(true);
     // Nothing is searched while the view is closed.
     ws.select(ws.repeat()!);

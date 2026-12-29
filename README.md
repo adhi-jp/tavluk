@@ -366,7 +366,7 @@ Tavluk searches what you can see in a tab when you scroll back, also in collapse
 | **All tabs**, **This tab**, **Group “…”** | Limit the search. **This tab** follows the selected tab. Each time you open the search or press `Ctrl+Shift+F`, it starts with **All tabs** |
 | **↻** (**Search again**) | Search again, for example after new output. The list does not change by itself |
 
-The tabs are listed in the order of the sidebar, and the newest line of each tab comes first. Choose a line to go to its tab. The match is colored there, and the color goes away when the text changes or when you close the search.
+The tabs are listed in the order of the sidebar, and the newest line of each tab comes first. Choose a line to go to its tab. The match is colored there until the text changes, the results are replaced or cleared, or you close the search.
 
 | Key | Action |
 |---|---|

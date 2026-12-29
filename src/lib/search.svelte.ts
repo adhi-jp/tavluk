@@ -47,12 +47,8 @@ export class Search {
 
   close() {
     this.opened = false;
-    this.jumps++;
-    this.highlight?.dispose();
-    this.highlight = undefined;
     this.lineGone = false;
     this.end();
-    // Its handler holds the lines of every tab.
     this.endWorker();
     this.finish();
   }
@@ -89,6 +85,9 @@ export class Search {
   }
 
   private finish(outcome?: Outcome, found: Found[] = [], fullScreen = false) {
+    this.jumps++;
+    this.highlight?.dispose();
+    this.highlight = undefined;
     this.busy = false;
     this.outcome = outcome;
     this.found = found;
@@ -130,6 +129,9 @@ export class Search {
       if (serial !== this.serial) return;
       clearTimeout(this.timer);
       this.matching = false;
+      // Keep the worker, but release snapshots of tabs without results.
+      worker.onmessage = null;
+      worker.onerror = null;
       this.finish("found", read.flatMap(({ entry, tab, buffer, lines }, i) => {
         const { total, newest } = data[i]!;
         return total && this.isOpen(tab) ? [{ entry, total, results: newest.map(hit => ({ tab, buffer, lines, ...hit })) }] : [];
