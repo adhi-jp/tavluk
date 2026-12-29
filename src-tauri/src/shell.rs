@@ -1131,7 +1131,9 @@ impl Shell {
     ) -> Result<Launch, String> {
         let mut cwd = env::home_dir().ok_or(Text::ShellHomeMissing.get())?;
         let mut vars = vec![
-            ("TERM_PROGRAM".into(), OsString::from("tavluk")),
+            // Codex recognises Kitty graphics by this part of the program
+            // name. Leave TERM and its terminfo entry alone.
+            ("TERM_PROGRAM".into(), OsString::from("tavluk-kitty")),
             ("COLORTERM".into(), OsString::from("truecolor")),
             (language::ENV.into(), Locale::current().code().into()),
         ];

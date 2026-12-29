@@ -385,6 +385,14 @@ The tabs are listed in the order of the sidebar, and the newest line of each tab
 
 ## Links and images
 
+### Images in Codex replies
+
+Open a new tab and start Codex in full screen. To see an image in the reply, ask Codex to embed a local image with Markdown, for example `![Result](/home/me/result.png)`. Without the `!`, the same text makes a link.
+
+Tavluk displays the pixels that the program sends with the Kitty graphics protocol. A printed path alone never loads a file. If the program sends only text, use `Ctrl+click` or `Ctrl+Shift+O` to open the file in the image pane. In full-screen Codex, `Ctrl+click` on an embedded image without a path brings up **Recent images**.
+
+New shells receive `TERM_PROGRAM=tavluk-kitty` so programs can detect graphics support. If your shell setup checks for exactly `tavluk`, allow the new value too.
+
 ### What you can open
 
 | Kind | Where it opens |

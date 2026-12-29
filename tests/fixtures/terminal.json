@@ -5,7 +5,8 @@
     "normalizedText": "one\rtwo\rthree"
   },
   "output": {
-    "unicodeAndQueries": "猫👩‍💻\u001b[?u\u001b[c"
+    "unicodeAndQueries": "猫👩‍💻\u001b[?u\u001b[c",
+    "png": "iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAASklEQVR4nO3PMQ0AMAgAMBTtQNEcTs3McGGBh69JDTTq3FX5/qoQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEJhqrAV1Hk21zNkAAAAASUVORK5CYII="
   },
   "clipboard": {
     "type": "clipboard",

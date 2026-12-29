@@ -73,6 +73,50 @@ test("show measures with the selected renderer and never sends the temporary wid
   }
 });
 
+test("a split inline PNG in a hidden full-screen tab keeps the cursor and releases its storage", async () => {
+  let display: Display | undefined;
+  try {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("getComputedStyle", () => ({ visibility: "hidden" }));
+    vi.spyOn(Terminal.prototype, "open").mockImplementation(() => {});
+    const decode = vi.fn(async (_source: Blob, options?: ImageBitmapOptions) => ({
+      width: options?.resizeWidth ?? 64, height: options?.resizeHeight ?? 48, close() {},
+    }));
+    vi.stubGlobal("window", { createImageBitmap: decode });
+    vi.stubGlobal("createImageBitmap", decode);
+    const send = vi.fn().mockResolvedValue(true);
+    const input = new InputQueue(1, { id: 1, generation: 1 }, send, vi.fn());
+    display = new Display(new EventTarget() as HTMLElement, input, vi.fn(), vi.fn(), vi.fn(), standard);
+    const { terminal, images } = display;
+    const write = (data: string) => new Promise<void>(resolve => terminal.write(data, resolve));
+    const png = fixture.output.png;
+    await write("\x1b[?1049h\x1b[2;4H\x1b_Ga=T,t=d,f=100,c=8,r=3,q=2,i=7,m=1,C=1;" + png.slice(0, 80) + "\x1b\\");
+    expect(decode).not.toHaveBeenCalled();
+    await write("\x1b_Gm=0,q=2;" + png.slice(80) + "\x1b\\\x1b[6n");
+    expect(decode).toHaveBeenCalled();
+    expect(images.storageUsage).toBeGreaterThan(0);
+    expect(send.mock.calls.map(call => call[2])).toEqual(["\x1b[2;4R"]);
+    await write("\x1b_Ga=d,d=I,i=7,q=2;\x1b\\");
+    expect(images.storageUsage).toBe(0);
+    // At 125% scaling three rows round up to 53 pixels. Drawing them at
+    // the bottom must not scroll the first line off the alternate screen.
+    Object.defineProperty(terminal, "dimensions", { value: { css: { cell: { width: 8.8, height: 17.6 } } } });
+    const canvas = { width: 0, height: 0, getContext: () => ({ drawImage() {} }) };
+    vi.stubGlobal("document", { createElement: () => canvas });
+    await write("\x1b[HX\x1b[" + (terminal.rows - 2) + ";1H");
+    await write("\x1b_Ga=T,t=d,f=100,c=8,r=3,q=2,i=8,m=0,C=1;" + png + "\x1b\\");
+    expect(images.storageUsage).toBeGreaterThan(0);
+    expect(terminal.buffer.active.getLine(0)?.translateToString(true)).toBe("X");
+    expect(terminal.buffer.active.cursorY).toBe(terminal.rows - 3);
+    await write("\x1b[?1049l");
+    expect(images.storageUsage).toBe(0);
+  } finally {
+    display?.dispose();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 test("terminal parses graphemes and answers DA1 without a renderer", async () => {
   const term = createTerminal();
   try {

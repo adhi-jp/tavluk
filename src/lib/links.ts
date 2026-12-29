@@ -281,7 +281,7 @@ const dragThreshold = 4;
 export function bindLinks(terminal: Terminal, show: (target: string, hint?: LinkHint) => void,
                           open: (candidates: string[], row: number, osc: boolean, commit?: true) => void,
                           report: (error: unknown) => void, keymap: () => Keymap,
-                          images?: { available(): boolean; choose(): void }) {
+                          images?: { available(): boolean; at(x: number, y: number): boolean; choose(): void }) {
   type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange; commit?: boolean };
   let hovered: Hit | undefined;
   let viewportY: number;
@@ -357,7 +357,10 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     let x = Math.floor((event.clientX - rect.left) * terminal.cols / rect.width);
     const y = Math.floor((event.clientY - rect.top) * terminal.rows / rect.height);
     if (x < 0 || y < 0 || x >= terminal.cols || y >= terminal.rows) return;
-    const line = buffer.getLine(buffer.viewportY + y);
+    const row = buffer.viewportY + y;
+    // A graphic covers cells that can be empty in the text buffer.
+    if (images.at(x, row)) return `${x},${y}`;
+    const line = buffer.getLine(row);
     if (x && line?.getCell(x)?.getWidth() === 0) x--;
     const text = line?.getCell(x)?.getChars().trim();
     if (text) return `${x},${y}:${text}`;

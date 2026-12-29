@@ -48,10 +48,10 @@ function bound(written: Record<string, string[]> = {}) {
   const focus = vi.spyOn(terminal, "focus").mockImplementation(() => {});
   const register = vi.spyOn(terminal, "registerLinkProvider");
   const show = vi.fn(), open = vi.fn(), report = vi.fn();
-  const available = vi.fn(() => false), choose = vi.fn();
+  const available = vi.fn(() => false), choose = vi.fn(), at = vi.fn(() => false);
   const rect = { left: 0, top: 0, width: terminal.cols * 10, height: terminal.rows * 20 };
   Object.defineProperty(element, "querySelector", { value: () => ({ getBoundingClientRect: () => rect }) });
-  const dispose = bindLinks(terminal, show, open, report, () => keymap, { available, choose });
+  const dispose = bindLinks(terminal, show, open, report, () => keymap, { available, choose, at });
   const handler = terminal.options.linkHandler!;
   const provider = register.mock.calls[0]![0];
   const send = (type: string, ctrl = true, button = 0, x?: number) => element.dispatchEvent(mouse(type, ctrl, button, x));
@@ -64,13 +64,13 @@ function bound(written: Record<string, string[]> = {}) {
   };
   // False means that the key was consumed before xterm could see it.
   const press = (options: Parameters<typeof key>[0] = {}) => element.dispatchEvent(key(options));
-  return { terminal, focus, show, open, report, copy, handler, provider, send, select, press, hover, range, render, available, choose,
+  return { terminal, focus, show, open, report, copy, handler, provider, send, select, press, hover, range, render, available, choose, at,
     keys(next: Record<string, string[]>) { keymap = createKeymap(next); },
     dispose, close() { dispose(); terminal.dispose(); } };
 }
 
 test("a full-screen agent's label without a destination opens the picker only on a deliberate click", async () => {
-  const { available, choose, terminal, send, open, close, select, hover } = bound();
+  const { available, choose, at, terminal, send, open, close, select, hover } = bound();
   const write = (text: string) => new Promise<void>(done => terminal.write(text, done));
   const label = fixture.candidates.multilingualPath.slice(0, 2);
   try {
@@ -85,6 +85,13 @@ test("a full-screen agent's label without a destination opens the picker only on
     available.mockReturnValue(true);
     expect(send("mousedown", false)).toBe(true);
     expect(send("mousedown", true, 0, 55)).toBe(true);
+    at.mockReturnValue(true);
+    expect(send("mousedown", true, 0, 55)).toBe(false);
+    send("mouseup", true, 0, 55);
+    expect(at).toHaveBeenLastCalledWith(5, 0);
+    expect(choose).toHaveBeenCalledOnce();
+    choose.mockClear();
+    at.mockReturnValue(false);
     select([0, 0], [2, 0]);
     expect(send("mousedown")).toBe(true);
     select();

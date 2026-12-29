@@ -62,6 +62,12 @@ Keep installer strings in [strings.nsh](../src-tauri/windows/i18n/strings.nsh), 
 
 Run `pnpm run check:language` for the language source check and its own tests. It also runs through `pnpm run check`. When a catalog changes, run the frontend and Rust tests and switch languages in a running test instance to check displayed strings and accessible names.
 
+### Terminal images
+
+Keep the image addon on the same xterm.js commit as the terminal. The Kitty decoder uses WebAssembly, so exercise a production build with the app's content security policy. Leave the Kitty keyboard extension off. Check the private `_storage.addImage` call in `fitGraphics` after an update. Remove the adjustment once the addon preserves the row count at fractional cell sizes.
+
+In a new WSL Bash tab, display a local Markdown image in a full-screen Codex reply. Check the image, the following text and a tab switch. At 125% scaling, place a three-row image in the last three rows and verify that the first row stays in place. Check Japanese input in both Codex and Claude Code.
+
 ### Tab-message tool checks
 
 - Copy recipient addresses and message IDs in full, including the sequence number and the 16-digit hexadecimal suffix for this Tavluk run. Check that a previous run's recipient addresses, reply IDs and continuation values are rejected. If some tab locations are still being saved, read to the last page, wait briefly, then start over once without `after`. Report any remaining gaps to the user.

@@ -949,6 +949,9 @@ fn mode() -> String {
     env::var("TAVLUK_CHILD").unwrap_or_default()
 }
 
+// Graphics sent by full-screen applications must reach the page byte for byte.
+const GRAPHICS: &str = "\x1b_Ga=T,t=d,f=100,c=4,r=3,q=2,i=7,m=0,C=1;iVBORw0KGgo=\x1b\\";
+
 fn query() {
     // Wait for the parent to answer the host's own startup DA1 request.
     println!("HOST-READY");
@@ -1036,6 +1039,7 @@ fn query() {
     ]
     .concat();
     assert_eq!(chars.as_bytes(), expected);
+    io::stdout().write_all(GRAPHICS.as_bytes()).unwrap();
     println!(
         include_str!("fixtures/pty_windows/echo_first_input_character.txt"),
         size.dwSize.X, size.dwSize.Y
@@ -1065,6 +1069,7 @@ fn query_order_echo_resize_and_eof() {
     page.send(STRINGS.get("input_second_character").as_bytes(), false);
     let start = Instant::now();
     page.eof();
+    page.until(GRAPHICS);
     page.until(STRINGS.get("expected_echo_after_resize"));
     assert!(start.elapsed() < Duration::from_secs(2));
     let epoch = page.app.attach().epoch;
@@ -1378,7 +1383,7 @@ fn wsl_receives_session_environment() {
     let (exe, _) = launch.command.split_once(" --cd ").unwrap();
     assert!(std::path::Path::new(exe.trim_matches('"')).is_absolute());
     launch.command = format!(
-        r#"{exe} --cd ~ --exec /bin/sh -c "printf '%s:%s:%s' $TERM_PROGRAM $COLORTERM $TAVLUK_TAB""#
+        r#"{exe} --cd ~ --exec /bin/sh -c "printf '%s:%s:%s\033_Ga=T,t=d,f=100,c=4,r=3,q=2,i=7,m=0,C=1;iVBORw0KGgo=\033\134' $TERM_PROGRAM $COLORTERM $TAVLUK_TAB""#
     );
     let marker = launch
         .env
@@ -1390,7 +1395,8 @@ fn wsl_receives_session_environment() {
         .into_owned();
     let mut page = Page::start_as(Shell::Wsl, launch);
     page.eof();
-    page.until(&format!("tavluk:truecolor:{marker}"));
+    page.until(&format!("tavluk-kitty:truecolor:{marker}"));
+    page.until(GRAPHICS);
 }
 
 #[test]

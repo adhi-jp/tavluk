@@ -1,5 +1,6 @@
 import { Terminal, type ITerminalOptions, type IDisposable } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { ImageAddon } from "@xterm/addon-image";
 import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { ipc, type Size } from "./ipc";
@@ -157,8 +158,44 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
   }, true);
 }
 
+// In addon-image beta.335 the Kitty handler rounds a placement to whole
+// pixels, then ImageStorage rounds it *up* to whole cells. At 125% zoom,
+// 3 rows of 17.6 px become 53 px and then 4 rows, scrolling a full screen.
+// Trim only the rounding excess before the addon writes to the buffer.
+function fitGraphics(terminal: Terminal, images: ImageAddon) {
+  type Raster = ImageBitmap | HTMLCanvasElement;
+  type Storage = { addImage(image: Raster, options: unknown): number };
+  const { _storage } = images as unknown as { _storage: Storage };
+  const add = _storage.addImage.bind(_storage);
+  const fit = (pixels: number, cell: number) => {
+    const span = Math.round(pixels / cell) * cell;
+    return span >= 1 && pixels > span && pixels - span <= 0.5 ? Math.floor(span) : pixels;
+  };
+  _storage.addImage = (image, options) => {
+    const cell = terminal.dimensions?.css.cell;
+    if (!cell) return add(image, options);
+    const width = fit(image.width, cell.width);
+    const height = fit(image.height, cell.height);
+    if (width === image.width && height === image.height) return add(image, options);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) return add(image, options);
+    context.drawImage(image, 0, 0);
+    if ("close" in image) image.close();
+    return add(canvas, options);
+  };
+}
+
 export class Display {
   readonly terminal = createTerminal();
+  // Codex sends PNG data in Kitty graphics commands. This works in WSL
+  // even when the pseudoterminal reports a pixel size of zero.
+  readonly images = new ImageAddon({
+    enableSizeReports: false, sixelSupport: false, iipSupport: false, kittySupport: true,
+    pixelLimit: 4 * 1024 * 1024, kittySizeLimit: 8 * 1024 * 1024, storageLimit: 32,
+  });
   private fit = new FitAddon();
   private gpu?: WebglAddon;
   private fallback = false;
@@ -172,6 +209,9 @@ export class Display {
     this.terminal.loadAddon(this.fit);
     bindInput(this.terminal, input, error, ask, host, keymap);
     this.terminal.open(host);
+    // Keep the image store with the terminal when switching renderers.
+    this.terminal.loadAddon(this.images);
+    fitGraphics(this.terminal, this.images);
     if (getComputedStyle(host).visibility === "visible") this.loadRenderer();
     this.measure();
     this.terminal.onResize(resize);

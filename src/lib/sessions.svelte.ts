@@ -168,6 +168,7 @@ export class Tab implements Receiver {
     }, reportCopy, () => this.keymap, {
       available: () => !this.closing && !this.exited && this.state !== "shell" && this.state !== "unknown" &&
         !!this.actions?.looking(this.key.id),
+      at: (x, y) => !!screen.images.extractTileAtBufferCell(x, y),
       choose: () => this.actions?.chooseImage(),
     });
     if (this.modes) screen.terminal.write(this.modes);
