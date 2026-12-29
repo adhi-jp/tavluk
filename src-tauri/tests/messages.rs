@@ -1563,18 +1563,19 @@ fn a_missing_or_unreadable_file_and_a_syntax_error_keep_the_current_setting() {
 
 #[test]
 fn the_setting_of_a_new_tab_decides_when_its_agent_may_write() {
-    let tabs = Tabs::new();
-    let own = tabs.open(1);
-    let off = "[agents]\nmessages = 'all'\nauto_send = false";
-    tabs.set(off);
-    let asked = tabs.open(2);
-    // An editor can empty the file first and write it a moment later.
-    fs::write(tabs.dir.path().join("tavluk.toml"), "").unwrap();
-    let emptied = tabs.open(3);
-    tabs.set(off);
-    for (address, alone) in [(own, true), (asked, false), (emptied, false)] {
-        for locale in ["ja", "en"] {
-            for mode in ["mcp claude", "mcp codex-wsl"] {
+    for locale in ["ja", "en"] {
+        for mode in ["mcp claude", "mcp codex-wsl"] {
+            // A previous agent's link can outlive its process and block the next caller.
+            let tabs = Tabs::new();
+            let own = tabs.open(1);
+            let off = "[agents]\nmessages = 'all'\nauto_send = false";
+            tabs.set(off);
+            let asked = tabs.open(2);
+            // An editor can empty the file first and write it a moment later.
+            fs::write(tabs.dir.path().join("tavluk.toml"), "").unwrap();
+            let emptied = tabs.open(3);
+            tabs.set(off);
+            for (address, alone) in [(own, true), (asked, false), (emptied, false)] {
                 let mut client = Client::start(
                     Command::new(AGENT)
                         .args(mode.split_whitespace())
@@ -1604,7 +1605,8 @@ fn the_setting_of_a_new_tab_decides_when_its_agent_may_write() {
                 }
                 assert!(text.contains(STRINGS.get("instructions.noPermission")));
                 client.call(1, LIST, json!({}));
-                assert_eq!(reply(1)["isError"], false);
+                let result = reply(1);
+                assert_eq!(result["isError"], false, "{locale} {mode}: {result}");
             }
         }
     }
