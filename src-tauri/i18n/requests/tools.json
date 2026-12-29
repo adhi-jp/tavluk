@@ -147,7 +147,7 @@
         },
         "shell": {
           "type": "string",
-          "description": "A Tavluk shell, e.g. pwsh, powershell, cmd, wsl or wsl:<distribution>. If omitted, Tavluk shows and binds the current default."
+          "description": "A Tavluk shell: pwsh, powershell, wsl or wsl:<distribution>. If omitted, Tavluk shows and binds the current default."
         },
         "directory": {
           "type": "string",
