@@ -19,6 +19,12 @@ mod question;
 pub use question::QuestionAction;
 
 const CLASSES: &str = r"Software\Classes\AppUserModelId";
+// The places where Windows keeps a notification id.
+const REGISTERED: [&str; 3] = [
+    CLASSES,
+    r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings",
+    r"Software\Microsoft\Windows\CurrentVersion\PushNotifications\Backup",
+];
 type Activation = TypedEventHandler<ToastNotification, IInspectable>;
 
 fn content(lines: &[String]) -> WinResult<XmlDocument> {
@@ -192,6 +198,16 @@ fn windows_toast_history_replacement_removal_and_cleanup() {
     assert!(app.owners().is_empty());
     app.clear();
     wait_for(app.id(), &[]);
+    for root in REGISTERED {
+        let key = HSTRING::from(format!(r"{root}\{}", app.id()));
+        let mut found = HKEY::default();
+        let opened = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, &key, None, KEY_READ, &mut found) };
+        assert_eq!(
+            opened,
+            windows::Win32::Foundation::ERROR_FILE_NOT_FOUND,
+            "{root}"
+        );
+    }
 }
 
 fn register(id: &str, icon: &Path) -> WinResult<()> {
@@ -474,10 +490,7 @@ impl Notifications {
         }
         self.active.clear();
         if self.temporary {
-            for root in [
-                CLASSES,
-                r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings",
-            ] {
+            for root in REGISTERED {
                 let key = HSTRING::from(format!(r"{root}\{}", self.id));
                 // Test ids include both a process id and a run-specific timestamp.
                 unsafe {
