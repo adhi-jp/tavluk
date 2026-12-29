@@ -20,7 +20,7 @@ import { restore, Saver } from "./layout";
 import { containing, entries, initial, neighbour, remove, removeGroup, select, shellName, translateNames,
   type Entry, type Group, type Launch, type Layout, type Profile } from "./model";
 import { environment, placeOf, type Place } from "./places";
-import { createKeymap, globalAction, keyName, type Action, type KeyProblem } from "./keys";
+import { createKeymap, globalAction, keyName, sidebarAction, type Action, type KeyProblem } from "./keys";
 import { displayText, isLocalizedText, startupLanguage, messages, textIdentity,
   type DisplayText, type Language, type LanguagePreference, type Messages } from "./language";
 import { OpenTabError, operationTabName, operationText, type OperationMessage } from "./operation-message";
@@ -882,6 +882,17 @@ export class Workspace implements Actions {
     return ipc.selected(request).catch(this.report);
   }
 
+  // A click sends typing straight to the terminal. Keep just the next rename
+  // shortcut with the row, until another key, pointer press or selection.
+  private clickedTab?: Entry;
+
+  clickTab(entry: Entry) {
+    this.select(entry.id);
+    this.clickedTab = entry;
+  }
+
+  clearClick = () => { this.clickedTab = undefined; };
+
   select(id: number, focus = true) {
     this.visited.clear();
     this.showTab(id, focus);
@@ -909,6 +920,7 @@ export class Workspace implements Actions {
   }
 
   private afterSelection(id: number | null, focus: boolean, revealTab: boolean) {
+    this.clearClick();
     if (this.commitRequest && this.commitRequest.tab.key.id !== id) this.clearCommit();
     const selection = ++this.selection;
     void tick().then(() => {
@@ -1315,6 +1327,8 @@ export class Workspace implements Actions {
   private activationTargets = new Map<string, WeakRef<EventTarget>>();
 
   key = (e: KeyboardEvent) => {
+    const clicked = this.clickedTab;
+    if (clicked && !["Control", "Shift", "Alt"].includes(e.key)) this.clearClick();
     if ((e.key === "Enter" || e.key === " ") && e.target && !e.isComposing && e.keyCode !== 229) {
       const first = this.activationTargets.get(e.key);
       if (!e.repeat) this.activationTargets.set(e.key, new WeakRef(e.target));
@@ -1331,7 +1345,15 @@ export class Workspace implements Actions {
       this.closeView();
       return;
     }
-    const action = globalAction(this.keymap, keyName(e));
+    const name = keyName(e);
+    if (clicked && clicked === this.active && !e.repeat && sidebarAction(this.keymap, name) === "rename" &&
+        this.ready && !this.quitting && this.canFocus()) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.editing = clicked;
+      return;
+    }
+    const action = globalAction(this.keymap, name);
     if (!action || !this.ready || this.quitting || this.confirm || this.creating ||
         this.editing || this.openingImage || document.querySelector("dialog[open]")) return;
     e.preventDefault();

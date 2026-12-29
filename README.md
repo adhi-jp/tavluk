@@ -278,6 +278,8 @@ The table shows the default keys of the agents. If you have changed the key bind
 | `←` / `→` | Collapse (on a tab, move to the row of its group) / expand |
 | Drag the right edge | Change the width |
 
+Click a tab and press `F2` to rename it. If you type first or click inside the terminal, `F2` goes to the program.
+
 If you opened a menu or a confirmation from a row of the sidebar and close it with `Esc`, you can continue to move from that row with the arrow keys.
 
 ### Right pane
@@ -333,7 +335,7 @@ A list gives an action several keys, and `""` removes its key. What you write re
 | `paste` | `Ctrl+V` | Paste text. Without text in the clipboard, send `Ctrl+V` to the program (terminal only) |
 | `paste_text` | `Ctrl+Shift+V` | Paste text only (terminal only) |
 | `line_break` | `Shift+Enter` | Send a line break (terminal only) |
-| `rename` | `F2` | Rename (only on a row of the sidebar) |
+| `rename` | `F2` | Rename a sidebar row, also just after clicking a tab |
 | `delete` | `Delete` | Close the tab or delete the group (only on a row of the sidebar) |
 
 How to write a key in the file
@@ -346,7 +348,7 @@ How to write a key in the file
 
 What to expect
 
-- A key that you give to Tavluk no longer reaches the program in the terminal. A key that you remove goes to the program. The keys of `rename` and `delete` always go to the program while you are in the terminal.
+- A key that you give to Tavluk no longer reaches the program in the terminal. A key that you remove goes to the program. The keys of `rename` and `delete` go to the program while you are in the terminal, except for `rename` as the first shortcut after you click a tab.
 - `Ctrl+C` is fixed. It copies if there is a selection and otherwise goes to the program. You cannot give it to an action.
 - If you use the default key of another action, that action loses the key.
 - If you write the same key for two actions in the file, the one that is higher in the table gets it. If a key is written incorrectly or cannot be used, the action keeps its default, as long as no other action has that key. In both cases, a message appears at the bottom of the screen.

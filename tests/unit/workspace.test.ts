@@ -687,6 +687,41 @@ test("a new tab opens with the key of the settings, and the old key stays with t
   expect(ws.creating).toBeDefined();
 });
 
+test("only a rename immediately after clicking a tab belongs to the row", () => {
+  const ws = new Workspace();
+  ws.ready = true;
+  ws.repeat();
+  const tab = ws.active!;
+  const press = (key: string, more = {}) => {
+    const event = { key, preventDefault: vi.fn(), stopPropagation: vi.fn(), ...more };
+    ws.key(event as unknown as KeyboardEvent);
+    expect(event.stopPropagation).toHaveBeenCalledTimes(event.preventDefault.mock.calls.length);
+    return event.preventDefault.mock.calls.length > 0;
+  };
+  ws.clickTab(tab);
+  expect(press("F2")).toBe(true);
+  expect(ws.editing).toBe(tab);
+  ws.editing = undefined;
+  for (const first of ["a", "Delete", "Process"]) {
+    ws.clickTab(tab);
+    expect(press(first, { isComposing: first === "Process" })).toBe(false);
+    expect(press("F2")).toBe(false);
+  }
+  ws.clickTab(tab);
+  ws.clearClick();
+  expect(press("F2")).toBe(false);
+  ws.clickTab(tab);
+  ws.select(tab.id);
+  expect(press("F2")).toBe(false);
+  ws.settings.keys = { rename: ["Ctrl+F4"] };
+  ws.clickTab(tab);
+  expect(press("F2")).toBe(false);
+  ws.clickTab(tab);
+  expect(press("Control")).toBe(false);
+  expect(press("F4", { ctrlKey: true })).toBe(true);
+  expect(ws.editing).toBe(tab);
+});
+
 test("keys for the tabs go round and by position", () => {
   const ws = new Workspace();
   ws.ready = true;

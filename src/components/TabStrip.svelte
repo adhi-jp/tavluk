@@ -207,7 +207,7 @@
   {/if}
 {/snippet}
 
-<svelte:window oncontextmenu={terminalMenu}/>
+<svelte:window oncontextmenu={terminalMenu} onpointerdowncapture={ws.clearClick} onblur={ws.clearClick}/>
 
 <nav aria-label={ws.words.terminal} inert={ws.quitting} style:width={ws.layout.sidebarWidth + "px"}>
   <header>
@@ -279,7 +279,9 @@
             oncontextmenu={e => context(e, group, entry)} onkeydown={e => key(e, group, entry)}
             ondblclick={() => beginRename(group, entry)}
             onclick={e => {
-              if (!ws.editing && !(e.target as Element).closest("button,input")) ws.select(entry.id, e.detail === 1);
+              if (ws.editing || (e.target as Element).closest("button,input")) return;
+              if (e.detail === 1) ws.clickTab(entry);
+              else ws.select(entry.id, false);
             }}>
             <span class="mark"><Icon name={entry.kind ? "bell" : tabStatus(tab)}/></span>
             {#if ws.editing === entry}
