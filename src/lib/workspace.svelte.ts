@@ -1312,7 +1312,19 @@ export class Workspace implements Actions {
     } else await accept();
   }
 
+  // A dialog or a tab can move focus to Start or the terminal on the first press.
+  private activationTargets = new Map<string, WeakRef<EventTarget>>();
+
   key = (e: KeyboardEvent) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target && !e.isComposing && e.keyCode !== 229) {
+      const first = this.activationTargets.get(e.key);
+      if (!e.repeat) this.activationTargets.set(e.key, new WeakRef(e.target));
+      else if (first && first.deref() !== e.target) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
     if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && this.view &&
         document.activeElement?.closest("#side") && !document.querySelector("dialog[open]")) {
       e.preventDefault();

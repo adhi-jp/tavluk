@@ -80,7 +80,7 @@ Every tab belongs to a group. Create a group with the button at the top right of
 
 Groups, the order of groups and tabs, tab names, shells, start folders, startup commands, and the position and size of the window are restored. **No program is started.** The tabs show **Not started**.
 
-- To start one tab: select the tab and press **Start**. `Enter` also works
+- To start one tab: select the tab and press **Start**. If you selected it with `Enter`, press `Enter` again to start it
 - To start all tabs in a group: choose **Start all stopped tabs** in the menu of the group
 
 Starting a tab also runs its registered **Startup command**. The folder is the start folder from when the tab was created, not the folder you were in last. The earlier text on the screen and the image that was open do not come back.

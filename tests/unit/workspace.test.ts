@@ -378,6 +378,27 @@ test("cancelling a menu or confirmation keeps a restored sidebar row focused", (
   expect(focus).toHaveBeenCalledOnce();
 });
 
+test.each(["Enter", " "])("holding %j cannot activate the control focused by the first press", key => {
+  const ws = new Workspace();
+  const preventDefault = vi.fn();
+  const stopPropagation = vi.fn();
+  const press = (target: EventTarget, repeat: boolean, isComposing = false) => ws.key({
+    key, target, repeat, isComposing, preventDefault, stopPropagation,
+  } as unknown as KeyboardEvent);
+  const first = new EventTarget();
+  const next = new EventTarget();
+  press(first, false);
+  press(first, true);
+  press(next, true, true);
+  expect(preventDefault).not.toHaveBeenCalled();
+  press(next, true);
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(stopPropagation).toHaveBeenCalledOnce();
+  press(next, false);
+  press(next, true);
+  expect(preventDefault).toHaveBeenCalledOnce();
+});
+
 test("held new and close shortcuts are consumed without repeating", () => {
   const ws = new Workspace();
   ws.ready = true;

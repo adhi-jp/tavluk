@@ -82,6 +82,7 @@ test("one framed paste keeps its flag on every chunk and retry", async () => {
     queue.paste(async () => ({ data: first + last, bracketed: true }));
     queue.push("\r");
     await vi.runAllTimersAsync();
+    expect(Reflect.get(queue, "deciding")).toBeFalsy();
     expect(send.mock.calls).toEqual([
       [2, key, first, false, remaining, true],
       [2, key, first, false, remaining, true],

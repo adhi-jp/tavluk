@@ -13,7 +13,7 @@ type Item = { data: string | number[]; reply: boolean; paste?: Paste; bracketedP
 
 export class InputQueue {
   private items: Item[] = [];
-  private deciding?: Item;
+  private deciding = false;
   private held?: Item[];
 
   waitForPrompt() {
@@ -81,20 +81,21 @@ export class InputQueue {
   private next() {
     const first = this.items[0];
     if (!first?.paste) return this.items.shift();
-    if (this.deciding !== first) void this.decide(first, first.paste);
+    if (!this.deciding) void this.decide(first, first.paste);
     // Keys wait behind the paste. The program can need a reply of the terminal before it goes on.
     const reply = this.items.findIndex(item => item.reply);
     return reply < 0 ? undefined : this.items.splice(reply, 1)[0];
   }
 
   private async decide(item: Item, paste: Paste) {
-    this.deciding = item;
+    this.deciding = true;
     let result: PastedText | undefined;
     try {
       result = await paste();
     } catch (error) {
       if (!this.stopped) this.report(error);
     }
+    this.deciding = false;
     if (result === undefined) {
       // An Enter meant for the paste must not run what already stands in the command line.
       this.items = this.items.filter(item => item.reply);
