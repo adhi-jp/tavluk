@@ -231,7 +231,8 @@ export class Display {
     // xterm discards history immediately when scrollback shrinks.
     options.scrollback = Math.max(options.scrollback, this.terminal.options.scrollback ?? 0);
     this.terminal.options = options;
-    this.measure();
+    // A hidden tab uses a different renderer. Fit once show() restores it.
+    if (this.visible) this.measure();
   }
 
   private measure() {

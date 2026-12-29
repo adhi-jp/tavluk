@@ -212,7 +212,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | `Ctrl+Shift+A` | The next tab that needs attention |
 | `Ctrl+Shift+O` | Open an image |
 | `Ctrl+Shift+F` | [Search](#search) all tabs |
-| `Ctrl++` (`Ctrl+=`) / `Ctrl+-` / `Ctrl+0` | Larger text / smaller text / back to the size in the settings. The change is not saved |
+| `Ctrl++` (`Ctrl+=`) / `Ctrl+-` / `Ctrl+0` | Larger text / smaller text / back to the size in the settings. Other tabs adjust their rows and columns when you switch to them. The change is not saved |
 
 ### Terminal
 
