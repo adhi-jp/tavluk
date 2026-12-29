@@ -192,6 +192,33 @@ fn junction(link: &Path, target: &Path) {
 }
 
 #[test]
+fn a_failed_status_identifies_only_a_root_already_checked_for_trust() {
+    let tmp = RepositoryDir::new();
+    let path = std::env::current_dir().unwrap().join(tmp.path());
+    git(&path, &["init"]);
+    fs::write(path.join(".git/config"), "[broken").unwrap();
+    let service = Git::new(files());
+    let env = Environment::Windows;
+    let root = service
+        .locate(&env, path.to_str().unwrap())
+        .unwrap()
+        .root
+        .unwrap();
+    let status =
+        |deadline| serde_json::to_value(service.service.status(&env, &root, deadline)).unwrap();
+    assert_eq!(status(Instant::now())["kind"], "untrusted");
+    service.trust(&env, &root, true);
+    let failure = status(Instant::now() + LIMIT);
+    assert_eq!(failure["kind"], "failed");
+    assert_eq!(failure["trustedRoot"], root);
+    let timeout = status(Instant::now());
+    assert_eq!(timeout["kind"], "timeout");
+    assert_eq!(timeout["trustedRoot"], root);
+    service.trust(&env, &root, false);
+    assert!(status(Instant::now()).get("trustedRoot").is_none());
+}
+
+#[test]
 fn only_a_trusted_root_starts_git() {
     if running_as_filter() {
         return;
@@ -822,7 +849,7 @@ fn wsl_repository_recent_files_and_stalled_linux_process_group() {
     match service.refresh(&windows, &root) {
         Report::Repository(state) => assert_eq!(state.root, root),
         // Git for Windows can refuse the folder of a Linux user, but it has to find it.
-        Report::Failed { reason } => assert!(
+        Report::Failed { reason, .. } => assert!(
             reason.contains(STRINGS.get("git_ownership_error")),
             "{reason}"
         ),

@@ -264,9 +264,8 @@ export class Workspace implements Actions {
     };
   }
 
-  stopTrusting(tab: Tab) {
-    const root = tab.git.repo?.root;
-    if (root) void this.setTrust(tab.git.location(), root, false);
+  stopTrusting(tab: Tab, root: string) {
+    if (!tab.exited && root === tab.git.trustedRoot) void this.setTrust(tab.git.location(), root, false);
     this.focus();
   }
 

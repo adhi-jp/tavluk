@@ -51,13 +51,14 @@
     ];
     if (t) {
       const tab = ws.sessions.get(t.id);
+      const trustedRoot = tab?.git.trustedRoot;
       if (!t.kind) list.unshift({ get label() { return ws.words.openFolder; }, disabled: !tab?.started, run: () => {
         if (tab) ws.openFolder(tab);
       } });
       if (tab && !tab.exited && tab.git.untrusted) {
         list.unshift({ get label() { return ws.words.trustFolder; }, run: () => ws.askTrust(tab) });
-      } else if (tab && !tab.exited && tab.git.repo) {
-        list.unshift({ get label() { return ws.words.stopTrusting; }, run: () => ws.stopTrusting(tab) });
+      } else if (tab && !tab.exited && trustedRoot) {
+        list.unshift({ get label() { return ws.words.stopTrusting; }, run: () => ws.stopTrusting(tab, trustedRoot) });
       }
       if (!t.kind) list.unshift({ get label() { return ws.words.showGit; }, disabled: !tab, run: () => ws.showGit(t) });
       if (tab) list.unshift({ get label() { return ws.words.refreshGit; }, disabled: tab.exited, run: () => {

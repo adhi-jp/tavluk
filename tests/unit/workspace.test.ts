@@ -312,6 +312,38 @@ test("a decision about trust sends the place of the question and asks again in e
   expect(b!.git.reason).toBe("");
 });
 
+test.each([
+  { kind: "failed", reason: "unavailable", trustedRoot: "/app" },
+  { ...gitTimeout, trustedRoot: "/app" },
+] as const)("trust can be withdrawn after the first status returns $kind", async report => {
+  const { ws, tabs: [tab], flush } = gitTabs(1);
+  const git = vi.spyOn(ipc, "git").mockResolvedValue(report);
+  const trust = vi.spyOn(ipc, "trustFolder").mockResolvedValue();
+  tab!.event({ cwd: "/app/sub" });
+  await flush();
+  expect(tab!.git.repo).toBeUndefined();
+  git.mockResolvedValue({ kind: "untrusted", root: "/app" });
+  ws.stopTrusting(tab!, "/app");
+  expect(trust).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ directory: "/app/sub" }), "/app", false);
+  expect(tab!.git.trustedRoot).toBeUndefined();
+  await flush();
+  expect(tab!.git.untrusted).toBe("/app");
+});
+
+test("a menu opened before a new root appeared cannot revoke trust in that root", async () => {
+  const { ws, tabs: [tab], flush } = gitTabs(1);
+  vi.spyOn(ipc, "git").mockResolvedValueOnce({ ...gitTimeout, trustedRoot: "/app" })
+    .mockResolvedValue({ ...repository, root: "/other" });
+  const trust = vi.spyOn(ipc, "trustFolder").mockResolvedValue();
+  await flush();
+  const root = tab!.git.trustedRoot!;
+  tab!.event({ cwd: "/other" });
+  await flush();
+  expect(tab!.git.trustedRoot).toBe("/other");
+  ws.stopTrusting(tab!, root);
+  expect(trust).not.toHaveBeenCalled();
+});
+
 test("an answer from before the approval cannot bring back Git off", async () => {
   const { ws, tabs: [tab], flush } = gitTabs(1);
   const late = deferred<GitReport>();
@@ -338,7 +370,7 @@ test("withdrawing trust hides the state at once and reports a decision that was 
   await flush();
   const answer = deferred<void>();
   const trust = vi.spyOn(ipc, "trustFolder").mockReturnValue(answer.promise);
-  ws.stopTrusting(a!);
+  ws.stopTrusting(a!, "/app");
   expect(ws.confirm).toBeUndefined();
   expect(trust).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ key: a!.key, directory: "/app" }), "/app", false);
   expect([a, b, other].map(tab => tab!.git.repo?.root)).toEqual([undefined, undefined, "/other"]);

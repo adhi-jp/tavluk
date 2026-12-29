@@ -246,6 +246,33 @@ test("a report without trust that arrives after leaving the folder is dropped", 
   expect(git.untrusted).toBeUndefined();
 });
 
+test("a failed status can confirm trust, preserve a matching result or identify a new root", async () => {
+  const git = make();
+  const query = async (report: GitReport) => {
+    vi.mocked(ipc.git).mockResolvedValueOnce(report);
+    git.request(true);
+    await flush();
+  };
+  git.show(true, false);
+  git.start();
+  await query({ kind: "untrusted", root: "/a" });
+  await query({ ...timeout, trustedRoot: "/a" });
+  expect(git.untrusted).toBeUndefined();
+  expect(git.trustedRoot).toBe("/a");
+  await query(repo);
+  await query({ kind: "failed", reason: fixture.errors.failed, trustedRoot: "/a" });
+  expect(git.repo).toEqual(repo);
+  await query({ ...timeout, trustedRoot: "/a/sub" });
+  expect(git.repo).toBeUndefined();
+  expect(git.trustedRoot).toBe("/a/sub");
+  await query({ kind: "noRepository", reason: "" });
+  expect(git.trustedRoot).toBeUndefined();
+  await query({ ...timeout, trustedRoot: "/a" });
+  expect(git.outside).toBe(false);
+  git.change({ directory: "/other" });
+  expect(git.trustedRoot).toBeUndefined();
+});
+
 test("a decision drops the answer to an earlier question and hides only the revoked root", async () => {
   const git = make();
   git.show(true, false);

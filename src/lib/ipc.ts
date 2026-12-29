@@ -32,7 +32,8 @@ export type Repository = {
   files: { conflicted: Change[]; staged: Change[]; unstaged: Change[]; untracked: Change[] };
 };
 export type GitReport = Repository | { kind: "untrusted"; root: string } |
-  { kind: "noRepository" | "failed"; reason: string } | { kind: "timeout"; seconds: number };
+  { kind: "noRepository"; reason: string } | { kind: "failed"; reason: string; trustedRoot?: string } |
+  { kind: "timeout"; seconds: number; trustedRoot?: string };
 export type CommitFile = {
   key: string; path: string; from?: string; state: string; binary: boolean; patch: string; truncated: boolean;
 };

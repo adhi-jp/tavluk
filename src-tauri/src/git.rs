@@ -77,15 +77,28 @@ pub struct Change {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Report {
     Repository(Box<Status>),
-    NoRepository { reason: String },
-    Untrusted { root: String },
-    Failed { reason: String },
-    Timeout { seconds: u64 },
+    NoRepository {
+        reason: String,
+    },
+    Untrusted {
+        root: String,
+    },
+    Failed {
+        reason: String,
+        #[serde(rename = "trustedRoot", skip_serializing_if = "Option::is_none")]
+        trusted_root: Option<String>,
+    },
+    Timeout {
+        seconds: u64,
+        #[serde(rename = "trustedRoot", skip_serializing_if = "Option::is_none")]
+        trusted_root: Option<String>,
+    },
 }
 
 fn failed(reason: impl ToString) -> Report {
     Report::Failed {
         reason: reason.to_string(),
+        trusted_root: None,
     }
 }
 
@@ -98,6 +111,7 @@ pub(crate) fn no_repository() -> Report {
 fn timeout() -> Report {
     Report::Timeout {
         seconds: LIMIT.as_secs(),
+        trusted_root: None,
     }
 }
 
@@ -640,10 +654,17 @@ impl Service {
             if self.folders.decision(env, &root) != Some(true) {
                 return Report::Untrusted { root: root.clone() };
             }
-            match git_status(&self.files, env, &root, deadline) {
+            let mut report = match git_status(&self.files, env, &root, deadline) {
                 Ok(bytes) => parse(root.clone(), &bytes),
                 Err(report) => report,
+            };
+            // The user can still withdraw trust when the first status fails.
+            if let Report::Failed { trusted_root, .. } | Report::Timeout { trusted_root, .. } =
+                &mut report
+            {
+                *trusted_root = Some(root.clone());
             }
+            report
         })
     }
 

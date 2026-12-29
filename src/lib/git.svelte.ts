@@ -42,6 +42,9 @@ export class Git {
   reason = $state.raw<GitReason>("");
   // The root of a repository in which Git does not run until the user trusts it.
   untrusted = $state<string>();
+  // Use this root only to withdraw trust. It provides no repository status.
+  private failedRoot = $state<string>();
+  get trustedRoot() { return this.repo?.root ?? this.failedRoot; }
   // The folder was looked at and is in no repository.
   outside = $state(false);
   // Remember roots seen while a directory was current. A past root can veto a
@@ -115,6 +118,7 @@ export class Git {
       this.revision++;
       this.repo = undefined;
       this.untrusted = undefined;
+      this.failedRoot = undefined;
       this.outside = false;
       this.paused = false;
       this.reason = "";
@@ -146,8 +150,9 @@ export class Git {
   // An answer to a question from before a decision about trust no longer counts.
   forget(revoked?: string) {
     this.revision++;
-    if (!revoked || this.repo?.root !== revoked) return;
+    if (!revoked || this.trustedRoot !== revoked) return;
     this.repo = undefined;
+    this.failedRoot = undefined;
     this.reason = "";
   }
 
@@ -176,10 +181,17 @@ export class Git {
     if (revision === this.revision) {
       if (report.kind === "repository" || report.kind === "noRepository" || report.kind === "untrusted") {
         this.repo = report.kind === "repository" ? report : undefined;
+        this.failedRoot = undefined;
         this.untrusted = report.kind === "untrusted" ? report.root : undefined;
         this.outside = report.kind === "noRepository";
         this.reason = "";
       } else {
+        if (report.trustedRoot) {
+          if (this.repo?.root !== report.trustedRoot) this.repo = undefined;
+          this.failedRoot = report.trustedRoot;
+          this.untrusted = undefined;
+          this.outside = false;
+        }
         this.reason = report.kind === "timeout" ? report : report.reason;
         this.paused = report.kind === "timeout";
       }
