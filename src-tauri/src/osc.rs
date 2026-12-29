@@ -28,12 +28,23 @@ impl PrivateModes {
                 }
                 ([], _) => continue,
                 (b"\x1b", b'c') => self.changed.clear(),
-                (b"\x1b", b'[') | (b"\x1b[", b'?' | b'!') => {
+                (b"\x1b", b'[') | (b"\x1b[", b'?') => {
                     self.pending.push(b);
                     continue;
                 }
-                // The soft reset of xterm leaves the mouse and the screen buffer as they are.
-                (b"\x1b[!", b'p') => self.changed.retain(|m| !matches!(m, 1 | 25 | 1004 | 2004)),
+                // xterm ignores parameters on a soft reset, including an explicit zero.
+                ([ESC, b'[', params @ ..], b'0'..=b'9' | b';' | b':' | b'!')
+                    if params.first() != Some(&b'?')
+                        && params.last() != Some(&b'!')
+                        && self.pending.len() < MAX_SEQUENCE =>
+                {
+                    self.pending.push(b);
+                    continue;
+                }
+                // A soft reset leaves the mouse and the screen buffer as they are.
+                ([ESC, b'[', .., b'!'], b'p') => {
+                    self.changed.retain(|m| !matches!(m, 1 | 25 | 1004 | 2004))
+                }
                 ([ESC, b'[', b'?', ..], b'0'..=b'9' | b';')
                     if self.pending.len() < MAX_SEQUENCE =>
                 {
@@ -374,15 +385,20 @@ mod tests {
             restored.feed(b"\x1b[?1002;2004h\x1bc");
             assert_eq!(restored.restore(), "");
         }
-        let bytes = b"\x1b[?25l\x1b[?1;9;1004;1006;1049;2004h\x1b[!p";
-        for i in 0..=bytes.len() {
-            let mut modes = PrivateModes::default();
-            modes.feed(&bytes[..i]);
-            let mut restored = PrivateModes::default();
-            restored.feed(modes.restore().as_bytes());
-            restored.feed(&bytes[i..]);
-            assert_eq!(restored.restore(), "\x1b[?9h\x1b[?1006h\x1b[?1049h");
+        for reset in [b"\x1b[!p".as_slice(), b"\x1b[0!p", b"\x1b[1;0!p"] {
+            let bytes = [b"\x1b[?25l\x1b[?1;9;1004;1006;1049;2004h".as_slice(), reset].concat();
+            for i in 0..=bytes.len() {
+                let mut modes = PrivateModes::default();
+                modes.feed(&bytes[..i]);
+                let mut restored = PrivateModes::default();
+                restored.feed(modes.restore().as_bytes());
+                restored.feed(&bytes[i..]);
+                assert_eq!(restored.restore(), "\x1b[?9h\x1b[?1006h\x1b[?1049h");
+            }
         }
+        let mut modes = PrivateModes::default();
+        modes.feed(b"\x1b[?2004h\x1b[?0!p\x1b[0m\x1b[!!p");
+        assert_eq!(modes.restore(), "\x1b[?2004h");
     }
 
     #[test]
