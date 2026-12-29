@@ -1128,8 +1128,14 @@ impl Shell {
                 } else {
                     quote(directory)
                 };
-                let args = /* language:machine(WSL login command line) */ r#"--exec /bin/sh -c "login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) case ${TAVLUK_CLAUDE_SCROLL-} in 2|3|5) [ \"${CLAUDE_CODE_SCROLL_SPEED+x}\" ] || export CLAUDE_CODE_SCROLL_SPEED=$TAVLUK_CLAUDE_SCROLL;; esac; unset TAVLUK_CLAUDE_SCROLL TAVLUK_CODEX_SCROLL; exec \"${login:-/bin/sh}\" -l;; esac""#;
-                format!(r#""{}"{dist} --cd {dir} {args}"#, exe.display())
+                // --cd can silently fall back after validation. Check again in the
+                // process that will become the shell, with the path as data.
+                let args = /* language:machine(WSL login command line) */ r#"--exec /bin/sh -c "[ \"$1\" = \"~\" ] || cd -P -- \"$1\" || exit 1; login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) case ${TAVLUK_CLAUDE_SCROLL-} in 2|3|5) [ \"${CLAUDE_CODE_SCROLL_SPEED+x}\" ] || export CLAUDE_CODE_SCROLL_SPEED=$TAVLUK_CLAUDE_SCROLL;; esac; unset TAVLUK_CLAUDE_SCROLL TAVLUK_CODEX_SCROLL; exec \"${login:-/bin/sh}\" -l;; esac""#;
+                format!(
+                    /* language:machine(WSL command line) */
+                    r#""{}"{dist} --cd {dir} {args} sh {dir}"#,
+                    exe.display()
+                )
             }
         };
         vars.push(("WSLENV".into(), pass.into()));

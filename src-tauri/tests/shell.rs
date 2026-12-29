@@ -160,6 +160,32 @@ fn powershell_can_start_in_a_user_selected_wsl_share() {
 }
 
 #[test]
+fn wsl_rechecks_the_directory_before_starting_the_login_shell() {
+    use std::os::windows::process::CommandExt;
+
+    for (directory, valid) in [("~", true), ("/tmp/..", true), ("/dev/null/missing", false)] {
+        let profile = Profile {
+            shell: "wsl".into(),
+            directory: directory.into(),
+        };
+        let (_, launch) = profile.launch(Path::new("resources"), 1).unwrap();
+        // Stop just before the selector would start the user's shell.
+        let (_, args) = launch.command.split_once(r#"" "#).unwrap();
+        assert!(args.contains("login=$("));
+        // A custom HOME must not change the folder WSL selected for ~.
+        let args = args.replacen(r#"/bin/sh -c ""#, r#"/bin/sh -c "HOME=/dev/null; "#, 1);
+        let output = Command::new("wsl.exe")
+            .raw_arg(args.replacen("login=$(", "pwd -P; exit; login=$(", 1))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), valid, "{directory}");
+        if directory == "/tmp/.." {
+            assert_eq!(output.stdout, b"/\n");
+        }
+    }
+}
+
+#[test]
 fn wsl_checks_a_real_directory_before_launch() {
     let mut profile = Profile {
         shell: "wsl".into(),

@@ -143,6 +143,7 @@ jobs:
             --skip named_distribution_starts_in_a_directory_with_a_space `
             --skip powershell_can_start_in_a_user_selected_wsl_share `
             --skip wsl_checks_a_real_directory_before_launch `
+            --skip wsl_rechecks_the_directory_before_starting_the_login_shell `
             --skip wsl_repeat_falls_back_for_a_nonlocal_mount_and_missing_directory `
             --skip wsl_codex_wakes_only_the_open_main_conversation_and_stops_with_the_link `
             --skip visible_window_breakaway_and_other_tab_survive `
