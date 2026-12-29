@@ -23,6 +23,42 @@ function packet(batch: number, frames: [number, number[]][]) {
 
 const key = { id: 300, generation: 2 };
 
+test("output keeps advancing when Tauri switches to byte arrays for subsequent polls", async () => {
+  const first = packet(1, [[0, [42]]]);
+  const event = [...new TextEncoder().encode(fixture.event.wireJson)];
+  const replies = [
+    first,
+    [...new Uint8Array(packet(2, [[0, [0, 255]], [2, event]]))],
+    [...new Uint8Array(packet(3, [[1, [37, 0, 0, 0]]]))],
+  ];
+  const invoke = vi.fn(async (command: string, args: { lastBatch: number }) => {
+    if (command === "pty_poll") return replies[args.lastBatch];
+  });
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  const write = vi.fn<(_bytes: Uint8Array, done: () => void) => void>();
+  const tab = { key, write, event: vi.fn(), exit: vi.fn() };
+  const stream = new Stream(5, () => tab);
+  try {
+    await stream.poll();
+    expect(write.mock.calls[0]![0].buffer).toBe(first);
+    await stream.poll();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    for (const [, done] of write.mock.calls) done();
+    await stream.poll();
+    expect(write.mock.calls.map(([bytes]) => [...bytes])).toEqual([[42], [0, 255]]);
+    expect(tab.event).toHaveBeenCalledExactlyOnceWith({ cwd: fixture.event.directory });
+    expect(tab.exit).toHaveBeenCalledExactlyOnceWith(37);
+    const totals = (bytes: number) => [{ key, bytes }];
+    expect(invoke.mock.calls.map(([cmd, args]) => [cmd, args])).toEqual([
+      ["pty_poll", { epoch: 5, lastBatch: 0, totals: [] }],
+      ["pty_poll", { epoch: 5, lastBatch: 1, totals: [] }],
+      ["pty_ack", { epoch: 5, totals: totals(1) }],
+      ["pty_ack", { epoch: 5, totals: totals(3) }],
+      ["pty_poll", { epoch: 5, lastBatch: 2, totals: totals(3) }],
+    ]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 test.each([true, false])("recording %s never changes the exact acknowledged output", async enabled => {
   vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
   vi.stubGlobal("cancelAnimationFrame", vi.fn());

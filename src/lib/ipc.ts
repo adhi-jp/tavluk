@@ -133,8 +133,11 @@ export const ipc = {
   input: (epoch: number, key: Key, data: string | number[], reply: boolean, remaining = 0,
           bracketedPaste?: boolean, explicitEnter?: boolean) =>
     invoke<boolean>("pty_input", { epoch, key, data, reply, options: { remaining, bracketedPaste, explicitEnter } }),
-  poll: (epoch: number, lastBatch: number, totals: Total[], resumeExitSequence?: number) =>
-    invoke<ArrayBuffer>("pty_poll", { epoch, lastBatch, totals, resumeExitSequence }),
+  async poll(epoch: number, lastBatch: number, totals: Total[], resumeExitSequence?: number) {
+    const data = await invoke<ArrayBuffer | number[]>("pty_poll", { epoch, lastBatch, totals, resumeExitSequence });
+    // After a fetch failure Tauri sends raw responses as JSON byte arrays for the rest of the page's lifetime.
+    return Array.isArray(data) ? new Uint8Array(data).buffer : data;
+  },
   ack: (epoch: number, totals: Total[]) => invoke<void>("pty_ack", { epoch, totals }),
   background: (epoch: number, keys: Key[]) => invoke<number[]>("pty_background", { epoch, keys }),
   close: (epoch: number, key: Key) => invoke<void>("pty_close", { epoch, key }),
