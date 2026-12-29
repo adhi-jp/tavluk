@@ -130,12 +130,14 @@ fn a_complete_installation_replaces_only_older_state_and_leaves_the_installer_al
     let tmp = tempfile::tempdir_in("target").unwrap();
     let dir = tmp.path();
     let state = dir.join("state.json");
-    let original = json!({"release": release(), "tried": false}).to_string();
-    fs::write(&state, &original).unwrap();
+    let mut expected = json!({"release": release(), "tried": false});
+    fs::write(&state, expected.to_string()).unwrap();
     fs::write(dir.join("setup.exe"), b"test").unwrap();
     let pending = Stage::pending(dir, &Version::new(1, 0, 0), true).unwrap();
     assert!(!pending.tried);
-    assert_eq!(fs::read_to_string(&state).unwrap(), original);
+    expected["previous_attempts"] = json!(["1.0.0"]);
+    let saved: Value = serde_json::from_slice(&fs::read(&state).unwrap()).unwrap();
+    assert_eq!(saved, expected);
     assert!(Stage::pending(dir, &Version::new(3, 0, 0), true).is_none());
     let saved = Stage::read(dir).unwrap();
     assert_eq!(saved.release, json!({"version":"3.0.0","platforms":{}}));
@@ -169,6 +171,57 @@ fn replacement_keeps_the_attempt_only_for_the_same_version() {
     let saved = Stage::read(dir).unwrap();
     assert_eq!(saved.release["version"], "3.0.0");
     assert!(!saved.tried);
+}
+
+#[test]
+fn a_withdrawn_release_does_not_reset_an_earlier_attempt() {
+    for tried in [false, true] {
+        let tmp = tempfile::tempdir_in("target").unwrap();
+        let dir = tmp.path();
+        fs::write(
+            dir.join("state.json"),
+            json!({"release": release(), "tried": tried}).to_string(),
+        )
+        .unwrap();
+        let mut newer = release();
+        newer["version"] = json!("3.0.0");
+        assert!(!Stage::replace(dir, &newer, Some(b"newer")).unwrap().tried);
+        Stage::replace(dir, &release(), Some(b"back")).unwrap();
+        let pending = Stage::pending(dir, &Version::new(1, 0, 0), true).unwrap();
+        assert_eq!(pending.tried, tried);
+        assert_eq!(fs::read(dir.join("setup.exe")).unwrap(), b"back");
+    }
+}
+
+#[test]
+fn a_manual_installation_is_recorded_even_while_a_newer_update_waits() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let dir = tmp.path();
+    let mut newer = release();
+    newer["version"] = json!("3.0.0");
+    Stage::replace(dir, &newer, Some(b"newer")).unwrap();
+    let waiting = Stage::pending(dir, &Version::new(2, 0, 0), true).unwrap();
+    assert_eq!(waiting.release, newer);
+    assert!(!waiting.tried);
+    assert!(
+        Stage::replace(dir, &release(), Some(b"back"))
+            .unwrap()
+            .tried
+    );
+}
+
+#[test]
+fn a_manual_upgrade_remembers_both_installed_versions_after_a_rollback() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let dir = tmp.path();
+    for major in [2, 3] {
+        assert!(Stage::pending(dir, &Version::new(major, 0, 0), true).is_none());
+    }
+    let mut manifest = release();
+    for major in [2, 3, 2] {
+        manifest["version"] = json!(format!("{major}.0.0"));
+        assert!(Stage::replace(dir, &manifest, Some(b"file")).unwrap().tried);
+    }
 }
 
 #[test]

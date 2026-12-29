@@ -8,7 +8,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File},
     io::{self, Read},
     os::windows::fs::OpenOptionsExt,
@@ -34,6 +34,9 @@ use windows::{
 pub struct Stage {
     pub release: Value,
     pub tried: bool,
+    // Only other versions. The restart button can still reset tried for this one.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    previous_attempts: BTreeSet<String>,
 }
 
 fn version(release: &Value) -> Option<Version> {
@@ -54,25 +57,46 @@ impl Stage {
         Self::read_with_version(dir).map(|(stage, _)| stage)
     }
 
+    fn attempts(previous: Option<(Self, Version)>) -> BTreeSet<String> {
+        let Some((mut stage, version)) = previous else {
+            return BTreeSet::new();
+        };
+        if stage.tried {
+            stage.previous_attempts.insert(version.to_string());
+        }
+        stage.previous_attempts
+    }
+
     pub fn pending(dir: &Path, current: &Version, complete: bool) -> Option<Self> {
-        let release = match Self::read_with_version(dir) {
-            Some((stage, v)) if eligible(current, &v, complete) => return Some(stage),
+        let (release, previous_attempts) = match Self::read_with_version(dir) {
+            Some((mut stage, v)) if eligible(current, &v, complete) => {
+                if complete && stage.previous_attempts.insert(current.to_string()) {
+                    let _ = stage.save(dir);
+                }
+                return Some(stage);
+            }
             Some((stage, v)) if v == *current => {
                 if stage.tried {
                     return None;
                 }
-                stage.release
+                (stage.release, stage.previous_attempts)
             }
             // Remember a manual installation even if the user later goes back.
-            _ if complete => {
+            previous if complete => {
                 fs::create_dir_all(dir).ok()?;
-                json!({"version": current.to_string(), "platforms": {}})
+                let mut attempts = Self::attempts(previous);
+                attempts.remove(&current.to_string());
+                (
+                    json!({"version": current.to_string(), "platforms": {}}),
+                    attempts,
+                )
             }
             _ => return None,
         };
         let _ = Self {
             release,
             tried: true,
+            previous_attempts,
         }
         .save(dir);
         None
@@ -88,14 +112,16 @@ impl Stage {
             fs::create_dir_all(dir)?;
             files::replace(&dir.join("setup.exe"), bytes)?;
         }
-        let tried = match previous {
+        // A withdrawn release can bring an earlier version back into the feed.
+        let mut previous_attempts = match previous {
             Some((old, _)) if old.release == *release => return Ok(old),
-            Some((old, v)) => old.tried && Some(v) == version(release),
-            None => false,
+            previous => Self::attempts(previous),
         };
+        let tried = version(release).is_some_and(|v| previous_attempts.remove(&v.to_string()));
         let stage = Self {
             tried,
             release: release.clone(),
+            previous_attempts,
         };
         stage.save(dir)?;
         Ok(stage)
@@ -707,6 +733,7 @@ mod tests {
         Stage {
             release,
             tried: true,
+            previous_attempts: BTreeSet::new(),
         }
         .save(dir)
         .unwrap();
@@ -805,6 +832,7 @@ mod tests {
         let mut stage = Stage {
             release: json!({"version": "2.0.0", "url": "https://example.invalid/setup.exe", "signature": "test"}),
             tried: false,
+            previous_attempts: BTreeSet::new(),
         };
         let missing = dir.join("missing");
         assert!(
