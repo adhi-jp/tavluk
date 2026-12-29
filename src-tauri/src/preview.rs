@@ -221,22 +221,55 @@ impl Projects {
             let env = env.as_ref().ok_or(Text::NeedWslDistribution.get())?;
             place.directory = place.inherited_directory(&self.files_for(env), &place.directory)?;
         }
-        place.directory = place.validate()?;
         // Without the name of the distribution, neither a decision nor Git is possible.
-        let undecided = env.and_then(|env| self.undecided(&env, &place.directory));
+        let undecided = if let Some(env) = env {
+            let found = self.locate_start(&env, &mut place, Profile::validate, |dir| {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                self.git(&env).locate(&env, dir, deadline).ok()
+            })?;
+            self.undecided(&env, found)
+        } else {
+            place.directory = place.validate()?;
+            None
+        };
         Ok(Checked { place, undecided })
     }
 
-    fn undecided(&self, env: &Environment, directory: &str) -> Option<Undecided> {
-        let directory = self
-            .directory(env, directory)
-            .unwrap_or_else(|_| directory.into());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let place = self.git(env).locate(env, &directory, deadline);
-        let place = place.unwrap_or(Place {
+    fn locate_start(
+        &self,
+        env: &Environment,
+        profile: &mut Profile,
+        validate: impl FnOnce(&Profile) -> Result<String, String>,
+        locate: impl FnOnce(&str) -> Option<Place>,
+    ) -> Result<Place, String> {
+        // WSL root discovery already ran cd and pwd -P. Reuse that check only
+        // for the exact directory, keeping the original spelling for launch.
+        let path = profile.directory.as_str();
+        let (directory, found) = if matches!(env, Environment::Wsl(_))
+            && (path == "~" || path.starts_with('/'))
+            && let Ok(directory) = self.directory(env, path)
+            && (path == "~" || path == directory)
+        {
+            let found = locate(&directory);
+            if found.as_ref().is_none_or(|p| p.directory != directory) {
+                profile.directory = validate(profile)?;
+            }
+            (directory, found)
+        } else {
+            profile.directory = validate(profile)?;
+            let directory = self
+                .directory(env, &profile.directory)
+                .unwrap_or_else(|_| profile.directory.clone());
+            let found = locate(&directory);
+            (directory, found)
+        };
+        Ok(found.unwrap_or(Place {
             directory,
             root: None,
-        });
+        }))
+    }
+
+    fn undecided(&self, env: &Environment, place: Place) -> Option<Undecided> {
         let repository = place.root.is_some();
         let path = place.root.unwrap_or(place.directory);
         self.folders
@@ -615,6 +648,53 @@ mod tests {
             path: path.into(),
             repository,
         })
+    }
+
+    #[test]
+    fn an_exact_wsl_location_already_checked_the_start_directory() {
+        let projects = projects();
+        let env = Environment::Wsl("D".into());
+        projects
+            .homes
+            .lock()
+            .unwrap()
+            .insert("D".into(), Arc::new(Mutex::new(Some("/home/test".into()))));
+        for (path, expected) in [("~", "/home/test"), ("/a b", "/a b")] {
+            let mut profile = place("wsl:D", path);
+            let locate = |dir: &str| {
+                assert_eq!(dir, expected);
+                Some(Place {
+                    directory: dir.into(),
+                    root: None,
+                })
+            };
+            let found = projects
+                .locate_start(&env, &mut profile, |_| panic!(), locate)
+                .unwrap();
+            assert_eq!(found.directory, expected);
+            assert_eq!(profile.directory, path);
+        }
+        let reject = |_: &Profile| Err(String::new());
+        for path in ["file:///a", "/a\nb", "/link/../a", "//host", "~/a"] {
+            let mut profile = place("wsl:D", path);
+            assert!(
+                projects
+                    .locate_start(&env, &mut profile, reject, |_| panic!())
+                    .is_err()
+            );
+        }
+        let target = Place {
+            directory: "/real".into(),
+            root: None,
+        };
+        for result in [None, Some(target)] {
+            let mut profile = place("wsl:D", "/link");
+            assert!(
+                projects
+                    .locate_start(&env, &mut profile, reject, |_| result)
+                    .is_err()
+            );
+        }
     }
 
     #[test]

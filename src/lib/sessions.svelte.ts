@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import { ipc, type Details, type Existing, type Key, type Location, type Shell, type Size, type Status } from "./ipc";
+import { ipc, type Checked, type Details, type Existing, type Key, type Location, type Shell, type Size, type Status } from "./ipc";
 import { Display } from "./terminal";
 import { InputQueue } from "./input";
 import { Stream, type Receiver, type SessionEvent } from "./stream";
@@ -106,7 +106,7 @@ export class Tab implements Receiver {
 
   constructor(private readonly epoch: number, readonly key: Key, readonly shell: Shell, old?: Existing,
               private readonly entry?: Entry, private readonly actions?: Actions,
-              private readonly validated = false, private readonly previousClose?: Promise<void>,
+              private readonly checked?: Checked, private readonly previousClose?: Promise<void>,
               private inherited?: string) {
     this.restored = !!old;
     this.modes = old?.modes ?? "";
@@ -173,13 +173,15 @@ export class Tab implements Receiver {
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {
-      const profile = { shell: this.shell, directory: this.entry?.directory ?? "~" };
+      // Use the distribution resolved by the folder check for this launch.
+      // The layout still follows the default distribution on the next start.
+      const profile = { shell: this.checked?.shell ?? this.shell, directory: this.entry?.directory ?? "~" };
       const start = async () => {
         if (this.previousClose) {
           await this.previousClose;
           if (this.closing) return;
         }
-        if (!this.validated) profile.directory = await ipc.validate(profile, this.inherited);
+        if (!this.checked || this.checked.undecided) profile.directory = await ipc.validate(profile, this.inherited);
         this.inherited = undefined;
         if (this.closing) return;
         if (this.entry) this.entry.directory = profile.directory;
@@ -458,10 +460,10 @@ export class Sessions {
     return entry.kind !== "notices" && !this.get(entry.id);
   }
 
-  start(entry: Entry, old?: Existing, validated = false, inherited?: string) {
+  start(entry: Entry, old?: Existing, checked?: Checked, inherited?: string) {
     if (!this.canStart(entry)) return;
     const key = old?.key ?? { id: entry.id, generation: this.epoch };
-    this.tabs.push(new Tab(this.epoch, key, entry.shell, old, entry, this.actions, validated,
+    this.tabs.push(new Tab(this.epoch, key, entry.shell, old, entry, this.actions, checked,
       this.closing.get(entry.id), inherited));
   }
 

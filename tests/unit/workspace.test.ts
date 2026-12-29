@@ -872,9 +872,9 @@ test("the dialog starts and saves the folder that a path from home stands for", 
     expect(ipc.validate).not.toHaveBeenCalled();
     expect(ipc.rememberFolder).toHaveBeenCalledExactlyOnceWith("wsl:Ubuntu", "/home/me/dev/app", undefined);
     await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
-    expect(start.mock.calls[0]![2]).toEqual({ shell: "wsl", directory: "/home/me/dev/app" });
+    expect(start.mock.calls[0]![2]).toEqual({ shell: "wsl:Ubuntu", directory: "/home/me/dev/app" });
     await vi.waitFor(() => expect(save).toHaveBeenCalled());
-    expect(save.mock.calls[0]![1]!.groups[0]!.tabs[0]!.directory).toBe("/home/me/dev/app");
+    expect(save.mock.calls[0]![1]!.groups[0]!.tabs[0]).toMatchObject({ shell: "wsl", directory: "/home/me/dev/app" });
   } finally {
     display.dispose();
     ws.saver.stop();
@@ -891,7 +891,7 @@ test("no shell starts elsewhere if the folder disappears during the question", a
   const display = ws.sessions.get(id)!.mount(new EventTarget() as HTMLElement);
   try {
     await vi.waitFor(() => expect(ws.messages.join()).toContain(fixture.profile.gone));
-    expect(ipc.validate).toHaveBeenCalledExactlyOnceWith({ shell: "wsl", directory: "/app" }, undefined);
+    expect(ipc.validate).toHaveBeenCalledExactlyOnceWith({ shell: "wsl:Ubuntu", directory: "/app" }, undefined);
     expect(start).not.toHaveBeenCalled();
   } finally { display.dispose(); }
 });

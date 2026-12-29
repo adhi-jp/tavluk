@@ -1123,7 +1123,7 @@ export class Workspace implements Actions {
   open(launch: Launch, checked: Checked, group: Group, trusted?: boolean) {
     if (!this.layout.groups.includes(group)) throw new OpenTabError("groupRemoved", this.words);
     // The folder can disappear while the user answers. WSL would then start in another one.
-    const id = this.create({ ...launch, directory: checked.directory }, group, !checked.undecided);
+    const id = this.create({ ...launch, directory: checked.directory }, group, checked);
     if (id === undefined) throw new OpenTabError("retryOpen", this.words);
     void this.remember(checked, trusted);
     return id;
@@ -1136,14 +1136,14 @@ export class Workspace implements Actions {
     if (decision) this.askGitAgain();
   }
 
-  private create(launch: Launch, group: Group, validated: boolean, inherited?: string, at = group.tabs.length) {
+  private create(launch: Launch, group: Group, checked?: Checked, inherited?: string, at = group.tabs.length) {
     if (this.quitting || this.confirm) return;
     const entry = { ...launch, id: this.nextId++, name: launch.name?.trim() || shellName(launch.shell) };
     group.tabs.splice(at, 0, entry);
     this.select(entry.id);
     this.saver?.changed(this.layout);
     // Keep the layout's reactive entry so the validated directory is saved.
-    this.sessions.start(group.tabs[at]!, undefined, validated, inherited);
+    this.sessions.start(group.tabs[at]!, undefined, checked, inherited);
     return entry.id;
   }
 
@@ -1162,7 +1162,7 @@ export class Workspace implements Actions {
     if (source?.kind === "notices") source = undefined;
     const { shell, directory } = source ?? this.settings.new_tab;
     const cwd = source && this.sessions.get(source.id)?.repeatDirectory;
-    return this.create({ shell, directory }, group, false, cwd === directory ? undefined : cwd, at);
+    return this.create({ shell, directory }, group, undefined, cwd === directory ? undefined : cwd, at);
   }
 
   duplicate(source = this.active) {
