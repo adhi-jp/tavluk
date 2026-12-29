@@ -137,6 +137,9 @@
     input?.focus();
   }
 
+  // A check of a sleeping distribution or a dead share can take long: the user may leave before it ends.
+  let left = false;
+
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (!place || missing || working) return;
@@ -145,11 +148,13 @@
     error = "";
     try {
       const checked = await ws.checkPlace(place, place.reported);
-      if (!dialog.open) return;
+      if (left || !dialog.open) return;
       if (checked.undecided) question = checked;
       else await open(checked);
       working = false;
-    } catch (e) { void fail(e); }
+    } catch (e) {
+      if (!left) void fail(e);
+    }
   }
 
   async function open(checked: Checked, trusted?: boolean) {
@@ -173,13 +178,14 @@
   }
 
   function closed() {
+    left = true;
     ws.creating = undefined;
     void tick().then(() => ws.focusAfterCancel());
   }
 </script>
 
 <dialog class="new-tab" aria-labelledby="new-title" aria-describedby={question && "trust-text"} bind:this={dialog}
-  onclose={closed} oncancel={e => { if (working) e.preventDefault(); }} onkeydown={key}>
+  onclose={closed} onkeydown={key}>
   {#if question?.undecided}
     {@const { path, repository } = question.undecided}
     <h2 id="new-title">{ws.words.confirmTrust}</h2>
@@ -264,7 +270,7 @@
       <p class="opens" role="status">{missing || (place && opens(place))}</p>
       {#if errorText}<p class="problem" role="alert">{errorText}</p>{/if}
       <div class="buttons">
-        <button type="button" disabled={working} onclick={() => dialog.close()}>{ws.words.cancel}</button>
+        <button type="button" onclick={() => dialog.close()}>{ws.words.cancel}</button>
         <button class="primary" disabled={working || !!missing}>{working ? ws.words.checking : ws.words.open}</button>
       </div>
     </form>

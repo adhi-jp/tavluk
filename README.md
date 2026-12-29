@@ -33,7 +33,7 @@ Tavluk is installed for the current user only. It updates itself to new versions
 | **∨** to the right of **New tab** | A menu opens. Choose a [profile](#open-a-profile) such as **Claude Code**, or a shell in its home folder |
 | **Duplicate tab** in the menu of a tab, or `Ctrl+Shift+D` for the selected tab | A tab with the same shell opens directly below, in the current folder of that tab (if that folder cannot be used or is on the network, in its start folder). The tab name and startup command are not copied. The notification list cannot be duplicated |
 
-The dialog starts with the shell and folder that are set under **New tab** in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. The line above the buttons says what will open, or what is missing.
+The dialog starts with the shell and folder that are set under **New tab** in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. While Tavluk checks the folder, **Cancel** and `Esc` still close the dialog. The line above the buttons says what will open, or what is missing.
 
 | Item | Content |
 |---|---|
