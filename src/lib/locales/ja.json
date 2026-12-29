@@ -199,9 +199,9 @@
     "templates": {
       "confirmDeleteGroupOne": "「{name}」の 1 個のタブを「{to}」に移動してグループを削除しますか？",
       "confirmDeleteGroup": "「{name}」の {count} 個のタブを「{to}」に移動してグループを削除しますか？",
-      "confirmCloseTab": "「{name}」の実行中のプログラムを終了してタブを閉じますか？",
-      "runningTabsOne": "1 個のタブでプログラムが実行中です。",
-      "runningTabs": "{count} 個のタブでプログラムが実行中です。",
+      "confirmCloseTab": "「{name}」を閉じますか？ タブで実行中のプログラムがあれば終了します。",
+      "runningTabsOne": "1 個のタブでプログラムがまだ動いている可能性があります。",
+      "runningTabs": "{count} 個のタブでプログラムがまだ動いている可能性があります。",
       "confirmPasteOne": "改行で終わる 1 行を貼り付けますか？",
       "confirmPaste": "{lines} 行を貼り付けますか？"
     }

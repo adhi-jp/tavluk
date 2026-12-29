@@ -25,7 +25,7 @@
       "status": ["Sign-in needed", "Open 作業{status} (Sign-in needed)", "Exited", "Exited (-1)"],
       "confirmations": [
         "Paste 1 line that ends in a line break?", "Paste 2 lines?",
-        "A program is running in 1 tab. ", "Programs are running in 2 tabs. "
+        "A program may still be running in 1 tab. ", "Programs may still be running in 2 tabs. "
       ],
       "hints": ["Ctrl+click to open", "Ctrl+click to open · Ctrl+{key} to copy the target"],
       "display": ["PowerShell (pwsh)", "640 × 480 px · 12,345 B", "125%", "Ctrl+click to open　", "作業{status} (Ctrl+{key})"],
@@ -47,7 +47,7 @@
       "status": ["認証待ち", "作業{status}（認証待ち）を開く", "終了", "終了 (-1)"],
       "confirmations": [
         "改行で終わる 1 行を貼り付けますか？", "2 行を貼り付けますか？",
-        "1 個のタブでプログラムが実行中です。", "2 個のタブでプログラムが実行中です。"
+        "1 個のタブでプログラムがまだ動いている可能性があります。", "2 個のタブでプログラムがまだ動いている可能性があります。"
       ],
       "hints": ["Ctrl+クリック 開く", "Ctrl+クリック 開く　Ctrl+{key} リンク先をコピー"],
       "display": ["PowerShell (pwsh)", "640 × 480 px · 12,345 B", "125%", "Ctrl+クリック 開く　", "作業{status} (Ctrl+{key})"],

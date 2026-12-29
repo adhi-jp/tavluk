@@ -912,11 +912,14 @@ Your language choice is saved in `language.json` in the folder of the settings f
 
 If you close a tab while a program is running, a confirmation appears. This is also the case when something that you moved to the background with `&` or `Ctrl+Z` is still there. When you close the window, the app exits and all tabs close. If any tab is running something, a confirmation appears first.
 
+In WSL, Bash reports background jobs at each prompt. If a job finished after the last prompt, Tavluk may still ask. Run `jobs` in that shell to check.
+
 | Where | What ends | What stays |
 |---|---|---|
 | Windows | The shell, the agent, and programs started from them (including those that run in the background) | Programs that show a window, and the programs that they started and that are still running (for example an editor opened from the tab). Programs that detached themselves, such as the shared daemon of Codex |
 | WSL | The shell, the agent, and ordinary background jobs | Programs detached with `nohup` or `setsid` |
 
+- A separate Windows console window alone may not keep a program running. Save your work there before closing the tab.
 - Windows programs that do not show a window are ended, apart from the exceptions above. This includes programs that appear only in the notification area. Programs that an editor runs in the background also end if a program in between that started them has already ended, because the connection to the editor is then not known.
 - To stop what stays, use Task Manager on Windows, and `ps` and `kill` in WSL.
 - If Tavluk ends abnormally, background programs that are detached from the console can stay.

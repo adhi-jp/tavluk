@@ -199,9 +199,9 @@
     "templates": {
       "confirmDeleteGroupOne": "Move 1 tab from “{name}” to “{to}” and delete the group?",
       "confirmDeleteGroup": "Move {count} tabs from “{name}” to “{to}” and delete the group?",
-      "confirmCloseTab": "End the running programs in “{name}” and close the tab?",
-      "runningTabsOne": "A program is running in 1 tab. ",
-      "runningTabs": "Programs are running in {count} tabs. ",
+      "confirmCloseTab": "Close “{name}” and end any programs still running in the tab?",
+      "runningTabsOne": "A program may still be running in 1 tab. ",
+      "runningTabs": "Programs may still be running in {count} tabs. ",
       "confirmPasteOne": "Paste 1 line that ends in a line break?",
       "confirmPaste": "Paste {lines} lines?"
     }

@@ -44,7 +44,7 @@
     "closeBlockingPrograms": "Close a.exe, b.exe",
     "confirm": "開いているタブをすべて終了して更新しますか？",
     "confirmAction": "終了して更新",
-    "confirmWithThreeTabs": "3 個のタブでプログラムが実行中です。開いているタブをすべて終了して更新しますか？",
+    "confirmWithThreeTabs": "3 個のタブでプログラムがまだ動いている可能性があります。開いているタブをすべて終了して更新しますか？",
     "confirmUnsaved": "配置を保存できません。変更を保存せずに更新しますか？",
     "confirmUnsavedAction": "保存せず更新",
     "filesUnavailable": "更新ファイルを確認できません。"
@@ -74,7 +74,7 @@
     "exampleQuestion": "終了しますか？",
     "exampleAction": "終了",
     "singleTab": "1 個",
-    "confirmOneTab": "1 個のタブでプログラムが実行中です。すべて終了してウィンドウを閉じますか？",
+    "confirmOneTab": "1 個のタブでプログラムがまだ動いている可能性があります。すべて終了してウィンドウを閉じますか？",
     "confirmAction": "すべて終了",
     "confirmUnsaved": "配置を保存できません。変更を保存せずに終了しますか？",
     "confirmUnsavedAction": "保存せず終了",
