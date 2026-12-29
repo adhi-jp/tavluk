@@ -276,17 +276,18 @@ export type CellLink = TextLink & { range: IBufferRange };
 
 export type LinkHint = "copiedLink" | "copyLinkHint" | "copySelectionHint" | "commitLinkHint" | "commitSelectionHint";
 
-const commitDragThreshold = 4;
+const dragThreshold = 4;
 
 export function bindLinks(terminal: Terminal, show: (target: string, hint?: LinkHint) => void,
                           open: (candidates: string[], row: number, osc: boolean, commit?: true) => void,
-                          report: (error: unknown) => void, keymap: () => Keymap) {
+                          report: (error: unknown) => void, keymap: () => Keymap,
+                          images?: { available(): boolean; choose(): void }) {
   type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange; commit?: boolean };
   let hovered: Hit | undefined;
   let viewportY: number;
   let bufferType: Terminal["buffer"]["active"]["type"];
-  type CommitPress = { x: number; y: number; canceled: boolean };
-  let pressed: { hit: Hit; commit?: CommitPress } | undefined;
+  type Press = { x: number; y: number; canceled: boolean };
+  let pressed: { hit: Hit; guard?: Press } | { hit?: undefined; guard: Press; label: string } | undefined;
   // The key for copying keeps copying selected text, except a part of an OSC 8 link:
   // only there do the selected cells and the target certainly belong together.
   const copiesTarget = ({ osc, range }: Hit) => {
@@ -336,48 +337,76 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   function sameRange(a: IBufferRange, b: IBufferRange) {
     return a.start.x === b.start.x && a.start.y === b.start.y && a.end.x === b.end.x && a.end.y === b.end.y;
   }
+  function plainClick(event: MouseEvent) {
+    return !event.shiftKey && !event.altKey && !event.metaKey && !terminal.hasSelection();
+  }
   function canOpenCommit(hit: Hit, event: MouseEvent) {
-    return !event.shiftKey && !event.altKey && !event.metaKey && !terminal.hasSelection() &&
+    return plainClick(event) &&
       viewportY === terminal.buffer.active.viewportY && bufferType === terminal.buffer.active.type &&
       linksOnLine(terminal, hit.row).some(link =>
         link.kind === "commit" && link.text === hit.candidates[0] && sameRange(link.range, hit.range));
   }
-  function dragged({ x, y }: CommitPress, event: MouseEvent) {
-    return Math.abs(event.clientX - x) >= commitDragThreshold || Math.abs(event.clientY - y) >= commitDragThreshold;
+  // A full-screen agent can keep the destination to itself. Text at the
+  // pointer can start the picker, but never supplies a guessed file name.
+  function labelAt(event: MouseEvent) {
+    const buffer = terminal.buffer.active;
+    if (!images?.available() || buffer.type !== "alternate" || terminal.modes.mouseTrackingMode === "none" ||
+        !plainClick(event)) return;
+    const rect = element?.querySelector(".xterm-screen")?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return;
+    let x = Math.floor((event.clientX - rect.left) * terminal.cols / rect.width);
+    const y = Math.floor((event.clientY - rect.top) * terminal.rows / rect.height);
+    if (x < 0 || y < 0 || x >= terminal.cols || y >= terminal.rows) return;
+    const line = buffer.getLine(buffer.viewportY + y);
+    if (x && line?.getCell(x)?.getWidth() === 0) x--;
+    const text = line?.getCell(x)?.getChars().trim();
+    if (text) return `${x},${y}:${text}`;
+  }
+  function dragged({ x, y }: Press, event: MouseEvent) {
+    return Math.abs(event.clientX - x) >= dragThreshold || Math.abs(event.clientY - y) >= dragThreshold;
   }
   const down = (event: MouseEvent) => {
     pressed = undefined;
     const hit = hovered;
-    if (event.button || !event.ctrlKey || !hit || (hit.commit && !canOpenCommit(hit, event))) return;
-    pressed = {
-      hit,
-      commit: hit.commit ? { x: event.clientX, y: event.clientY, canceled: false } : undefined,
-    };
+    if (event.button || !event.ctrlKey || (hit?.commit && !canOpenCommit(hit, event))) return;
+    const guard = { x: event.clientX, y: event.clientY, canceled: false };
+    if (hit) pressed = { hit, guard: hit.commit ? guard : undefined };
+    else {
+      const label = labelAt(event);
+      if (!label) return;
+      pressed = { label, guard };
+    }
     event.stopImmediatePropagation();
     event.preventDefault();
     terminal.focus();
   };
   const move = (event: MouseEvent) => {
-    const commit = pressed?.commit;
-    if (!commit) return;
+    const guard = pressed?.guard;
+    if (!guard) return;
     if (!(event.buttons & 1)) pressed = undefined;
-    else if (dragged(commit, event)) commit.canceled = true;
+    else if (dragged(guard, event)) guard.canceled = true;
   };
   const blur = () => {
-    if (pressed?.commit) pressed.commit.canceled = true;
+    if (pressed?.guard) pressed.guard.canceled = true;
   };
   const up = (event: MouseEvent) => {
     if (!pressed || event.button) return;
-    const { hit: start, commit } = pressed;
+    const press = pressed;
     pressed = undefined;
     // The terminal did not get the down, so keep the up even after cancellation.
     event.stopImmediatePropagation();
+    const { hit: start, guard } = press;
+    if (!event.ctrlKey || (guard && (guard.canceled || dragged(guard, event)))) return;
     const hit = hovered;
-    if (event.ctrlKey && hit && start.row === hit.row && start.osc === hit.osc &&
+    if (!start) {
+      if (!hit && labelAt(event) === press.label) images?.choose();
+      return;
+    }
+    if (hit && start.row === hit.row && start.osc === hit.osc &&
         start.commit === hit.commit && start.candidates.length === hit.candidates.length &&
         start.candidates.every((value, i) => value === hit.candidates[i])) {
       if (!hit.commit) open(hit.candidates, hit.row, hit.osc);
-      else if (commit && !commit.canceled && !dragged(commit, event) && start === hit && canOpenCommit(hit, event)) {
+      else if (start === hit && canOpenCommit(hit, event)) {
         open(hit.candidates, hit.row, false, true);
       }
     }

@@ -42,6 +42,7 @@ function canPair(message: Pick<Notification, "heading" | "text">, status: Status
 export interface Actions {
   readonly profiling?: Profiling;
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true): void;
+  chooseImage(): void;
   focused: boolean;
   readonly noticeReceipt?: NoticeReceipt;
   readonly locale?: Locale;
@@ -164,7 +165,11 @@ export class Tab implements Receiver {
       this.linkHint = hint;
     }, (candidates, row, osc, commit) => {
       if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc, commit);
-    }, reportCopy, () => this.keymap);
+    }, reportCopy, () => this.keymap, {
+      available: () => !this.closing && !this.exited && this.state !== "shell" && this.state !== "unknown" &&
+        !!this.actions?.looking(this.key.id),
+      choose: () => this.actions?.chooseImage(),
+    });
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {

@@ -12,11 +12,11 @@ const hints = {
   copied: "copiedLink",
 };
 
-function mouse(type: string, ctrlKey = true, button = 0) {
-  const options = { bubbles: true, cancelable: true, ctrlKey, button };
+function mouse(type: string, ctrlKey = true, button = 0, clientX = 15) {
+  const options = { bubbles: true, cancelable: true, ctrlKey, button, clientX, clientY: 5 };
   // Node provides EventTarget and Event but no DOM mouse constructor.
   return typeof MouseEvent === "undefined"
-    ? Object.assign(new Event(type, options), { ctrlKey, button }) as MouseEvent
+    ? Object.assign(new Event(type, options), { ctrlKey, button, clientX, clientY: 5 }) as MouseEvent
     : new MouseEvent(type, options);
 }
 
@@ -48,10 +48,13 @@ function bound(written: Record<string, string[]> = {}) {
   const focus = vi.spyOn(terminal, "focus").mockImplementation(() => {});
   const register = vi.spyOn(terminal, "registerLinkProvider");
   const show = vi.fn(), open = vi.fn(), report = vi.fn();
-  const dispose = bindLinks(terminal, show, open, report, () => keymap);
+  const available = vi.fn(() => false), choose = vi.fn();
+  const rect = { left: 0, top: 0, width: terminal.cols * 10, height: terminal.rows * 20 };
+  Object.defineProperty(element, "querySelector", { value: () => ({ getBoundingClientRect: () => rect }) });
+  const dispose = bindLinks(terminal, show, open, report, () => keymap, { available, choose });
   const handler = terminal.options.linkHandler!;
   const provider = register.mock.calls[0]![0];
-  const send = (type: string, ctrl = true, button = 0) => element.dispatchEvent(mouse(type, ctrl, button));
+  const send = (type: string, ctrl = true, button = 0, x?: number) => element.dispatchEvent(mouse(type, ctrl, button, x));
   const range = { start: { x: 4, y: 5 }, end: { x: 10, y: 5 } };
   const hover = (uri: string, y = 5) => handler.hover!(mouse("mousemove"), uri, { ...range, start: { x: 4, y } });
   // Buffer cells as xterm reports a selection: from 0, with an exclusive end.
@@ -61,10 +64,52 @@ function bound(written: Record<string, string[]> = {}) {
   };
   // False means that the key was consumed before xterm could see it.
   const press = (options: Parameters<typeof key>[0] = {}) => element.dispatchEvent(key(options));
-  return { terminal, focus, show, open, report, copy, handler, provider, send, select, press, hover, range, render,
+  return { terminal, focus, show, open, report, copy, handler, provider, send, select, press, hover, range, render, available, choose,
     keys(next: Record<string, string[]>) { keymap = createKeymap(next); },
     dispose, close() { dispose(); terminal.dispose(); } };
 }
+
+test("a full-screen agent's label without a destination opens the picker only on a deliberate click", async () => {
+  const { available, choose, terminal, send, open, close, select, hover } = bound();
+  const write = (text: string) => new Promise<void>(done => terminal.write(text, done));
+  const label = fixture.candidates.multilingualPath.slice(0, 2);
+  try {
+    available.mockReturnValue(true);
+    await write("\x1b[?1003h" + label);
+    expect(send("mousedown")).toBe(true);
+    await write("\x1b[?1003l\x1b[?1049h\x1b[H" + label);
+    expect(send("mousedown")).toBe(true);
+    await write("\x1b[?1003h");
+    available.mockReturnValue(false);
+    expect(send("mousedown")).toBe(true);
+    available.mockReturnValue(true);
+    expect(send("mousedown", false)).toBe(true);
+    expect(send("mousedown", true, 0, 55)).toBe(true);
+    select([0, 0], [2, 0]);
+    expect(send("mousedown")).toBe(true);
+    select();
+    expect(send("mousedown")).toBe(false);
+    send("mouseup", true, 0, 25);
+    expect(send("mousedown")).toBe(false);
+    send("mouseup", false);
+    expect(send("mousedown")).toBe(false);
+    await write("\rX");
+    send("mouseup");
+    expect(choose).not.toHaveBeenCalled();
+    await write("\r" + label);
+    // The pointer is on the second cell of the first wide character.
+    expect(send("mousedown")).toBe(false);
+    send("mouseup");
+    expect(choose).toHaveBeenCalledOnce();
+    expect(open).not.toHaveBeenCalled();
+    const uri = fixture.osc.wslUriWithJapaneseName;
+    hover(uri);
+    expect(send("mousedown")).toBe(false);
+    send("mouseup");
+    expect(open).toHaveBeenCalledExactlyOnceWith([uri], 5, true);
+    expect(choose).toHaveBeenCalledOnce();
+  } finally { close(); }
+});
 
 test("only captured Ctrl+left clicks focus and open an OSC 8 destination once", () => {
   const { handler, show, open, focus, hover, range, send, close } = bound();

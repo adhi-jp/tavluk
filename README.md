@@ -427,12 +427,11 @@ Press `Ctrl+Shift+O` or the image button at the bottom of the sidebar.
 
 You can also open images for a tab whose shell has exited. For a tab that has not been started, press **Start** first.
 
-### When links from Codex do not open
+### When only the link label is visible
 
-In its default full-screen display, Codex sometimes shows only the text of a link to a file and does not pass the target to the terminal. This is the case for Codex in WSL. You can open the file in one of these ways.
+In full-screen Codex or Claude Code, clear any text selection and `Ctrl+click` the label. If the agent passes the image path to the terminal, Tavluk opens the image on the right. Otherwise, choose the file from **Recent images** or enter its path.
 
-- Press `Ctrl+Shift+O` and choose from **Recent images**
-- Start Codex with `codex --no-alt-screen`. The path is then also shown after the link, so you can use `Ctrl+click`
+When the agent reports its state and handles mouse clicks, Tavluk cannot tell a label with no target from ordinary text. In that case, `Ctrl+click` on either opens the image picker. Click without `Ctrl` to use the agent's own controls. You can always open the picker with `Ctrl+Shift+O`.
 
 ### Image pane
 
