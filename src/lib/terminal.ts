@@ -78,8 +78,20 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
       }
     });
   };
+  // The key that copied is still held down: its repeats must not interrupt the program.
+  let copiedBy: string | undefined;
   terminal.attachCustomKeyEventHandler(event => {
-    if (event.type !== "keydown") return true;
+    if (event.type !== "keydown") {
+      if (event.type === "keyup" && event.code === copiedBy) copiedBy = undefined;
+      return true;
+    }
+    if (copiedBy && event.code === copiedBy) {
+      if (event.repeat) {
+        event.preventDefault();
+        return false;
+      }
+      copiedBy = undefined;
+    }
     const name = keyName(event);
     const action = terminalAction(keymap(), name, terminal.hasSelection());
     // Windows treats Ctrl+Alt as AltGr and xterm would discard this chord.
@@ -87,7 +99,10 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     // Without an action the program gets this key, but the browser would paste.
     if (action || image || name === "Ctrl+Shift+V") event.preventDefault();
     if (action === "line_break") input.push("\n");
-    if (action === "copy" && terminal.hasSelection()) copy(terminal.getSelection());
+    if (action === "copy" && terminal.hasSelection()) {
+      copy(terminal.getSelection());
+      copiedBy = event.code || undefined;
+    }
     if (action === "paste") paste("\x16", false);
     if (action === "paste_text") paste("", false);
     if (image) input.push("\x1b\x16");

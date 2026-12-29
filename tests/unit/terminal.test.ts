@@ -132,7 +132,7 @@ test("copying ends the selection so that the next Ctrl+C reaches the program", a
     const attach = vi.spyOn(term, "attachCustomKeyEventHandler");
     bindInput(term, new InputQueue(1, { id: 1, generation: 1 }, vi.fn(), vi.fn()), vi.fn(), vi.fn(), new EventTarget(), standard);
     const press = attach.mock.calls[0]![0];
-    const key = { type: "keydown", key: "c", ctrlKey: true, preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    const key = { type: "keydown", key: "c", code: "KeyC", ctrlKey: true, preventDefault: vi.fn() } as unknown as KeyboardEvent;
     // Only an opened terminal has a selection of its own.
     let selected = "text";
     vi.spyOn(term, "hasSelection").mockImplementation(() => !!selected);
@@ -140,7 +140,19 @@ test("copying ends the selection so that the next Ctrl+C reaches the program", a
     vi.spyOn(term, "clearSelection").mockImplementation(() => { selected = ""; });
     expect(press(key)).toBe(false);
     expect(copy).toHaveBeenCalledExactlyOnceWith("text");
+    // The same press, still held down, repeats: it must not reach the program as an interrupt.
+    const repeat = { ...key, repeat: true, preventDefault: vi.fn() } as unknown as KeyboardEvent;
+    expect(press(repeat)).toBe(false);
+    expect(repeat.preventDefault).toHaveBeenCalledOnce();
+    // Another key that goes down and up meanwhile does not end this.
+    for (const type of ["keydown", "keyup"]) {
+      expect(press({ type, key: "Shift", code: "ShiftLeft", ctrlKey: true, preventDefault() {} } as unknown as KeyboardEvent)).toBe(true);
+    }
+    expect(press(repeat)).toBe(false);
+    expect(press({ type: "keyup", key: "c", code: "KeyC", ctrlKey: true } as unknown as KeyboardEvent)).toBe(true);
     expect(press(key)).toBe(true);
+    // Without a copy before it, a held Ctrl+C keeps interrupting.
+    expect(press(repeat)).toBe(true);
     expect(copy).toHaveBeenCalledOnce();
   } finally {
     term.dispose();
