@@ -33,7 +33,7 @@ Tavluk is installed for the current user only. It updates itself to new versions
 | **∨** to the right of **New tab** | A menu opens. Choose a [profile](#open-a-profile) such as **Claude Code**, or a shell in its home folder |
 | **Duplicate tab** in the menu of a tab, or `Ctrl+Shift+D` for the selected tab | A tab with the same shell opens directly below, in the current folder of that tab (if that folder cannot be used or is on the network, in its start folder). The tab name and startup command are not copied. The notification list cannot be duplicated |
 
-The dialog starts with the shell and folder that are set under **New tab** in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. While Tavluk checks the folder, **Cancel** and `Esc` still close the dialog. The line above the buttons says what will open, or what is missing.
+The dialog starts with the shell and folder that are set under **New tab** in the [settings](#settings) and with **Shell only**. Press `Enter` to open that, or change these items first. When a drop-down has focus, `Space` shows the choices and `Enter` submits the form. While Tavluk checks the folder, **Cancel** and `Esc` still close the dialog. The line above the buttons says what will open, or what is missing.
 
 | Item | Content |
 |---|---|
@@ -48,7 +48,7 @@ The suggestions are the folders of your tabs, followed by up to 100 recently ope
 
 The menu under **∨** lists your [profiles](#profiles), then PowerShell, Windows PowerShell and each WSL distribution. The shells open in the home folder. **Edit profiles** opens the settings at **Profiles**.
 
-A profile with a folder opens in that folder. A profile without one, such as the built-in **Claude Code** and **Codex**, opens in the current folder of the selected tab, with the shell of the profile or else of that tab. If the selected tab has not been started, its start folder is used.
+The profile menu shows the command, shell and starting folder. If you need to choose a folder first, the dialog opens. A profile with a folder opens in that folder. A profile without one, such as the built-in **Claude Code** and **Codex**, opens in the current folder of the selected tab, with the shell of the profile or else of that tab. If the selected tab has not been started, its start folder is used.
 
 In these cases the dialog opens instead, with the profile already chosen under **Run**.
 
@@ -235,7 +235,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 - If you paste in a terminal while Tavluk is still copying, the paste waits, even in another tab. If the copy fails, Tavluk cancels that paste and discards keys already queued behind it, including `Enter`.
 - Programs that turn on bracketed paste, such as Claude Code and Codex, receive several lines as one paste. While it is off, a shell runs a command at every line break. Tavluk therefore asks before it pastes text with a line break while bracketed paste is off.
 - When you paste text with a line break by right-click, Tavluk always asks.
-- The confirmation shows up to five lines and shortens long lines. If you accept, Tavluk pastes the full text.
+- The confirmation tells you if the text ends with a line break. It shows up to five lines and warns you when part of the text is omitted. If you accept, Tavluk pastes the full text.
 - A program that uses the mouse gets the right-click. Hold `Shift` while you right-click to copy or paste with Tavluk instead. If there is a selection, a right-click copies it even without `Shift`.
 
 #### Scroll a conversation

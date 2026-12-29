@@ -87,7 +87,7 @@
       <div class="buttons">
         <button type="button" class="file" onclick={() => ipc.edit().catch(e => form.message = String(e))}>{words.openSettingsFile}</button>
         <button type="button" disabled={form.saving} onclick={() => form.dismiss()}>{words.cancel}</button>
-        <button class="primary" disabled={form.saving}>{words.save}</button>
+        <button type="submit" class="primary" disabled={form.saving}>{words.save}</button>
       </div>
     {/if}
   </form>

@@ -98,8 +98,8 @@
         "terminal": "In the terminal",
         "sidebar": "In the sidebar"
       },
-      "keysNote": "Use a key with Ctrl or Alt, one of F1 to F24, or Shift with a key such as Enter. A key that is used here does not reach the program in the terminal. Ctrl+C cannot be changed.",
-      "sidebarKeysNote": "In the sidebar, you can also use Delete, Backspace and Insert alone.",
+      "keysNote": "Use Ctrl or Alt with another key, F1 to F24, or Shift with a key such as Enter. Tavluk intercepts a shortcut only where its action applies. Ctrl+C cannot be changed.",
+      "sidebarKeysNote": "In the sidebar, you can also use Delete, Backspace and Insert alone. You can also use Rename immediately after clicking a tab, before you type or click in the terminal.",
       "addKey": "Add key",
       "pressKey": "Press the key (Esc cancels)",
       "unusableKey": "This key cannot be used.",
@@ -138,6 +138,8 @@
   },
   "openTab": {
     "labels": {
+      "selectList": "Space opens the list.",
+      "selectKeys": "Space opens the list. Enter continues.",
       "start": "Start",
       "wslDefault": "WSL (default)",
       "distributionsFailed": "Could not list WSL distributions. Check your WSL installation.",
@@ -181,6 +183,7 @@
   },
   "dialogs": {
     "labels": {
+      "pasteShortened": "Preview shortened. The full text will be pasted.",
       "moveAndDelete": "Move and delete",
       "endAndClose": "End and close",
       "confirmUnsavedUpdate": "Could not save the layout. Update without saving changes?",
@@ -197,6 +200,7 @@
       "pasteDropped": "You moved on, so the paste and the keys after it were dropped. Paste again."
     },
     "templates": {
+      "confirmPasteEnding": "Paste {lines} lines ending in a line break?",
       "confirmDeleteGroupOne": "Move 1 tab from “{name}” to “{to}” and delete the group?",
       "confirmDeleteGroup": "Move {count} tabs from “{name}” to “{to}” and delete the group?",
       "confirmCloseTab": "Close “{name}” and end any programs still running in the tab?",
@@ -525,7 +529,7 @@
         "group": "Same group",
         "all": "All tabs"
       },
-      "messagesNote": "When you turn this on, it works in tabs that you open afterwards.",
+      "messagesNote": "Turn this on for newly opened tabs. A message can automatically start work in the receiving tab and use your allowance or cost money.",
       "earlyMessagesNote": "In new tabs with agent messages on, Codex can get a short alert after its Tavluk delivery check when an important or urgent message from Claude Code is waiting. Requires Codex 0.180.0, launched directly as codex.exe in PowerShell or on its own in WSL bash. In /hooks, open the PostToolUse entry under Session flags and trust only Tavluk’s check_tab_delivery hook. Without a verified version and trusted hook, delivery works as usual. Idle delivery and ordinary messages are unaffected. The alert creates no additional turn.",
       "agentScrollSpeeds": {
         "0": "Use CLI settings (default)",
@@ -538,7 +542,7 @@
       "agentSettingsNote": "In new tabs, agents can ask to read selected settings or propose changes for review in Tavluk. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks under Session flags, verify and trust the UserPromptSubmit handler for tavluk_requests/confirm_tavluk_turn.",
       "agentRepliesNote": "New Claude Code sessions can offer quick replies to single-choice questions. You can switch to the terminal at any time.",
       "codexQuestionsNote": "In new tabs, reply to ask_tavluk with one choice or a line of text within 120 seconds. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks under Session flags, verify and trust the UserPromptSubmit handler for tavluk_requests/confirm_tavluk_turn. Answer standard questions with Shift+Left and handle CLI permissions in the terminal.",
-      "autoSendNote": "The agent in the other tab then uses its allowance or costs money. This takes effect in tabs that you open afterwards.",
+      "autoSendNote": "In new tabs, turning this off asks agents to send only when you request it. Incoming messages can still start work.",
       "up": "Move up",
       "down": "Move down",
       "add": "Add",

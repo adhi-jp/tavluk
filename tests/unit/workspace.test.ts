@@ -292,6 +292,7 @@ test("a decision about trust sends the place of the question and asks again in e
   const location = a!.git.location();
   ws.askTrust(a!);
   expect(ws.confirm).toMatchObject({ message: fixture.trust.confirm, action: fixture.trust.confirmAction, place: "/app" });
+  expect(ws.confirm?.environment).toBe(ws.words.wslDistribution("Ubuntu"));
   // Cancelling runs nothing of the question.
   ws.confirm = undefined;
   await flush();
@@ -1009,7 +1010,12 @@ test.each<[string, string, Profile | undefined, Partial<Profile>, Profile & { re
 ])("a profile opens at %s (%s)", async (_, state, start, fields, { shell, directory, reported }) => {
   const ws = profileTab(state, start);
   const count = ws.tabs.length;
-  await ws.openProfile({ ...claude, ...fields });
+  const preset = { ...claude, ...fields };
+  const summary = ws.profileDescription(preset);
+  expect(summary).toContain(claude.command);
+  expect(summary).toContain(ws.shellLabel(shell));
+  expect(summary).toContain(directory);
+  await ws.openProfile(preset);
   expect(ipc.checkFolder).toHaveBeenCalledExactlyOnceWith({ shell, directory }, !!reported);
   expect(ws.creating).toBeUndefined();
   expect(ws.tabs).toHaveLength(count + 1);
@@ -1032,6 +1038,7 @@ test.each<[string, Partial<Profile>, Profile & { reported?: boolean }, string | 
   const ws = profileTab(state);
   const count = ws.tabs.length;
   const preset = { ...claude, ...fields };
+  expect(ws.profileDescription(preset)).toContain(ws.words.startDirectory);
   await ws.openProfile(preset);
   expect(ipc.checkFolder).not.toHaveBeenCalled();
   expect(ws.tabs).toHaveLength(count);
@@ -1585,7 +1592,7 @@ test("an accepted paste goes to the tab of the click and a cancelled one nowhere
   try {
     ws.select(first.tab.key.id);
     await first.rightClick();
-    expect(ws.confirm?.message).toBe(fixture.paste.confirmTwoLines);
+    expect(ws.confirm?.message).toBe(fixture.paste.confirmEnding);
     expect(ws.confirm?.action).toBe(fixture.paste.confirmAction);
     expect(ws.confirm?.detail).toBe(fixture.paste.lines);
     const { cancel } = ws.confirm!;
@@ -1615,6 +1622,7 @@ test("a long paste shortens only the displayed line and still sends the full tex
     read.mockResolvedValueOnce(long + "\r\n" + next);
     await first.rightClick();
     expect(ws.confirm?.message).toBe(fixture.paste.confirmTwoLines);
+    expect(ws.confirm?.shortened).toBe(true);
     expect(ws.confirm?.detail).toBe(prefix + "…\n" + next);
     ws.confirm!.accept();
     await vi.waitFor(() => expect(send).toHaveBeenCalledExactlyOnceWith(
@@ -1644,6 +1652,9 @@ test.each([fixture.paste.interruptedByTab, fixture.paste.interruptedByDialog, fi
 });
 
 test.each([
+  ["a\nb\r", true, fixture.paste.confirmEnding, "a\nb"],
+  ["a\nb\r\n", true, fixture.paste.confirmEnding, "a\nb"],
+  ["a\nb", true, fixture.paste.confirmTwoLines, "a\nb"],
   ["a\r\n", true, fixture.paste.confirmSingleLine, "a"],
   ["a\r\nb\rc\nd\n\n", false, fixture.paste.confirmFiveLines, "a\nb\nc\nd\n"],
   ["1\n2\n3\n4\n5\n6", false, fixture.paste.confirmSixLines, fixture.paste.truncatedPreview],

@@ -51,6 +51,7 @@ const argumentsByFeature = {
     runningTabs: ["count"],
     confirmPasteOne: [],
     confirmPaste: ["lines"],
+    confirmPasteEnding: ["lines"],
   },
   git: {
     gitTimeout: ["seconds"],

@@ -98,8 +98,8 @@
         "terminal": "ターミナル",
         "sidebar": "サイドバー"
       },
-      "keysNote": "Ctrl、Alt、F1 ～ F24 のどれかを使うキーか、Shift と Enter などの組み合わせを使えます。ここで割り当てたキーは、ターミナルのプログラムには届きません。Ctrl+C は変えられません。",
-      "sidebarKeysNote": "サイドバーの操作には、Delete、Backspace、Insert を単独でも使えます。",
+      "keysNote": "Ctrl、Alt、F1 ～ F24 のどれかを使うキーか、Shift と Enter などの組み合わせを使えます。割り当てた操作が有効なときだけ、Tavluk がキーを受け取ります。Ctrl+C は変えられません。",
+      "sidebarKeysNote": "サイドバーの操作には、Delete、Backspace、Insert を単独でも使えます。タブをクリックした直後も、名前を変更できます。先に文字を入力したり端末内をクリックしたりすると、このキーは端末に届きます。",
       "addKey": "キーを追加",
       "pressKey": "キーを押してください（Esc で取り消し）",
       "unusableKey": "このキーは使えません。",
@@ -138,6 +138,8 @@
   },
   "openTab": {
     "labels": {
+      "selectList": "Space で選択肢を表示します。",
+      "selectKeys": "Space で選択肢を表示し、Enter で次に進みます。",
       "start": "開始",
       "wslDefault": "WSL（既定）",
       "distributionsFailed": "WSL の一覧を取得できません。WSL のインストールを確認してください。",
@@ -181,6 +183,7 @@
   },
   "dialogs": {
     "labels": {
+      "pasteShortened": "一部を省略しています。貼り付けるときは全文が入ります。",
       "moveAndDelete": "移動して削除",
       "endAndClose": "終了して閉じる",
       "confirmUnsavedUpdate": "配置を保存できません。変更を保存せずに更新しますか？",
@@ -197,6 +200,7 @@
       "pasteDropped": "別の操作に移ったため、貼り付けとその後の入力を取り消しました。もう一度貼り付けてください。"
     },
     "templates": {
+      "confirmPasteEnding": "改行で終わる {lines} 行を貼り付けますか？",
       "confirmDeleteGroupOne": "「{name}」の 1 個のタブを「{to}」に移動してグループを削除しますか？",
       "confirmDeleteGroup": "「{name}」の {count} 個のタブを「{to}」に移動してグループを削除しますか？",
       "confirmCloseTab": "「{name}」を閉じますか？ タブで実行中のプログラムがあれば終了します。",
@@ -525,7 +529,7 @@
         "group": "同じグループ",
         "all": "すべてのタブ"
       },
-      "messagesNote": "オンにしたときは、新しく開いたタブから使えます。",
+      "messagesNote": "オンにすると、新しく開いたタブで使えます。伝言を受け取った側で自動的に作業が始まり、利用枠を消費したり料金が発生したりすることがあります。",
       "earlyMessagesNote": "伝言をオンにした新しいタブで、Claude Code から重要・至急の伝言が届いていれば、Codex の Tavluk 配信チェック後に定型文で知らせます。対象は Codex 0.180.0 を PowerShell で codex.exe として直接起動するか、WSL の bash で単独起動した場合です。/hooks の Session flags で PostToolUse の対象行を開き、Tavluk の check_tab_delivery だけを信頼してください。版を確認できない場合やフックが未信頼の場合、伝言は通常どおり届きます。待機中の配信や通常の伝言は従来どおりで、新しいターンは始まりません。",
       "agentScrollSpeeds": {
         "0": "CLI の設定を使う（既定）",
@@ -538,7 +542,7 @@
       "agentSettingsNote": "新しいタブのエージェントが、一部の設定の読み取りや変更をリクエストできます。Tavluk で内容を確認します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks の Session flags で UserPromptSubmit の tavluk_requests/confirm_tavluk_turn を確認して信頼します。",
       "agentRepliesNote": "新しく開始した Claude Code の単一選択の質問にクイック回答できます。いつでも端末での回答に切り替えられます。",
       "codexQuestionsNote": "新しいタブで、ask_tavluk の質問に 120 秒以内に選択肢か 1 行の入力で回答します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks の Session flags で UserPromptSubmit の tavluk_requests/confirm_tavluk_turn を確認して信頼します。標準の質問には端末で Shift+Left を使い、CLI の権限確認も端末で行います。",
-      "autoSendNote": "相手のタブで利用枠や料金を使います。新しく開いたタブから反映します。",
+      "autoSendNote": "オフにすると、新しく開いたタブでは依頼されたときだけ送るようエージェントに伝えます。受信時の自動開始は止まりません。",
       "up": "上へ",
       "down": "下へ",
       "add": "追加",

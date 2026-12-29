@@ -83,7 +83,8 @@ function load(locale: Locale) {
       ? dialogs("confirmDeleteGroupOne", { name, to }) : dialogs("confirmDeleteGroup", { name, count, to }),
     confirmCloseTab: (name: string) => dialogs("confirmCloseTab", { name }),
     runningTabs: (count: number) => count === 1 ? dialogs("runningTabsOne") : dialogs("runningTabs", { count }),
-    confirmPaste: (lines: number) => lines === 1 ? dialogs("confirmPasteOne") : dialogs("confirmPaste", { lines }),
+    confirmPaste: (lines: number, trailingBreak = false) => lines === 1 ? dialogs("confirmPasteOne")
+      : dialogs(trailingBreak ? "confirmPasteEnding" : "confirmPaste", { lines }),
     gitCount: (kind: "staged" | "unstaged" | "untracked" | "conflicted", count: number) => git(`${kind}Count`, { count }),
     gitTimeout: (seconds: number) => git("gitTimeout", { seconds: number(seconds) }),
     divergence: (ahead: number, behind: number) => git("divergence", { ahead, behind }),

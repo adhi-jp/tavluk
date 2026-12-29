@@ -8,5 +8,5 @@ export function drop(layout: Layout, item: Item, group: Group, tab?: Entry, afte
 }
 
 // id keeps an entry in place while others are added. line: a new kind of entries begins.
-export type Action = { label: string; run: () => void; disabled?: boolean; id?: string; line?: boolean };
+export type Action = { label: string; detail?: string; run: () => void; disabled?: boolean; id?: string; line?: boolean };
 export type Menu = { x: number; y: number; name: string; readonly actions: Action[] };

@@ -373,7 +373,9 @@ main:has(> #notices) {
   #notices .notice-actions button { min-width: 0; }
 }
 kbd { font-family: inherit; font-size: 12px; color: var(--secondary); margin-left: 8px; }
-.start { width: min(420px, 88%); max-height: 90vh; overflow: auto; overflow-wrap: anywhere; }
+/* Keep the Start button's focus outline inside the scroll area. */
+.start { width: min(420px, 88%); max-height: 90vh; padding: 5px; overflow: auto; overflow-wrap: anywhere; }
+#start { scroll-margin: 5px; }
 .start dd { max-height: 22vh; overflow: auto; }
 @container (width < 340px) {
   .start dl { grid-template-columns: minmax(0, 1fr); gap: 2px; margin-bottom: 14px; }
@@ -398,7 +400,7 @@ dialog::backdrop { background: #04080d88; }
 dialog p { margin: 0; }
 /* Keep the top in place while the list of folders changes its height. */
 .new-tab { width: min(540px, 94vw); margin-top: max(14px, calc((100vh - 620px) / 2)); }
-.new-tab form { display: flex; flex-direction: column; max-height: calc(100vh - 76px); }
+.new-tab form { display: flex; flex-direction: column; max-height: calc(100vh - 80px); }
 .new-tab h2 { margin-bottom: 14px; }
 .new-tab .fields { min-height: 0; overflow-y: auto; }
 .new-tab fieldset { grid-template-columns: minmax(0, 1fr); }
@@ -412,14 +414,19 @@ dialog p { margin: 0; }
 #places .where { flex: none; }
 .new-tab summary { cursor: pointer; width: fit-content; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
-.new-tab .opens { margin-top: 14px; }
+.new-tab form > :is(.opens, .problem) { flex: none; max-height: 14vh; overflow: auto; margin-top: 10px; }
+.new-tab .buttons { flex: none; }
+.select-keys { margin-right: auto; font-size: 12px; color: var(--secondary); visibility: hidden; }
+.new-tab form:has(select:focus-visible) .select-keys { visibility: visible; }
 :is(#confirm-note, #trust-text) p { margin-top: 10px; }
 .place { font-weight: 600; }
 dialog pre {
   margin: 12px 0 0;
   padding: 8px 10px;
-  overflow: clip;
-  text-overflow: ellipsis;
+  max-height: 36vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font: 12px/1.5 var(--monospace-font, monospace);
   background: var(--background);
   border: 1px solid var(--line);
@@ -441,11 +448,25 @@ input, select {
 .buttons button, .primary { padding: 6px 14px; }
 .primary { background: var(--line); color: var(--text); border-color: var(--secondary); }
 .primary:enabled:hover { border-color: var(--text); }
+.primary[type="submit"]:enabled,
+#start:enabled {
+  color: var(--background);
+  background: var(--working);
+  border-color: transparent;
+  font-weight: 600;
+  outline-offset: 2px;
+}
+#start kbd { color: inherit; font-weight: 400; }
+.primary[type="submit"]:enabled:hover,
+#start:enabled:hover { background: var(--text); }
+dialog pre + #confirm-note { margin-top: 8px; color: var(--accent); }
 .menu { position: fixed; inset: auto; padding: 0; margin: 0; width: max-content; max-width: 80vw; max-height: 92vh; }
 .menu::backdrop { background: transparent; }
 .menu [role="menu"] { padding: 4px; }
 .menu hr { margin: 4px 8px; border: 0; border-top: 1px solid var(--line); }
 .menu button { display: block; width: 100%; text-align: left; padding: 5px 12px; }
+.menu small { display: block; color: var(--secondary); font-size: 12px; max-width: min(40em, 68vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu button:focus-visible small { white-space: pre-wrap; overflow-wrap: anywhere; }
 .problem { margin-top: 10px; color: var(--error); }
 .overlays {
   --hint-max: 35vh;
@@ -646,7 +667,7 @@ main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-ma
 .settings .keys li > div { grid-column: 1 / -1; }
 .settings .keycaps { display: flex; flex-wrap: wrap; gap: 4px; }
 .keycap { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 5px; background: var(--background); }
-.keycap kbd { margin: 0 0 0 7px; color: var(--text); white-space: nowrap; }
+.keycap kbd { margin: 0 0 0 7px; color: var(--text); overflow-wrap: anywhere; }
 .keycap button { min-width: 24px; min-height: 24px; padding: 2px; }
 .settings .recording { border-color: var(--working) !important; }
 .sample { max-height: 170px; padding: 8px 10px; overflow: clip; white-space: pre; background: var(--background); border: 1px solid var(--line); border-radius: 5px; line-height: normal; }
@@ -654,7 +675,7 @@ main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-ma
 .settings .buttons { flex-shrink: 0; flex-wrap: wrap; margin: 0; padding: 10px 20px; }
 .settings .buttons p { width: 100%; max-height: 25vh; overflow-y: auto; }
 .settings .file { margin-right: auto; }
-@media (width < 700px) {
+@media (width < 820px) {
   .settings .panes { grid-template-columns: 132px minmax(0, 1fr); }
   .settings .fields { padding-inline: 14px; }
   .settings .keys li { grid-template-columns: minmax(0, 1fr) 205px; }

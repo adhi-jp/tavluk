@@ -40,7 +40,9 @@
         dialog.close();
         dismiss();
         item.run();
-      }}>{item.label}</button>
+      }}>{item.label}
+        {#if item.detail}<small title={item.detail}><bdi>{item.detail}</bdi></small>{/if}
+      </button>
     {/each}
   </div>
 </dialog>

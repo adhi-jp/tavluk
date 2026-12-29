@@ -191,7 +191,7 @@
     <h2 id="new-title">{ws.words.confirmTrust}</h2>
     <div id="trust-text">
       <p class="place"><bdi>{path}</bdi></p>
-      <p class="where">{label(shown)}</p>
+      <p class="where">{ws.shellLabel(shown)}</p>
       <p>{ws.words.trustFolderNote}{repository ? ws.words.wholeRepository : ""}</p>
       {#if chosen}<p>{ws.words.eitherWay(opens(chosen))}</p>{/if}
     </div>
@@ -206,7 +206,7 @@
       <div class="fields">
         <fieldset disabled={working}>
           <label>{ws.words.state.shell}
-            <select value={shown} onchange={e => changeShell(e.currentTarget.value as Shell)}>
+            <select aria-describedby="select-keys" value={shown} onchange={e => changeShell(e.currentTarget.value as Shell)}>
               <ShellOptions {ws} shell={shown}/>
             </select>
           </label>
@@ -243,7 +243,7 @@
             </div>
           </div>
           <label>{ws.words.runs}
-            <select bind:value={program}>
+            <select aria-describedby="select-keys" bind:value={program}>
               <option value="shell">{ws.words.shellOnly}</option>
               {#each presets as preset (preset)}<option value={preset}>{preset.name}</option>{/each}
               <option value="other">{ws.words.otherCommand}</option>
@@ -259,7 +259,7 @@
                 <input bind:value={name} placeholder={typeof program === "object" ? program.name : shellName(shown)}/>
               </label>
               <label>{ws.words.group}
-                <select bind:value={target}>
+                <select aria-describedby="select-keys" bind:value={target}>
                   {#each ws.layout.groups as g (g.id)}<option value={g.id}>{g.name}</option>{/each}
                 </select>
               </label>
@@ -270,8 +270,9 @@
       <p class="opens" role="status">{missing || (place && opens(place))}</p>
       {#if errorText}<p class="problem" role="alert">{errorText}</p>{/if}
       <div class="buttons">
+        <span class="select-keys" id="select-keys">{missing || working ? ws.words.selectList : ws.words.selectKeys}</span>
         <button type="button" onclick={() => dialog.close()}>{ws.words.cancel}</button>
-        <button class="primary" disabled={working || !!missing}>{working ? ws.words.checking : ws.words.open}</button>
+        <button type="submit" class="primary" disabled={working || !!missing}>{working ? ws.words.checking : ws.words.open}</button>
       </div>
     </form>
   {/if}

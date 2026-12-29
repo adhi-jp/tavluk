@@ -26,7 +26,7 @@ import { displayText, isLocalizedText, startupLanguage, messages, textIdentity,
 import { OpenTabError, operationTabName, operationText, type OperationMessage } from "./operation-message";
 
 type Confirmation = { message: string; action: string; accept: () => void; cancel?: () => void; detail?: string;
-  place?: string; note?: string };
+  place?: string; environment?: string; note?: string; shortened?: boolean };
 // What the dialog starts with. checked: it begins with the question about trust.
 type NewTab = { group: Group; preset?: Preset; place?: Place; checked?: Checked; problem?: string | OperationMessage };
 // field: the field of the key for the AI gets the focus.
@@ -52,6 +52,7 @@ type TabToasts = {
 function pastePreview(text: string) {
   const preview: string[] = [];
   let lines = 0;
+  let shortened = false;
   // Count the entire paste without allocating a string for every line.
   for (let start = 0; start < text.length;) {
     let end = start;
@@ -59,12 +60,13 @@ function pastePreview(text: string) {
     if (++lines <= 5) {
       let cut = start + 256;
       if (cut < end && /[\uD800-\uDBFF]/.test(text[cut - 1]!)) cut--;
+      if (cut < end) shortened = true;
       preview.push(cut < end ? text.slice(start, cut) + "…" : text.slice(start, end));
     }
     start = end + (text[end] === "\r" && text[end + 1] === "\n" ? 2 : 1);
   }
   if (lines > 5) preview.push("…");
-  return { lines, detail: preview.join("\n") };
+  return { lines, detail: preview.join("\n"), shortened: shortened || lines > 5 };
 }
 
 function toastGroup(status?: Status): ToastGroup {
@@ -265,6 +267,11 @@ export class Workspace implements Actions {
     this.focus();
   }
 
+  shellLabel(shell: Shell) {
+    if (shell === "wsl") return this.words.wslDefault;
+    return shell.startsWith("wsl:") ? this.words.wslDistribution(shellName(shell)) : shellName(shell);
+  }
+
   askTrust(tab: Tab) {
     const root = tab.git.untrusted;
     if (!root || this.quitting || this.confirm) return;
@@ -274,6 +281,7 @@ export class Workspace implements Actions {
       get message() { return ws.words.confirmTrust; },
       get action() { return ws.words.trust; },
       get note() { return ws.words.trustGit; },
+      get environment() { return ws.shellLabel(tab.shell); },
       place: root,
       accept: () => {
         void this.setTrust(location, root, true);
@@ -1038,10 +1046,11 @@ export class Workspace implements Actions {
       this.reportOperation({ key: "pasteDropped" });
       return false;
     }
-    const { lines, detail } = pastePreview(text);
+    const { lines, detail, shortened } = pastePreview(text);
+    const trailingBreak = text.endsWith("\r") || text.endsWith("\n");
     return new Promise<boolean>(answer => {
       const question = this.confirmation(
-        words => words.confirmPaste(lines) + (runs ? words.pasteMayRun : ""),
+        words => words.confirmPaste(lines, trailingBreak) + (runs ? words.pasteMayRun : ""),
         words => words.paste,
         () => {
           answer(true);
@@ -1050,6 +1059,7 @@ export class Workspace implements Actions {
       );
       question.cancel = () => answer(false);
       question.detail = detail;
+      question.shortened = shortened;
       this.confirm = question;
     });
   }
@@ -1110,6 +1120,12 @@ export class Workspace implements Actions {
       reported: !!tab && (!tab.stale || tab.cwd !== entry.directory),
     };
     return tab?.stale ? { place, usable: false, problem: { key: "folderUnknown" } } : { place, usable: true };
+  }
+
+  profileDescription(preset: Preset) {
+    const { place, usable } = this.profilePlace(preset);
+    const folder = usable ? place.directory : this.words.startDirectory + "…";
+    return [preset.command, this.shellLabel(place.shell), folder].filter(Boolean).join(" · ");
   }
 
   async openProfile(preset: Preset) {

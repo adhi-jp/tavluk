@@ -93,6 +93,7 @@
   "paste": {
     "emoji": "🐈",
     "linesWithTrailingNewline": "one\ntwo\n",
+    "confirmEnding": "改行で終わる 2 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。",
     "confirmTwoLines": "2 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。",
     "confirmAction": "貼り付け",
     "lines": "one\ntwo",
@@ -103,7 +104,7 @@
     "interruptedByRename": "a name",
     "retry": "もう一度貼り付けて",
     "confirmSingleLine": "改行で終わる 1 行を貼り付けますか？貼り付けると、すぐに実行されることがあります。",
-    "confirmFiveLines": "5 行を貼り付けますか？",
+    "confirmFiveLines": "改行で終わる 5 行を貼り付けますか？",
     "confirmSixLines": "6 行を貼り付けますか？",
     "truncatedPreview": "1\n2\n3\n4\n5\n…"
   }

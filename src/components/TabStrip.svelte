@@ -101,7 +101,11 @@
     });
     const distros = ws.distributions?.map(name => home(`wsl:${name}`, ws.words.wslDistribution(name)));
     return [
-      ...ws.settings.profiles.map(preset => ({ label: preset.name, run: () => ws.openProfile(preset) })),
+      ...ws.settings.profiles.map(preset => ({
+        label: preset.name,
+        detail: ws.profileDescription(preset),
+        run: () => ws.openProfile(preset),
+      })),
       home("pwsh", shellName("pwsh"), true),
       home("powershell", shellName("powershell")),
       ...distros ?? [ws.distributionsFailed ? home("wsl", ws.words.wslDefault)
