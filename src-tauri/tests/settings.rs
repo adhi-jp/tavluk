@@ -569,7 +569,7 @@ fn a_partial_save_can_look_like_a_valid_reset_to_defaults() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let path = tmp.path().join("tavluk.toml");
     let prefix = "[terminal]\nfont_size = 19\n";
-    let complete = "[update]\nauto = false\n[agents]\nmessages = 'group'\nauto_send = false\nearly_messages = true";
+    let complete = "[update]\nauto = false\n[agents]\nmessages = 'group'\nauto_send = false\nearly_messages = true\nsettings = true\nreplies = true\ncodex_questions = true";
     fs::write(&path, complete).unwrap();
     let mut watcher = Watcher::new(tmp.path());
     fs::write(&path, prefix).unwrap();
@@ -577,6 +577,7 @@ fn a_partial_save_can_look_like_a_valid_reset_to_defaults() {
     assert_eq!(pending.terminal.font_size, 19);
     assert!(!pending.auto_update && !pending.auto_send);
     assert!(pending.early_messages);
+    assert!(pending.agent_settings && pending.agent_replies && pending.codex_questions);
     assert_eq!(pending.messages, Setting::Group);
 
     fs::write(&path, format!("{prefix}{complete}")).unwrap();
@@ -594,6 +595,7 @@ fn a_partial_save_can_look_like_a_valid_reset_to_defaults() {
     let settings = watcher.refresh().unwrap().unwrap();
     assert!(settings.auto_update && settings.auto_send);
     assert!(!settings.early_messages);
+    assert!(!settings.agent_settings && !settings.agent_replies && !settings.codex_questions);
     assert_eq!(settings.messages, Setting::Off);
     assert!(watcher.refresh().unwrap().is_none());
 }

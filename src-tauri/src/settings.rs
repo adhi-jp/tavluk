@@ -688,6 +688,25 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
                 old.agent_text,
             ),
             ("notifications", "enabled", &mut result.enabled, old.enabled),
+            // An open tab that loses one of these gets it back only with a new launch.
+            (
+                "agents",
+                "settings",
+                &mut result.agent_settings,
+                old.agent_settings,
+            ),
+            (
+                "agents",
+                "replies",
+                &mut result.agent_replies,
+                old.agent_replies,
+            ),
+            (
+                "agents",
+                "codex_questions",
+                &mut result.codex_questions,
+                old.codex_questions,
+            ),
         ] {
             if *value != prior && missing(section, key) {
                 *value = prior;
