@@ -134,10 +134,11 @@
       {@const invalidText = replies.composing !== question.id && !!text && !validReplyText(text)}
       <div class="meta">
         <span>{words.reviewAgents[question.agent]}</span>
-        <bdi>{tab?.name ?? words.reviewTab(question.tab)}</bdi>
+        <bdi title={tab?.name}>{tab?.name ?? words.reviewTab(question.tab)}</bdi>
         {#if editing}<span>{words.questionTime(replies.remaining)}</span>{/if}
       </div>
-      <div class="details">
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex (Read the prompt before tabbing to the choices.) -->
+      <div class="details" tabindex="0" role="group" aria-labelledby="question-reply-prompt">
         <p class="question" id="question-reply-prompt" dir="auto">{questionText(question.question)}</p>
         {#if editing}
           <p class="reply-note">{question.agent === "codex" ? words.questionCodexNote : words.questionReplyNote}</p>
@@ -184,6 +185,7 @@
             onclick={event => void send(question, event.currentTarget, true)}>
             {question.agent === "codex" ? words.questionCodexUseTerminal : words.questionUseTerminal}
           </button>
+          <span class="remaining" aria-hidden="true">{words.questionTime(replies.remaining)}</span>
           <button class="primary" aria-disabled={!replies.canSend || replies.composing === question.id}
             onclick={event => void send(question, event.currentTarget)}>{words.questionSend}</button>
         {/if}
@@ -234,12 +236,15 @@
   }
   .launcher button { background: var(--raised); }
   .heading, .meta, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-  .heading { justify-content: space-between; }
+  .heading { justify-content: space-between; flex-wrap: nowrap; }
+  .heading button { flex: none; }
   strong { display: flex; align-items: center; gap: 6px; }
   strong :global(svg) { color: var(--accent); }
   .meta, .reply-note { color: var(--secondary); font-size: 12px; }
   .meta { font-variant-numeric: tabular-nums; }
+  .meta bdi { flex: 1 0 5em; min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
   .actions { justify-content: end; }
+  .remaining { display: none; margin-right: auto; color: var(--secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
   .actions button:not(.primary) { border-color: var(--line); }
   p { margin: 0; overflow-wrap: anywhere; }
   .feedback:empty { display: none; }
@@ -248,9 +253,17 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 7px;
-    min-height: min(50px, 18vh);
+    min-height: min(120px, 30vh);
     overflow: auto;
     overscroll-behavior: contain;
+  }
+  @media (height < 550px) {
+    .details { flex: none; overflow: visible; min-height: 0; }
+    .actions .remaining { display: block; }
+  }
+  @container (width < 320px) {
+    .details { flex: none; overflow: visible; min-height: 0; }
+    .actions .remaining { display: block; }
   }
   .question { font-weight: 600; user-select: text; unicode-bidi: isolate; }
   .question, .option bdi { white-space: pre-wrap; }

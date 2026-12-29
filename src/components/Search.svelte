@@ -15,6 +15,7 @@
     const { outcome, found } = search;
     const list: string[] = [];
     if (search.lineGone) list.push(words.lineGone);
+    if (search.busy) return [...list, words.searching];
     if (outcome === "found") {
       const lines = found.reduce((sum, { total }) => sum + total, 0);
       list.push(lines ? words.foundLines(lines, found.length) : words.nothingFound);
@@ -32,6 +33,7 @@
 
   $effect.pre(() => {
     void search.found;
+    void search.busy;
     if (!list) return;
     // New results can take away the line that has the focus. The keys must not get lost with it.
     if (list.contains(document.activeElement)) void tick().then(() => {
@@ -56,13 +58,19 @@
   const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
   const lines = () => [...list.querySelectorAll<HTMLElement>(".result")];
 
-  function queryKey(e: KeyboardEvent) {
-    if (composing(e)) return;
-    if (e.key === "Enter") void search.step(e.shiftKey ? -1 : 1);
-    else if (e.key === "ArrowDown") {
-      (list.querySelector<HTMLElement>('[aria-current="true"]') ?? list.querySelector<HTMLElement>(".result"))?.focus();
-    } else return;
+  async function queryKey(e: KeyboardEvent) {
+    if (composing(e) || (e.key !== "Enter" && e.key !== "ArrowDown")) return;
     e.preventDefault();
+    if (e.key === "Enter") void search.step(e.shiftKey ? -1 : 1);
+    else {
+      if (search.busy) {
+        if (!await search.waitForResults()) return;
+        // An earlier Enter may have selected a line from the same results.
+        await tick();
+        if (search.busy || document.activeElement !== input) return;
+      }
+      (list.querySelector<HTMLElement>('[aria-current="true"]') ?? list.querySelector<HTMLElement>(".result"))?.focus();
+    }
   }
 
   function listKey(e: KeyboardEvent) {
@@ -102,7 +110,7 @@
   {#each notes as note (note)}<p>{note}</p>{/each}
 </div>
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="results" aria-busy={search.busy} bind:this={list} onkeydown={listKey}>
+<div class="results" hidden={search.busy} aria-busy={search.busy} bind:this={list} onkeydown={listKey}>
   <!-- No keys: the lines of the next search take over the elements of these. -->
   {#each search.found as { entry, total, results }}
     <h3><span class="name" title={entry.name}>{entry.name}</span> <span class="count">{total.toLocaleString(ws.locale)}</span></h3>

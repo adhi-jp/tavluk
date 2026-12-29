@@ -26,6 +26,7 @@
 {#if tab}
   <header>
     <strong class="name" title={place}><bdi>{folder(place)}</bdi></strong>
+    {#if tab.stale && !tab.exited}<span class="last-known">{words.previous}</span>{/if}
     {#if !tab.exited}
       <button title={words.refreshGit} aria-label={words.refreshGit} onclick={() => tab.git.request(true)}>
         <Icon name="refresh"/>

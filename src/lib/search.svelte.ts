@@ -150,13 +150,16 @@ export class Search {
     } satisfies Request);
   }
 
+  async waitForResults() {
+    if (!this.busy) return true;
+    const { serial } = this;
+    await new Promise<void>(resolve => this.waiting.push(resolve));
+    // The key belonged to that search, and the user can have moved on.
+    return serial === this.serial && document.activeElement?.id === "search-text";
+  }
+
   async step(direction: 1 | -1) {
-    if (this.busy) {
-      const { serial } = this;
-      await new Promise<void>(resolve => this.waiting.push(resolve));
-      // The key belonged to that search, and the user can have moved on.
-      if (serial !== this.serial || document.activeElement?.id !== "search-text") return;
-    }
+    if (this.busy && !await this.waitForResults()) return;
     const all = this.found.flatMap(({ results }) => results);
     if (!all.length) return;
     const from = this.current ? all.indexOf(this.current) : direction > 0 ? -1 : 0;

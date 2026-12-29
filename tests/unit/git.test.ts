@@ -361,6 +361,7 @@ test("the list of changes has its own text for each state", () => {
   };
   git.reason = "";
   const html = pane();
+  expect(html).toContain(ws.words.previous);
   expect([...html.matchAll(/<h3>(.*?) <span class="count">(.*?)</g)].map(m => m.slice(1))).toEqual([
     [fixture.changes.conflictedSection, "1"], [fixture.changes.stagedSection, "1"], [fixture.changes.untrackedSection, fixture.changes.formattedCount],
   ]);

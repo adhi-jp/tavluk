@@ -39,6 +39,19 @@
     if (ws.picture?.info.id !== id) ws.focus();
   }
 
+  function pan(event: KeyboardEvent) {
+    if (!enlarged || panning || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const step = 40;
+    switch (event.key) {
+      case "ArrowLeft": x = constrain(dx + step, imageWidth - areaWidth); break;
+      case "ArrowRight": x = constrain(dx - step, imageWidth - areaWidth); break;
+      case "ArrowUp": y = constrain(dy + step, imageHeight - areaHeight); break;
+      case "ArrowDown": y = constrain(dy - step, imageHeight - areaHeight); break;
+      default: return;
+    }
+    event.preventDefault();
+  }
+
   function wheel(node: HTMLElement) {
     const destroy = on(node, "wheel", e => {
       if (!e.ctrlKey || !scale) return;
@@ -51,7 +64,7 @@
       x = constrain(px - (px - dx) * ratio, info.width * next - areaWidth);
       y = constrain(py - (py - dy) * ratio, info.height * next - areaHeight);
       zoom = next;
-      ws.focus("pane");
+      if (document.activeElement !== node) ws.focus("pane");
     }, { passive: false });
     return { destroy };
   }
@@ -70,7 +83,9 @@
   <button aria-pressed={zoom === 1} onclick={() => reset(1)}>{ws.words.actualSize}</button>
   <span title={ws.words.zoomHint}>{ws.words.imageZoom(Math.round(scale * 100))}</span>
 </div>
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Arrow keys pan the enlarged image.) -->
 <div class="canvas" role="group" aria-label={ws.words.imageArea} class:enlarged class:moving={!!panning} use:wheel
+  tabindex={enlarged ? 0 : -1} aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown" onkeydown={pan}
   bind:clientWidth={areaWidth} bind:clientHeight={areaHeight}
   onpointerdown={e => {
     if (e.button) return;

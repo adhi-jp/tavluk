@@ -18,7 +18,7 @@
   scrollbar-color: var(--line) transparent;
 }
 body { margin: 0; }
-#app { display: flex; height: 100vh; overflow: hidden; }
+#app { display: flex; height: 100vh; overflow: clip; }
 button, input, select {
   font: inherit;
   color: inherit;
@@ -520,6 +520,7 @@ main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-ma
 .view-switcher button { padding-inline: 5px; }
 .views > button { flex: none; }
 .side header { flex-shrink: 0; min-height: 39px; padding: 7px 8px 2px 12px; gap: 3px; border: none; }
+.last-known { color: var(--secondary); font-size: 12px; flex: none; }
 .preview-path {
   padding: 0 12px;
   max-height: 5em;
@@ -533,7 +534,7 @@ main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-ma
 .zoom span { margin-left: auto; padding-right: 5px; color: var(--secondary); }
 .side button[aria-pressed="true"] { background: var(--line); border-color: var(--secondary); }
 .side footer { flex-wrap: wrap; font-size: 12px; gap: 0 12px; }
-.canvas { position: relative; flex: 1; overflow: hidden; background: var(--background); touch-action: none; user-select: none; }
+.canvas { position: relative; flex: 1; overflow: clip; background: var(--background); touch-action: none; user-select: none; }
 .canvas.enlarged { cursor: grab; }
 .canvas.moving { cursor: grabbing; }
 .canvas img {
@@ -557,7 +558,7 @@ main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-ma
 .search select { flex: 1; padding: 4px 6px; }
 .search button { font-size: 12px; border-color: var(--line); }
 .switches { display: flex; flex-shrink: 0; gap: 3px; }
-.search-notes { flex-shrink: 0; padding: 0 12px; font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
+.search-notes { flex-shrink: 0; max-height: 25vh; overflow: auto; padding: 0 12px; font-size: 12px; color: var(--secondary); overflow-wrap: anywhere; }
 .search-notes p { margin: 0 0 6px; }
 .results { flex: 1; min-height: 0; overflow-y: auto; padding: 0 6px 16px; border-top: 1px solid var(--line); }
 .results h3 { display: flex; align-items: center; gap: 6px; margin: 12px 6px 3px; font-size: 12px; font-weight: 600; }
@@ -596,10 +597,9 @@ main:not(:has(> #notices)) .bottom-cards { max-height: calc(100% - var(--hint-ma
 .files p { margin: 8px 0; color: var(--secondary); font-size: 12px; }
 .kind { color: var(--secondary); }
 .kind[data-kind="U"] { color: var(--error); }
-.file { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; user-select: text; }
-.file bdi { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-.path-name { flex: 0 1 auto; }
-.path-parent { flex: 1 1 0; min-width: 2.5em; }
+.files .file { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 7px; user-select: text; }
+.file bdi { overflow-wrap: anywhere; white-space: pre-wrap; }
+.path-parent { min-width: 0; }
 .path-parent, .path-from { font-size: 12px; color: var(--secondary); }
 .path-from { grid-column: 2; display: flex; gap: 4px; overflow-wrap: anywhere; user-select: text; }
 .path-from bdi { min-width: 0; white-space: pre-wrap; }

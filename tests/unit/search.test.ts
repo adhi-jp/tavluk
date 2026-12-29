@@ -489,6 +489,17 @@ describe("search", () => {
     expect(worker().requests).toHaveLength(1);
   });
 
+  test("Down during the debounce can focus the new list without opening a match", async () => {
+    const { search } = await workspace(fixture.results.firstTabError);
+    search.set({ query: fixture.matching.error });
+    const ready = search.waitForResults();
+    await vi.advanceTimersByTimeAsync(200);
+    worker().answer();
+    expect(await ready).toBe(true);
+    expect(search.found).toHaveLength(1);
+    expect(search.current).toBeUndefined();
+  });
+
   test("a key that waits for its results does nothing after another change or once the focus has left the text", async () => {
     const { ws, search, tabs: [, b] } = await workspace(fixture.results.firstTabError, fixture.results.secondTabError);
     await type(ws, "err");

@@ -295,7 +295,7 @@ An image that you open comes to the front. Close it to return to the view behind
 | **×** / `Esc` | Close the view that is shown. `Esc` works only while you are operating the pane. In the terminal, `Esc` goes to the program |
 | Drag the left edge | Change the width |
 | `Ctrl+wheel` on an image | Zoom in or out |
-| Drag an image | Move an image that is larger than the pane |
+| Drag an image or focus it with `Tab` and use the arrow keys | Move an image that is larger than the pane |
 | **Fit** and **Actual size** | Switch the size of the image |
 
 ### Change the keys
