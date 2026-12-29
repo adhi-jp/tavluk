@@ -6,14 +6,18 @@ use std::{
     env,
     ffi::OsString,
     io::{self, ErrorKind},
-    os::windows::process::CommandExt,
+    os::windows::{io::AsRawHandle, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use windows::Win32::{
+    Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    System::Threading::WaitForSingleObject,
 };
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -777,24 +781,63 @@ fn probe(mut cmd: Command) -> Result<Vec<u8>, String> {
         .spawn()
         .map_err(|e| format!("{failure} ({e})"))?;
     let deadline = Instant::now() + Duration::from_secs(12);
+    if !wait_for_probe(&mut child, deadline, &EXITING) {
+        return Err(failure.into());
+    }
+    child
+        .wait_with_output()
+        .map(|out| out.stdout)
+        .map_err(|e| e.to_string())
+}
+
+fn wait_for_probe(child: &mut Child, deadline: Instant, exiting: &AtomicBool) -> bool {
+    // Wake on process exit. The 25 ms limit only bounds how long shutdown waits.
+    let handle = HANDLE(child.as_raw_handle());
     loop {
-        match child.try_wait() {
-            Ok(Some(status)) if status.success() => {
-                return child
-                    .wait_with_output()
-                    .map(|out| out.stdout)
-                    .map_err(|e| e.to_string());
-            }
-            Ok(Some(_)) => return Err(failure.into()),
-            Ok(None) if !EXITING.load(Ordering::Acquire) && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(25))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(failure.into());
-            }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let ms = if exiting.load(Ordering::Acquire) {
+            0
+        } else {
+            remaining.as_nanos().div_ceil(1_000_000).min(25) as u32
+        };
+        // SAFETY: child owns this process handle throughout the wait.
+        match unsafe { WaitForSingleObject(handle, ms) } {
+            WAIT_OBJECT_0 => match child.wait() {
+                Ok(status) => return status.success(),
+                Err(_) => break,
+            },
+            WAIT_TIMEOUT if ms > 0 => continue,
+            _ => break,
         }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
+#[test]
+fn probes_keep_output_only_on_success_and_reap_interrupted_children() {
+    let command = |args: &[&str]| {
+        let mut cmd = Command::new(system32().join("cmd.exe"));
+        cmd.creation_flags(0x08000000)
+            .args(["/d", "/q", "/c"])
+            .args(args);
+        cmd
+    };
+    assert_eq!(probe(command(&["echo", "42"])).unwrap(), b"42\r\n");
+    assert!(probe(command(&["exit", "1"])).is_err());
+    for exiting in [false, true] {
+        let mut child = command(&["set", "/p", "probe="])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_millis(if exiting { 5000 } else { 1 });
+        assert!(!wait_for_probe(
+            &mut child,
+            deadline,
+            &AtomicBool::new(exiting)
+        ));
+        assert!(child.try_wait().unwrap().is_some());
     }
 }
 
