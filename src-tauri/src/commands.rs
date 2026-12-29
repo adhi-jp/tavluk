@@ -96,6 +96,7 @@ impl From<InputData> for Vec<u8> {
 #[derive(Default, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InputOptions {
+    serial: Option<u64>,
     remaining: usize,
     bracketed_paste: bool,
     explicit_enter: bool,
@@ -123,6 +124,7 @@ pub async fn pty_input(
             (
                 user_text && options.bracketed_paste,
                 user_text && options.explicit_enter,
+                options.serial,
             ),
         )
     })

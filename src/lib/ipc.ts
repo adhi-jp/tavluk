@@ -56,6 +56,9 @@ export type QuestionNotice = {
 };
 export type LetterRow = Omit<Letter, "text"> & { text?: string };
 
+// Tauri may resend the same payload over postMessage after a lost response.
+let inputSerial = 0;
+
 // All tabs share the clipboard. The native commands run on independent threads.
 let clipboardReady = Promise.resolve();
 let pendingCopy: Promise<void> | undefined;
@@ -132,7 +135,8 @@ export const ipc = {
     invoke<void>("pty_resize", { epoch, key, ...size }),
   input: (epoch: number, key: Key, data: string | number[], reply: boolean, remaining = 0,
           bracketedPaste?: boolean, explicitEnter?: boolean) =>
-    invoke<boolean>("pty_input", { epoch, key, data, reply, options: { remaining, bracketedPaste, explicitEnter } }),
+    invoke<boolean>("pty_input", { epoch, key, data, reply,
+      options: { serial: ++inputSerial, remaining, bracketedPaste, explicitEnter } }),
   async poll(epoch: number, lastBatch: number, totals: Total[], resumeExitSequence?: number) {
     const data = await invoke<ArrayBuffer | number[]>("pty_poll", { epoch, lastBatch, totals, resumeExitSequence });
     // After a fetch failure Tauri sends raw responses as JSON byte arrays for the rest of the page's lifetime.

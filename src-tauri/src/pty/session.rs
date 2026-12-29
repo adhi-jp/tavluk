@@ -411,6 +411,7 @@ impl Control {
 struct Session {
     shell: Shell,
     distro: Option<String>,
+    last_input: Option<(u32, u64)>,
     control: Arc<Control>,
     child: Weak<Child>,
     worker: JoinHandle<Result<(), String>>,
@@ -657,6 +658,7 @@ impl Sessions {
             Session {
                 shell,
                 distro,
+                last_input: None,
                 control,
                 child: process,
                 worker,
@@ -676,7 +678,7 @@ impl Sessions {
     }
 
     pub fn input(&self, epoch: u32, key: Key, data: Vec<u8>, reply: bool) -> Result<bool, String> {
-        self.input_chunk(epoch, key, data, reply, 0, (false, false))
+        self.input_chunk(epoch, key, data, reply, 0, (false, false, None))
     }
 
     pub fn input_chunk(
@@ -686,14 +688,23 @@ impl Sessions {
         data: Vec<u8>,
         reply: bool,
         remaining: usize,
-        flags: (bool, bool),
+        flags: (bool, bool, Option<u64>),
     ) -> Result<bool, String> {
-        let registry = self.registry.lock().unwrap();
+        let mut registry = self.registry.lock().unwrap();
         let control = self.control(&registry, epoch, key)?;
-        let (bracketed_paste, explicit_enter) = flags;
+        let (bracketed_paste, explicit_enter, serial) = flags;
+        // Each tab sends one input at a time. A transport retry carries the
+        // original serial, even if the writer has already drained the bytes.
+        let last = &mut registry.sessions.get_mut(&key.id).unwrap().last_input;
+        if let (Some(serial), Some((page, accepted))) = (serial, *last)
+            && page == epoch
+            && serial <= accepted
+        {
+            return Ok(true);
+        }
         let request = (!reply && !data.is_empty() && !passive_reports(&data))
             .then(|| request_key(&data, bracketed_paste));
-        control.input.chunk(
+        let accepted = control.input.chunk(
             data,
             reply,
             remaining,
@@ -715,7 +726,11 @@ impl Sessions {
                     }
                 }
             },
-        )
+        )?;
+        if accepted && let Some(serial) = serial {
+            *last = Some((epoch, serial));
+        }
+        Ok(accepted)
     }
 
     pub fn resize(&self, epoch: u32, key: Key, cols: i16, rows: i16) -> Result<(), String> {
@@ -797,8 +812,7 @@ mod tests {
     use super::*;
     use crate::paths::Environment;
 
-    #[test]
-    fn wsl_jobs_survive_reload_and_the_distribution_survives_exit_for_images_only() {
+    fn running_wsl() -> (Sessions, u32, Key, std::sync::mpsc::Sender<()>) {
         let app = Sessions::new(PathBuf::new());
         let epoch = app.attach().epoch;
         let key = Key {
@@ -839,11 +853,68 @@ mod tests {
             Session {
                 shell,
                 distro,
+                last_input: None,
                 control,
                 child: Weak::new(),
                 worker,
             },
         );
+        (app, epoch, key, finish)
+    }
+
+    #[test]
+    fn replayed_input_is_accepted_once_per_session_and_page() {
+        let (app, epoch, key, finish) = running_wsl();
+        let control = app
+            .control(&app.registry.lock().unwrap(), epoch, key)
+            .unwrap();
+        let send = |epoch, key, serial, bytes: &[u8], remaining| {
+            app.input_chunk(
+                epoch,
+                key,
+                bytes.to_vec(),
+                false,
+                remaining,
+                (false, false, Some(serial)),
+            )
+        };
+        let drain = || {
+            let mut pending = control.input.pending.lock().unwrap();
+            pending.bytes = 0;
+            pending.queue.drain(..).flatten().collect::<Vec<_>>()
+        };
+        for serial in [1, 1, 2, 2] {
+            assert!(send(epoch, key, serial, b"x", 0).unwrap());
+        }
+        let full = vec![0; INPUT_LIMIT];
+        assert!(!send(epoch, key, 3, &full, 0).unwrap());
+        assert_eq!(drain(), b"xx");
+        assert!(send(epoch, key, 3, &full, 0).unwrap());
+        assert!(send(epoch, key, 3, &full, 0).unwrap());
+        assert_eq!(drain().len(), INPUT_LIMIT);
+        for (serial, part, remaining) in [(4, b"a", 1), (5, b"b", 0)] {
+            for _ in 0..2 {
+                assert!(send(epoch, key, serial, part, remaining).unwrap());
+            }
+        }
+        let next = app.attach().epoch;
+        assert!(send(epoch, key, 5, b"b", 0).is_err());
+        let stale = Key {
+            generation: key.generation + 1,
+            ..key
+        };
+        assert!(send(next, stale, 1, b"x", 0).is_err());
+        assert!(send(next, key, 1, b"x", 0).unwrap());
+        assert_eq!(drain(), b"abx");
+        assert!(send(next, key, 1, b"x", 0).unwrap());
+        assert!(drain().is_empty());
+        finish.send(()).unwrap();
+        app.close(next, key).unwrap();
+    }
+
+    #[test]
+    fn wsl_jobs_survive_reload_and_the_distribution_survives_exit_for_images_only() {
+        let (app, epoch, key, finish) = running_wsl();
         assert!(app.has_work(epoch, key).unwrap());
         let epoch = app.attach().epoch;
         assert!(app.has_work(epoch, key).unwrap());

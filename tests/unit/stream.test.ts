@@ -23,6 +23,18 @@ function packet(batch: number, frames: [number, number[]][]) {
 
 const key = { id: 300, generation: 2 };
 
+test("identical input gets distinct serials before Tauri can retry an invocation", async () => {
+  const invoke = vi.fn().mockResolvedValue(true);
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke } });
+  try {
+    await ipc.input(5, key, "x", false);
+    await ipc.input(5, key, "x", false);
+    const [first, second] = invoke.mock.calls.map(([, args]) => args.options.serial);
+    expect(Number.isSafeInteger(first)).toBe(true);
+    expect(second).toBeGreaterThan(first);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 test("output keeps advancing when Tauri switches to byte arrays for subsequent polls", async () => {
   const first = packet(1, [[0, [42]]]);
   const event = [...new TextEncoder().encode(fixture.event.wireJson)];
