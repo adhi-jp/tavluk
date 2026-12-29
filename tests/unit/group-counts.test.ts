@@ -33,6 +33,8 @@ test.each(["en", "ja"] as const)("groups.statuses.%s", locale => {
   };
   const counts = () => groupStatus(source.tabs, id => ws.sessions.get(id));
   source.collapsed = true;
+  ws.layout.active = tabs[0]!.id;
+  expect(groupRow()).toContain(`class="current-tab" title="${tabs[0]!.name}"`);
   expect(groupRow()).toContain('aria-describedby="group-status-1"');
   for (const label of fixture.expected[locale].counts) expect(groupRow()).toContain('title="' + label + '"');
   expect(groupRow()).toContain('class="mail"');
@@ -42,6 +44,7 @@ test.each(["en", "ja"] as const)("groups.statuses.%s", locale => {
   const target = { id: 2, name: fixture.names[7]!, tabs: [], collapsed: true };
   ws.layout.groups.push(target);
   moveTab(ws.layout, source.tabs[0]!, ws.layout.groups[1]!);
+  expect(groupRow()).not.toContain("current-tab");
   ws.sessions.get(2)!.state = "done";
   ws.letters.list = [];
   expect(counts()).not.toContainEqual(expect.objectContaining({ state: "working" }));

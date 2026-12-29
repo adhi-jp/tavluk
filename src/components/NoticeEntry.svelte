@@ -4,7 +4,7 @@
   import type { Workspace } from "../lib/workspace.svelte";
   import Folded from "./Folded.svelte";
 
-  let { ws, notice }: { ws: Workspace; notice: Notice } = $props();
+  let { ws, notice, review }: { ws: Workspace; notice: Notice; review: () => void } = $props();
   let open = $state(false);
   const id = $derived("notice-" + notice.id);
   const entry = $derived(ws.tabs.find(t => t.id === notice.tab));
@@ -13,16 +13,11 @@
   const heading = $derived(noticeLabel(notice, ws.locale));
   const tone = $derived(notice.state && (notice.status ?? "blocked"));
   const needsReview = $derived(unreviewedQuestion(notice));
-
-  function reviewQuestion() {
-    document.getElementById(id + "-row")?.focus({ preventScroll: true });
-    ws.notices.reviewQuestion(notice.id);
-  }
 </script>
 
 {#snippet actions()}
   {#if needsReview}
-    <button class="go" aria-describedby={id + "-meta"} onclick={reviewQuestion}>{ws.words.reviewQuestion}</button>
+    <button class="go" aria-describedby={id + "-meta"} onclick={review}>{ws.words.reviewQuestion}</button>
   {/if}
   {#if entry}
     <button class="go" aria-describedby={id + "-meta"} onclick={() => ws.select(notice.tab)}>{ws.words.openTab}</button>

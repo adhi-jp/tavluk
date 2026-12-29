@@ -17,6 +17,17 @@
   }));
   const history = $derived(unreadOnly ? ws.notices.list.filter(notice => notice.unread) : ws.notices.list);
   const canRead = $derived(ws.notices.unread > 0 || ws.sessions.tabs.some(tab => typeof tab.stateNotice === "number"));
+  let filter = $state<HTMLInputElement>();
+
+  async function review(id: number) {
+    const index = history.findIndex(item => item.id === id);
+    ws.notices.reviewQuestion(id);
+    await tick();
+    // The unread filter removes the reviewed row, including the focused button.
+    const target = unreadOnly ? (history[index] ?? history.at(-1))?.id : id;
+    if (target === undefined) filter?.focus();
+    else document.getElementById(`notice-${target}-row`)?.focus({ preventScroll: !unreadOnly });
+  }
 
   async function showQuestion() {
     const question = ws.notices.questions[0];
@@ -91,7 +102,7 @@
       {/if}
       {#if !letters}
         <div class="history-tools">
-          <label class="unread-filter"><input type="checkbox" bind:checked={unreadOnly}/>{ws.words.unreadOnly}</label>
+          <label class="unread-filter"><input type="checkbox" bind:this={filter} bind:checked={unreadOnly}/>{ws.words.unreadOnly}</label>
           <button class="read-all" aria-disabled={!canRead}
             onclick={() => { if (canRead) ws.readAllNotices(); }}>{ws.words.markAllRead}</button>
         </div>
@@ -100,7 +111,7 @@
     <div hidden={letters}
       {...switchable && { id: "history", role: "tabpanel", "aria-labelledby": "history-title", tabindex: 0 }}>
       {#each history as notice (notice.id)}
-        <NoticeEntry {ws} {notice}/>
+        <NoticeEntry {ws} {notice} review={() => review(notice.id)}/>
       {:else}
         <p class="notice-empty">{unreadOnly ? ws.words.noUnreadNotices : ws.words.noNotices}</p>
       {/each}

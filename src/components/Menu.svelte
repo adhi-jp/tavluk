@@ -4,10 +4,17 @@
   let { menu, dismiss, cancel }: { menu: Menu; dismiss: () => void; cancel: () => void } = $props();
   let dialog: HTMLDialogElement;
 
-  onMount(() => {
-    dialog.showModal();
+  function position() {
     dialog.style.left = Math.max(6, Math.min(menu.x, innerWidth - dialog.offsetWidth - 6)) + "px";
     dialog.style.top = Math.max(6, Math.min(menu.y, innerHeight - dialog.offsetHeight - 6)) + "px";
+  }
+
+  onMount(() => {
+    dialog.showModal();
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(dialog);
+    return () => observer.disconnect();
   });
 
   function navigate(e: KeyboardEvent) {
@@ -20,6 +27,8 @@
     buttons[j]?.focus();
   }
 </script>
+
+<svelte:window onresize={position}/>
 
 <dialog bind:this={dialog} class="menu" aria-label={menu.name} onclose={dismiss}
   oncancel={() => { dialog.close(); cancel(); }}

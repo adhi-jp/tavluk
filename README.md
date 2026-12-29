@@ -74,7 +74,7 @@ Only one Tavluk runs at a time. If you start it again, the open window comes to 
 
 ### Groups
 
-Every tab belongs to a group. Create a group with the button at the top right of the sidebar, and drag tabs to move them. When you collapse a group, the programs in it keep running. When you delete a group, its tabs move to the neighboring group. The last group cannot be deleted.
+Every tab belongs to a group. Create a group with the button at the top right of the sidebar, and drag tabs to move them. When you collapse a group, its programs keep running. If the selected tab is in that group, its name stays visible below the group name. When you delete a group, its tabs move to the neighboring group. The last group cannot be deleted.
 
 ### The next time you start Tavluk
 
@@ -731,7 +731,7 @@ For **Undelivered** messages that drop off the list, Tavluk keeps up to 200 unre
 
 **Claimed** records the handoff. A message can arrive twice or fail to arrive if receipt is interrupted or the connection is lost. Ask for a reply if you need to know that the agent read it. If a send is interrupted or the result cannot be confirmed, check the list before sending it again to avoid a duplicate. The receiving agent can reply to the original conversation for any of its 20 most recently received messages even after they drop off the list. These 20 are counted separately from the inbox.
 
-If the right pane says **Could not refresh messages.**, select **Retry**. If the notification list says **Could not update tab messages** and its list is missing or out of date, click the bell. It retries loading the list or reconnecting automatic updates, whichever failed. To have the receiving agent read the messages, ask in its tab.
+If the right pane or the message list in Notifications says **Could not refresh messages.**, select **Retry**. If the notification list says **Could not update tab messages** and its list is missing or out of date, click the bell. It retries loading the list or reconnecting automatic updates, whichever failed. To have the receiving agent read the messages, ask in its tab.
 
 If there are more messages or delivery results to fetch, ask the agent to continue checking. Codex or Claude Code may cut off part of a result that Tavluk has already returned, and checking again may not recover that part. For a new message, if the intended recipient is missing after tabs or agents change, ask the sender to list recipients again from the beginning. Open **Messages** to see the full text of any entry still in the list.
 

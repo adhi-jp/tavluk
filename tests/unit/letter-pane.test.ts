@@ -70,6 +70,19 @@ test.each(["en", "ja"] as const)("letters.shared-pane.%s", async locale => {
   expect(pane(ws)).toContain(expected.claimed);
   expect(pane(ws)).not.toContain(expected.needsUser);
   expect(read.mock.calls).toEqual([[[]], [[3, 2]], [[3]]]);
+  read.mockRejectedValueOnce(fixture.letters.failure);
+  await ws.letters.refresh();
+  for (const html of [pane(ws), noticeTab(ws)]) {
+    expect(html).toContain(expected.recovery.failed);
+    expect(html).toContain(expected.recovery.retry);
+    expect(html).toContain(expected.claimed);
+  }
+  read.mockResolvedValueOnce({ on: false, list: [original] });
+  await ws.letters.refresh();
+  for (const html of [pane(ws), noticeTab(ws)]) {
+    expect(html).toContain(expected.recovery.disabled);
+    expect(html).toContain(expected.claimed);
+  }
   ws.stop();
 });
 

@@ -25,9 +25,13 @@
   let target = $state.raw<Item>();
   let after = $state(false);
   let tree: HTMLDivElement;
+  let viewport = $state(Infinity);
+  const limit = $derived(Math.min(600, viewport - (ws.view ? 400 : 320)));
+  const width = $derived(Math.min(ws.layout.sidebarWidth, limit));
 
   function resize(x: number) {
-    ws.layout.sidebarWidth = Math.round(Math.min(600, innerWidth - 320, Math.max(200, x)));
+    const resized = Math.round(Math.max(200, Math.min(limit, x)));
+    if (resized !== width) ws.layout.sidebarWidth = resized;
   }
 
   function beginRename(group: Group, tab?: Entry) {
@@ -35,7 +39,7 @@
     ws.editing = tab ?? group;
   }
 
-  function actions(g: Group, t?: Entry): Action[] {
+  function actions(g: Group, t?: Entry, fromRow = false): Action[] {
     const i = t ? g.tabs.indexOf(t) : groups.indexOf(g);
     const move = (gap: number) => {
       if (t) moveTab(ws.layout, t, g, gap);
@@ -67,7 +71,13 @@
       } });
       else if (ws.sessions.canStart(t)) list.unshift({ get label() { return ws.words.start; }, run: () => ws.start(t) });
       for (const other of groups) {
-        if (other !== g) list.push({ get label() { return ws.words.moveTo(other.name); }, run: () => moveTab(ws.layout, t, other) });
+        if (other !== g) list.push({ get label() { return ws.words.moveTo(other.name); }, run: async () => {
+          moveTab(ws.layout, t, other);
+          if (fromRow) {
+            await tick();
+            document.getElementById("tab-" + t.id)?.focus();
+          }
+        } });
       }
       list.push({ get label() { return ws.words.closeTab; }, run: () => ws.close(t) });
     } else {
@@ -112,7 +122,7 @@
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const x = e instanceof MouseEvent && e.clientX || rect.left + 24;
     const y = e instanceof MouseEvent && e.clientY || rect.bottom;
-    menu = { x, y, name: (t ?? g).name, actions: actions(g, t) };
+    menu = { x, y, name: (t ?? g).name, actions: actions(g, t, true) };
   }
 
   function terminalMenu(e: MouseEvent) {
@@ -207,9 +217,9 @@
   {/if}
 {/snippet}
 
-<svelte:window oncontextmenu={terminalMenu} onpointerdowncapture={ws.clearClick} onblur={ws.clearClick}/>
+<svelte:window bind:innerWidth={viewport} oncontextmenu={terminalMenu} onpointerdowncapture={ws.clearClick} onblur={ws.clearClick}/>
 
-<nav aria-label={ws.words.terminal} inert={ws.quitting} style:width={ws.layout.sidebarWidth + "px"}>
+<nav aria-label={ws.words.terminal} inert={ws.quitting} style:width={width + "px"}>
   <header>
     <div class="split">
       <button class="new" disabled={!ws.ready} title={ws.withKey(ws.words.newTab, "new_tab")} onclick={() => ws.newTab()}>
@@ -224,6 +234,7 @@
 
   <div role="tree" aria-label={ws.words.groupsAndTabs} class="tree" bind:this={tree}>
     {#each groups as group, gi (group.id)}
+      {@const current = group.collapsed && group === ws.current ? ws.active : undefined}
       {@const counts = group.collapsed ? groupStatus(group.tabs, id => ws.sessions.get(id)) : []}
       {@const attention = group.collapsed ? 0 : group.tabs.filter(t => priority(ws.sessions.get(t.id))).length}
       {@const unread = group.collapsed ? group.tabs.reduce((total, tab) => total + ws.letters.unread(tab.id), 0) : 0}
@@ -232,7 +243,7 @@
         ...(unread ? [ws.words.unclaimedMessages(unread)] : []),
       ])}
       <div class="group row" id={"group-" + group.id} role="treeitem" aria-level="1" aria-selected="false" aria-expanded={!group.collapsed}
-        aria-label={group.collapsed ? group.name : undefined} aria-describedby={detail ? "group-status-" + group.id : undefined}
+        aria-label={group.collapsed ? group.name : undefined} aria-describedby={detail || current ? "group-status-" + group.id : undefined}
         aria-posinset={gi + 1} aria-setsize={groups.length} tabindex="0"
         class:before={target === group && !after} class:after={target === group && after}
         draggable={!ws.editing} ondragstart={e => begin(e, group)} ondragend={end}
@@ -253,7 +264,10 @@
           disabled={!ws.ready} tabindex="-1" onclick={() => ws.newTab(group)}><Icon name="plus"/></button>
         <button class="minor" aria-label={ws.words.namedGroupMenu(group.name)} title={ws.words.groupMenu} tabindex="-1"
           disabled={!ws.ready} onclick={e => context(e, group)}><Icon name="more"/></button>
-        {#if detail}<span id={"group-status-" + group.id} hidden>{detail}</span>{/if}
+        {#if current}
+          <bdi class="current-tab" title={current.name}>{current.name}</bdi>
+        {/if}
+        {#if detail || current}<span id={"group-status-" + group.id} hidden>{current?.name} {detail}</span>{/if}
         {#if counts.length}
           <span class="group-counts" aria-hidden="true">
             {#each counts as { state, count } (state)}
@@ -287,7 +301,7 @@
             {#if ws.editing === entry}
               {@render rename(entry)}
             {:else}
-              <span class="name" title={tab?.msg ?? entry.name}>{entry.name}</span>
+              <span class="name" title={entry.name}>{entry.name}</span>
             {/if}
             {#if tab?.unread || ws.notices.has(entry.id)}<span class="unread" role="img" aria-label={ws.words.unread}></span>{/if}
             {@render mailBadge(ws.letters.unread(entry.id))}
@@ -360,13 +374,13 @@
     </select>
   </label>
   <div class="grip" role="slider" aria-label={ws.words.sidebarWidth} aria-orientation="horizontal"
-    aria-valuemin="200" aria-valuemax="600" aria-valuenow={ws.layout.sidebarWidth} tabindex="0"
-    onpointerdown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+    aria-valuemin="200" aria-valuemax={limit} aria-valuenow={width} tabindex="0"
+    onpointerdown={e => { if (!e.button) e.currentTarget.setPointerCapture(e.pointerId); }}
     onpointermove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX); }}
     onkeydown={e => {
       if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
         e.preventDefault();
-        resize(ws.layout.sidebarWidth + (e.key === "ArrowRight" ? 12 : -12));
+        resize(width + (e.key === "ArrowRight" ? 12 : -12));
       }
     }}></div>
 </nav>
