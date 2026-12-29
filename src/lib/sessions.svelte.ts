@@ -147,7 +147,11 @@ export class Tab implements Receiver {
   }
 
   mount(host: HTMLElement, font?: Font) {
-    const screen = new Display(host, this.input, size => this.resize(size), this.report,
+    // The last screen and its links still support copying after the shell exits.
+    const reportCopy = (error: unknown) => {
+      if (!this.closing) this.communicationError = String(error);
+    };
+    const screen = new Display(host, this.input, size => this.resize(size), reportCopy,
       async (text, runs) => !this.closing && !this.exited && !!await this.actions?.askPaste(this, text, runs),
       () => this.keymap, font);
     this.display = screen;
@@ -160,7 +164,7 @@ export class Tab implements Receiver {
       this.linkHint = hint;
     }, (candidates, row, osc, commit) => {
       if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc, commit);
-    }, this.report, () => this.keymap);
+    }, reportCopy, () => this.keymap);
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {

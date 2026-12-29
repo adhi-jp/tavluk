@@ -48,10 +48,20 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     else input.push(data, reply, !reply && data === "\r");
   });
   terminal.onBinary(data => input.push(Array.from(data, c => c.charCodeAt(0))));
-  const copy = (text: string) => {
-    void ipc.copy(text).catch(error);
-    // The next Ctrl+C must interrupt the program instead of copying again.
-    terminal.clearSelection();
+  let selection = 0;
+  let copying: number | undefined;
+  terminal.onSelectionChange(() => { selection++; });
+  const copy = async (text: string, version = selection) => {
+    if (copying === version) return;
+    if (selection === version) copying = version;
+    try {
+      await ipc.copy(text);
+      if (selection === version) terminal.clearSelection();
+    } catch (reason) {
+      error(reason);
+    } finally {
+      if (copying === version) copying = undefined;
+    }
   };
   const paste = (withoutText: string, askAlways: boolean) => {
     const read = ipc.paste();
@@ -93,6 +103,11 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
       copiedBy = undefined;
     }
     const name = keyName(event);
+    // A fresh Ctrl+C can interrupt even while the clipboard is still busy.
+    if (name === "Ctrl+C" && copying === selection) {
+      terminal.clearSelection();
+      return true;
+    }
     const action = terminalAction(keymap(), name, terminal.hasSelection());
     // Windows treats Ctrl+Alt as AltGr and xterm would discard this chord.
     const image = !action && name === "Ctrl+Alt+V";
@@ -100,7 +115,7 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
     if (action || image || name === "Ctrl+Shift+V") event.preventDefault();
     if (action === "line_break") input.push("\n");
     if (action === "copy" && terminal.hasSelection()) {
-      copy(terminal.getSelection());
+      void copy(terminal.getSelection());
       copiedBy = event.code || undefined;
     }
     if (action === "paste") paste("\x16", false);
@@ -116,13 +131,15 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
   }, true);
 
   // The program can change its mouse mode or the selection before the release.
-  let click: { selected?: string } | undefined;
+  let click: { selected?: string; version: number } | undefined;
   host.addEventListener("mousedown", e => {
     const event = e as MouseEvent;
+    // A drag can change the selection before xterm reports it on mouseup.
+    if (event.button === 0) selection++;
     if (event.button !== 2) return;
     const selected = terminal.hasSelection() ? terminal.getSelection() : undefined;
     const owned = event.shiftKey || selected !== undefined || terminal.modes.mouseTrackingMode === "none";
-    click = owned ? { selected } : undefined;
+    click = owned ? { selected, version: selection } : undefined;
     if (!owned) return;
     event.stopPropagation();
     event.preventDefault();
@@ -130,12 +147,12 @@ export function bindInput(terminal: Terminal, input: InputQueue, error: (reason:
   host.addEventListener("contextmenu", e => {
     // The menu key sends button 0.
     if ((e as MouseEvent).button !== 2 || !click) return;
-    const { selected } = click;
+    const { selected, version } = click;
     click = undefined;
     e.stopPropagation();
     e.preventDefault();
     if (selected === undefined) paste("", true);
-    else copy(selected);
+    else void copy(selected, version);
     terminal.focus();
   }, true);
 }

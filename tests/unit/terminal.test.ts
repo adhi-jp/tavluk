@@ -184,11 +184,15 @@ function pasting(clipboard: string, written: Record<string, string[]> = {}) {
     host.dispatchEvent(event);
     return stop.mock.calls.length === 0;
   };
-  bindInput(terminal, new InputQueue(1, { id: 1, generation: 1 }, send, vi.fn()), vi.fn(), ask, host, () => keymap);
+  const report = vi.fn();
+  bindInput(terminal, new InputQueue(1, { id: 1, generation: 1 }, send, vi.fn()), report, ask, host, () => keymap);
   return {
-    terminal, focus, read, copy, send, ask, answer, mouse,
+    terminal, focus, read, copy, send, ask, answer, mouse, report,
     sent: () => send.mock.calls.map(call => call[2]),
-    select(text: string) { selected = text; },
+    select(text: string) {
+      selected = text;
+      Reflect.get(terminal, "_core")._onSelectionChange.fire();
+    },
     write: (text: string) => new Promise<void>(resolve => terminal.write(text, resolve)),
     keys(next: Record<string, string[]>) { keymap = createKeymap(next); },
     // What reaches xterm, and whether the browser may still act.
@@ -308,12 +312,55 @@ test("without text in the clipboard only Ctrl+V reaches the program", async () =
   } finally { t.close(); }
 });
 
-test("a right click on a selection copies it, clears it and pastes nothing", () => {
+test.each(["Ctrl+c", "mouse"])("a failed copy with %s leaves the selection for a retry", async method => {
+  const t = pasting("");
+  try {
+    t.select("text");
+    t.copy.mockRejectedValueOnce("busy");
+    if (method === "mouse") t.rightClick();
+    else t.type(method);
+    await Promise.resolve();
+    expect(t.report).toHaveBeenCalledExactlyOnceWith("busy");
+    expect(t.terminal.getSelection()).toBe("text");
+    expect(t.type("Ctrl+c")).toEqual(taken);
+    await Promise.resolve();
+    expect(t.copy).toHaveBeenCalledTimes(2);
+    expect(t.terminal.hasSelection()).toBe(false);
+  } finally { t.close(); }
+});
+
+test("a pending copy cannot cancel a Shift drag before xterm reports the new selection", async () => {
+  const t = pasting("");
+  try {
+    t.select("text");
+    t.type("Ctrl+c");
+    t.mouse("mousedown", 0, true);
+    await Promise.resolve();
+    expect(t.terminal.clearSelection).not.toHaveBeenCalled();
+  } finally { t.close(); }
+});
+
+test.each([true, false])("copy keeps an identical reselection (before mouse release: %s)", async beforeRelease => {
+  const t = pasting("");
+  try {
+    t.select("same");
+    t.mouse("mousedown", 2);
+    if (beforeRelease) t.select("same");
+    t.mouse("contextmenu", 2);
+    if (!beforeRelease) t.select("same");
+    await Promise.resolve();
+    expect(t.copy).toHaveBeenCalledExactlyOnceWith("same");
+    expect(t.terminal.getSelection()).toBe("same");
+  } finally { t.close(); }
+});
+
+test("a right click on a selection copies it, clears it and pastes nothing", async () => {
   const t = pasting(fixture.clipboard.type);
   try {
     t.select(fixture.clipboard.chosenText);
     t.rightClick();
     expect(t.copy).toHaveBeenCalledExactlyOnceWith(fixture.clipboard.chosenText);
+    await Promise.resolve();
     expect(t.terminal.hasSelection()).toBe(false);
     expect(t.read).not.toHaveBeenCalled();
     expect(t.focus).toHaveBeenCalled();

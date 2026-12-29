@@ -773,6 +773,24 @@ test("a restored layout is inert and a rejected dialog entry does not create a t
   } finally { ws.stop(); }
 });
 
+test("copy errors stay visible on the last screen after a shell exits", async () => {
+  const ws = new Workspace();
+  stubDisplay();
+  vi.spyOn(ipc, "start").mockResolvedValue();
+  vi.spyOn(ipc, "copy").mockRejectedValue("busy");
+  const attach = vi.spyOn(Terminal.prototype, "attachCustomKeyEventHandler");
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  const display = tab.mount(new EventTarget() as HTMLElement);
+  try {
+    tab.exit(0);
+    vi.spyOn(display.terminal, "hasSelection").mockReturnValue(true);
+    vi.spyOn(display.terminal, "getSelection").mockReturnValue("text");
+    attach.mock.calls[0]![0]({ type: "keydown", key: "c", ctrlKey: true, preventDefault() {} } as KeyboardEvent);
+    await Promise.resolve();
+    expect(tab.error).toContain("busy");
+  } finally { display.dispose(); }
+});
+
 test("the dialog starts and saves the folder that a path from home stands for", async () => {
   const ws = new Workspace();
   ws.saver = new Saver(1, ws.report);
