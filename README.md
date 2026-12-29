@@ -781,6 +781,7 @@ The screen writes to the [settings file](#settings-file). What you wrote there b
 - `options`, `api_key_env` and `api_key_command` for [the AI that writes the notification text](#let-an-ai-write-the-notification-text) are only in the file.
 - If an item that you changed on the screen was also changed in the file after you opened the screen, nothing is saved at first, and a message names the item. Press **Save** again to replace it with the value on the screen. Profiles are replaced as a whole list. Check the list if someone changed the default shell in the file. That can make a previously skipped profile valid. Close and reopen the settings to load the new list before editing it.
 - If the file has an error in the format, you can change only the language on the screen until you correct the file.
+- If a number in the file is invalid, the settings screen shows the default. To save that default, type it again. For a drop-down, choose a different value and then select the default again. Press **Save**.
 
 ### Review requests from agents
 

@@ -14,7 +14,7 @@ export function settingsForm({ values = {}, ...more }: Partial<Omit<Form, "value
     "notifications.ai.url": null, "notifications.ai.model": null, "notifications.ai.timeout": 10,
   };
   return {
-    values: { ...defaults, ...values }, defaults, set: Object.keys(values) as Form["set"], keys: {}, profiles: [],
+    values: { ...defaults, ...values }, defaults, set: Object.keys(values) as Form["set"], invalid: [], keys: {}, profiles: [],
     stamps: { "terminal.font_size": "1", "notifications.ai": "1", keys: "1", profiles: "1" }, keySource: "entered", hasKey: false, keyFits: false, ...more,
   };
 }

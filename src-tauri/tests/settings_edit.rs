@@ -910,6 +910,25 @@ fn a_file_that_cannot_be_replaced_stays_as_it_was() {
 }
 
 #[test]
+fn the_form_identifies_invalid_settings_without_exposing_their_values() {
+    let mut screen = Screen::new(
+        "[terminal]\nfont_size = 0\nscrollback = 1000\n[new_tab]\nshell = 'wsl'\ndirectory = 'C:\\work'\n",
+    );
+    let form = json!(screen.form());
+    assert_eq!(
+        form["invalid"],
+        json!(["terminal.font_size", "new_tab.directory"])
+    );
+    assert_eq!(form["values"]["terminal.font_size"], 15);
+    assert_eq!(form["values"]["new_tab.directory"], "~");
+    let saved = screen.values(json!({
+        "terminal.font_size": 15, "new_tab.shell": "powershell", "new_tab.directory": "~"
+    }));
+    assert_eq!(json!(saved.form)["invalid"], json!([]));
+    assert_eq!(screen.watcher.settings().new_tab.directory, "~");
+}
+
+#[test]
 fn an_external_shell_change_can_bring_a_skipped_profile_back() {
     let text = "[new_tab]\nshell = 'wsl'\n[[profiles]]\nname = 'A'\ndirectory = 'C:\\work'\n\
                 [[profiles]]\nname = 'B'\n";

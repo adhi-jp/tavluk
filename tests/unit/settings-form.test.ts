@@ -459,6 +459,32 @@ test("a key from the file goes to a new address only after a question", async ()
   expect(t.save).toHaveBeenCalledTimes(2);
 });
 
+test("only edited invalid settings are replaced when the user types the displayed defaults", async () => {
+  const t = await open(settingsForm({
+    values: { "new_tab.shell": "wsl", "new_tab.directory": "~", "terminal.font_size": 15, "terminal.scrollback": 1000 },
+    invalid: ["new_tab.directory", "terminal.font_size", "terminal.scrollback"],
+  }));
+  expect(t.form.unsaved).toBeFalsy();
+  t.form.set("terminal.font_size", "15");
+  t.form.set("new_tab.shell", "powershell");
+  t.form.set("new_tab.directory", "~");
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "terminal.font_size": 15, "new_tab.shell": "powershell", "new_tab.directory": "~" });
+});
+
+test("a language loaded after opening settings stays in effect when saving another field", async () => {
+  const t = await open();
+  t.ws.language = { preference: "en", locale: "en" };
+  expect(t.form.language).toBe("en");
+  expect(t.form.unsaved).toBeFalsy();
+  t.form.set("terminal.font_size", "20");
+  t.answer();
+  await t.form.save();
+  expect(t.close).toHaveBeenCalledOnce();
+  expect(ipc.setLanguage).not.toHaveBeenCalled();
+});
+
 test("the language is saved by itself, after the settings, and its error keeps the screen", async () => {
   const t = await open();
   t.form.language = "en";

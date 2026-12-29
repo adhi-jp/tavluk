@@ -87,7 +87,7 @@
 {#if form.section === "general"}
   <div class="field">
     <label for="settings-language">{words.language}</label>
-    <select id="settings-language" bind:value={form.language} disabled={!ws.ready || form.saving}>
+    <select id="settings-language" bind:value={form.language} disabled={!ws.ready || ws.savingLanguage || form.saving}>
       {#each [["system", words.systemLanguage], ["en", words.nativeNames.en], ["ja", words.nativeNames.ja]] as [LanguagePreference, string][] as [value, name] (value)}
         <option {value} lang={value === "system" ? undefined : value}>{name}</option>
       {/each}

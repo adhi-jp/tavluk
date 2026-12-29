@@ -94,6 +94,7 @@ pub struct Form {
     pub values: BTreeMap<&'static str, Json>,
     pub defaults: BTreeMap<&'static str, Json>,
     pub set: Vec<&'static str>,
+    pub invalid: Vec<&'static str>,
     pub keys: BTreeMap<String, Vec<String>>,
     pub stamps: BTreeMap<&'static str, String>,
     pub profiles: Vec<Own>,
@@ -318,6 +319,13 @@ impl Reading {
             set: KEYS
                 .into_iter()
                 .filter(|key| lookup(table, key).is_some())
+                .collect(),
+            invalid: KEYS
+                .into_iter()
+                .filter(|key| {
+                    lookup(table, key).is_some()
+                        && settings.errors.contains(&Diagnostic::invalid(key))
+                })
                 .collect(),
             keys: settings.keys.clone(),
             stamps: groups().map(|group| (group, stamp(table, group))).collect(),

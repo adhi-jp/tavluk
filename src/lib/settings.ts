@@ -26,7 +26,7 @@ export type SettingValue = string | number | boolean | string[] | null;
 // from: the place in the list of the file.
 export type OwnProfile = { from?: number; name: string; command?: string; shell?: string; directory?: string };
 export type Form = {
-  error?: string; values: Record<SettingKey, SettingValue>; defaults: Record<SettingKey, SettingValue>; set: SettingKey[];
+  error?: string; values: Record<SettingKey, SettingValue>; defaults: Record<SettingKey, SettingValue>; set: SettingKey[]; invalid: SettingKey[];
   keys: Record<string, string[]>; stamps: Record<string, string>; profiles: OwnProfile[]; keySource: "entered" | "file"; hasKey: boolean; keyFits: boolean;
 };
 export type Change = {

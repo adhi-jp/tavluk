@@ -103,7 +103,9 @@ export class SettingsForm {
   fonts = $state.raw<InstalledFont[]>();
   // Typed, but not in the list yet.
   typedFonts = $state<Partial<Record<FontKey, string>>>({});
-  language = $state<LanguagePreference>("system");
+  private chosenLanguage = $state<LanguagePreference>();
+  get language() { return this.chosenLanguage ?? this.ws.language.preference; }
+  set language(value: LanguagePreference) { this.chosenLanguage = value; }
   key = $state("");
   // The file got another address after the key was typed.
   private keyMoved = false;
@@ -121,7 +123,6 @@ export class SettingsForm {
 
   constructor(private readonly ws: Workspace, section: Section, private readonly close: () => void) {
     this.section = section;
-    this.language = ws.language.preference;
   }
 
   async read() {
@@ -182,7 +183,9 @@ export class SettingsForm {
   changed(key: SettingKey) {
     if (!this.form || this.edits[key] === undefined) return false;
     const value = this.outgoing(key);
-    return value === null ? this.form.set.includes(key) : !same(value, this.form.values[key]);
+    if (value === null) return this.form.set.includes(key);
+    // An invalid setting shows its fallback. Explicitly typing that value repairs the file.
+    return this.form.invalid.includes(key) || !same(value, this.form.values[key]);
   }
 
   // Whether the file will hold this setting.
