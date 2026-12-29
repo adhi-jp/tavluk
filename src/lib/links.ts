@@ -73,6 +73,28 @@ function stripPunctuation(text: string) {
   return text.slice(0, end);
 }
 
+// A closing bracket can be followed by prose or another Markdown link.
+// Keep pairs inside the URL, including the brackets of IPv6 addresses.
+function webEnd(text: string, start: number, afterScheme: number) {
+  // Never split a possible username off its host and offer it as a link.
+  const userInfo = /^[^\\/?#\s"'<>\x60「」『』【】（）〈〉《》“”‘’、。，！？；：…]*@/.exec(text.slice(afterScheme));
+  const open = text[start - 1];
+  let depth = 0;
+  // A Japanese conjunction can separate two URLs without whitespace.
+  const boundary = /([()[\]{}])|[\s"'<>\x60「」『』【】（）〈〉《》“”‘’、。，！？；：…]|(?<=[^\x00-\x7f])https?:\/\//gi;
+  boundary.lastIndex = afterScheme + (userInfo?.[0].length ?? 0);
+  for (let match; (match = boundary.exec(text));) {
+    const bracket = match[1];
+    if (!bracket) return match.index;
+    if (bracket === open) depth++;
+    else if (open && closingPairs[bracket] === open) {
+      if (!depth) return match.index;
+      depth--;
+    }
+  }
+  return text.length;
+}
+
 function webTarget(text: string): string {
   const token = stripPunctuation(text);
   const start = token.indexOf("://") + 3;
@@ -184,9 +206,8 @@ export function findLinks(text: string): TextLink[] {
       add(end, pathCandidates(text.slice(offset, end), text[end] ?? ""));
     }
   }
-  // A Japanese conjunction can separate two URLs without whitespace.
-  const targets = /(?<![a-z0-9+.-])(?:https?:\/\/(?:(?!(?<=[^\x00-\x7f])https?:\/\/)[^\s"'<>\x60「」『』【】（）〈〉《》“”‘’、。，！？；：…])+|file:(?=[^\s"'<>\x60]))/gi;
-  for (const match of text.matchAll(targets)) {
+  const targets = /(?<![a-z0-9+.-])(?:https?:\/\/|file:(?=[^\s"'<>\x60]))/gi;
+  for (let match; (match = targets.exec(text));) {
     if (match.index < offset) continue;
     pathsUntil(match.index);
     if (/^file:/i.test(match[0])) {
@@ -197,7 +218,8 @@ export function findLinks(text: string): TextLink[] {
       add(match.index + url.length, [url]);
       continue;
     }
-    const url = webTarget(match[0]);
+    targets.lastIndex = webEnd(text, match.index, targets.lastIndex);
+    const url = webTarget(text.slice(match.index, targets.lastIndex));
     add(match.index + url.length, [url]);
   }
   pathsUntil(text.length);

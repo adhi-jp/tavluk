@@ -67,6 +67,7 @@
     "leadingHyphen": "画像は-plot.png"
   },
   "web": {
+    "markdownInSentence": "[説明](https://example.org/a(b(c)))を参照",
     "japaneseParentheses": "（https://example.com/a）を参照",
     "localhostFollowedByOpen": "http://localhost:5173を開いて",
     "followedByReference": "https://example.comを参照",

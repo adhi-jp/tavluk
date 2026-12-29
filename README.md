@@ -406,7 +406,9 @@ Links open only when you press `Ctrl+click`. The text of a link can differ from 
 
 Image paths that appear in the terminal are also treated as links. You can also open paths that contain Japanese characters or spaces, `file:` links, and WSL paths such as `/home/…` and `/mnt/c/…`. A relative path is looked up from the folder that was current when the line appeared. If the file is not there, it is looked up from the top of the Git working tree.
 
-In WSL, when `..` follows a symbolic link, as in `alias/../image.png`, the parent folder of the link's target is searched. When the border between a URL and Japanese text is unclear, put a space before and after the URL to be certain.
+In WSL, when `..` follows a symbolic link, as in `alias/../image.png`, the parent folder of the link's target is searched.
+
+When a URL runs into the surrounding text, put spaces around it or enclose it in parentheses. In `[Guide](https://example.org/a(b))`, the link includes the `(b)` in the address.
 
 ### Inspect a local commit
 

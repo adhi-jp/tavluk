@@ -394,6 +394,9 @@ test("web links refuse user names and passwords, including long disguised hosts"
     expect(findLinks(url)).toEqual([]);
   }
   expect(classifyTarget("https://example.invalid/@name")).toBe("web");
+  expect(findLinks("(https://name)@example.invalid/")).toEqual([]);
+  expect(findLinks("[A](https://name@example.invalid)[B](https://example.org)").map(l => l.text))
+    .toEqual(["https://example.org"]);
 });
 
 test("OSC 8 destinations preserve raw and escaped local spelling", () => {
@@ -520,6 +523,18 @@ test("Japanese prose leaves local paths and URL endpoints usable", () => {
     [fixture.web.followedByReference, "https://example.com"],
     [fixture.web.quotedInternationalDomain, fixture.web.internationalUrl],
   ] as const) expect(findLinks(line).map(l => l.text)).toEqual([url]);
+});
+
+test("brackets separate adjacent links while keeping pairs inside each URL", () => {
+  const first = "https://example.org/a(b(c))";
+  const second = "http://[::1]/?next=https://example.com";
+  expect(findLinks(fixture.web.markdownInSentence).map(l => l.text)).toEqual([first]);
+  const line = `[A](${first})[B](${second})`;
+  const links = findLinks(line);
+  expect(links.map(l => l.text)).toEqual([first, second]);
+  expect(links.map(l => line.slice(l.start, l.end))).toEqual([first, second]);
+  expect(findLinks("[" + second + fixture.web.openAfterBracket).map(l => l.text)).toEqual([second]);
+  expect(findLinks("https://example.org/a)b").map(l => l.text)).toEqual(["https://example.org/a)b"]);
 });
 
 test("web hostnames keep Japanese letters mixed with ASCII", () => {
