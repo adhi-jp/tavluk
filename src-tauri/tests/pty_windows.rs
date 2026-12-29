@@ -35,6 +35,8 @@ use windows::{
 };
 
 const TIMEOUT: Duration = Duration::from_secs(12);
+// A shell that starts slowly ends behind one idle poll of the transport, which takes 15 seconds.
+const EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 const SIZE: (i16, i16) = (100, 30);
 const TAB: Key = Key {
     id: 1,
@@ -123,7 +125,11 @@ impl Page {
     fn eof(&mut self) {
         let start = Instant::now();
         while !self.exit {
-            assert!(start.elapsed() < TIMEOUT, "{}", STRINGS.get("missing_exit"));
+            assert!(
+                start.elapsed() < EXIT_TIMEOUT,
+                "{}",
+                STRINGS.get("missing_exit")
+            );
             self.next();
             self.app
                 .transport
