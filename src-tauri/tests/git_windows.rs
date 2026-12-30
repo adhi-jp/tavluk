@@ -1104,6 +1104,56 @@ fn preview_reads_loose_and_packed_objects_beyond_the_legacy_path_limit() {
 }
 
 #[test]
+fn preview_follows_a_worktree_case_change_only_after_trusting_the_new_spelling() {
+    if running_as_filter() {
+        return;
+    }
+    let tmp = RepositoryDir::new();
+    let base = std::env::current_dir().unwrap().join(tmp.path());
+    let main = base.join("main");
+    repo(&main);
+    let id = git_output(&main, &["rev-parse", "HEAD"]);
+    git(&main, &["worktree", "add", "--detach", "../Work/mass"]);
+
+    let service = Git::new(files());
+    let env = Environment::Windows;
+    let linked = base.join("work").join("mass");
+    let dir = linked.to_str().unwrap();
+    let root = || service.locate(&env, dir).unwrap().root.unwrap();
+    let preview = || {
+        service
+            .service
+            .commit(&env, dir, None, None, &id, Instant::now() + LIMIT)
+    };
+    let old = root();
+    service.trust(&env, &old, true);
+    assert_eq!(inspected(preview()).id, id);
+
+    // Git keeps the old spelling in .git/worktrees/mass/gitdir.
+    fs::rename(base.join("Work"), base.join("work")).unwrap();
+    let new = root();
+    assert_ne!(old, new);
+    assert!(matches!(preview(), CommitReport::Untrusted));
+    service.trust(&env, &new, true);
+    assert_eq!(inspected(preview()).id, id);
+
+    // Both names uppercase to MASS, but they are different directories.
+    let other = linked.with_file_name("maß");
+    git(&main, &["worktree", "add", "--detach", "../work/maß"]);
+    fs::write(
+        main.join(".git/worktrees/mass/gitdir"),
+        other.join(".git").to_str().unwrap().replace('\\', "/"),
+    )
+    .unwrap();
+    assert!(matches!(preview(), CommitReport::Unsupported));
+
+    fs::rename(&other, base.join("moved")).unwrap();
+    junction(&other, &linked);
+    assert!(matches!(preview(), CommitReport::Unsupported));
+    fs::remove_dir(other).unwrap();
+}
+
+#[test]
 fn preview_reads_the_exact_object_and_its_first_parent_without_repository_commands() {
     if running_as_filter() {
         return;

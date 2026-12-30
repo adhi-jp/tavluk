@@ -1,6 +1,8 @@
 //! Paths needed by repository previews, including the administration directory
 //! shared by linked worktrees. None of these paths come from a commit.
-use super::{CommitReport as Error, Environment, LocalFiles, Report, Service, hold, run, wsl};
+use super::{
+    CommitReport as Error, Environment, LocalFiles, Report, Service, hold, real_name, run, wsl,
+};
 use crate::paths::Context;
 use std::{
     fs,
@@ -269,10 +271,29 @@ impl<'a> Local<'a> {
             return Err(Error::Unsupported);
         }
         let worktree = self.directory(admin)?;
-        if self.link_text(&worktree.join("commondir"))? != "../.."
-            || self.path(&self.link_text(&worktree.join("gitdir"))?)? != path
-        {
+        if self.link_text(&worktree.join("commondir"))? != "../.." {
             return Err(Error::Unsupported);
+        }
+        let backlink = self.path(&self.link_text(&worktree.join("gitdir"))?)?;
+        if backlink != path {
+            // Git keeps the old spelling after a case-only rename. Windows
+            // can also have distinct folders differing only in case, so
+            // require both no-follow handles to name the same .git file.
+            if !matches!(self.env, Environment::Windows)
+                || backlink.to_string_lossy().to_uppercase()
+                    != path.to_string_lossy().to_uppercase()
+            {
+                return Err(Error::Unsupported);
+            }
+            let recorded = self
+                .files
+                .open(&backlink, false, false)
+                .map_err(|_| Error::Unsupported)?;
+            if real_name(&recorded).map_err(|_| Error::Unsupported)?
+                != real_name(&entry).map_err(|_| Error::Unsupported)?
+            {
+                return Err(Error::Unsupported);
+            }
         }
         Ok(common.to_owned())
     }
