@@ -10,6 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
+    ffi::OsString,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
@@ -472,6 +473,65 @@ impl Projects {
         } else {
             Err(Text::ImageNotFound.get().into())
         }
+    }
+
+    pub(crate) fn link_target(
+        &self,
+        sessions: &Sessions,
+        location: Location,
+        kind: &str,
+        candidates: Vec<String>,
+    ) -> Result<OsString, String> {
+        let epoch = location.epoch;
+        let key = location.key;
+        let repository = !matches!(kind, "web" | "image");
+        let current = || sessions.environment(epoch, key, repository);
+        let env = current()?;
+        let target = match (kind, candidates.as_slice()) {
+            ("web", [url]) => crate::open::web_url(url)
+                .ok_or(Text::WebLink.get())?
+                .as_str()
+                .into(),
+            ("commit", [token]) => {
+                let dir = self.directory(&env, &location.directory)?;
+                self.git(&env)
+                    .commit_id(
+                        &env,
+                        &dir,
+                        location.hostname.as_deref(),
+                        location.root.as_deref(),
+                        token,
+                        Instant::now() + git::LIMIT,
+                    )
+                    .map_err(|_| Text::LinkRepository.get())?
+                    .into()
+            }
+            ("image", _) => {
+                let path = self.resolve(&env, location, candidates)?;
+                images::external_path(self.files(), &path)
+                    .map_err(|e| text::image_open_failed(Locale::current(), e))?
+                    .into_os_string()
+            }
+            ("html" | "markdown" | "text", [name]) => {
+                let dir = self.directory(&env, &location.directory)?;
+                self.git(&env)
+                    .repository_path(
+                        &env,
+                        &dir,
+                        location.hostname.as_deref(),
+                        location.root.as_deref(),
+                        name,
+                        Instant::now() + git::LIMIT,
+                    )
+                    .map_err(|_| Text::LinkRepository.get())?
+                    .into_os_string()
+            }
+            _ => return Err(Text::OpenRetry.get().into()),
+        };
+        if current()? != env {
+            return Err(Text::OpenRetry.get().into());
+        }
+        Ok(target)
     }
 
     pub fn open(

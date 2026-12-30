@@ -98,6 +98,9 @@ define_messages! {
         links {
             OpenRetry,
             OpenDefaultApp,
+            LinkCommand,
+            LinkRepository,
+            LinkDefault,
             WebLink,
         }
         messages {

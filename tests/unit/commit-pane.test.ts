@@ -189,3 +189,87 @@ test.each(["close", "tab", "trust", "commit", "file"])("late file after %s", asy
   else expect(ws.detail).toBeUndefined();
   ws.stop();
 });
+
+test("relative OSC links and visible dot-slash paths open the same worktree file", async () => {
+  const { ws, tab, place } = setup();
+  const read = vi.spyOn(ipc, "repositoryFile").mockResolvedValue({ kind: "unavailable" });
+  const image = vi.spyOn(ipc, "openImage").mockReturnValue(new Promise(() => {}));
+  const file = "docs/demo/example.html";
+  ws.follow(tab, place, ["./" + file], false, "text");
+  ws.follow(tab, place, ["./" + file], true);
+  expect(read.mock.calls).toEqual([[place, file], [place, file]]);
+  expect(image).not.toHaveBeenCalled();
+  ws.stop();
+});
+
+test("an extension overrides its type, including on OSC links and after settings change", async () => {
+  const { ws, tab, place, open } = setup();
+  const command = ["C:\\Program Files\\Example\\view.exe", "--open"];
+  const launch = vi.spyOn(ipc, "openLink").mockResolvedValue();
+  const file = "docs/demo/sample.HTML";
+  ws.settings.links = { html: ["none"], commit: command, web: ["none"], image: ["none"] };
+  ws.settings.link_extensions = { html: ["windows"], png: command };
+  const confirm = () => {
+    const question = ws.confirm!;
+    ws.confirm = undefined;
+    question.accept();
+  };
+  tab.target = file;
+  Reflect.set(tab, "linkHint", "fileLinkHint");
+  expect(tab.targetHint).toBe(ws.words.linkSystemHint);
+  ws.follow(tab, place, ["./" + file], true);
+  expect(ws.confirm?.detail).toContain(file);
+  expect(launch).not.toHaveBeenCalled();
+  confirm();
+  expect(launch).toHaveBeenCalledExactlyOnceWith(place, "html", [file], ["windows"]);
+  launch.mockClear();
+  const web = vi.spyOn(ipc, "openWeb");
+  ws.follow(tab, place, ["https://example.invalid/image.png"], true);
+  expect(web).not.toHaveBeenCalled();
+  expect(ws.confirm).toBeUndefined();
+  ws.follow(tab, place, ["img/a.png:4:2"], true);
+  confirm();
+  expect(launch).toHaveBeenCalledExactlyOnceWith(place, "image", ["img/a.png:4:2"], command);
+  launch.mockClear();
+  open();
+  expect(ws.confirm?.detail).toContain(command[0]);
+  ws.settings.links.commit = ["none"];
+  tab.target = token!;
+  Reflect.set(tab, "linkHint", "commitLinkHint");
+  expect(tab.targetHint).toBe(ws.words.linkDisabled);
+  confirm();
+  expect(launch).not.toHaveBeenCalled();
+  ws.settings.links.commit = command;
+  expect(tab.targetHint).toBe(ws.words.linkAppHint);
+  open();
+  confirm();
+  expect(launch).toHaveBeenCalledExactlyOnceWith(place, "commit", [token], command);
+  ws.stop();
+});
+
+test("OSC image file URLs use the path extension and retain their original target", () => {
+  const { ws, tab, place } = setup();
+  const image = vi.spyOn(ipc, "openImage").mockReturnValue(new Promise(() => {}));
+  const launch = vi.spyOn(ipc, "openLink").mockResolvedValue();
+  const url = "file:///C:/work/a.png?size=2#preview.jpg";
+  ws.follow(tab, place, [url], true);
+  expect(image).toHaveBeenCalledOnce();
+  ws.settings.link_extensions = { png: ["windows"], jpg: ["none"] };
+  ws.follow(tab, place, [url], true);
+  expect(launch).toHaveBeenCalledExactlyOnceWith(place, "image", [url], ["windows"]);
+  ws.follow(tab, place, ["file:///C:/work/a.md#preview.png"], true);
+  expect(launch).toHaveBeenCalledOnce();
+  ws.stop();
+});
+
+test("changing tabs or the worktree while confirming prevents an external launch", () => {
+  const { ws, tab, place } = setup();
+  const launch = vi.spyOn(ipc, "openLink").mockResolvedValue();
+  ws.settings.links = { markdown: ["windows"] };
+  ws.follow(tab, place, ["docs/demo.md"], false, "text");
+  const accept = ws.confirm!.accept;
+  tab.git.change({ directory: next });
+  accept();
+  expect(launch).not.toHaveBeenCalled();
+  ws.stop();
+});

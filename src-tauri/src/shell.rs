@@ -42,7 +42,11 @@ pub struct AgentAccess {
 }
 
 pub(crate) const CLAUDE_SCROLL_SPEED: &str = "CLAUDE_CODE_SCROLL_SPEED";
-pub(crate) const SCROLL_ENV: [&str; 2] = ["TAVLUK_CLAUDE_SCROLL", "TAVLUK_CODEX_SCROLL"];
+pub(crate) const AGENT_ENV: [&str; 3] = [
+    "TAVLUK_CLAUDE_SCROLL",
+    "TAVLUK_CODEX_SCROLL",
+    "TAVLUK_CODEX_PATHS",
+];
 
 fn wslenv(inherited: &str) -> String {
     let owned = [
@@ -57,8 +61,9 @@ fn wslenv(inherited: &str) -> String {
         "TAVLUK_EARLY_MESSAGES",
         "TAVLUK_REQUESTS",
         "TAVLUK_WSL_SHELL",
-        SCROLL_ENV[0],
-        SCROLL_ENV[1],
+        AGENT_ENV[0],
+        AGENT_ENV[1],
+        AGENT_ENV[2],
         language::ENV,
     ];
     wslenv_without(inherited, &owned)
@@ -76,22 +81,23 @@ fn wslenv_without(inherited: &str, owned: &[&str]) -> String {
 }
 
 impl Launch {
-    pub(crate) fn agent_scroll(
+    pub(crate) fn agent_options(
         &mut self,
         shell: Shell,
         claude: u8,
         codex: u8,
+        codex_paths: bool,
         inherited_claude: Option<OsString>,
     ) {
         use crate::settings::agent_scroll_speed;
 
         self.env
-            .retain(|(key, _)| !SCROLL_ENV.iter().any(|name| key.eq_ignore_ascii_case(name)));
+            .retain(|(key, _)| !AGENT_ENV.iter().any(|name| key.eq_ignore_ascii_case(name)));
         let wsl = matches!(shell, Shell::Wsl);
         let mut vars = Vec::new();
-        for (name, speed) in SCROLL_ENV.into_iter().zip([claude, codex]) {
+        for (name, speed) in AGENT_ENV.into_iter().zip([claude, codex]) {
             if let Some(speed) = agent_scroll_speed(i64::from(speed)).filter(|&speed| speed != 0) {
-                if name != SCROLL_ENV[0] || wsl {
+                if name != AGENT_ENV[0] || wsl {
                     vars.push((name, speed));
                 } else if inherited_claude.is_none()
                     && !self
@@ -103,12 +109,15 @@ impl Launch {
                 }
             }
         }
+        if codex_paths {
+            vars.push((AGENT_ENV[2], 1));
+        }
         if let Some((_, pass)) = self
             .env
             .iter_mut()
             .find(|(key, _)| key.eq_ignore_ascii_case("WSLENV"))
         {
-            *pass = wslenv_without(&pass.to_string_lossy(), &SCROLL_ENV).into();
+            *pass = wslenv_without(&pass.to_string_lossy(), &AGENT_ENV).into();
             if wsl {
                 for (name, _) in &vars {
                     if !pass.is_empty() {
@@ -399,13 +408,15 @@ fn agent_scroll_sets_only_the_opted_in_environment_for_the_selected_shell() {
                     env: vec![
                         (
                             "WSLENV".into(),
-                            "A/l:tavluk_claude_scroll/w:TAVLUK_CODEX_SCROLL:B".into(),
+                            "A/l:tavluk_claude_scroll/w:TAVLUK_CODEX_SCROLL:TAVLUK_CODEX_PATHS:B"
+                                .into(),
                         ),
                         ("tavluk_claude_scroll".into(), "9".into()),
                         ("TAVLUK_CODEX_SCROLL".into(), "bad".into()),
                     ],
                 };
-                launch.agent_scroll(shell, claude, codex, inherited.map(OsString::from));
+                let paths = inherited.is_some();
+                launch.agent_options(shell, claude, codex, paths, inherited.map(OsString::from));
                 assert_eq!(launch.command, STRINGS.get("existing_command"));
                 let get = |name| {
                     launch
@@ -428,14 +439,18 @@ fn agent_scroll_sets_only_the_opted_in_environment_for_the_selected_shell() {
                         None
                     }
                 );
-                assert_eq!(get(SCROLL_ENV[0]), if wsl { claude } else { None });
-                assert_eq!(get(SCROLL_ENV[1]), codex);
+                assert_eq!(get(AGENT_ENV[0]), if wsl { claude } else { None });
+                assert_eq!(get(AGENT_ENV[1]), codex);
+                assert_eq!(get(AGENT_ENV[2]), paths.then_some("1"));
                 let mut expected = String::from("A/l:B");
                 if wsl && claude.is_some() {
                     expected.push_str(":TAVLUK_CLAUDE_SCROLL/u");
                 }
                 if wsl && codex.is_some() {
                     expected.push_str(":TAVLUK_CODEX_SCROLL/u");
+                }
+                if wsl && paths {
+                    expected.push_str(":TAVLUK_CODEX_PATHS/u");
                 }
                 assert_eq!(get("WSLENV"), Some(expected.as_str()));
             }
@@ -1175,7 +1190,7 @@ impl Shell {
                 };
                 // --cd can silently fall back after validation. Check again in the
                 // process that will become the shell, with the path as data.
-                let args = /* language:machine(WSL login command line) */ r#"--exec /bin/sh -c "[ \"$1\" = \"~\" ] || cd -P -- \"$1\" || exit 1; login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) case ${TAVLUK_CLAUDE_SCROLL-} in 2|3|5) [ \"${CLAUDE_CODE_SCROLL_SPEED+x}\" ] || export CLAUDE_CODE_SCROLL_SPEED=$TAVLUK_CLAUDE_SCROLL;; esac; unset TAVLUK_CLAUDE_SCROLL TAVLUK_CODEX_SCROLL; exec \"${login:-/bin/sh}\" -l;; esac""#;
+                let args = /* language:machine(WSL login command line) */ r#"--exec /bin/sh -c "[ \"$1\" = \"~\" ] || cd -P -- \"$1\" || exit 1; login=$(getent passwd $(id -u) | cut -d: -f7); case $login in */bash) exec \"$login\" --init-file \"$TAVLUK_INIT\" -i;; *) case ${TAVLUK_CLAUDE_SCROLL-} in 2|3|5) [ \"${CLAUDE_CODE_SCROLL_SPEED+x}\" ] || export CLAUDE_CODE_SCROLL_SPEED=$TAVLUK_CLAUDE_SCROLL;; esac; unset TAVLUK_CLAUDE_SCROLL TAVLUK_CODEX_SCROLL TAVLUK_CODEX_PATHS; exec \"${login:-/bin/sh}\" -l;; esac""#;
                 format!(
                     /* language:machine(WSL command line) */
                     r#""{}"{dist} --cd {dir} {args} sh {dir}"#,

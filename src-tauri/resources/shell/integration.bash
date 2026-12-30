@@ -1,6 +1,7 @@
 # --init-file replaces the normal interactive startup files.
 __tavluk_claude_scroll=${TAVLUK_CLAUDE_SCROLL-}
 __tavluk_codex_scroll=${TAVLUK_CODEX_SCROLL-}
+__tavluk_codex_paths=${TAVLUK_CODEX_PATHS-}
 [[ -r /etc/profile ]] && . /etc/profile
 for __tavluk_file in ~/.bash_profile ~/.bash_login ~/.profile; do
     if [[ -r $__tavluk_file ]]; then
@@ -25,7 +26,10 @@ case "$__tavluk_codex_scroll" in
         fi ;;
     *) unset TAVLUK_CODEX_SCROLL ;;
 esac
-unset TAVLUK_CLAUDE_SCROLL __tavluk_claude_scroll __tavluk_codex_scroll
+if [[ $__tavluk_codex_paths != 1 || ${TAVLUK_CODEX_PATHS-} != 1 ]]; then
+    unset TAVLUK_CODEX_PATHS
+fi
+unset __tavluk_codex_paths TAVLUK_CLAUDE_SCROLL __tavluk_claude_scroll __tavluk_codex_scroll
 
 if [[ -n ${TAVLUK_BIN-} && :${PATH-}: != *":$TAVLUK_BIN:"* ]]; then
     export PATH=${PATH:+$PATH:}$TAVLUK_BIN
@@ -80,12 +84,12 @@ __tavluk_codex_interactive_arguments() (
 
 __tavluk_request_flags=${TAVLUK_REQUESTS-}
 __tavluk_request_flags=${__tavluk_request_flags##*,}
-if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
+if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-}${TAVLUK_CODEX_PATHS-} ]] ||
      __tavluk_codex_requests "$__tavluk_request_flags"; } &&
    ! alias codex &>/dev/null && ! declare -F codex >/dev/null; then
     function codex {
         local options=() arg messages=${TAVLUK_MESSAGES-} no_daemon=1
-        local executable= version verified= early= scroll=${TAVLUK_CODEX_SCROLL-}
+        local executable= version verified= early= paths= scroll=${TAVLUK_CODEX_SCROLL-}
         local after_options= ambiguous_daemon= requests= flags=${TAVLUK_REQUESTS-}
         flags=${flags##*,}
         if __tavluk_codex_requests "$flags"; then
@@ -126,10 +130,11 @@ if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
             early=1
         fi
         [[ -n $no_daemon ]] || requests=
+        if [[ ${TAVLUK_CODEX_PATHS-} == 1 ]]; then paths=1; fi
         case "$scroll" in 2|3|5) ;; *) scroll= ;; esac
         # Bash exposes the call's file descriptors and execution context inside the function.
         # The marker after --version preserves trailing newlines for an exact check.
-        if [[ -n $early$scroll$requests && $- == *i* && $BASH_SUBSHELL == 0 && ${#FUNCNAME[@]} == 1 &&
+        if [[ -n $early$scroll$requests$paths && $- == *i* && $BASH_SUBSHELL == 0 && ${#FUNCNAME[@]} == 1 &&
               -z ${BASH_SOURCE[1]-}${BASH_EXECUTION_STRING-} && -t 0 && -t 1 && -t 2 &&
               /dev/fd/0 -ef /dev/fd/1 && /dev/fd/0 -ef /dev/fd/2 && -x /usr/bin/timeout ]] &&
            __tavluk_codex_interactive_arguments "$@" &&
@@ -155,6 +160,9 @@ if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
         if [[ -n $verified ]]; then
             if [[ -n $scroll ]]; then
                 options+=(-c "tui.mouse_scroll_speed=$scroll.0")
+            fi
+            if [[ -n $paths ]]; then
+                options+=(--disable tui_workspace)
             fi
             if [[ -n $early ]]; then
                 options+=(-c "hooks.PostToolUse=[{matcher='^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$',hooks=[{type='mcp_tool',server='tavluk',tool='check_tab_delivery',input={session='\${session_id}',turn='\${turn_id}',name='\${tool_name}'},timeout=2}]}]")

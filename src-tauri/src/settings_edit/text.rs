@@ -7,12 +7,13 @@ use std::{collections::BTreeSet, ops::Range};
 use toml_edit::{ArrayOfTables, Document, InlineTable, Item, Key, Table, Value};
 
 /// The order in the template.
-const SECTIONS: [&str; 9] = [
+const SECTIONS: [&str; 10] = [
     "app",
     "terminal",
     "new_tab",
     "profiles",
     "keys",
+    "links",
     "update",
     "agents",
     "notifications",

@@ -670,8 +670,58 @@ pub async fn open_folder(
 }
 
 #[tauri::command]
-pub async fn open_web(url: String) -> Result<(), String> {
-    blocking(move || crate::open::browser(&url)).await
+pub async fn open_link(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    data: Data<'_>,
+    location: Location,
+    kind: String,
+    candidates: Vec<String>,
+    expected: Vec<String>,
+) -> Result<(), String> {
+    use crate::open::{Launch, link_extension, link_rule};
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    let data = data.inner().clone();
+    blocking(move || {
+        let extension = link_extension(candidates.first().ok_or(Text::OpenRetry.get())?);
+        let approved = link_rule(
+            data.settings.lock().unwrap().current(),
+            &kind,
+            &extension,
+            &expected,
+        )?
+        .to_owned();
+        let target = projects.link_target(&app, location, &kind, candidates)?;
+        // A fallback candidate or a symlink can have a different extension.
+        // Recheck both spellings and the active settings after any slow I/O.
+        let actual = link_extension(target.to_str().ok_or(Text::OpenRetry.get())?);
+        let launch = Launch::prepare(&approved, target)?;
+        {
+            let settings = data.settings.lock().unwrap();
+            link_rule(settings.current(), &kind, &extension, &expected)?;
+            if actual != extension {
+                link_rule(settings.current(), &kind, &actual, &expected)?;
+            }
+        }
+        launch.start()
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn open_web(data: Data<'_>, url: String) -> Result<(), String> {
+    let data = data.inner().clone();
+    blocking(move || {
+        crate::open::link_rule(
+            data.settings.lock().unwrap().current(),
+            "web",
+            "",
+            &["windows".into()],
+        )?;
+        crate::open::browser(&url)
+    })
+    .await
 }
 
 #[derive(serde::Deserialize)]

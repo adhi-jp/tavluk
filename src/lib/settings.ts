@@ -9,20 +9,26 @@ export type SoundKind = typeof soundKinds[number];
 export const defaultSoundVolume = 40;
 export const maxSoundVolume = 100;
 export type SettingsWarning = DisplayText;
+export const linkKinds = ["html", "markdown", "text", "image", "web", "commit"] as const;
+export type LinkKey = `links.${typeof linkKinds[number]}`;
 export type Settings = {
   app: { font_families: string[] }; terminal: Font; new_tab: Profile; profiles: Preset[]; enabled: boolean; agent_text: boolean; auto_update: boolean;
   agent_settings: boolean;
   agent_replies: boolean;
   codex_questions: boolean;
+  links?: Record<string, string[]>;
+  link_extensions?: Record<string, string[]>;
+  codex_link_paths?: boolean;
   sounds: Record<SoundKind, boolean>;
   sound_volume: number;
   ai: { url: string; entered: boolean } | null; keys: Record<string, string[]>; errors: SettingsWarning[];
 };
 
 export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `new_tab.${keyof Profile}` | "update.auto" |
+  LinkKey | "links.extensions" | "links.codex_paths" |
   `agents.${"messages" | "auto_send" | "early_messages" | "claude_scroll_speed" | "codex_scroll_speed" | "settings" | "replies" | "codex_questions"}` |
   `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout" | "sound_volume" | `sound_${SoundKind}`}`;
-export type SettingValue = string | number | boolean | string[] | null;
+export type SettingValue = string | number | boolean | string[] | string[][] | null;
 // from: the place in the list of the file.
 export type OwnProfile = { from?: number; name: string; command?: string; shell?: string; directory?: string };
 export type Form = {

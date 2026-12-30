@@ -476,7 +476,7 @@ pub fn run() {
         std::env::remove_var("TAVLUK_MESSAGES");
         std::env::remove_var("TAVLUK_REQUESTS");
         std::env::remove_var("TAVLUK_EARLY_MESSAGES");
-        for name in shell::SCROLL_ENV {
+        for name in shell::AGENT_ENV {
             std::env::remove_var(name);
         }
         std::env::remove_var(language::ENV);
@@ -628,6 +628,7 @@ pub fn run() {
             commands::view_image,
             commands::pick_image,
             commands::open_web,
+            commands::open_link,
             commands::open_folder,
             commands::write_notice,
             commands::notify_tab,

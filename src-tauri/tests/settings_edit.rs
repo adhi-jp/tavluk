@@ -268,6 +268,89 @@ fn agent_scroll_speeds_round_trip_as_integers_and_are_not_agent_fields() {
 }
 
 #[test]
+fn an_invalid_extension_list_cannot_be_replaced_from_an_empty_form() {
+    let original = "[links]\nextensions = [['md', 'none'], ['rs', 'bad']]\n";
+    let mut screen = Screen::new(original);
+    assert_eq!(screen.form().invalid, ["links.extensions"]);
+    for value in [json!([["txt", "windows"]]), json!(null)] {
+        let outcome = screen
+            .try_save(json!({"values": {"links.extensions": value}}))
+            .unwrap();
+        assert_eq!(outcome.invalid, ["links.extensions"]);
+        assert_eq!(screen.text(), original);
+    }
+    screen.values(json!({"links.codex_paths": true}));
+    assert!(screen.text().contains("['md', 'none'], ['rs', 'bad']"));
+}
+
+#[test]
+fn link_modes_commands_and_extensions_round_trip_only_through_the_settings_screen() {
+    use tavluk_lib::settings_edit::agent::Field;
+    let mut screen = Screen::new("[links]\nweb = 'windows' # keep\n");
+    let form = screen.form();
+    for (name, default) in [
+        ("html", json!("tavluk")),
+        ("markdown", json!("tavluk")),
+        ("text", json!("tavluk")),
+        ("image", json!("tavluk")),
+        ("web", json!("windows")),
+        ("commit", json!("tavluk")),
+        ("extensions", json!([])),
+        ("codex_paths", json!(false)),
+    ] {
+        let key = format!("links.{name}");
+        assert_eq!(form.defaults[key.as_str()], default);
+        assert_eq!(form.values[key.as_str()], default);
+        assert!(Field::parse(&key).is_err());
+    }
+    let exe = r"C:\Program Files\Reader\reader.EXE";
+    let rows = json!([["ts", exe, "--arg"], ["md", "windows"], ["mp3", "none"]]);
+    let outcome = screen.values(json!({
+        "links.web": [exe],
+        "links.commit": [exe, "--show", "42 43"],
+        "links.extensions": rows,
+        "links.codex_paths": true
+    }));
+    let settings = outcome.saved.unwrap();
+    assert!(settings.codex_link_paths);
+    assert_eq!(settings.links["commit"], [exe, "--show", "42 43"]);
+    assert_eq!(settings.link_extensions["ts"], [exe, "--arg"]);
+    assert_eq!(settings.link_extensions["md"], ["windows"]);
+    let form = screen.form();
+    assert_eq!(form.values["links.web"], json!([exe]));
+    assert_eq!(form.values["links.commit"], json!([exe, "--show", "42 43"]));
+    assert_eq!(form.values["links.extensions"], rows);
+    assert!(screen.text().contains("# keep"));
+
+    let before = screen.text();
+    for (key, value) in [
+        ("links.commit", json!("windows")),
+        ("links.html", json!([])),
+        (
+            "links.extensions",
+            json!([["md", "none"], ["md", "windows"]]),
+        ),
+        ("links.extensions", json!([["md", 1]])),
+        ("links.codex_paths", json!("true")),
+    ] {
+        let outcome = screen.try_save(json!({"values": {(key): value}})).unwrap();
+        assert_eq!(outcome.invalid, [key]);
+        assert!(outcome.saved.is_none());
+        assert_eq!(screen.text(), before);
+    }
+
+    screen.values(json!({"links.extensions": []}));
+    let conflict = screen
+        .send(json!({
+            "values": {"links.extensions": [["rs", "tavluk"]]},
+            "stamps": form.stamps,
+        }))
+        .unwrap();
+    assert_eq!(conflict.changed, ["links.extensions"]);
+    assert!(conflict.saved.is_none());
+}
+
+#[test]
 fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     let mut screen = Screen::new(&template());
     let all = json!({
@@ -278,6 +361,14 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
         "terminal.font_families": ["Consolas"],
         "new_tab.shell": "powershell",
         "new_tab.directory": r"C:\work",
+        "links.html": "windows",
+        "links.markdown": "tavluk",
+        "links.text": "none",
+        "links.image": "windows",
+        "links.web": "none",
+        "links.commit": "tavluk",
+        "links.extensions": [["md", "none"]],
+        "links.codex_paths": true,
         "update.auto": false,
         "agents.messages": "group",
         "agents.auto_send": false,
@@ -311,6 +402,10 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
             "[new_tab]",
             "shell = \"powershell\"\ndirectory = 'C:\\work'\n",
         ),
+        (
+            "[links]",
+            "html = \"windows\"\nmarkdown = \"tavluk\"\ntext = \"none\"\nimage = \"windows\"\nweb = \"none\"\ncommit = \"tavluk\"\nextensions = [[\"md\", \"none\"]]\ncodex_paths = true\n",
+        ),
         ("[update]", "auto = false\n"),
         (
             "[agents]",
@@ -327,7 +422,7 @@ fn all_settings_go_into_the_template_at_once_and_out_of_it_again() {
     let ai = "url = \"https://example.invalid/v1\"\nmodel = \"qwen\"\ntimeout = 30\n";
     assert_eq!(screen.text(), format!("{expected}{section}{ai}"));
     assert_eq!(json!(outcome.form.values), all);
-    assert_eq!(outcome.form.set.len(), 27);
+    assert_eq!(outcome.form.set.len(), 35);
 
     let mut nothing = all;
     nothing

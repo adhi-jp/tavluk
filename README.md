@@ -397,7 +397,7 @@ New shells receive `TERM_PROGRAM=tavluk-kitty` so programs can detect graphics s
 
 ### What you can open
 
-| Kind | Where it opens |
+| Kind | Where it opens by default |
 |---|---|
 | PNG, JPEG, WebP, GIF | The image pane on the right |
 | `http://`, `https://` | The default browser |
@@ -412,11 +412,21 @@ In WSL, when `..` follows a symbolic link, as in `alias/../image.png`, the paren
 
 When a URL runs into the surrounding text, put spaces around it or enclose it in parentheses. In `[Guide](https://example.org/a(b))`, the link includes the `(b)` in the address.
 
+### Choose how links open
+
+Under **Settings** → **Links**, choose an action for HTML, Markdown, other text files, images, web links and Git commits. For example, select **Windows default app** for HTML to open demos in your browser or another associated app. **Tavluk preview** shows the HTML source in the right pane. **Do nothing** still allows copying.
+
+Choose **Add extension** to use a different editor just for `rs`, for example. Use lowercase letters and digits without the dot. Extension rules take priority over file types. A URL such as `https://example.org/a.png` always uses the web rule.
+
+- For **Custom app**, enter the full path to a trusted Windows `.exe` on a local drive. Enter optional arguments one per line without quotes. Tavluk adds the full file path, URL or full commit ID as one final argument. Shell command lines are unsupported.
+- Tavluk asks for confirmation before launching a custom app or opening a document with its Windows default app. External apps can run scripts in HTML. Open only content you trust.
+- **Windows default app** supports web links, the images listed above and files ending in `html`, `htm`, `md`, `mdx`, `markdown`, `txt`, `log`, `json`, `jsonl`, `yaml`, `yml`, `toml` or `css`. Web links cannot open inside Tavluk.
+
 ### Read a repository file
 
 Clear any selection and `Ctrl+click` a path such as `docs/plans/xxx.md` or `src/app.ts`. Tavluk reads from the root of the [trusted repository](#trust-a-repository) for that line. In a full-screen program it uses the tab's current folder to find the repository. You see the working copy, including uncommitted changes and files Git ignores. Click again to read the latest contents.
 
-Use forward slashes and a filename extension. Put spaces or backticks around the path. Paths containing spaces, `..` components or symbolic links are not supported. At the root, Tavluk recognizes Markdown (`.md`, `.mdx`), text (`.txt`), TOML, JSON and YAML filenames such as `README.md`. The preview shows UTF-8 text up to 1 MiB as plain text. It does not run code or load links in the file.
+Use forward slashes and a filename extension. Put spaces or backticks around the path. Paths containing spaces, `..` components or symbolic links are not supported. For files at the root, use `./` as in `./main.rs`. You can omit it for HTML, Markdown, text (`.txt`), TOML, JSON, YAML and files with an extension rule. The preview shows UTF-8 text up to 1 MiB as plain text. It does not run code or load links in the file.
 
 ### Inspect a local commit
 
@@ -448,9 +458,11 @@ You can also open images for a tab whose shell has exited. For a tab that has no
 
 ### When only the link label is visible
 
-In full-screen Codex or Claude Code, clear any text selection and `Ctrl+click` the label. If the agent passes the image path to the terminal, Tavluk opens the image on the right. Otherwise, choose the file from **Recent images** or enter its path.
+Point at the label to see the destination at the bottom of the screen. If the terminal receives only a label, Tavluk cannot tell which file it refers to. In a full-screen agent, `Ctrl+click` on an embedded image with no path opens **Recent images**. Clicking ordinary text leaves the picker closed. You can also use `Ctrl+Shift+O` to choose an image.
 
-When the agent reports its state and handles mouse clicks, Tavluk cannot tell a label with no target from ordinary text. In that case, `Ctrl+click` on either opens the image picker. Click without `Ctrl` to use the agent's own controls. You can always open the picker with `Ctrl+Shift+O`.
+To show file paths alongside labels in Codex, enable **Settings** → **Links** → **Prefer file paths in Codex**, save and start `codex` or `codex resume` in a new tab. Use `Ctrl+click` on the path in parentheses or on a bold label immediately before it on the same line.
+
+This option is off by default. Turning it on disables the built-in Codex workspace for that launch. It works for standalone Codex 0.180.0 in WSL bash or PowerShell (`codex.exe`). It skips aliases and invocations that include a prompt or `-m`, among others. Existing sessions and Codex configuration files stay unchanged.
 
 ### Image pane
 
@@ -800,6 +812,7 @@ The screen writes to the [settings file](#settings-file). What you wrote there b
 
 - `options`, `api_key_env` and `api_key_command` for [the AI that writes the notification text](#let-an-ai-write-the-notification-text) are only in the file.
 - If an item that you changed on the screen was also changed in the file after you opened the screen, nothing is saved at first, and a message names the item. Press **Save** again to replace it with the value on the screen. Profiles are replaced as a whole list. Check the list if someone changed the default shell in the file. That can make a previously skipped profile valid. Close and reopen the settings to load the new list before editing it.
+- If Tavluk cannot read all the extension rules under `[links]`, saving again will leave the list untouched. Choose **Discard extension edits** under **Links** to save other changes. Check the app drives and the `extensions` list in `tavluk.toml`, then reopen Settings.
 - If the file has an error in the format, you can change only the language on the screen until you correct the file.
 - If a number in the file is invalid, the settings screen shows the default. To save that default, type it again. For a drop-down, choose a different value and then select the default again. Press **Save**.
 

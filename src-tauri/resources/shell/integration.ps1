@@ -24,6 +24,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
     function global:PSConsoleHostReadLine {
         $line = & $global:TavlukReadLine @args
         $requests = $env:TAVLUK_REQUESTS -cmatch ',(?:s|q|sr|sq|rq|srq)\z'
+        $linkPaths = $env:TAVLUK_CODEX_PATHS -ceq '1'
         $scroll = $env:TAVLUK_CODEX_SCROLL
         if ($scroll -cnotmatch '\A[235]\z') { $scroll = $null }
         $simpleCodex = {
@@ -241,10 +242,11 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 }
                 $early = $integrations -and $env:TAVLUK_MESSAGES -and !$daemonExcepted -and $env:TAVLUK_EARLY_MESSAGES -ceq '1'
                 $useRequests = $integrations -and $useRequests -and !$daemonExcepted
-                if (($early -or $scroll -or $useRequests) -and $type -eq 'Application' -and $extension -eq '.exe') {
+                if (($early -or $scroll -or $useRequests -or $linkPaths) -and $type -eq 'Application' -and $extension -eq '.exe') {
                     try {
                         if ((& $simpleCodex $ast $command) -and (& $knownCodex $resolved.Path)) {
                             if ($scroll) { $options += " -c tui.mouse_scroll_speed=$scroll.0" }
+                            if ($linkPaths) { $options += ' --disable tui_workspace' }
                             if ($early) {
                                 $options += ' -c ''hooks.PostToolUse=[{matcher=''''^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$'''',hooks=[{type=''''mcp_tool'''',server=''''tavluk'''',tool=''''check_tab_delivery'''',input={session=''''${session_id}'''',turn=''''${turn_id}'''',name=''''${tool_name}''''},timeout=2}]}]'''
                             }
@@ -261,7 +263,7 @@ if (Test-Path Function:PSConsoleHostReadLine) {
         }
 
         # A function named codex would lose "--", split "a,b" and pass no piped input.
-        if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES -or $requests -or $scroll) -and $line -like '*codex*') {
+        if (($env:TAVLUK_AGENT_TEXT -or $env:TAVLUK_MESSAGES -or $requests -or $scroll -or $linkPaths) -and $line -like '*codex*') {
             try { $line = & $editCodex $line } catch {}
         }
         if (-not [string]::IsNullOrWhiteSpace($line)) {

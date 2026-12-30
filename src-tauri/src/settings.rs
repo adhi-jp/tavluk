@@ -18,6 +18,8 @@ use std::{
 };
 use toml::Value;
 
+mod links;
+
 pub(crate) const SOUND_VOLUME_RANGE: std::ops::RangeInclusive<i64> = 0..=100;
 
 const FONTS: [&str; 6] = [
@@ -73,6 +75,9 @@ pub struct Settings {
     pub new_tab: Profile,
     pub profiles: Vec<Preset>,
     pub keys: BTreeMap<String, Vec<String>>,
+    pub links: BTreeMap<String, Vec<String>>,
+    pub link_extensions: BTreeMap<String, Vec<String>>,
+    pub codex_link_paths: bool,
     pub enabled: bool,
     pub agent_text: bool,
     pub sounds: Sounds,
@@ -235,6 +240,9 @@ impl Default for Settings {
             },
             profiles: with_built_in(vec![]),
             keys: BTreeMap::new(),
+            links: links::defaults(),
+            link_extensions: BTreeMap::new(),
+            codex_link_paths: false,
             enabled: true,
             agent_text: true,
             sounds: Sounds::default(),
@@ -283,6 +291,16 @@ fn template_for(locale: Locale) -> String {
 
 [keys]
 # new_tab = "Ctrl+Shift+T"   # {keys}
+
+[links]
+# html = "tavluk"
+# markdown = "tavluk"
+# text = "tavluk"
+# image = "tavluk"
+# web = "windows"
+# commit = "tavluk"
+# extensions = []
+# codex_paths = false
 
 [update]
 # auto = true   # {update}
@@ -563,9 +581,12 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
         }
     };
     let mut result = Settings::default();
-    let terminal = &mut result.terminal;
     for (section, values) in &table {
         if section == "profiles" && values.is_array() {
+            continue;
+        }
+        if section == "links" {
+            links::parse(values, &mut result);
             continue;
         }
         let Some(values) = values.as_table().filter(|_| {
@@ -577,6 +598,7 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
             result.errors.push(Diagnostic::invalid(section));
             continue;
         };
+        let terminal = &mut result.terminal;
         for (name, v) in values {
             let key = format!("{section}.{name}");
             if section == "keys" {
@@ -674,6 +696,12 @@ fn parse_with_previous(text: &str, previous: Option<&Settings>, saving: bool) ->
             |section: &str, key: &str| table.get(section).and_then(|t| t.get(key)).is_none();
         for (section, key, value, prior) in [
             ("update", "auto", &mut result.auto_update, old.auto_update),
+            (
+                "links",
+                "codex_paths",
+                &mut result.codex_link_paths,
+                old.codex_link_paths,
+            ),
             ("agents", "auto_send", &mut result.auto_send, old.auto_send),
             (
                 "agents",

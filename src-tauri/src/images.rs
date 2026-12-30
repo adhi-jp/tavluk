@@ -238,6 +238,23 @@ fn load(file: File, id: String, path: PathBuf) -> io::Result<Image> {
     })
 }
 
+/// Validate the image without installing a preview or a file watcher.
+pub(crate) fn external_path(files: &LocalFiles, path: &Path) -> io::Result<PathBuf> {
+    let file = files.open(path, true, true)?;
+    let stamp = load(file, String::new(), path.to_owned())?.stamp;
+    checked_viewer_path(files, path, stamp)
+}
+
+fn checked_viewer_path(files: &LocalFiles, path: &Path, stamp: Stamp) -> io::Result<PathBuf> {
+    let (file, resolved) = files.checked_open(path, false, true)?;
+    // ShellExecute chooses the application by extension, even for files
+    // that decoded successfully under a different name.
+    if !image_name(&resolved) || stamp != Stamp::read(&file)? {
+        return Err(io::Error::other(Text::CheckImageFile.get()));
+    }
+    Ok(resolved)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Ready,
@@ -325,13 +342,7 @@ impl Images {
             let image = open.get(id).ok_or(io::ErrorKind::NotFound)?;
             (image.path.clone(), image.stamp)
         };
-        let (file, resolved) = self.0.files.checked_open(&path, false, true)?;
-        // ShellExecute chooses the application by extension, even for files
-        // that decoded successfully under a different name.
-        if !image_name(&resolved) || stamp != Stamp::read(&file)? {
-            return Err(io::Error::other(Text::CheckImageFile.get()));
-        }
-        Ok(resolved)
+        checked_viewer_path(&self.0.files, &path, stamp)
     }
 
     pub fn response(&self, id: &str) -> Response<Vec<u8>> {
@@ -689,18 +700,23 @@ mod tests {
             local_drive: |letter| letter == 'C',
             ..LocalFiles::new(vec![])
         };
-        let images = Images::new(files, |_| {});
+        let images = Images::new(files.clone(), |_| {});
         for name in [STRINGS.get("image_name"), STRINGS.get("command_name")] {
             let path = base.join(name);
             image::DynamicImage::new_rgb8(1, 1)
                 .save_with_format(&path, ImageFormat::Png)
                 .unwrap();
+            assert_eq!(
+                external_path(&files, &path).is_ok(),
+                name == STRINGS.get("image_name")
+            );
             let image = images.open(&path).unwrap();
             assert_eq!(
                 images.viewer_path(&image.id).is_ok(),
                 name == STRINGS.get("image_name")
             );
-            fs::write(path, []).unwrap();
+            fs::write(&path, []).unwrap();
+            assert!(external_path(&files, &path).is_err());
             assert!(images.viewer_path(&image.id).is_err());
             images.clear();
             assert!(images.viewer_path(&image.id).is_err());

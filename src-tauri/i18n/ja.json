@@ -83,6 +83,9 @@
     "layout_save_failed": "配置を保存できません。空き容量と書き込み権限を確認してください。({error})"
   },
   "links": {
+    "LinkCommand": "リンクを開くアプリのパスと引数を確認してください。ローカルの .exe を指定します。",
+    "LinkRepository": "リポジトリの信頼設定とリンク先を確認してください。",
+    "LinkDefault": "この種類のファイルは Windows の既定のアプリで開けません。",
     "OpenDefaultApp": "開けません。Windows の既定のアプリを確認してください。",
     "OpenRetry": "開けません。もう一度試してください。",
     "WebLink": "HTTP または HTTPS のリンクを指定してください。"

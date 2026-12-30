@@ -539,10 +539,11 @@ impl Sessions {
     ) -> Result<Option<String>, String> {
         let distro = bind_distribution(&mut profile, crate::shell::default_distribution);
         let (shell, mut launch) = profile.launch(&self.resources, key.id)?;
-        launch.agent_scroll(
+        launch.agent_options(
             shell,
             settings.claude_scroll_speed,
             settings.codex_scroll_speed,
+            settings.codex_link_paths,
             std::env::var_os(crate::shell::CLAUDE_SCROLL_SPEED),
         );
         self.register(

@@ -30,7 +30,7 @@ mod text;
 
 /// All that the page may change besides `keys.<action>` and the profiles.
 /// `api_key_command` starts a program: it must never come from the page.
-const KEYS: [&str; 27] = [
+const KEYS: [&str; 35] = [
     "app.font_families",
     "terminal.scrollback",
     "terminal.font_size",
@@ -38,6 +38,14 @@ const KEYS: [&str; 27] = [
     "terminal.font_families",
     "new_tab.shell",
     "new_tab.directory",
+    "links.html",
+    "links.markdown",
+    "links.text",
+    "links.image",
+    "links.web",
+    "links.commit",
+    "links.extensions",
+    "links.codex_paths",
     "update.auto",
     "agents.messages",
     "agents.auto_send",
@@ -237,6 +245,16 @@ fn stamp(table: &Table, group: &str) -> String {
 fn values(settings: &Settings, table: &Table) -> BTreeMap<&'static str, Json> {
     let ai = |name: &str| lookup(table, &format!("notifications.ai.{name}"));
     let terminal = &settings.terminal;
+    let link = |kind: &str| match settings.links[kind].as_slice() {
+        [mode] if matches!(mode.as_str(), "none" | "windows" | "tavluk") => json!(mode),
+        args => json!(args),
+    };
+    // Keep the order in the file for the form. Only show a validated list.
+    let extensions = if settings.link_extensions.is_empty() {
+        json!([])
+    } else {
+        json!(lookup(table, "links.extensions"))
+    };
     KEYS.into_iter()
         .zip([
             json!(settings.app.font_families),
@@ -246,6 +264,14 @@ fn values(settings: &Settings, table: &Table) -> BTreeMap<&'static str, Json> {
             json!(terminal.font_families),
             json!(settings.new_tab.shell),
             json!(settings.new_tab.directory),
+            link("html"),
+            link("markdown"),
+            link("text"),
+            link("image"),
+            link("web"),
+            link("commit"),
+            extensions,
+            json!(settings.codex_link_paths),
             json!(settings.auto_update),
             json!(match settings.messages {
                 Setting::Off => "off",
@@ -384,6 +410,10 @@ fn written(key: &str, value: &Json) -> Option<Value> {
     ) {
         let n = value.as_i64()?;
         return settings::agent_scroll_speed(n).map(|_| Value::Integer(n));
+    }
+    if key == "links.extensions" {
+        let rows: Vec<Vec<String>> = serde_json::from_value(value.clone()).ok()?;
+        return Some(Value::Array(rows.into_iter().map(Value::from).collect()));
     }
     if key == "notifications.sound_volume" {
         let n = value.as_i64()?;
@@ -546,7 +576,11 @@ fn check(
     for key in KEYS {
         let diagnostic = Diagnostic::invalid(key);
         let sent = change.values.contains_key(key);
-        if (sent || !old.errors.contains(&diagnostic)) && remove(diagnostic) {
+        // The form hides invalid extension rows. Never replace the unseen list.
+        if key == "links.extensions" && sent && !old.link_extensions_valid() {
+            remove(diagnostic);
+            wrong.push(key.into());
+        } else if (sent || !old.errors.contains(&diagnostic)) && remove(diagnostic) {
             wrong.push(key.into());
         }
     }

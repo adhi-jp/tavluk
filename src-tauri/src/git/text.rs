@@ -1,6 +1,6 @@
 use super::{CommitReport as Error, Environment, Service, local::Local, run, wsl};
 use serde::Serialize;
-use std::{io::Read, time::Instant};
+use std::{fs::File, io::Read, path::PathBuf, time::Instant};
 
 const MAX_TEXT: u64 = 1024 * 1024;
 
@@ -25,10 +25,18 @@ fn relative(name: &str) -> bool {
         })
 }
 
+struct WorktreeFile {
+    root: String,
+    path: PathBuf,
+    file: File,
+    len: u64,
+    _held: Option<File>,
+}
+
 impl Service {
-    /// Read the working copy, including files Git ignores. The page may veto
+    /// Check the working copy, including files Git ignores. The page may veto
     /// the discovered root, but cannot supply a different one.
-    pub fn repository_file(
+    fn worktree_file(
         &self,
         env: &Environment,
         dir: &str,
@@ -36,15 +44,15 @@ impl Service {
         known_root: Option<&str>,
         name: &str,
         deadline: Instant,
-    ) -> FileReport {
+    ) -> Result<WorktreeFile, FileReport> {
         if !relative(name) {
-            return FileReport::Unavailable;
+            return Err(FileReport::Unavailable);
         }
         let (local, root, _held) =
             match Local::worktree(self, env, dir, hostname, known_root, deadline) {
                 Ok(worktree) => worktree,
-                Err(Error::Untrusted) => return FileReport::Untrusted,
-                Err(_) => return FileReport::Unavailable,
+                Err(Error::Untrusted) => return Err(FileReport::Untrusted),
+                Err(_) => return Err(FileReport::Unavailable),
             };
         let full = format!("{}/{name}", root.trim_end_matches(['/', '\\']));
         let parent = if name.contains('/') {
@@ -53,7 +61,7 @@ impl Service {
             &root
         };
         let Ok(path) = local.path(&full) else {
-            return FileReport::Unavailable;
+            return Err(FileReport::Unavailable);
         };
         // Check the whole path without following links before looking for a
         // nested repository. Its trust decision is independent of this one.
@@ -65,32 +73,76 @@ impl Service {
                 .as_ref()
                 != Some(&root)
         {
-            return FileReport::Unavailable;
+            return Err(FileReport::Unavailable);
         }
         if let Environment::Wsl(distro) = env {
             // Opening a Linux FIFO for reading can block before metadata is available.
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                return FileReport::Unavailable;
+                return Err(FileReport::Unavailable);
             };
             let mut check = wsl(distro, "/", left);
             check.args(["/usr/bin/test", "-f", &full]);
             if !run(&mut check, deadline).is_ok_and(|out| !out.timed_out && out.status.success()) {
-                return FileReport::Unavailable;
+                return Err(FileReport::Unavailable);
             }
         }
         if self.folders.decision(env, &root) != Some(true) {
-            return FileReport::Untrusted;
+            return Err(FileReport::Untrusted);
         }
-        let Ok(file) = self.files.open(&path, true, false) else {
-            return FileReport::Unavailable;
+        let Ok((file, path)) = self.files.checked_open(&path, true, false) else {
+            return Err(FileReport::Unavailable);
         };
         let Ok(meta) = file.metadata() else {
-            return FileReport::Unavailable;
+            return Err(FileReport::Unavailable);
         };
         if !meta.is_file() {
-            return FileReport::Unavailable;
+            return Err(FileReport::Unavailable);
         }
-        if meta.len() > MAX_TEXT {
+        Ok(WorktreeFile {
+            root,
+            path,
+            file,
+            len: meta.len(),
+            _held,
+        })
+    }
+
+    pub fn repository_path(
+        &self,
+        env: &Environment,
+        dir: &str,
+        hostname: Option<&str>,
+        known_root: Option<&str>,
+        name: &str,
+        deadline: Instant,
+    ) -> Result<PathBuf, FileReport> {
+        let file = self.worktree_file(env, dir, hostname, known_root, name, deadline)?;
+        if self.folders.decision(env, &file.root) != Some(true) {
+            return Err(FileReport::Untrusted);
+        }
+        Ok(file.path)
+    }
+
+    pub fn repository_file(
+        &self,
+        env: &Environment,
+        dir: &str,
+        hostname: Option<&str>,
+        known_root: Option<&str>,
+        name: &str,
+        deadline: Instant,
+    ) -> FileReport {
+        let WorktreeFile {
+            root,
+            file,
+            len,
+            _held,
+            ..
+        } = match self.worktree_file(env, dir, hostname, known_root, name, deadline) {
+            Ok(file) => file,
+            Err(report) => return report,
+        };
+        if len > MAX_TEXT {
             return FileReport::TooLarge;
         }
         let mut bytes = Vec::new();

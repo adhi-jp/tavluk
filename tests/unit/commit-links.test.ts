@@ -239,3 +239,20 @@ test("a repository path opens only on a deliberate Ctrl+click on the same text",
     expect(open).toHaveBeenCalledExactlyOnceWith([path], 1, false, "text");
   } finally { close(); }
 });
+
+test.each(["a.png", "https://example.org"])("drag and blur also cancel external links: %s", async text => {
+  const { write, open, hover, emit, close } = boundCommitLinks();
+  try {
+    await write(text);
+    hover();
+    for (const cancel of ["mousemove", "blur"]) {
+      expect(emit("mousedown")).toBe(false);
+      emit(cancel, { clientX: 30 });
+      emit("mouseup");
+    }
+    expect(open).not.toHaveBeenCalled();
+    emit("mousedown");
+    emit("mouseup");
+    expect(open).toHaveBeenCalledOnce();
+  } finally { close(); }
+});

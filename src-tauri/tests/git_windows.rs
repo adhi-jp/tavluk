@@ -1158,6 +1158,12 @@ fn preview_reads_the_exact_object_and_its_first_parent_without_repository_comman
             .commit(&env, folder, None, known, hash, Instant::now() + LIMIT)
     };
     let query = |hash: &str| read(root, None, hash);
+    let id = |hash: &str| {
+        service
+            .service
+            .commit_id(&env, root, None, None, hash, Instant::now() + LIMIT)
+    };
+    assert!(matches!(id(&short), Err(CommitReport::Untrusted)));
     assert!(matches!(query("abcd^"), CommitReport::Invalid));
     assert!(matches!(query(&first), CommitReport::Untrusted));
     service.trust(&env, root, true);
@@ -1217,6 +1223,7 @@ fn preview_reads_the_exact_object_and_its_first_parent_without_repository_comman
     let duplicate = loose(&format!("{short}{}", "0".repeat(40 - short.len())));
     fs::copy(loose(&blob), &duplicate).unwrap();
     assert!(matches!(query(&short), CommitReport::Ambiguous));
+    assert!(matches!(id(&short), Err(CommitReport::Ambiguous)));
     fs::rename(duplicate, base.join("0")).unwrap();
     assert_eq!(inspected(query(&short)).id, first);
 
@@ -1230,6 +1237,7 @@ fn preview_reads_the_exact_object_and_its_first_parent_without_repository_comman
     assert_eq!(inspected(query(&first)).id, first);
     fs::rename(loose(&blob), base.join("1")).unwrap();
     assert!(matches!(query(&first), CommitReport::Unavailable));
+    assert_eq!(id(&short).unwrap(), first);
     assert!(!loose(&blob).exists());
     assert!(!dir.join("fetch.called").exists());
     fs::write(objects.join("info/alternates"), b"../x\n").unwrap();
@@ -1323,9 +1331,19 @@ fn repository_file_uses_the_trusted_worktree_and_reads_only_bounded_text() {
         git.service
             .repository_file(&env, dir, None, known, name, Instant::now() + LIMIT)
     };
+    let external = |name, known| {
+        git.service
+            .repository_path(&env, dir, None, known, name, Instant::now() + LIMIT)
+    };
     let name = "docs/plans/a.md";
     assert!(matches!(read(name, None), Untrusted));
+    assert!(matches!(external(name, None), Err(Untrusted)));
     git.trust(&env, &root, true);
+    assert_eq!(
+        external(name, Some(&root)).unwrap(),
+        Path::new(&root).join(name)
+    );
+    assert!(matches!(external(name, Some(dir)), Err(Unavailable)));
     assert!(matches!(read(name, Some(&root)), File { text, .. } if text == "abc"));
     fs::write(path.join("README.md"), "123").unwrap();
     assert!(matches!(read("README.md", None), File { text, .. } if text == "123"));
@@ -1341,11 +1359,13 @@ fn repository_file_uses_the_trusted_worktree_and_reads_only_bounded_text() {
         "docs/plans",
     ] {
         assert!(matches!(read(bad, None), Unavailable), "{bad}");
+        assert!(matches!(external(bad, None), Err(Unavailable)), "{bad}");
     }
     fs::write(&file, vec![b'a'; 1024 * 1024]).unwrap();
     assert!(matches!(read(name, None), File { text, .. } if text.len() == 1024 * 1024));
     fs::write(&file, vec![b'a'; 1024 * 1024 + 1]).unwrap();
     assert!(matches!(read(name, None), TooLarge));
+    assert!(external(name, None).is_ok());
     for bytes in [b"\x00", b"\xff"] {
         fs::write(&file, bytes).unwrap();
         assert!(matches!(read(name, None), Unsupported));
@@ -1353,6 +1373,7 @@ fn repository_file_uses_the_trusted_worktree_and_reads_only_bounded_text() {
     fs::write(&file, "xyz").unwrap();
     git_output(&docs.join("plans"), &["init", "-b", "main"]);
     assert!(matches!(read(name, None), Unavailable));
+    assert!(matches!(external(name, None), Err(Unavailable)));
 }
 
 #[test]
@@ -1370,6 +1391,18 @@ fn wsl_repository_file_rejects_links_and_pipes() {
         git.service
             .repository_file(&env, &temp.path, host, None, name, Instant::now() + LIMIT)
     };
+    let external = |name, host| {
+        git.service
+            .repository_path(&env, &temp.path, host, None, name, Instant::now() + LIMIT)
+    };
+    assert!(external("docs/a.md", None).unwrap().is_absolute());
+    for (name, host) in [
+        ("docs/a.md", Some("another-host.invalid")),
+        ("docs/b.md", None),
+        ("docs/c.md", None),
+    ] {
+        assert!(matches!(external(name, host), Err(Unavailable)));
+    }
     assert!(matches!(read("docs/a.md", None), File { text, .. } if text == "abc\n"));
     assert!(matches!(
         read("docs/a.md", Some("another-host.invalid")),

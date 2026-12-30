@@ -2,10 +2,10 @@ import { agents } from "../../src-tauri/i18n/fixed.json";
 import { ipc } from "./ipc";
 import { displayText, isLocalizedText, type DisplayText, type LanguagePreference, type Messages } from "./language";
 import { actions, allowedKey, createKeymap, defaultKeys, keyName, readKey, type Action } from "./keys";
-import { maxSoundVolume, soundKinds, type Change, type Form, type InstalledFont, type OwnProfile, type SettingKey, type SettingValue } from "./settings";
+import { linkKinds, maxSoundVolume, soundKinds, type Change, type Form, type InstalledFont, type OwnProfile, type SettingKey, type SettingValue } from "./settings";
 import type { Workspace } from "./workspace.svelte";
 
-export const sections = ["general", "terminal", "newTab", "profiles", "notifications", "agents", "keys"] as const;
+export const sections = ["general", "terminal", "newTab", "profiles", "notifications", "agents", "links", "keys"] as const;
 export type Section = typeof sections[number];
 
 const settingKeys: SettingKey[] = [
@@ -13,7 +13,7 @@ const settingKeys: SettingKey[] = [
   "new_tab.shell", "new_tab.directory", "notifications.enabled", "notifications.agent_text",
   "notifications.ai.url", "notifications.ai.model", "notifications.ai.timeout", "agents.messages", "agents.auto_send", "agents.early_messages",
   "agents.claude_scroll_speed", "agents.codex_scroll_speed", "agents.settings", "agents.replies", "agents.codex_questions",
-  "update.auto",
+  "update.auto", "links.codex_paths", "links.extensions", ...linkKinds.map(kind => `links.${kind}` as const),
   "notifications.sound_volume",
   ...soundKinds.map(kind => `notifications.sound_${kind}` as const),
 ];
@@ -82,6 +82,20 @@ function written(row: Row): OwnProfile {
     ...row.source && { from: row.source.from },
     name: value("name") ?? "", command: value("command"), shell: value("shell"), directory: value("directory"),
   };
+}
+
+export const maxExtensions = 256;
+
+// A category uses a string for a built-in action. Each extension row
+// stores the same action as a single item after the extension.
+export function extensionAction([, ...items]: string[]) {
+  const [mode] = items;
+  return items.length === 1 && (mode === "windows" || mode === "none" || mode === "tavluk") ? mode : items;
+}
+
+function commandProblem([program, ...args]: string[], words: Messages) {
+  if (!program || !/^[a-z]:[\\/][^:*?"<>|\p{Cc}]+\.exe$/iu.test(program)) return words.linkProgramError;
+  if (args.length >= 64 || new TextEncoder().encode([program, ...args].join("")).length > 8192) return words.linkCommandLimit;
 }
 
 export class SettingsForm {
@@ -159,6 +173,22 @@ export class SettingsForm {
   set(key: SettingKey, value: SettingValue) {
     this.edits = { ...this.edits, [key]: value };
     this.clear(settingKeys.filter(other => group(other) === group(key)));
+    if (key === "links.extensions") this.clear(Object.keys(this.wrong).filter(name => name.startsWith("links.extensions.")));
+  }
+
+  get extensions() { return this.value("links.extensions") as string[][]; }
+
+  discardExtensions() {
+    const { "links.extensions": _, ...others } = this.edits;
+    this.edits = others;
+    this.clear(Object.keys(this.wrong).filter(key => key === "links.extensions" || key.startsWith("links.extensions.")));
+  }
+
+  setExtension(index: number, row?: string[]) {
+    const rows = [...this.extensions];
+    if (row) rows[index] = row;
+    else rows.splice(index, 1);
+    this.set("links.extensions", rows);
   }
 
   addFont(key: FontKey) {
@@ -419,6 +449,28 @@ export class SettingsForm {
   private findProblems() {
     const wrong: Record<string, string> = {};
     for (const key of numbers) if (this.wrongNumber(key)) wrong[key] = this.problemOf(key);
+    const { words } = this.ws;
+    for (const kind of linkKinds) {
+      const key = `links.${kind}` as const;
+      if (!this.changed(key)) continue;
+      const action = this.value(key) as string | string[];
+      const problem = Array.isArray(action) && commandProblem(action, words);
+      if (problem) wrong[key] = problem;
+    }
+    if (this.changed("links.extensions")) {
+      if (this.form?.invalid.includes("links.extensions")) wrong["links.extensions"] = words.linkExtensionUnreadable;
+      const seen = new Set<string>();
+      this.extensions.forEach((row, index) => {
+        const name = row[0]!;
+        const id = `links.extensions.${index}`;
+        if (!/^[a-z0-9]+$/.test(name)) wrong[id] = words.linkExtensionError;
+        else if (seen.has(name)) wrong[id] = words.linkExtensionDuplicate;
+        seen.add(name);
+        const action = extensionAction(row);
+        const problem = Array.isArray(action) && commandProblem(action, words);
+        if (problem) wrong[id + ".action"] = problem;
+      });
+    }
     for (const row of this.profiles) if (!row.name.trim()) wrong[`profiles.${row.id}.name`] = this.ws.words.enterName;
     return wrong;
   }

@@ -106,7 +106,7 @@ fn metadata(root: &str, id: &str, data: &[u8]) -> Result<Commit, CommitReport> {
     })
 }
 
-fn inspect(mut reader: Reader<'_>, token: &str) -> Result<Commit, CommitReport> {
+fn resolve_id(reader: &mut Reader<'_>, token: &str) -> Result<String, CommitReport> {
     let width = reader.configure()?;
     if token.len() > width {
         return Err(CommitReport::Invalid);
@@ -123,6 +123,13 @@ fn inspect(mut reader: Reader<'_>, token: &str) -> Result<Commit, CommitReport> 
         b"blob\n" | b"tree\n" | b"tag\n" => return Err(CommitReport::NotCommit),
         _ => return Err(CommitReport::Failed),
     }
+    reader.trusted()?;
+    Ok(id.to_owned())
+}
+
+fn inspect(mut reader: Reader<'_>, token: &str) -> Result<Commit, CommitReport> {
+    let id = resolve_id(&mut reader, token)?;
+    let id = id.as_str();
     let bytes = reader.git(&[
         "show",
         "--no-patch",
@@ -167,6 +174,24 @@ fn inspect(mut reader: Reader<'_>, token: &str) -> Result<Commit, CommitReport> 
 }
 
 impl Service {
+    /// An external viewer needs only the verified ID, even if a parent or
+    /// blob needed to build a full preview isn't available locally.
+    pub fn commit_id(
+        &self,
+        env: &Environment,
+        directory: &str,
+        hostname: Option<&str>,
+        known_root: Option<&str>,
+        token: &str,
+        deadline: Instant,
+    ) -> Result<String, CommitReport> {
+        if !valid_token(token) {
+            return Err(CommitReport::Invalid);
+        }
+        let mut reader = Reader::open(self, env, directory, hostname, known_root, deadline)?;
+        resolve_id(&mut reader, token)
+    }
+
     /// Inspect a commit only in the worktree that encloses this reported directory.
     /// A cached root may veto the lookup but cannot redirect it.
     pub fn commit(

@@ -67,6 +67,16 @@ set -eu
 codex
 exit 0
 INPUT
+export TAVLUK_CODEX_PATHS=1
+run <<'INPUT'
+set -eu
+. "$TAVLUK_TEST_INIT"
+codex
+codex exec
+codex --enable tui_workspace
+exit
+INPUT
+unset TAVLUK_CODEX_PATHS
 export TAVLUK_CODEX_SCROLL=3
 run <<'INPUT'
 set -eu

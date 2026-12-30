@@ -734,3 +734,130 @@ test("a default that another action has now is shown as taken and is no double",
   await t.form.save();
   expect(t.sent().values).toEqual({ "keys.rename": ["F2", "Ctrl+Shift+T"] });
 });
+
+const editor = "C:\\Program Files\\Editor\\editor.exe";
+
+test.each(["en", "ja"] as const)("link choices and Codex workspace warning in %s", async locale => {
+  const { form, ws } = await open();
+  ws.language = { locale, preference: locale };
+  form.section = "links";
+  const preview = () => render(SettingsFields, { props: { form, ws } }).body;
+  const body = preview();
+  expect(form.value("links.codex_paths")).toBe(false);
+  expect(body).toContain(ws.words.settingNames["links.codex_paths"]);
+  expect(body).toContain(ws.words.codexPathsNote);
+  expect(body).toContain(ws.words.linkAddExtension);
+  for (const kind of ["html", "markdown", "text", "image", "web", "commit"] as const) {
+    const key = `links.${kind}` as const;
+    expect(form.value(key)).toBe(kind === "web" ? "windows" : "tavluk");
+    expect(body).toContain(ws.words.settingNames[key]);
+    const options = body.split(`id="${key}"`)[1]!.split("</select>")[0]!;
+    expect(options.includes(ws.words.linkActions.tavluk)).toBe(kind !== "web");
+    expect(options.includes(ws.words.linkActions.windows)).toBe(kind !== "commit");
+    expect(options).toContain(ws.words.linkActions.none);
+    expect(options).toContain(ws.words.linkActions.command);
+  }
+  expect(body).not.toContain("<textarea");
+  form.setExtension(0, ["ts", editor, "--flag", "a b"]);
+  const custom = preview();
+  expect(custom).toContain(editor);
+  expect(custom).toContain("--flag\na b");
+  expect(custom).toContain(ws.words.linkCommandNote);
+  form.setExtension(0);
+  expect(form.unsaved).toBe(false);
+});
+
+test.each(["en", "ja"] as const)("an unreadable extension list stays protected in %s", async locale => {
+  const { form, ws } = await open(settingsForm({ invalid: ["links.extensions"] }));
+  ws.language = { locale, preference: locale };
+  form.section = "links";
+  const body = render(SettingsFields, { props: { form, ws } }).body;
+  expect(body).toContain("tavluk.toml");
+  expect(body).not.toContain(ws.words.linkAddExtension);
+  expect(body).toContain(ws.words.settingNames["links.codex_paths"]);
+});
+
+test("link edits keep arguments separate and save only changed categories and extension rules", async () => {
+  const t = await open(settingsForm({ values: { "links.extensions": [["txt", "none"]] } }));
+  const command = [editor, "--arg", "a b", "--arg"];
+  t.form.set("links.web", "none");
+  t.form.set("links.image", "windows");
+  t.form.set("links.commit", command);
+  t.form.set("links.codex_paths", true);
+  t.form.setExtension(1, ["md", "windows"]);
+  t.form.setExtension(2, ["ts", ...command]);
+  t.form.setExtension(0);
+  t.answer();
+  await t.form.save();
+  expect(t.sent()).toEqual({ values: {
+    "links.web": "none", "links.image": "windows", "links.commit": command, "links.codex_paths": true,
+    "links.extensions": [["md", "windows"], ["ts", ...command]],
+  }, stamps: t.stamps });
+});
+
+test("extension errors identify the specific rows and prevent saving", async () => {
+  const { form, ws, save } = await open();
+  for (const name of ["", ".ts", "TS", "t s", "é"]) {
+    form.setExtension(0, [name, "windows"]);
+    await form.save();
+    expect(form.wrong["links.extensions.0"]).toBe(ws.words.linkExtensionError);
+  }
+  form.setExtension(0, ["md", "windows"]);
+  form.setExtension(1, ["md", "editor.exe"]);
+  await form.save();
+  expect(form.section).toBe("links");
+  expect(form.wrong["links.extensions.1"]).toBe(ws.words.linkExtensionDuplicate);
+  expect(form.wrong["links.extensions.1.action"]).toBe(ws.words.linkProgramError);
+  expect(save).not.toHaveBeenCalled();
+  form.setExtension(1, ["ts", editor]);
+  expect(form.wrong).toEqual({});
+});
+
+test("custom apps need an absolute local executable and bounded arguments", async () => {
+  const { form, ws, save } = await open();
+  for (const path of ["", "editor.exe", "C:editor.exe", "\\\\server\\share\\editor.exe", "C:\\edit.bat"]) {
+    form.set("links.text", [path]);
+    await form.save();
+    expect(form.wrong["links.text"]).toBe(ws.words.linkProgramError);
+  }
+  for (const args of [Array(64).fill("-x"), ["é".repeat(4100)]]) {
+    form.set("links.text", [editor, ...args]);
+    await form.save();
+    expect(form.wrong["links.text"]).toBe(ws.words.linkCommandLimit);
+  }
+  expect(save).not.toHaveBeenCalled();
+});
+
+test("an extension conflict keeps the draft and adopts the new settings for other links", async () => {
+  const key = "links.extensions";
+  const t = await open(settingsForm({ stamps: { [key]: "1" } }));
+  t.form.setExtension(0, ["md", "none"]);
+  const stamps = { [key]: "2" };
+  const form = settingsForm({ stamps, values: { [key]: [["txt", "windows"]], "links.web": "none" } });
+  t.answer({ form, saved: undefined, changed: [key] });
+  await t.form.save();
+  expect(t.form.message).toBe(t.ws.words.settingsChanged([t.ws.words.settingNames[key]]));
+  expect(t.form.value("links.web")).toBe("none");
+  t.answer();
+  await t.form.save();
+  expect(t.sent()).toEqual({ stamps, values: { [key]: [["md", "none"]] } });
+});
+
+test("an unreadable list after a conflict lets the user discard only the extension draft", async () => {
+  const key = "links.extensions";
+  const t = await open();
+  t.form.section = "links";
+  t.form.setExtension(0, ["md", "none"]);
+  t.form.set("links.codex_paths", true);
+  const form = settingsForm({ invalid: [key] });
+  t.answer({ form, saved: undefined, changed: [key] });
+  await t.form.save();
+  expect(t.form.extensions).toEqual([["md", "none"]]);
+  const preview = () => render(SettingsFields, { props: { form: t.form, ws: t.ws } }).body;
+  expect(preview()).toContain(t.ws.words.linkDiscardExtensions);
+  t.form.discardExtensions();
+  expect(preview()).not.toContain(t.ws.words.linkDiscardExtensions);
+  t.answer();
+  await t.form.save();
+  expect(t.sent().values).toEqual({ "links.codex_paths": true });
+});

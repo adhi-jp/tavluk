@@ -92,6 +92,12 @@ $env:TAVLUK_TEST_VERSION = $null
 Test-TavlukNativeArgs (Test-TavlukEarlyLine 'codex' 1 $true) $true @()
 
 $env:TAVLUK_MESSAGES = $null
+$env:TAVLUK_CODEX_PATHS = '1'
+if ((Test-TavlukEarlyLine 'codex' 1 $false) -cne 'codex --disable tui_workspace') { throw $labels.user }
+foreach ($line in 'codex exec','codex --enable tui_workspace') {
+    if ((Test-TavlukEarlyLine $line 0 $false) -cne $line) { throw $line }
+}
+$env:TAVLUK_CODEX_PATHS = $null
 foreach ($speed in '2','3','5') {
     $env:TAVLUK_CODEX_SCROLL = $speed
     $typed = 'codex resume --last -s read-only'

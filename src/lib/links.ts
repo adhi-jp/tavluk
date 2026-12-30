@@ -1,4 +1,5 @@
 import type { IBufferRange, ILinkHandler, ILinkProvider, Terminal } from "@xterm/xterm";
+import type { Settings } from "./settings";
 import boundaries from "./locales/link-boundaries.json";
 import { ipc } from "./ipc";
 import { keyName, type Keymap } from "./keys";
@@ -47,6 +48,22 @@ export function classifyTarget(text: string): Target {
 }
 
 export type RepositoryLink = "commit" | "text";
+
+type Extensions = Settings["link_extensions"];
+
+export function linkAction(settings: Settings, text: string, preview?: RepositoryLink) {
+  if (!preview && repositoryTarget(text, settings.link_extensions)) preview = "text";
+  const path = /^file:/i.test(text) ? text.split(/[?#]/, 1)[0]! : text;
+  const extension = /\.([a-z0-9]+)(?::\d+(?::\d+)?)?$/i.exec(path)?.[1]?.toLowerCase() ?? "";
+  const kind = preview === "commit" ? "commit" : classifyTarget(text) === "web" ? "web"
+    : preview !== "text" ? "image"
+    : /^html?$/.test(extension) ? "html"
+    : /^(md|mdx|markdown)$/.test(extension) ? "markdown" : "text";
+  const overrides = settings.link_extensions;
+  const override = kind !== "web" && kind !== "commit" && overrides && Object.hasOwn(overrides, extension)
+    ? overrides[extension] : undefined;
+  return { kind, preview, extension, rule: override ?? settings.links?.[kind] ?? [kind === "web" ? "windows" : "tavluk"] };
+}
 
 export type TextLink = {
   start: number;
@@ -183,7 +200,7 @@ const repositoryPath = /(?<![^\s(\[{"'\x60<「『（【、。：])(?:[\p{L}\p{M}
 
 // Text offsets are UTF-16, end exclusive. Match complete URLs before looking
 // for extensions so that a URL containing an image yields just one link.
-export function findLinks(text: string): TextLink[] {
+export function findLinks(text: string, extensions?: Extensions): TextLink[] {
   if (text.length > maxLength) return [];
   const links: TextLink[] = [];
   let offset = 0;
@@ -228,9 +245,10 @@ export function findLinks(text: string): TextLink[] {
     let quoted = quotes.next().value;
     for (const match of segment.matchAll(repositoryPath)) {
       const path = match[0];
-      if (!path.includes("/") && !/\.(?:md|mdx|txt|toml|json|ya?ml)$/i.test(path)) continue;
+      if (!path.includes("/") && !(extensions && Object.hasOwn(extensions, path.slice(path.lastIndexOf(".") + 1).toLowerCase())) &&
+          !/\.(?:html?|md|mdx|markdown|txt|toml|json|ya?ml)$/i.test(path)) continue;
       if (/\.(?:png|jpe?g|webp|gif)$/i.test(path) ||
-          path.split("/").some(part => part.endsWith(".") || part.toLowerCase() === ".git")) continue;
+          path.replace(/^\.\//, "").split("/").some(part => part.endsWith(".") || part.toLowerCase() === ".git")) continue;
       // Never split a quoted path at a space and open only part of it.
       while (quoted && quoted.index + quoted[0].length <= match.index) quoted = quotes.next().value;
       if (quoted && quoted.index < match.index &&
@@ -260,6 +278,13 @@ export function findLinks(text: string): TextLink[] {
   }
   pathsUntil(text.length);
   return links;
+}
+
+// OSC 8 provides a destination separately. Only accept a whole file path.
+export function repositoryTarget(text: string, extensions?: Extensions) {
+  if (classifyTarget(text) !== "relative") return false;
+  const link = findLinks(text, extensions)[0];
+  return link?.kind === "text" && link.text === text;
 }
 
 export function isCommitToken(token: string) {
@@ -340,12 +365,13 @@ const dragThreshold = 4;
 export function bindLinks(terminal: Terminal, show: (target: string, hint?: LinkHint) => void,
                           open: (candidates: string[], row: number, osc: boolean, preview?: RepositoryLink) => void,
                           report: (error: unknown) => void, keymap: () => Keymap,
-                          images?: { available(): boolean; at(x: number, y: number): boolean; choose(): void }) {
+                          images?: { available(): boolean; at(x: number, y: number): boolean; choose(): void },
+                          extensions?: () => Extensions) {
   type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange; preview?: RepositoryLink };
   type Hover = Hit & { viewportY: number; bufferType: Terminal["buffer"]["active"]["type"] };
   let hovered: Hover | undefined;
   type Press = { x: number; y: number; canceled: boolean };
-  let pressed: { hit: Hover; guard?: Press } | { hit?: undefined; guard: Press; label: string } | undefined;
+  let pressed: { hit: Hover; guard: Press } | { hit?: undefined; guard: Press; graphic: string } | undefined;
   // The key for copying keeps copying selected text, except a part of an OSC 8 link:
   // only there do the selected cells and the target certainly belong together.
   const copiesTarget = ({ osc, range }: Hit) => {
@@ -379,7 +405,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   const handler: ILinkHandler = {
     allowNonHttpProtocols: true,
     activate() {},
-    hover(_, text, range) { hover({ candidates: [text], row: range.start.y, osc: true, range }); },
+    hover(_, text, range) { hover({ candidates: [text], row: range.start.y, osc: true, range, preview: repositoryTarget(text, extensions?.()) ? "text" : undefined }); },
     leave,
   };
   terminal.options.linkHandler = handler;
@@ -387,7 +413,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     hover({ candidates, range, kind }) {
       hover({ candidates, row: range.start.y, osc: false, range, preview: kind === "commit" || kind === "text" ? kind : undefined });
     },
-    leave,
+    leave, extensions,
   }));
 
   // Mouse-tracking programs may open the link themselves on mouse down.
@@ -401,34 +427,33 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     return !event.shiftKey && !event.altKey && !event.metaKey && !terminal.hasSelection();
   }
   // xterm replaces the hover on a repaint, even when the target stays put.
-  function samePreview(start: Hover, hit: Hover) {
-    return start.preview === hit.preview && start.candidates[0] === hit.candidates[0] &&
+  function sameTarget(start: Hover, hit: Hover) {
+    return start.preview === hit.preview && start.osc === hit.osc && start.candidates[0] === hit.candidates[0] &&
       currentScreen(start) && currentScreen(hit) && sameRange(start.range, hit.range);
   }
   function canPreview(hit: Hover, event: MouseEvent) {
     return plainClick(event) &&
       currentScreen(hit) &&
-      linksOnLine(terminal, hit.row).some(link =>
-        link.kind === hit.preview && link.text === hit.candidates[0] && sameRange(link.range, hit.range));
+      (hit.osc || linksOnLine(terminal, hit.row, extensions?.()).some(link =>
+        link.kind === hit.preview && link.text === hit.candidates[0] && sameRange(link.range, hit.range)));
   }
-  // A full-screen agent can keep the destination to itself. Text at the
-  // pointer can start the picker, but never supplies a guessed file name.
-  function labelAt(event: MouseEvent) {
+  // A styled label without a destination is not evidence of an image.
+  function graphicAt(event: MouseEvent) {
     const buffer = terminal.buffer.active;
     if (!images?.available() || buffer.type !== "alternate" || terminal.modes.mouseTrackingMode === "none" ||
         !plainClick(event)) return;
     const rect = element?.querySelector(".xterm-screen")?.getBoundingClientRect();
     if (!rect?.width || !rect.height) return;
-    let x = Math.floor((event.clientX - rect.left) * terminal.cols / rect.width);
+    const x = Math.floor((event.clientX - rect.left) * terminal.cols / rect.width);
     const y = Math.floor((event.clientY - rect.top) * terminal.rows / rect.height);
     if (x < 0 || y < 0 || x >= terminal.cols || y >= terminal.rows) return;
     const row = buffer.viewportY + y;
     // A graphic covers cells that can be empty in the text buffer.
-    if (images.at(x, row)) return `${x},${y}`;
-    const line = buffer.getLine(row);
-    if (x && line?.getCell(x)?.getWidth() === 0) x--;
-    const text = line?.getCell(x)?.getChars().trim();
-    if (text) return `${x},${y}:${text}`;
+    if (!images.at(x, row)) return;
+    // Hover can be absent during a repaint. Don't intercept a link underneath.
+    if (linksOnLine(terminal, row + 1, extensions?.()).some(({ range: { start, end } }) =>
+      (start.y < row + 1 || start.x <= x + 1) && (end.y > row + 1 || end.x >= x + 1))) return;
+    return `${x},${y}`;
   }
   function dragged({ x, y }: Press, event: MouseEvent) {
     return Math.abs(event.clientX - x) >= dragThreshold || Math.abs(event.clientY - y) >= dragThreshold;
@@ -438,11 +463,11 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     const hit = hovered;
     if (event.button || !event.ctrlKey || (hit?.preview && !canPreview(hit, event))) return;
     const guard = { x: event.clientX, y: event.clientY, canceled: false };
-    if (hit) pressed = { hit, guard: hit.preview ? guard : undefined };
+    if (hit) pressed = { hit, guard };
     else {
-      const label = labelAt(event);
-      if (!label) return;
-      pressed = { label, guard };
+      const graphic = graphicAt(event);
+      if (!graphic) return;
+      pressed = { graphic, guard };
     }
     event.stopImmediatePropagation();
     event.preventDefault();
@@ -455,7 +480,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     else if (dragged(guard, event)) guard.canceled = true;
   };
   const blur = () => {
-    if (pressed?.guard) pressed.guard.canceled = true;
+    if (pressed) pressed.guard.canceled = true;
   };
   const up = (event: MouseEvent) => {
     if (!pressed || event.button) return;
@@ -464,16 +489,16 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     // The terminal did not get the down, so keep the up even after cancellation.
     event.stopImmediatePropagation();
     const { hit: start, guard } = press;
-    if (!event.ctrlKey || (guard && (guard.canceled || dragged(guard, event)))) return;
+    if (!event.ctrlKey || guard.canceled || dragged(guard, event)) return;
     const hit = hovered;
     if (!start) {
-      if (!hit && labelAt(event) === press.label) images?.choose();
+      if (!hit && graphicAt(event) === press.graphic) images?.choose();
       return;
     }
     if (!hit) return;
     if (hit.preview) {
-      if (samePreview(start, hit) && canPreview(hit, event)) open(hit.candidates, hit.row, false, hit.preview);
-    } else if (!start.preview && start.row === hit.row && start.osc === hit.osc &&
+      if (sameTarget(start, hit) && canPreview(hit, event)) open(hit.candidates, hit.row, hit.osc, hit.preview);
+    } else if (!start.preview && sameTarget(start, hit) &&
         start.candidates.length === hit.candidates.length &&
         start.candidates.every((value, i) => value === hit.candidates[i])) {
       open(hit.candidates, hit.row, hit.osc);
@@ -488,7 +513,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     if (event.repeat) return;
     void ipc.copy(hit.candidates[0]!).then(() => {
       if (!hovered || !copiesTarget(hovered)) return;
-      if (hit.preview ? samePreview(hit, hovered) : hovered === hit) describe(hovered, true);
+      if (hit.preview ? sameTarget(hit, hovered) : hovered === hit) describe(hovered, true);
     }, report);
   };
   element?.addEventListener("keydown", key, true);
@@ -507,7 +532,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   };
 }
 
-export function cellLinks(rows: readonly Cell[][], firstRow: number): CellLink[] {
+export function cellLinks(rows: readonly Cell[][], firstRow: number, extensions?: Extensions): CellLink[] {
   let text = "";
   const positions: { x: number; y: number; width: number }[] = [];
   for (const [index, row] of rows.entries()) {
@@ -521,7 +546,7 @@ export function cellLinks(rows: readonly Cell[][], firstRow: number): CellLink[]
       x += width;
     }
   }
-  const links = findLinks(text);
+  const links = findLinks(text, extensions);
   return [...links, ...findCommitLinks(text, links)].sort((a, b) => a.start - b.start).map(link => {
     const start = positions[link.start]!;
     const end = positions[link.end - 1]!;
@@ -532,7 +557,7 @@ export function cellLinks(rows: readonly Cell[][], firstRow: number): CellLink[]
   });
 }
 
-export function linksOnLine(terminal: Terminal, line: number): CellLink[] {
+export function linksOnLine(terminal: Terminal, line: number, extensions?: Extensions): CellLink[] {
   const buffer = terminal.buffer.active;
   let first = line - 1;
   while (first > 0 && buffer.getLine(first)?.isWrapped) {
@@ -555,18 +580,45 @@ export function linksOnLine(terminal: Terminal, line: number): CellLink[] {
     }
     rows.push(cells);
   }
-  return cellLinks(rows, first + 1).filter(({ range }) =>
+  const links = cellLinks(rows, first + 1, extensions);
+  // With its workspace disabled Codex prints a bold label, then " (path)".
+  // Only replace a filename link when it is the entire bold label.
+  if (buffer.type === "alternate") {
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i]!;
+      if (link.kind !== "text") continue;
+      const { start, end } = link.range;
+      if (start.y !== end.y) continue;
+      const row = buffer.getLine(start.y - 1)!;
+      const left = start.x - 1;
+      if (left < 3 || row.getCell(left - 1)?.getChars() !== "(" || row.getCell(end.x)?.getChars() !== ")" ||
+          row.getCell(left - 2)?.getChars().trim()) continue;
+      let x = left - 2;
+      while (x > 0 && row.getCell(x - 1)?.isBold()) x--;
+      if (x === left - 2) continue;
+      const previous = links[i - 1];
+      if (previous && previous.range.end.y === start.y && previous.range.end.x > x) {
+        if (previous.kind !== "text" || previous.range.start.y !== start.y ||
+            previous.range.start.x !== x + 1 || previous.range.end.x !== left - 2) continue;
+        links.splice(i - 1, 1);
+        i--;
+      }
+      start.x = x + 1;
+    }
+  }
+  return links.filter(({ range }) =>
     range.start.y <= line && line <= range.end.y
   );
 }
 
 export function linkProvider(terminal: Terminal, handlers: {
+  extensions?(): Extensions;
   hover?(link: CellLink, event: MouseEvent): void;
   leave?(): void;
 }): ILinkProvider {
   return {
     provideLinks(line, callback) {
-      callback(linksOnLine(terminal, line).map(link => ({
+      callback(linksOnLine(terminal, line, handlers.extensions?.()).map(link => ({
         range: link.range,
         text: link.text,
         activate() {},

@@ -1,3 +1,6 @@
+mod links;
+pub(crate) use links::{Launch, link_extension, link_program_allowed, link_rule};
+
 use crate::language::Text;
 use std::{ffi::OsStr, path::Path};
 use windows::{
@@ -35,7 +38,7 @@ fn run(verb: PCWSTR, target: &OsStr) -> Result<(), String> {
     }
 }
 
-fn web_url(text: &str) -> Option<tauri::Url> {
+pub(crate) fn web_url(text: &str) -> Option<tauri::Url> {
     if text.len() > 16384
         || text.contains(['\\', '"'])
         || text.chars().any(|c| c.is_control() || c.is_whitespace())

@@ -9,10 +9,10 @@ import { blocked, isPrompt, isQuestion, noticeLimit, tidy, untitled } from "./no
 import type { Entry } from "./model";
 import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
-import { bindLinks, type LinkHint, type RepositoryLink } from "./links";
+import { bindLinks, linkAction, type LinkHint, type RepositoryLink } from "./links";
 import { messages, type DisplayText, type Locale } from "./language";
 import type { Profiling } from "./profiling.svelte";
-import type { Font } from "./settings";
+import type { Font, Settings } from "./settings";
 import { createKeymap, type Keymap } from "./keys";
 
 const standardKeys = createKeymap({});
@@ -41,6 +41,7 @@ function canPair(message: Pick<Notification, "heading" | "text">, status: Status
 
 export interface Actions {
   readonly profiling?: Profiling;
+  readonly settings?: Settings;
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean, preview?: RepositoryLink): void;
   chooseImage(): void;
   focused: boolean;
@@ -72,7 +73,18 @@ export class Tab implements Receiver {
   private linkHint = $state<LinkHint>();
   targetHint = $derived.by(() => {
     const hint = this.linkHint && this.words[this.linkHint];
-    return typeof hint === "function" ? hint(this.keymap.keys.copy[0]) : hint ?? "";
+    if (typeof hint !== "function") return hint ?? "";
+    const settings = this.actions?.settings;
+    if (settings && this.target) {
+      const preview = this.linkHint?.startsWith("commit") ? "commit" : this.linkHint?.startsWith("file") ? "text" : undefined;
+      const { rule, kind } = linkAction(settings, this.target, preview);
+      if (rule[0] === "none") return this.words.linkDisabled;
+      if (rule[0] !== "tavluk" && !(kind === "web" && rule[0] === "windows") &&
+          !this.linkHint?.endsWith("SelectionHint")) {
+        return rule[0] === "windows" ? this.words.linkSystemHint : this.words.linkAppHint;
+      }
+    }
+    return hint(this.keymap.keys.copy[0]);
   });
   private unbindLinks?: () => void;
   running = $state<boolean>();
@@ -173,7 +185,7 @@ export class Tab implements Receiver {
         !!this.actions?.looking(this.key.id),
       at: (x, y) => !!screen.images.extractTileAtBufferCell(x, y),
       choose: () => this.actions?.chooseImage(),
-    });
+    }, () => this.actions?.settings?.link_extensions);
     if (this.modes) screen.terminal.write(this.modes);
     const { cols, rows } = screen.terminal;
     if (!this.restored) {

@@ -8,6 +8,7 @@
   import Icon from "./Icon.svelte";
   import SettingsFonts from "./SettingsFonts.svelte";
   import SettingsKeys from "./SettingsKeys.svelte";
+  import SettingsLinks from "./SettingsLinks.svelte";
   import SettingsProfiles from "./SettingsProfiles.svelte";
   import ShellOptions from "./ShellOptions.svelte";
 
@@ -191,6 +192,9 @@
       {@render toggle("agents.settings", words.agentSettingsNote)}
       {@render toggle("agents.replies", words.agentRepliesNote)}
       {@render toggle("agents.codex_questions", words.codexQuestionsNote)}
+    {:else if form.section === "links"}
+      {@render toggle("links.codex_paths", words.codexPathsNote)}
+      <SettingsLinks {form} {words}/>
     {:else}
       <SettingsKeys {form} {words}/>
     {/if}

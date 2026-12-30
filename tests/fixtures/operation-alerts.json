@@ -2,7 +2,7 @@
   "detail": "ERROR_IO — 原因 {detail}",
   "name": "入力した名前 {name}",
   "en": {
-    "refusedLink": "This link cannot be opened. Use a local image or an HTTP or HTTPS link.",
+    "refusedLink": "This link cannot be opened. Use a repository path, a local image or an HTTP or HTTPS link.",
     "folderUnknown": "The current folder of this tab is not known. Check the folder to open.",
     "pickFileFailed": "Could not choose a file. Enter its path.",
     "terminalCommunicationFailed": "Could not communicate with the terminal. Check the connection.",
@@ -14,7 +14,7 @@
     "aiEmpty": "Could not generate notification text. Showing the original. The AI response was empty. Check the model."
   },
   "ja": {
-    "refusedLink": "このリンクは開けません。ローカルの画像か HTTP・HTTPS のリンクを指定してください。",
+    "refusedLink": "このリンクは開けません。リポジトリ内の相対パス、ローカルの画像、HTTP・HTTPS のリンクを指定してください。",
     "folderUnknown": "このタブの現在のフォルダーを確認できません。開くフォルダーを確かめてください。",
     "pickFileFailed": "選択できません。パスを入力してください。",
     "terminalCommunicationFailed": "端末との通信に失敗しました。接続を確認してください。",

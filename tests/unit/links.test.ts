@@ -69,7 +69,7 @@ function bound(written: Record<string, string[]> = {}) {
     dispose, close() { dispose(); terminal.dispose(); } };
 }
 
-test("a full-screen agent's label without a destination opens the picker only on a deliberate click", async () => {
+test("only a graphic, never a styled label, opens the full-screen image picker", async () => {
   const { available, choose, at, terminal, send, open, close, select, hover } = bound();
   const write = (text: string) => new Promise<void>(done => terminal.write(text, done));
   const label = fixture.candidates.multilingualPath.slice(0, 2);
@@ -91,7 +91,6 @@ test("a full-screen agent's label without a destination opens the picker only on
     expect(at).toHaveBeenLastCalledWith(5, 0);
     expect(choose).toHaveBeenCalledOnce();
     choose.mockClear();
-    at.mockReturnValue(false);
     select([0, 0], [2, 0]);
     expect(send("mousedown")).toBe(true);
     select();
@@ -100,21 +99,20 @@ test("a full-screen agent's label without a destination opens the picker only on
     expect(send("mousedown")).toBe(false);
     send("mouseup", false);
     expect(send("mousedown")).toBe(false);
-    await write("\rX");
+    at.mockReturnValue(false);
     send("mouseup");
+    await write("\r\x1b[1;4m" + label);
+    // Even the second cell of a wide underlined character is just text.
+    expect(send("mousedown")).toBe(true);
+    expect(send("mouseup")).toBe(true);
     expect(choose).not.toHaveBeenCalled();
-    await write("\r" + label);
-    // The pointer is on the second cell of the first wide character.
-    expect(send("mousedown")).toBe(false);
-    send("mouseup");
-    expect(choose).toHaveBeenCalledOnce();
     expect(open).not.toHaveBeenCalled();
     const uri = fixture.osc.wslUriWithJapaneseName;
     hover(uri);
     expect(send("mousedown")).toBe(false);
     send("mouseup");
     expect(open).toHaveBeenCalledExactlyOnceWith([uri], 5, true);
-    expect(choose).toHaveBeenCalledOnce();
+    expect(choose).not.toHaveBeenCalled();
   } finally { close(); }
 });
 
@@ -705,4 +703,63 @@ test("repository text links keep the path separate from images, URLs and punctua
   expect(cellLinks([cells.slice(0, 10), cells.slice(10)], 2)).toMatchObject([{
     kind: "text", text: path, range: { start: { x: 1, y: 2 }, end: { x: 7, y: 3 } },
   }]);
+});
+
+test("Codex can print a bold label followed by a relative destination", async () => {
+  const { terminal, provider, open, send, show, close } = bound();
+  const path = "./docs/demo/example.html";
+  const label = fixture.candidates.multilingualPath.slice(0, 2);
+  try {
+    const line = "\x1b[?1049h\x1b[?1003h\x1b[1m" + label + "\x1b[22m (" + path + ")";
+    await new Promise<void>(done => terminal.write(line, done));
+    const links = await new Promise<ILink[] | undefined>(done => provider.provideLinks(1, done));
+    expect(links?.[0]?.range.start).toEqual({ x: 1, y: 1 });
+    links![0]!.hover!(mouse("mousemove"), path);
+    expect(show).toHaveBeenLastCalledWith(path, "fileLinkHint");
+    send("mousedown");
+    send("mouseup");
+    expect(open).toHaveBeenCalledExactlyOnceWith([path], 1, false, "text");
+    expect(findLinks("[" + label + "](" + path + ")")[0]?.text).toBe(path);
+    for (const wrong of ["./../docs/a.md", "a/./b.md", "./.git/x.md", "././a.md"]) {
+      expect(findLinks(wrong)).toEqual([]);
+    }
+  } finally { close(); }
+});
+
+test("a bold filename labels the path in parentheses, but a plain filename stays separate", async () => {
+  const { terminal, provider, open, send, press, copy, close } = bound();
+  try {
+    const path = "docs/README.md";
+    const write = (text: string) => new Promise<void>(done => terminal.write(text, done));
+    const links = () => new Promise<ILink[] | undefined>(done => provider.provideLinks(1, done));
+    await write("\x1b[?1049hREADME.md (" + path + ")");
+    expect((await links())?.map(link => link.text)).toEqual(["README.md", path]);
+    await write("\r\x1b[1mREADME.md\x1b[22m (" + path + ")");
+    const result = await links();
+    expect(result?.map(link => link.text)).toEqual([path]);
+    expect(result![0]!.range.start.x).toBe(1);
+    result![0]!.hover!(mouse("mousemove"), path);
+    press();
+    expect(copy).toHaveBeenCalledWith(path);
+    send("mousedown");
+    send("mouseup");
+    expect(open).toHaveBeenCalledExactlyOnceWith([path], 1, false, "text");
+  } finally { close(); }
+});
+
+test("a link over a graphic does not become an image picker while hover is missing", async () => {
+  const { terminal, send, at, available, choose, close } = bound();
+  try {
+    at.mockReturnValue(true);
+    available.mockReturnValue(true);
+    await new Promise<void>(done => terminal.write("\x1b[?1049h\x1b[?1003hdocs/demo.html", done));
+    send("mousedown");
+    send("mouseup");
+    expect(choose).not.toHaveBeenCalled();
+  } finally { close(); }
+});
+
+test("configured extensions also recognize files directly at the root", () => {
+  expect(findLinks("sample.rs")).toEqual([]);
+  expect(findLinks("sample.RS", { rs: ["tavluk"] })).toMatchObject([{ text: "sample.RS", kind: "text" }]);
 });

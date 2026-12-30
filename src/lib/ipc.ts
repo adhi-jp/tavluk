@@ -83,6 +83,8 @@ export const ipc = {
   closeImage: (id: string) => invoke<void>("close_image", { id }),
   viewImage: (id: string) => invoke<void>("view_image", { id }),
   pickImage: () => invoke<string | null>("pick_image"),
+  openLink: (location: Location, kind: string, candidates: string[], expected: string[]) =>
+    invoke<void>("open_link", { location, kind, candidates, expected }),
   openWeb: (url: string) => invoke<void>("open_web", { url }),
   openFolder: (location: Location) => invoke<void>("open_folder", { location }),
   acknowledgeClose: (id: number) => invoke<boolean>("acknowledge_close", { id }),

@@ -83,6 +83,9 @@
     "layout_save_failed": "Could not save the layout. Check free space and write permissions. ({error})"
   },
   "links": {
+    "LinkCommand": "Check the link app path and arguments. Choose a local .exe file.",
+    "LinkRepository": "Check repository trust and the link target.",
+    "LinkDefault": "This file type cannot be opened with the Windows default app.",
     "OpenDefaultApp": "Could not open this item. Check your default apps in Windows.",
     "OpenRetry": "Could not open this item. Try again.",
     "WebLink": "Enter an HTTP or HTTPS link."

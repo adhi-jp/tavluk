@@ -9,7 +9,7 @@ import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { NoticeSound } from "./notice-sound";
 import { isQuestion, tidy } from "./notice-text";
 import { Profiling, stage } from "./profiling.svelte";
-import { classifyTarget, isCommitToken, type RepositoryLink } from "./links";
+import { classifyTarget, isCommitToken, linkAction, type RepositoryLink } from "./links";
 import { Previews } from "./preview.svelte";
 import { Search } from "./search.svelte";
 import { Sessions, type Actions, type Notification, type Tab } from "./sessions.svelte";
@@ -206,20 +206,47 @@ export class Workspace implements Actions {
   }
 
   follow(tab: Tab, location: Location, candidates: string[], osc: boolean, preview?: RepositoryLink) {
-    if (this.active?.id !== tab.key.id) return;
-    const target = candidates[0]!;
-    if (preview && !osc) {
-      const expectedRoot = location.root ?? tab.git.commitLocation(location).root;
-      void this.openDetail(tab, { ...location, root: expectedRoot }, target, preview);
+    const target = candidates[0];
+    if (!target || this.quitting || this.confirm || this.active?.id !== tab.key.id) return;
+    const type = classifyTarget(target);
+    if (type === "refused" || (osc && type === "relative" && /^[a-z][a-z0-9+.-]*:/i.test(target))) {
+      this.reportOperation({ key: "refusedLink" });
       return;
     }
-    const kind = classifyTarget(target);
-    if (kind === "web") {
-      void ipc.openWeb(target).catch(this.report);
-    } else if (kind === "refused" || (osc && kind === "relative" && /^[a-z][a-z0-9+.-]*:/i.test(target))) {
+    const action = linkAction(this.settings, target, osc ? undefined : preview);
+    const { kind, rule } = action;
+    preview = action.preview;
+    if (osc && kind === "image" && !/^(png|jpe?g|gif|webp)$/.test(action.extension)) {
       this.reportOperation({ key: "refusedLink" });
+      return;
+    }
+    if (rule[0] === "none") return;
+    if (preview) location = { ...location, root: location.root ?? tab.git.commitLocation(location).root };
+    if (rule[0] === "tavluk") {
+      if (preview) void this.openDetail(tab, location, target, preview);
+      else if (kind === "image") void this.openImage(location, candidates).catch(this.report);
+    } else if (kind === "web" && rule[0] === "windows") {
+      void ipc.openWeb(target).catch(this.report);
     } else {
-      void this.openImage(location, candidates).catch(this.report);
+      const expected = [...rule];
+      const args = preview === "text" ? [target.replace(/^\.\//, "")] : [...candidates];
+      const revision = tab.git.contextRevision;
+      const directory = tab.git.directory;
+      const open = () => {
+        const current = linkAction(this.settings, target, preview).rule;
+        if (this.quitting || this.stopped || this.active?.id !== tab.key.id || this.sessions.get(tab.key.id) !== tab ||
+            tab.git.contextRevision !== revision || tab.git.directory !== directory ||
+            expected.length !== current.length || expected.some((value, i) => current[i] !== value)) return;
+        void ipc.openLink(location, kind, args, expected).catch(this.report);
+      };
+      if (kind === "image" && rule[0] === "windows") open();
+      else {
+        const system = rule[0] === "windows";
+        this.confirm = {
+          ...this.confirmation(words => system ? words.confirmLinkDefault : words.confirmLinkCommand, words => words.open, open),
+          detail: [...(system ? [] : expected), ...candidates].join("\n"),
+        };
+      }
     }
   }
 
@@ -247,7 +274,7 @@ export class Workspace implements Actions {
     let result: DetailRequest;
     if (request.kind === "text") {
       let report: FileReport;
-      try { report = request.exited ? { kind: "unavailable" } : await ipc.repositoryFile(location, token); }
+      try { report = request.exited ? { kind: "unavailable" } : await ipc.repositoryFile(location, token.replace(/^\.\//, "")); }
       catch { report = { kind: "unavailable" }; }
       result = { ...request, report };
     } else {

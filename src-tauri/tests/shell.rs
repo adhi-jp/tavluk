@@ -630,7 +630,18 @@ fn wsl_scroll_speed_respects_profiles_and_an_eligible_codex_call() {
         combined.matches("<-c><tui.mouse_scroll_speed=3.0>").count(),
         1
     );
-    assert_eq!(calls.collect::<Vec<_>>(), ["<start>"; 3]);
+    assert_eq!(
+        calls.collect::<Vec<_>>(),
+        [
+            "<start>",
+            "<start>",
+            "probe",
+            "<start><--disable><tui_workspace>",
+            "<start><exec>",
+            "<start><--enable><tui_workspace>",
+            "<start>"
+        ]
+    );
 }
 
 fn compile_codex_fixture(dir: &Path) {
