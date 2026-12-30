@@ -1389,16 +1389,24 @@ impl Requests {
     }
 }
 
+fn is_request_helper(image: &Path) -> bool {
+    // current_exe can retain the spelling used to launch Tavluk. Query both
+    // images the same way so we can still require an exact sibling path.
+    let Some(app) = crate::holders::image(std::process::id()) else {
+        return false;
+    };
+    image == app.with_file_name("tavluk-agent.exe")
+}
+
 impl Service {
     // The same listener accepts two disjoint namespaces. A message token never
     // grants access to the human-review path, even from the same process.
     pub(super) fn review_pipe(&self, mut pipe: File, r: &Value, started: Instant) {
         let Some(pid) = client(&pipe) else { return };
-        let Ok(mut path) = std::env::current_exe() else {
-            return;
-        };
-        path.set_file_name("tavluk-agent.exe");
-        if crate::holders::image(pid).as_deref() != Some(&path) {
+        if !crate::holders::image(pid)
+            .as_deref()
+            .is_some_and(is_request_helper)
+        {
             return;
         }
         let Some(token) = r["token"].as_str() else {
@@ -1675,6 +1683,39 @@ mod tests {
         id: 8,
         generation: 23,
     };
+
+    #[test]
+    fn request_helper_matches_the_install_directory_case() {
+        const CHILD: &str = "TAVLUK_TEST_LAUNCH_CASE";
+        if std::env::var_os(CHILD).is_some() {
+            let app = crate::holders::image(std::process::id()).unwrap();
+            let sibling = app.with_file_name("tavluk-agent.exe");
+            assert!(is_request_helper(&sibling));
+            assert!(!is_request_helper(&app));
+            assert!(!is_request_helper(
+                &app.with_file_name("other").join("tavluk-agent.exe")
+            ));
+            return;
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("tavluk");
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::copy(std::env::current_exe().unwrap(), bin.join("tavluk.exe")).unwrap();
+        let output = std::process::Command::new(dir.path().join("Tavluk").join("tavluk.exe"))
+            .args([
+                "--exact",
+                "messages::requests::tests::request_helper_matches_the_install_directory_case",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
+    }
 
     fn ambiguous_events(requests: &Arc<Requests>) -> mpsc::Receiver<Key> {
         let weak = Arc::downgrade(requests);
