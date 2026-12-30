@@ -234,7 +234,8 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                 $options = ''
                 $noDaemon = !$daemonExcepted -and ($env:TAVLUK_AGENT_TEXT -or ($integrations -and $env:TAVLUK_MESSAGES))
                 if ($noDaemon) { $options += ' --no-daemon' }
-                if ($env:TAVLUK_AGENT_TEXT) { $options += ' -c tui.notification_method=osc9' }
+                # A question can arrive while Codex keeps working, without a state change.
+                if ($env:TAVLUK_AGENT_TEXT) { $options += ' -c tui.notification_method=osc9 -c tui.notification_condition=always' }
                 if ($integrations -and $env:TAVLUK_MESSAGES) {
                     $options += ' -c "mcp_servers.tavluk={command=''tavluk-agent.exe'',args=[''mcp'',''codex''],env_vars=[''TAVLUK_MESSAGES'',''TAVLUK_LANGUAGE'',''CODEX_HOME'',''CODEX_SQLITE_HOME''],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}"'
                 }

@@ -499,9 +499,9 @@ Codex の標準通知は 1 行で、返答は 200 文字、質問は 30 文字�
 Tavluk は、エージェントの設定ファイルや `CLAUDE.md`、`AGENTS.md` を変更しません。代わりに、タブの中だけで次のことをします。
 
 - **Claude Code:** 環境変数 `CLAUDE_CODE_PLUGIN_DIRS` で、Tavluk に付属するプラグインを読み込ませます。返答が終わるたびに、最後の返答を Tavluk に渡すだけのものです。`claude -p` の返答は渡しません。Claude Code 2.1.280 以降が必要です。
-- **Codex:** `codex` と入力して起動すると、`-c tui.notification_method=osc9` を付け加えます。自分で作った `codex` の別名や関数があれば、何もしません。
+- **Codex:** そのタブを操作中でも質問が届くように、`codex` と入力して起動するときに `-c tui.notification_method=osc9` と `-c tui.notification_condition=always` を付け加えます。自分で作った `codex` の別名や関数があれば、何もしません。
 
-Tavluk は通常、このオプションや有効なエージェント機能のオプションと一緒に `--no-daemon` を付け、Codex をタブごとの環境で動かします。例外は[Codex を起動するとき](#codex-を起動するとき)を参照してください。
+Tavluk は通常、これらのオプションや有効なエージェント機能のオプションと一緒に `--no-daemon` を付け、Codex をタブごとの環境で動かします。例外は[Codex を起動するとき](#codex-を起動するとき)を参照してください。
 
 ### 通知文を AI に書かせる
 

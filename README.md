@@ -499,9 +499,9 @@ To leave the content out, clear **Include the content of answers and questions**
 Tavluk does not change `CLAUDE.md`, `AGENTS.md` or the configuration files of the agents. Instead, it does the following, only inside its tabs.
 
 - **Claude Code:** The environment variable `CLAUDE_CODE_PLUGIN_DIRS` makes it load a plugin that comes with Tavluk. The plugin only passes the last answer to Tavluk each time an answer ends. It does not pass the answers of `claude -p`. Claude Code 2.1.280 or later is required.
-- **Codex:** When you start it by typing `codex`, Tavluk adds `-c tui.notification_method=osc9`. If you have your own alias or function named `codex`, Tavluk does nothing.
+- **Codex:** When you type `codex`, Tavluk adds `-c tui.notification_method=osc9` and `-c tui.notification_condition=always` so questions can reach you even while you are working in that tab. If you have your own alias or function named `codex`, Tavluk does nothing.
 
-Tavluk normally adds `--no-daemon` with this option or the options for enabled agent features so Codex uses the tab's own environment. See [Starting Codex](#starting-codex) for exceptions.
+Tavluk normally adds `--no-daemon` with these options or the options for enabled agent features so Codex uses the tab's own environment. See [Starting Codex](#starting-codex) for exceptions.
 
 ### Let an AI write the notification text
 
@@ -947,7 +947,7 @@ Sessions are not saved. To continue a conversation, reopen the tab and use the r
 | The WSL shell is not bash. The folder stays at **Last known** and does not change, and the startup command is not run. A confirmation appears every time you close the tab | Enter commands by hand, and open images by their absolute path |
 | `tavluk-notify.exe` is not found when the WSL shell is not bash, or when you started `wsl` inside a PowerShell tab | Run it as `"$TAVLUK_BIN/tavluk-notify.exe"` |
 | The completion notification of Claude Code does not show the content of the answer | Update Claude Code to 2.1.280 or later. If you set `CLAUDE_CODE_PLUGIN_DIRS` in `.bashrc` or a similar file, keep the original value and add to it (`export CLAUDE_CODE_PLUGIN_DIRS="$CLAUDE_CODE_PLUGIN_DIRS:<your folder>"`) |
-| The notification of Codex does not show the content of the answer | Start it by typing `codex` in a PowerShell or bash tab. Codex started from a script or from a WSL shell other than bash does not get the option |
+| The notification of Codex does not show the content of the answer | Start it by typing `codex` in a PowerShell or bash tab. Codex started from a script or from a WSL shell other than bash does not get these options |
 | **Could not generate notification text** appears | Read the reason that follows it, and check **Endpoint**, **Model** and **Key** under **Notifications** in the settings, and whether the AI on your own computer is running. If the text was not ready in time, increase **Seconds to wait** |
 | The other agent for a tab message is not found. Even if an agent is running, other tabs cannot see it unless it has loaded the tool for tab messages | In a tab that you opened after turning the setting on, start the agent by typing `claude` or `codex`. With `group`, put the tabs in the same group. Codex started from a script or from a WSL shell other than bash cannot use tab messages |
 | When the hooks of Claude Code are disabled (`disableAllHooks`), it does not start automatically when a tab message arrives. A confirmation may also appear when it uses the tool for tab messages | Enable the hooks, or open the tab and enter `Check the Tavluk tab messages` |

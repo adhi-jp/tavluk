@@ -315,7 +315,8 @@ fn typed(page: &mut Page, line: &str, expected: &[&str]) {
     }
 }
 
-const TEXT: &str = "[--no-daemon][-c][tui.notification_method=osc9]";
+const TEXT: &str =
+    "[--no-daemon][-c][tui.notification_method=osc9][-c][tui.notification_condition=always]";
 
 fn codex_arguments(page: &mut Page, bash: bool, options: &str) {
     typed(
@@ -664,7 +665,7 @@ fn powershell_codex(shell: Shell) {
         "TAVLUK_TEST_ERROR".into(),
         STRINGS.get("readline_error").into(),
     ));
-    let mut page = Page::start_sized(shell, launch, (400, 30));
+    let mut page = Page::start_sized(shell, launch, (512, 30));
     page.until("TEST>");
     typed(
         &mut page,
@@ -683,7 +684,10 @@ fn powershell_codex(shell: Shell) {
     typed(
         &mut page,
         r#"$x = 'host'; codex "--remote=$x""#,
-        &["ARGS[-c][tui.notification_method=osc9][--remote=host]!"],
+        &[&format!(
+            "ARGS{}[--remote=host]!",
+            TEXT.strip_prefix("[--no-daemon]").unwrap()
+        )],
     );
     typed(&mut page, "Remove-Item Env:TAVLUK_AGENT_TEXT", &[]);
     typed(
@@ -876,7 +880,7 @@ exit 37
         .find(|(k, _)| k == "TAVLUK_INIT")
         .unwrap()
         .1 = init.into_os_string();
-    let mut page = Page::start_sized(Shell::Wsl, launch, (320, 30));
+    let mut page = Page::start_sized(Shell::Wsl, launch, (512, 30));
     page.until("TEST>");
     if let Some(expected) = expected {
         typed(&mut page, STRINGS.get("codex_greeting"), &[expected]);

@@ -443,6 +443,29 @@ test.each(completionRoutes)(
   },
 );
 
+test("focused Codex alerts once for a question while working and stays quiet on completion", async () => {
+  const from = tab();
+  ws.focused = true;
+  ws.settings.sounds.question = ws.settings.sounds.done = ws.settings.sounds.message = true;
+  const play = vi.spyOn(NoticeSound.prototype, "play");
+  from.event({ state: "working" });
+  from.event(events.question);
+  await vi.advanceTimersByTimeAsync(300);
+  expect(from.state).toBe("working");
+  expect(ws.notices.cards.map(card => card.kind)).toEqual(["question"]);
+
+  from.event({ notice: { text: samples.completion } });
+  from.event({ state: "done" });
+  await vi.advanceTimersByTimeAsync(300);
+  expect(ws.notices.list).toMatchObject([
+    { status: "done", unread: false },
+    { heading: "question", text: samples.body, unread: true },
+  ]);
+  expect(ws.notices.cards.map(card => card.kind)).toEqual(["question"]);
+  expect(play).toHaveBeenCalledExactlyOnceWith("question", 40);
+  expect(ipc.notice).not.toHaveBeenCalled();
+});
+
 test("a selected tab's question stays unread after refocus and clearable through its history row", async () => {
   const from = tab();
   ws.focused = true;

@@ -146,7 +146,8 @@ if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-} ]] ||
             options+=(--no-daemon)
         fi
         if [[ -n ${TAVLUK_AGENT_TEXT-} ]]; then
-            options+=(-c tui.notification_method=osc9)
+            # A question can arrive while Codex keeps working, without a state change.
+            options+=(-c tui.notification_method=osc9 -c tui.notification_condition=always)
         fi
         if [[ -n $messages ]]; then
             options+=(-c "mcp_servers.tavluk={command='bash',args=[\"$TAVLUK_BIN/resources/shell/codex-mcp.bash\"],env_vars=['TAVLUK_MESSAGES','TAVLUK_LANGUAGE','CODEX_HOME','CODEX_SQLITE_HOME','TAVLUK_BIN','WSLENV','WSL_INTEROP'],tool_timeout_sec=120,tools={read_tab_messages={output_token_limit=10000}}}")
