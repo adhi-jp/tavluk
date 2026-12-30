@@ -316,6 +316,18 @@ test("a copy that finishes after the pointer or the selection moved on shows not
   } finally { close(); }
 });
 
+test("copying a repository path confirms the relative path", async () => {
+  const { terminal, provider, copy, show, press, close } = bound();
+  const path = "docs/plans/xxx.md";
+  try {
+    await new Promise<void>(done => terminal.write(path, done));
+    provider.provideLinks(1, links => links?.[0]?.hover?.(mouse("mousemove"), path));
+    expect(press()).toBe(false);
+    expect(copy).toHaveBeenCalledExactlyOnceWith(path);
+    await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(path, "copiedPath"));
+  } finally { close(); }
+});
+
 test("copying a detected commit confirms the displayed ID", async () => {
   const { terminal, provider, copy, show, press, close } = bound();
   const id = "a1b2c3d";
@@ -324,7 +336,18 @@ test("copying a detected commit confirms the displayed ID", async () => {
     provider.provideLinks(1, links => links?.[0]?.hover?.(mouse("mousemove"), id));
     expect(press()).toBe(false);
     expect(copy).toHaveBeenCalledExactlyOnceWith(id);
+    // Repaint before the clipboard promise resolves.
+    provider.provideLinks(1, links => links?.[0]?.hover?.(mouse("mousemove"), id));
     await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(id, "copiedCommit"));
+    let finish!: () => void;
+    copy.mockReturnValueOnce(new Promise<void>(done => { finish = done; }));
+    expect(press()).toBe(false);
+    const other = "abcdef0";
+    await new Promise<void>(done => terminal.write("\r" + other, done));
+    provider.provideLinks(1, links => links?.[0]?.hover?.(mouse("mousemove"), other));
+    finish();
+    await Promise.resolve();
+    expect(show).toHaveBeenLastCalledWith(other, "commitLinkHint");
   } finally { close(); }
 });
 
@@ -621,7 +644,7 @@ test("absolute paths, position suffixes and punctuation", () => {
   ]) {
     expect(findLinks(fixture.matching.createdPrefix + path + fixture.matching.japaneseTerminator)[0]?.text).toBe(path);
   }
-  for (const line of ["x.png.tmp", "x.pngabc", "readme.txt", "x.png/other", "\\\\foreign\\share\\x.png"]) {
+  for (const line of ["x.png.tmp", "x.pngabc", "x.png/other", "\\\\foreign\\share\\x.png"]) {
     expect(findLinks(line)).toEqual([]);
   }
 });
@@ -654,4 +677,32 @@ test("provider uses xterm's wrapped cells", async () => {
   } finally {
     terminal.dispose();
   }
+});
+
+test("repository text links keep the path separate from images, URLs and punctuation", () => {
+  const path = "docs/plans/xxx.md";
+  for (const text of [path, "src/lib/links.ts", "readme.txt", "Cargo.toml", "README.md", "a/b.json"]) {
+    expect(findLinks(text)).toEqual([
+      { text, kind: "text", candidates: [text], start: 0, end: text.length },
+    ]);
+    expect(findLinks("\x60" + text + "\x60")).toEqual([
+      { text, kind: "text", candidates: [text], start: 1, end: text.length + 1 },
+    ]);
+  }
+  expect(findLinks('"/tmp/my docs/plans/xxx.md"')).toEqual([]);
+  const image = "docs/a.md preview.png";
+  expect(findLinks('"' + image + '"').map(link => link.text)).toEqual([image]);
+  const pair = findLinks(image);
+  expect(pair.map(link => link.text)).toEqual(["docs/a.md", "preview.png"]);
+  expect(pair[1]?.candidates).toEqual(["preview.png", image]);
+  const url = "https://example.org/" + path;
+  expect(findLinks("(" + path + ") img/a.png " + url).map(link => [link.kind, link.text]))
+    .toEqual([["text", path], ["relative", "img/a.png"], ["web", url]]);
+  for (const prefix of ["../", "a/../", "/", "//server/", "C:/", ".git/", "a/.GIT/", "ssh://host/"]) {
+    expect(findLinks(prefix + path), prefix).toEqual([]);
+  }
+  const cells = Array.from(path, text => ({ text, width: 1 }));
+  expect(cellLinks([cells.slice(0, 10), cells.slice(10)], 2)).toMatchObject([{
+    kind: "text", text: path, range: { start: { x: 1, y: 2 }, end: { x: 7, y: 3 } },
+  }]);
 });

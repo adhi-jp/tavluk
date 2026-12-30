@@ -2,6 +2,9 @@ mod commit;
 mod local;
 mod object_store;
 mod patch;
+mod text;
+
+pub use text::FileReport;
 
 pub(crate) use commit::valid_token;
 pub use commit::{Commit, CommitFile, CommitReport};

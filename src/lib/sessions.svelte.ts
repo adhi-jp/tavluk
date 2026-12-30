@@ -9,7 +9,7 @@ import { blocked, isPrompt, isQuestion, noticeLimit, tidy, untitled } from "./no
 import type { Entry } from "./model";
 import { Git } from "./git.svelte";
 import { DirectoryHistory, reported } from "./directory";
-import { bindLinks, type LinkHint } from "./links";
+import { bindLinks, type LinkHint, type RepositoryLink } from "./links";
 import { messages, type DisplayText, type Locale } from "./language";
 import type { Profiling } from "./profiling.svelte";
 import type { Font } from "./settings";
@@ -41,7 +41,7 @@ function canPair(message: Pick<Notification, "heading" | "text">, status: Status
 
 export interface Actions {
   readonly profiling?: Profiling;
-  follow(tab: Tab, location: Location, candidates: string[], osc: boolean, commit?: true): void;
+  follow(tab: Tab, location: Location, candidates: string[], osc: boolean, preview?: RepositoryLink): void;
   chooseImage(): void;
   focused: boolean;
   readonly noticeReceipt?: NoticeReceipt;
@@ -166,8 +166,8 @@ export class Tab implements Receiver {
     this.unbindLinks = bindLinks(screen.terminal, (text, hint) => {
       this.target = text;
       this.linkHint = hint;
-    }, (candidates, row, osc, commit) => {
-      if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc, commit);
+    }, (candidates, row, osc, preview) => {
+      if (!this.closing) this.actions?.follow(this, this.git.location(this.history?.at(row)), candidates, osc, preview);
     }, reportCopy, () => this.keymap, {
       available: () => !this.closing && !this.exited && this.state !== "shell" && this.state !== "unknown" &&
         !!this.actions?.looking(this.key.id),

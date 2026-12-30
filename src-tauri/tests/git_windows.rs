@@ -1299,3 +1299,82 @@ fn wsl_commit_objects_keep_raw_names_and_never_follow_a_link_to_another_store() 
     temp.shell("test ! -e x.called && test ! -e fetch.called && ln -s ../.. .git/objects/x");
     assert!(matches!(read(&id), CommitReport::Unsupported));
 }
+
+#[test]
+fn repository_file_uses_the_trusted_worktree_and_reads_only_bounded_text() {
+    use tavluk_lib::git::FileReport::*;
+    if running_as_filter() {
+        return;
+    }
+    let temp = RepositoryDir::new();
+    let base = std::env::current_dir().unwrap().join(temp.path());
+    let path = base.join("repo");
+    repo(&path);
+    let docs = path.join("docs");
+    fs::create_dir_all(docs.join("plans")).unwrap();
+    let file = docs.join("plans/a.md");
+    fs::write(&file, "abc").unwrap();
+    fs::write(path.join(".gitignore"), "docs/").unwrap();
+    let git = Git::new(files());
+    let env = Environment::Windows;
+    let dir = docs.to_str().unwrap();
+    let root = git.locate(&env, dir).unwrap().root.unwrap();
+    let read = |name, known| {
+        git.service
+            .repository_file(&env, dir, None, known, name, Instant::now() + LIMIT)
+    };
+    let name = "docs/plans/a.md";
+    assert!(matches!(read(name, None), Untrusted));
+    git.trust(&env, &root, true);
+    assert!(matches!(read(name, Some(&root)), File { text, .. } if text == "abc"));
+    fs::write(path.join("README.md"), "123").unwrap();
+    assert!(matches!(read("README.md", None), File { text, .. } if text == "123"));
+    assert!(matches!(read(name, Some(dir)), Unavailable));
+    junction(&path.join("link"), &docs);
+    for bad in [
+        "link/plans/a.md",
+        "docs/../docs/plans/a.md",
+        ".git/HEAD",
+        "docs/plans/a.md:stream",
+        "//server/share/a.md",
+        "C:/a.md",
+        "docs/plans",
+    ] {
+        assert!(matches!(read(bad, None), Unavailable), "{bad}");
+    }
+    fs::write(&file, vec![b'a'; 1024 * 1024]).unwrap();
+    assert!(matches!(read(name, None), File { text, .. } if text.len() == 1024 * 1024));
+    fs::write(&file, vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    assert!(matches!(read(name, None), TooLarge));
+    for bytes in [b"\x00", b"\xff"] {
+        fs::write(&file, bytes).unwrap();
+        assert!(matches!(read(name, None), Unsupported));
+    }
+    fs::write(&file, "xyz").unwrap();
+    git_output(&docs.join("plans"), &["init", "-b", "main"]);
+    assert!(matches!(read(name, None), Unavailable));
+}
+
+#[test]
+fn wsl_repository_file_rejects_links_and_pipes() {
+    use tavluk_lib::git::FileReport::*;
+    if running_as_filter() {
+        return;
+    }
+    let temp = WslTemp::new();
+    temp.shell(include_str!("fixtures/git_windows/wsl_text_files.sh"));
+    let env = Environment::Wsl(temp.distro.clone());
+    let git = Git::new(LocalFiles::new(vec![temp.distro.clone()]));
+    git.trust(&env, &temp.path, true);
+    let read = |name, host| {
+        git.service
+            .repository_file(&env, &temp.path, host, None, name, Instant::now() + LIMIT)
+    };
+    assert!(matches!(read("docs/a.md", None), File { text, .. } if text == "abc\n"));
+    assert!(matches!(
+        read("docs/a.md", Some("another-host.invalid")),
+        Unavailable
+    ));
+    assert!(matches!(read("docs/b.md", None), Unavailable));
+    assert!(matches!(read("docs/c.md", None), Unavailable));
+}

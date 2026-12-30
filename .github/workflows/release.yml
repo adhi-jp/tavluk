@@ -136,6 +136,7 @@ jobs:
             --skip wsl_early_messages_only_probe_eligible_interactive_codex_calls `
             --skip wsl_scroll_speed_respects_profiles_and_an_eligible_codex_call `
             --skip wsl_commit_objects_keep_raw_names_and_never_follow_a_link_to_another_store `
+            --skip wsl_repository_file_rejects_links_and_pipes `
             --skip a_file_in_wsl_keeps_its_mode `
             --skip wsl_repository_recent_files_and_stalled_linux_process_group `
             --skip shutdown_stops_the_wsl_wrapper_and_its_running_queue_command `

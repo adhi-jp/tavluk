@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { render } from "svelte/server";
 import CommitDetail from "../../src/components/CommitDetail.svelte";
 import Pane from "../../src/components/Pane.svelte";
-import { ipc, type Commit, type CommitReport, type Repository } from "../../src/lib/ipc";
+import { ipc, type Commit, type CommitReport, type FileReport, type Repository } from "../../src/lib/ipc";
 import { messages } from "../../src/lib/language";
 import type { Entry } from "../../src/lib/model";
 import { Workspace } from "../../src/lib/workspace.svelte";
@@ -28,7 +28,7 @@ function setup() {
   tab.git.change({ directory: current, hostname: currentHost });
   ws.select(1);
   const place = tab.git.location({ directory: old, hostname: oldHost });
-  const open = (prefix = token!) => ws.follow(tab, place, [prefix], false, true);
+  const open = (prefix = token!) => ws.follow(tab, place, [prefix], false, "commit");
   return { ws, tab, place, open };
 }
 
@@ -56,7 +56,7 @@ test("commit-pane.historical-location-and-image-precedence", async () => {
   expect(ws.active?.id).toBe(tab.key.id);
   expect(ws.view).toBe("commit");
   expect(render(Pane, { props: { ws } }).body).toContain(ws.words.commitLoading);
-  await vi.waitFor(() => expect(ws.commit?.report).toEqual(commit));
+  await vi.waitFor(() => expect(ws.detail?.report).toEqual(commit));
   expect(render(Pane, { props: { ws } }).body).toContain(commit.id);
   expect(read).toHaveBeenCalledExactlyOnceWith(place, token);
   expect(place).toMatchObject({ epoch: 1, key: { id: 1, generation: 3 }, directory: old, hostname: oldHost });
@@ -72,7 +72,7 @@ test("commit-pane.historical-location-and-image-precedence", async () => {
   expect(ws.view).toBe("commit");
   ws.show("letters");
   expect(ws.view).toBe("letters");
-  expect(ws.commit).toBeUndefined();
+  expect(ws.detail).toBeUndefined();
   ws.stop();
 });
 
@@ -98,7 +98,7 @@ test.each(["tab", "cwd", "host", "trust", "epoch", "view", "close", "retire"] as
     }
     request.resolve(commit);
     await request.promise;
-    expect(ws.commit).toBeUndefined();
+    expect(ws.detail).toBeUndefined();
     expect(ws.view).toBe(change === "view" ? "letters" : undefined);
     ws.stop();
   },
@@ -114,7 +114,7 @@ test("commit-pane.past-root-veto", async () => {
   tab.git.repo = { root: current } as Repository;
   const read = vi.spyOn(ipc, "gitCommit").mockResolvedValue({ ...commit, root: current });
   open();
-  await vi.waitFor(() => expect(ws.commit?.report?.kind).toBe("unavailable"));
+  await vi.waitFor(() => expect(ws.detail?.report?.kind).toBe("unavailable"));
   expect(read).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ root: commit.root, directory: old }), token);
   ws.stop();
 });
@@ -126,16 +126,66 @@ test("commit-pane.superseded-and-known-root", async () => {
     .mockResolvedValueOnce({ kind: "untrusted" }).mockResolvedValueOnce(commit);
   open();
   open(alternate);
-  await vi.waitFor(() => expect(ws.commit?.report?.kind).toBe("untrusted"));
+  await vi.waitFor(() => expect(ws.detail?.report?.kind).toBe("untrusted"));
   request.resolve(commit);
   await request.promise;
-  expect(ws.commit?.report?.kind).toBe("untrusted");
+  expect(ws.detail?.report?.kind).toBe("untrusted");
 
   tab.git.repo = { root: current } as Repository;
   const location = tab.git.location();
   expect(tab.git.location({ directory: current, hostname: oldHost }).root).toBeUndefined();
-  ws.follow(tab, location, [token!], false, true);
-  await vi.waitFor(() => expect(ws.commit?.report?.kind).toBe("unavailable"));
+  ws.follow(tab, location, [token!], false, "commit");
+  await vi.waitFor(() => expect(ws.detail?.report?.kind).toBe("unavailable"));
   expect(read).toHaveBeenLastCalledWith(expect.objectContaining({ root: current }), token);
+  ws.stop();
+});
+
+test("repository text stays inert and uses the folder of the printed line", async () => {
+  const { ws, tab, place } = setup();
+  const path = "docs/plans/xxx.md";
+  const read = vi.spyOn(ipc, "repositoryFile").mockResolvedValueOnce({ kind: "untrusted" })
+    .mockResolvedValue({ kind: "file", root: commit.root, text: "<script>1</script>" });
+  const pane = () => render(Pane, { props: { ws } }).body;
+  const open = () => ws.follow(tab, place, [path], false, "text");
+  open();
+  expect(pane()).toContain(ws.words.fileLoading);
+  await vi.waitFor(() => expect(pane()).toContain(ws.words.fileProblems.untrusted));
+  expect(read).toHaveBeenCalledExactlyOnceWith(place, path);
+  open();
+  await vi.waitFor(() => expect(pane()).toContain("&lt;script"));
+  expect(pane()).toContain(path);
+  expect(pane()).toContain(commit.root);
+  expect(pane()).not.toContain("<script>");
+  vi.spyOn(ipc, "openImage").mockResolvedValue({ path: "1.png", info: { id: "1", width: 1, height: 1, size: 1, modified: 0 } });
+  vi.spyOn(ipc, "closeImage").mockResolvedValue();
+  await ws.openImage(place, ["1.png"]);
+  expect(ws.view).toBe("image");
+  ws.closeView();
+  expect(ws.view).toBe("text");
+  expect(pane()).toContain(path);
+  ws.closeView();
+  expect(ws.detail).toBeUndefined();
+  ws.stop();
+});
+
+test.each(["close", "tab", "trust", "commit", "file"])("late file after %s", async change => {
+  const { ws, tab, place, open } = setup();
+  const first = deferred<FileReport>();
+  vi.spyOn(ipc, "repositoryFile").mockReturnValueOnce(first.promise).mockResolvedValue({ kind: "unsupported" });
+  vi.spyOn(ipc, "gitCommit").mockResolvedValue(commit);
+  ws.follow(tab, place, ["docs/a.md"], false, "text");
+  expect(ws.view).toBe("text");
+  switch (change) {
+    case "close": ws.closeView(); break;
+    case "tab": ws.select(2); ws.select(1); break;
+    case "trust": tab.git.forget(commit.root); break;
+    case "commit": open(); break;
+    case "file": ws.follow(tab, place, ["docs/b.md"], false, "text"); break;
+  }
+  first.resolve({ kind: "file", root: commit.root, text: "123" });
+  await first.promise;
+  if (change === "commit") expect(ws.detail?.report).toEqual(commit);
+  else if (change === "file") expect(ws.detail?.report?.kind).toBe("unsupported");
+  else expect(ws.detail).toBeUndefined();
   ws.stop();
 });

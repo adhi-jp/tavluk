@@ -125,7 +125,7 @@ test("commit-links.control-click-in-normal-and-alternate-buffers", async () => {
     expect(history.at(linksOnLine(terminal, 1)[0]!.range.start.y)).toEqual({ directory: current, hostname: currentHost });
     expect(emit("mousedown")).toBe(false);
     emit("mouseup");
-    expect(open).toHaveBeenCalledExactlyOnceWith([valid[0]], 1, false, true);
+    expect(open).toHaveBeenCalledExactlyOnceWith([valid[0]], 1, false, "commit");
   } finally { close(); }
 });
 
@@ -146,7 +146,7 @@ test("commit-links.redraw-keeps-only-the-same-id-at-the-same-cells-in-the-same-b
     await clickThrough("\r " + id);
     expect(open).not.toHaveBeenCalled();
     await clickThrough("\r " + id);
-    expect(open).toHaveBeenCalledExactlyOnceWith([id], 1, false, true);
+    expect(open).toHaveBeenCalledExactlyOnceWith([id], 1, false, "commit");
   } finally { close(); }
 });
 
@@ -172,7 +172,7 @@ test("commit-links.drag-threshold-is-per-axis-and-sticky", async () => {
     const inside = { clientX: 23, clientY: 17 };
     expect(emit("mousemove", inside)).toBe(true);
     emit("mouseup", inside);
-    expect(open).toHaveBeenCalledExactlyOnceWith([id], 1, false, true);
+    expect(open).toHaveBeenCalledExactlyOnceWith([id], 1, false, "commit");
     expect(passedUp).not.toHaveBeenCalled();
   } finally { close(); }
 });
@@ -210,5 +210,32 @@ test("commit-links.canceled-press-does-not-open", async () => {
     emit("mouseup");
     expect(open).not.toHaveBeenCalled();
     expect(passedUp).toHaveBeenCalledTimes(2);
+  } finally { close(); }
+});
+
+test("a repository path opens only on a deliberate Ctrl+click on the same text", async () => {
+  const { write, open, hover, emit, close, selection } = boundCommitLinks();
+  const path = "docs/plans/xxx.md";
+  try {
+    await write("\x1b[?1049h" + path);
+    hover();
+    expect(emit("mousedown", { ctrlKey: false })).toBe(true);
+    emit("mouseup", { ctrlKey: false });
+    selection.mockReturnValue(true);
+    expect(emit("mousedown")).toBe(true);
+    emit("mouseup");
+    selection.mockReturnValue(false);
+    expect(emit("mousedown")).toBe(false);
+    emit("mouseup", { clientX: 26 });
+    expect(emit("mousedown")).toBe(false);
+    await write("\rdocs/plans/yyy.md");
+    emit("mouseup");
+    expect(open).not.toHaveBeenCalled();
+    await write("\r" + path);
+    hover();
+    expect(emit("mousedown")).toBe(false);
+    hover();
+    emit("mouseup");
+    expect(open).toHaveBeenCalledExactlyOnceWith([path], 1, false, "text");
   } finally { close(); }
 });

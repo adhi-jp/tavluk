@@ -46,11 +46,13 @@ export function classifyTarget(text: string): Target {
   return "relative";
 }
 
+export type RepositoryLink = "commit" | "text";
+
 export type TextLink = {
   start: number;
   end: number;
   text: string;
-  kind: Exclude<Target, "refused"> | "commit";
+  kind: Exclude<Target, "refused"> | RepositoryLink;
   candidates: string[];
 };
 
@@ -175,6 +177,10 @@ function pathCandidates(prefix: string, next: string): string[] {
   });
 }
 
+// Only recognize a complete relative token. In particular, never turn the
+// tail of an absolute path or a URL into a request for a different file.
+const repositoryPath = /(?<![^\s(\[{"'\x60<「『（【、。：])(?:[\p{L}\p{M}\p{N}_.-]+\/)*[\p{L}\p{M}\p{N}_.-]+\.[a-z0-9]+(?=$|[\s)\]}"'\x60>,;!?」』）】、。，：]|[.:](?![a-z0-9_]))/giu;
+
 // Text offsets are UTF-16, end exclusive. Match complete URLs before looking
 // for extensions so that a URL containing an image yields just one link.
 export function findLinks(text: string): TextLink[] {
@@ -200,11 +206,41 @@ export function findLinks(text: string): TextLink[] {
       const prose = /^\p{Script=Hiragana}+(?=[a-z]:[\\/]|[\\/])/iu.exec(text.slice(offset, stop));
       if (prose) offset += prose[0].length;
     }
-    const start = offset;
-    for (const match of text.slice(start, stop).matchAll(extension)) {
-      const end = start + match.index + match[0].length;
-      add(end, pathCandidates(text.slice(offset, end), text[end] ?? ""));
+    function imagesUntil(end: number) {
+      const start = offset;
+      for (const match of text.slice(start, end).matchAll(extension)) {
+        const at = start + match.index + match[0].length;
+        const options = pathCandidates(text.slice(offset, at), text[at] ?? "");
+        // A preceding document can also be part of an unquoted image name.
+        // Keep both links clickable and try the longer spelling as a fallback.
+        const previous = links.at(-1);
+        if (previous?.kind === "text" && previous.end === offset && text[offset] === " " &&
+            options.length && options.length < 64 && options[0] === text.slice(offset, at).trimStart() &&
+            classifyTarget(options[0]) === "relative") {
+          options.push(text.slice(previous.start, at));
+        }
+        add(at, options);
+      }
     }
+    const start = offset;
+    const segment = text.slice(start, stop);
+    const quotes = segment.matchAll(quotedText);
+    let quoted = quotes.next().value;
+    for (const match of segment.matchAll(repositoryPath)) {
+      const path = match[0];
+      if (!path.includes("/") && !/\.(?:md|mdx|txt|toml|json|ya?ml)$/i.test(path)) continue;
+      if (/\.(?:png|jpe?g|webp|gif)$/i.test(path) ||
+          path.split("/").some(part => part.endsWith(".") || part.toLowerCase() === ".git")) continue;
+      // Never split a quoted path at a space and open only part of it.
+      while (quoted && quoted.index + quoted[0].length <= match.index) quoted = quotes.next().value;
+      if (quoted && quoted.index < match.index &&
+          (quoted.index + 1 !== match.index || quoted[0].length !== path.length + 2)) continue;
+      const at = start + match.index;
+      imagesUntil(at);
+      offset = at + path.length;
+      links.push({ start: at, end: offset, text: path, kind: "text", candidates: [path] });
+    }
+    imagesUntil(stop);
   }
   const targets = /(?<![a-z0-9+.-])(?:https?:\/\/|file:(?=[^\s"'<>\x60]))/gi;
   for (let match; (match = targets.exec(text));) {
@@ -296,15 +332,16 @@ export function findCommitLinks(text: string, links = findLinks(text)): TextLink
 export type Cell = { text: string; width: number };
 export type CellLink = TextLink & { range: IBufferRange };
 
-export type LinkHint = "copiedCommit" | "copiedLink" | "copyLinkHint" | "copySelectionHint" | "commitLinkHint" | "commitSelectionHint";
+export type LinkHint = "copiedCommit" | "copiedPath" | "copiedLink" | "copyLinkHint" | "copySelectionHint" |
+  "commitLinkHint" | "commitSelectionHint" | "fileLinkHint" | "fileSelectionHint";
 
 const dragThreshold = 4;
 
 export function bindLinks(terminal: Terminal, show: (target: string, hint?: LinkHint) => void,
-                          open: (candidates: string[], row: number, osc: boolean, commit?: true) => void,
+                          open: (candidates: string[], row: number, osc: boolean, preview?: RepositoryLink) => void,
                           report: (error: unknown) => void, keymap: () => Keymap,
                           images?: { available(): boolean; at(x: number, y: number): boolean; choose(): void }) {
-  type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange; commit?: boolean };
+  type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange; preview?: RepositoryLink };
   type Hover = Hit & { viewportY: number; bufferType: Terminal["buffer"]["active"]["type"] };
   let hovered: Hover | undefined;
   type Press = { x: number; y: number; canceled: boolean };
@@ -321,8 +358,9 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
       cell(selected.end.x, selected.end.y) <= cell(range.end.x, range.end.y - 1);
   };
   const describe = (hit: Hit, copied = false) => {
-    const hint = copied ? (hit.commit ? "copiedCommit" : "copiedLink")
-      : hit.commit ? (copiesTarget(hit) ? "commitLinkHint" : "commitSelectionHint")
+    const hint = copied ? (hit.preview === "commit" ? "copiedCommit" : hit.preview === "text" ? "copiedPath" : "copiedLink")
+      : hit.preview === "commit" ? (copiesTarget(hit) ? "commitLinkHint" : "commitSelectionHint")
+      : hit.preview === "text" ? (copiesTarget(hit) ? "fileLinkHint" : "fileSelectionHint")
       : copiesTarget(hit) ? "copyLinkHint" : "copySelectionHint";
     show(hit.candidates[0]!.slice(0, maxLength), hint);
   };
@@ -347,7 +385,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   terminal.options.linkHandler = handler;
   terminal.registerLinkProvider(linkProvider(terminal, {
     hover({ candidates, range, kind }) {
-      hover({ candidates, row: range.start.y, osc: false, range, commit: kind === "commit" });
+      hover({ candidates, row: range.start.y, osc: false, range, preview: kind === "commit" || kind === "text" ? kind : undefined });
     },
     leave,
   }));
@@ -362,11 +400,16 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   function plainClick(event: MouseEvent) {
     return !event.shiftKey && !event.altKey && !event.metaKey && !terminal.hasSelection();
   }
-  function canOpenCommit(hit: Hover, event: MouseEvent) {
+  // xterm replaces the hover on a repaint, even when the target stays put.
+  function samePreview(start: Hover, hit: Hover) {
+    return start.preview === hit.preview && start.candidates[0] === hit.candidates[0] &&
+      currentScreen(start) && currentScreen(hit) && sameRange(start.range, hit.range);
+  }
+  function canPreview(hit: Hover, event: MouseEvent) {
     return plainClick(event) &&
       currentScreen(hit) &&
       linksOnLine(terminal, hit.row).some(link =>
-        link.kind === "commit" && link.text === hit.candidates[0] && sameRange(link.range, hit.range));
+        link.kind === hit.preview && link.text === hit.candidates[0] && sameRange(link.range, hit.range));
   }
   // A full-screen agent can keep the destination to itself. Text at the
   // pointer can start the picker, but never supplies a guessed file name.
@@ -393,9 +436,9 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   const down = (event: MouseEvent) => {
     pressed = undefined;
     const hit = hovered;
-    if (event.button || !event.ctrlKey || (hit?.commit && !canOpenCommit(hit, event))) return;
+    if (event.button || !event.ctrlKey || (hit?.preview && !canPreview(hit, event))) return;
     const guard = { x: event.clientX, y: event.clientY, canceled: false };
-    if (hit) pressed = { hit, guard: hit.commit ? guard : undefined };
+    if (hit) pressed = { hit, guard: hit.preview ? guard : undefined };
     else {
       const label = labelAt(event);
       if (!label) return;
@@ -427,14 +470,13 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
       if (!hit && labelAt(event) === press.label) images?.choose();
       return;
     }
-    if (hit && start.row === hit.row && start.osc === hit.osc &&
-        start.commit === hit.commit && start.candidates.length === hit.candidates.length &&
+    if (!hit) return;
+    if (hit.preview) {
+      if (samePreview(start, hit) && canPreview(hit, event)) open(hit.candidates, hit.row, false, hit.preview);
+    } else if (!start.preview && start.row === hit.row && start.osc === hit.osc &&
+        start.candidates.length === hit.candidates.length &&
         start.candidates.every((value, i) => value === hit.candidates[i])) {
-      if (!hit.commit) open(hit.candidates, hit.row, hit.osc);
-      // xterm replaces the hover on a repaint, even when the ID stays put.
-      else if (currentScreen(start) && sameRange(start.range, hit.range) && canOpenCommit(hit, event)) {
-        open(hit.candidates, hit.row, false, true);
-      }
+      open(hit.candidates, hit.row, hit.osc);
     }
   };
   const key = (event: KeyboardEvent) => {
@@ -444,7 +486,10 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     event.preventDefault();
     // A held key must not replace the selection that its first press copied.
     if (event.repeat) return;
-    void ipc.copy(hit.candidates[0]!).then(() => { if (hovered === hit && copiesTarget(hit)) describe(hit, true); }, report);
+    void ipc.copy(hit.candidates[0]!).then(() => {
+      if (!hovered || !copiesTarget(hovered)) return;
+      if (hit.preview ? samePreview(hit, hovered) : hovered === hit) describe(hovered, true);
+    }, report);
   };
   element?.addEventListener("keydown", key, true);
   element?.addEventListener("mousedown", down, true);

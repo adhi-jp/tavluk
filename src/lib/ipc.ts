@@ -43,6 +43,8 @@ export type Commit = {
 };
 export type CommitProblem = "invalid" | "noRepository" | "untrusted" | "unknown" | "ambiguous" |
   "notCommit" | "unavailable" | "unsupported" | "timeout" | "tooLarge" | "failed";
+export type FileReport = { kind: "file"; root: string; text: string } |
+  { kind: "untrusted" | "unavailable" | "tooLarge" | "unsupported" };
 export type CommitReport = Commit | { kind: CommitProblem };
 // undecided: the user has not said yet whether Tavluk may work in this folder by itself.
 export type Checked = Profile & { undecided?: { path: string; repository: boolean } };
@@ -71,6 +73,7 @@ function onClipboard<T>(operation: () => Promise<T>) {
 
 export const ipc = {
   git: (location: Location) => invoke<GitReport>("git_status", { location }),
+  repositoryFile: (location: Location, path: string) => invoke<FileReport>("repository_file", { location, path }),
   gitCommit: (location: Location, token: string) => invoke<CommitReport>("git_commit", { location, token }),
   trustFolder: (location: Location, root: string, trusted: boolean) =>
     invoke<void>("trust_folder", { location, root, trusted }),

@@ -557,6 +557,18 @@ pub async fn git_status(
 }
 
 #[tauri::command]
+pub async fn repository_file(
+    app: App<'_>,
+    projects: ProjectState<'_>,
+    location: Location,
+    path: String,
+) -> Result<crate::git::FileReport, String> {
+    let app = app.inner().clone();
+    let projects = projects.inner().clone();
+    blocking(move || projects.repository_file(&app, location, &path)).await
+}
+
+#[tauri::command]
 pub async fn git_commit(
     app: App<'_>,
     projects: ProjectState<'_>,

@@ -165,6 +165,29 @@ impl Projects {
         self.status_in(&env, location)
     }
 
+    pub fn repository_file(
+        &self,
+        sessions: &Sessions,
+        location: Location,
+        path: &str,
+    ) -> Result<git::FileReport, String> {
+        let current = || sessions.environment(location.epoch, location.key, true);
+        let env = current()?;
+        let dir = self.directory(&env, &location.directory)?;
+        let report = self.git(&env).repository_file(
+            &env,
+            &dir,
+            location.hostname.as_deref(),
+            location.root.as_deref(),
+            path,
+            Instant::now() + git::LIMIT,
+        );
+        if current()? != env {
+            return Ok(git::FileReport::Unavailable);
+        }
+        Ok(report)
+    }
+
     pub fn commit(
         &self,
         sessions: &Sessions,

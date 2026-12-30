@@ -2,7 +2,7 @@
 //! grafts, index and worktree cannot supply commands, replacement objects,
 //! paths, remotes or a promisor. Even the format probe runs in this private
 //! repository and reads a single setting with includes explicitly disabled.
-use super::{CommitReport as Error, Environment, Report, Service, hold, local::Local, run, wsl};
+use super::{CommitReport as Error, Environment, Service, local::Local, run, wsl};
 use std::{
     fs::{self, File},
     process::Command,
@@ -66,28 +66,8 @@ impl<'a> Reader<'a> {
         known_root: Option<&str>,
         deadline: Instant,
     ) -> Result<Self, Error> {
-        let local = Local::new(service, env, dir, hostname, deadline)?;
-        local.directory(dir)?;
-        let root = service
-            .locate(env, dir, deadline)
-            .map_err(|e| match e {
-                Report::Timeout { .. } => Error::Timeout,
-                _ => Error::Unsupported,
-            })?
-            .root
-            .ok_or(Error::NoRepository)?;
-        if known_root.is_some_and(|known| known != root) {
-            return Err(Error::NoRepository);
-        }
-        trusted(service, env, &root)?;
-        let held = match env {
-            Environment::Windows => Some(
-                hold(&service.files, &root)
-                    .map_err(|_| Error::Unsupported)?
-                    .ok_or(Error::NoRepository)?,
-            ),
-            Environment::Wsl(_) => None,
-        };
+        let (local, root, held) =
+            Local::worktree(service, env, dir, hostname, known_root, deadline)?;
         let common = local.common(&root)?;
         let metadata = tempfile::Builder::new()
             .prefix("tavluk-git-")

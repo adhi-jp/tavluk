@@ -227,7 +227,7 @@ These keys do not work while a confirmation or a dialog is open, or while you ar
 | Right-click | Copy if there is a selection. Otherwise paste text |
 | `Alt+V` / `Ctrl+Alt+V` | Send the key to the program as it is. Use this to [paste images into agents](#paste-images-into-agents) |
 | `Shift+Enter` | Send a line break (LF). Use this to start a new line in the input box of an agent |
-| `Ctrl+click` | Open a link, an image or a [local commit](#inspect-a-local-commit) |
+| `Ctrl+click` | Open a link, an image, a [repository file](#read-a-repository-file) or a [local commit](#inspect-a-local-commit) |
 | Place the pointer on a link | Show the link target, and what `Ctrl+Shift+C` copies, at the bottom of the screen |
 | Menu key (`≣`) | Menu of the selected tab. With **Focus sidebar** you can move keyboard control to the sidebar |
 
@@ -401,6 +401,7 @@ New shells receive `TERM_PROGRAM=tavluk-kitty` so programs can detect graphics s
 |---|---|
 | PNG, JPEG, WebP, GIF | The image pane on the right |
 | `http://`, `https://` | The default browser |
+| Relative paths such as `docs/plans/xxx.md` | The **File** view on the right |
 | Local Git commit IDs | The **Commit** view on the right |
 
 Links open only when you press `Ctrl+click`. The text of a link can differ from its real target, so check the target that is shown at the bottom of the screen. For an image path that was found in the text of the screen, it is not always clear where the path begins and ends. In that case, the bottom of the screen shows the first candidate, and if that does not exist, the next candidate is opened. The path of the image that was opened is shown at the top of the image pane.
@@ -410,6 +411,12 @@ Image paths that appear in the terminal are also treated as links. You can also 
 In WSL, when `..` follows a symbolic link, as in `alias/../image.png`, the parent folder of the link's target is searched.
 
 When a URL runs into the surrounding text, put spaces around it or enclose it in parentheses. In `[Guide](https://example.org/a(b))`, the link includes the `(b)` in the address.
+
+### Read a repository file
+
+Clear any selection and `Ctrl+click` a path such as `docs/plans/xxx.md` or `src/app.ts`. Tavluk reads from the root of the [trusted repository](#trust-a-repository) for that line. In a full-screen program it uses the tab's current folder to find the repository. You see the working copy, including uncommitted changes and files Git ignores. Click again to read the latest contents.
+
+Use forward slashes and a filename extension. Put spaces or backticks around the path. Paths containing spaces, `..` components or symbolic links are not supported. At the root, Tavluk recognizes Markdown (`.md`, `.mdx`), text (`.txt`), TOML, JSON and YAML filenames such as `README.md`. The preview shows UTF-8 text up to 1 MiB as plain text. It does not run code or load links in the file.
 
 ### Inspect a local commit
 
@@ -421,7 +428,7 @@ Tavluk also recognizes the two IDs in a range such as `a1b2c3d..0b2c3d4` in Git 
 
 ### Copy a link target
 
-Place the pointer on a link and press `Ctrl+Shift+C` to copy the link target that is shown at the bottom of the screen. This also works for kinds of links that cannot be opened. For a local commit, this copies the ID as shown, including any abbreviation.
+Place the pointer on a link and press `Ctrl+Shift+C` to copy the link target that is shown at the bottom of the screen. This also works for kinds of links that cannot be opened. For a local commit, this copies the ID as shown, including any abbreviation. For a repository file, it copies the relative path.
 
 It is the same when the text of the link is selected. If you need the text instead, press `Ctrl+C`. In the following cases, however, `Ctrl+Shift+C` also copies the selected text. To see which of the two is copied, place the pointer on the link and look at the bottom of the screen.
 
@@ -457,7 +464,7 @@ When the agent reports its state and handles mouse clicks, Tavluk cannot tell a 
 | Item | Reason and remedy |
 |---|---|
 | Images over 64 MiB or 100 million pixels | This is the limit. Reduce the image or open it from File Explorer |
-| Files other than images | Not supported. Open them in an editor or another program |
+| Non-image files in the image pane | For text files in a trusted repository, use the [File view](#read-a-repository-file) |
 | Shared folders (`\\server\…`), network drives, and symbolic links that lead to them | This prevents Windows from connecting to an external server only because of text that appeared in the terminal. Copy the file to a local folder |
 | Drives created with `subst` | Not supported. Open the file by the path of the original folder |
 | URLs that contain a user name or password | They can hide the real destination. If you need one, enter it directly in the browser |

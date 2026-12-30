@@ -238,6 +238,15 @@
       "gitOffHere": "信頼していないフォルダーのため、Git を動かしていません。",
       "gitAfterExit": "シェルが終了したため、最後に読み取った状態です。",
       "noChanges": "変更はありません。",
+      "fileView": "ファイル",
+      "closeFile": "ファイルを閉じる",
+      "fileLoading": "ファイルを読み込んでいます…",
+      "fileProblems": {
+        "untrusted": "ファイルを表示するにはリポジトリを信頼してください。",
+        "unavailable": "ファイルを開けません。リポジトリのルートからのパスを確認してください。",
+        "tooLarge": "表示できるのは 1 MiB 以下のファイルです。",
+        "unsupported": "表示できるのは UTF-8 のテキストファイルです。"
+      },
       "commitView": "コミット",
       "closeCommit": "コミットを閉じる",
       "commitLoading": "ローカルのコミットを検索中…",
@@ -365,9 +374,14 @@
     "labels": {
       "refusedLink": "このリンクは開けません。ローカルの画像か HTTP・HTTPS のリンクを指定してください。",
       "copiedCommit": "コミット ID をコピーしました",
+      "copiedPath": "パスをコピーしました",
       "copiedLink": "リンク先をコピーしました"
     },
     "templates": {
+      "fileLinkHint": "Ctrl+クリックでファイルを表示",
+      "fileLinkHintWithKey": "Ctrl+クリックでファイルを表示 · {key} でパスをコピー",
+      "fileSelectionHint": "選択を解除するとファイルを表示できます",
+      "fileSelectionHintWithKey": "選択を解除するとファイルを表示できます · {key} で選択範囲をコピー",
       "commitLinkHint": "Ctrl+クリックでローカルのコミットを確認",
       "commitLinkHintWithKey": "Ctrl+クリックでローカルのコミットを確認 · {key} で ID をコピー",
       "commitSelectionHint": "選択を解除するとローカルのコミットを確認できます",

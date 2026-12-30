@@ -238,6 +238,15 @@
       "gitOffHere": "Git is off because you have not trusted this folder.",
       "gitAfterExit": "The shell has exited. This is the last state that was read.",
       "noChanges": "No changes.",
+      "fileView": "File",
+      "closeFile": "Close file",
+      "fileLoading": "Reading the file…",
+      "fileProblems": {
+        "untrusted": "Trust this repository to preview its files.",
+        "unavailable": "Could not open this file. Check the path from the repository root.",
+        "tooLarge": "Only files up to 1 MiB can be previewed.",
+        "unsupported": "Only UTF-8 text files can be previewed."
+      },
       "commitView": "Commit",
       "closeCommit": "Close commit",
       "commitLoading": "Looking up the local commit…",
@@ -365,9 +374,14 @@
     "labels": {
       "refusedLink": "This link cannot be opened. Use a local image or an HTTP or HTTPS link.",
       "copiedCommit": "Commit ID copied",
+      "copiedPath": "Path copied",
       "copiedLink": "Link target copied"
     },
     "templates": {
+      "fileLinkHint": "Ctrl+click to preview the file",
+      "fileLinkHintWithKey": "Ctrl+click to preview the file · {key} to copy the path",
+      "fileSelectionHint": "Clear the selection to preview the file",
+      "fileSelectionHintWithKey": "Clear the selection to preview the file · {key} to copy the selection",
       "commitLinkHint": "Ctrl+click to inspect the local commit",
       "commitLinkHintWithKey": "Ctrl+click to inspect the local commit · {key} to copy the ID",
       "commitSelectionHint": "Clear the selection to inspect the local commit",

@@ -1,6 +1,6 @@
-//! Paths needed by the commit reader, including the administration directory
+//! Paths needed by repository previews, including the administration directory
 //! shared by linked worktrees. None of these paths come from a commit.
-use super::{CommitReport as Error, Environment, LocalFiles, Service, run, wsl};
+use super::{CommitReport as Error, Environment, LocalFiles, Report, Service, hold, run, wsl};
 use crate::paths::Context;
 use std::{
     fs,
@@ -99,7 +99,42 @@ pub(super) struct Local<'a> {
 }
 
 impl<'a> Local<'a> {
-    pub fn new(
+    pub fn worktree(
+        service: &'a Service,
+        env: &'a Environment,
+        dir: &str,
+        hostname: Option<&str>,
+        known_root: Option<&str>,
+        deadline: Instant,
+    ) -> Result<(Self, String, Option<fs::File>), Error> {
+        let local = Local::new(service, env, dir, hostname, deadline)?;
+        local.directory(dir)?;
+        let root = service
+            .locate(env, dir, deadline)
+            .map_err(|e| match e {
+                Report::Timeout { .. } => Error::Timeout,
+                _ => Error::Unsupported,
+            })?
+            .root
+            .ok_or(Error::NoRepository)?;
+        if known_root.is_some_and(|known| known != root) {
+            return Err(Error::NoRepository);
+        }
+        if service.folders.decision(env, &root) != Some(true) {
+            return Err(Error::Untrusted);
+        }
+        let held = match env {
+            Environment::Windows => Some(
+                hold(&service.files, &root)
+                    .map_err(|_| Error::Unsupported)?
+                    .ok_or(Error::NoRepository)?,
+            ),
+            Environment::Wsl(_) => None,
+        };
+        Ok((local, root, held))
+    }
+
+    fn new(
         service: &'a Service,
         env: &'a Environment,
         dir: &str,
@@ -148,7 +183,7 @@ impl<'a> Local<'a> {
 
     // Require an absolute spelling with no parent traversal or alternate
     // spelling of the WSL mount prefix. A gitfile cannot choose a UNC server.
-    fn path(&self, path: &str) -> Result<PathBuf, Error> {
+    pub(super) fn path(&self, path: &str) -> Result<PathBuf, Error> {
         let name = match self.env {
             Environment::Windows => {
                 if path.starts_with(['/', '\\']) || path.split(['/', '\\']).any(|p| p == "..") {
