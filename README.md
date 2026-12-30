@@ -421,7 +421,7 @@ Tavluk also recognizes the two IDs in a range such as `a1b2c3d..0b2c3d4` in Git 
 
 ### Copy a link target
 
-Place the pointer on a link and press `Ctrl+Shift+C` to copy the link target that is shown at the bottom of the screen. This also works for kinds of links that cannot be opened.
+Place the pointer on a link and press `Ctrl+Shift+C` to copy the link target that is shown at the bottom of the screen. This also works for kinds of links that cannot be opened. For a local commit, this copies the ID as shown, including any abbreviation.
 
 It is the same when the text of the link is selected. If you need the text instead, press `Ctrl+C`. In the following cases, however, `Ctrl+Shift+C` also copies the selected text. To see which of the two is copied, place the pointer on the link and look at the bottom of the screen.
 

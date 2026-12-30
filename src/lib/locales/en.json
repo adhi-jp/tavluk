@@ -364,6 +364,7 @@
   "links": {
     "labels": {
       "refusedLink": "This link cannot be opened. Use a local image or an HTTP or HTTPS link.",
+      "copiedCommit": "Commit ID copied",
       "copiedLink": "Link target copied"
     },
     "templates": {

@@ -316,6 +316,18 @@ test("a copy that finishes after the pointer or the selection moved on shows not
   } finally { close(); }
 });
 
+test("copying a detected commit confirms the displayed ID", async () => {
+  const { terminal, provider, copy, show, press, close } = bound();
+  const id = "a1b2c3d";
+  try {
+    await new Promise<void>(done => terminal.write(id, done));
+    provider.provideLinks(1, links => links?.[0]?.hover?.(mouse("mousemove"), id));
+    expect(press()).toBe(false);
+    expect(copy).toHaveBeenCalledExactlyOnceWith(id);
+    await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(id, "copiedCommit"));
+  } finally { close(); }
+});
+
 test("a failed copy of a link target is reported", async () => {
   const { show, copy, report, press, hover, close } = bound();
   try {

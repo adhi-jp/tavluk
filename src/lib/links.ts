@@ -296,7 +296,7 @@ export function findCommitLinks(text: string, links = findLinks(text)): TextLink
 export type Cell = { text: string; width: number };
 export type CellLink = TextLink & { range: IBufferRange };
 
-export type LinkHint = "copiedLink" | "copyLinkHint" | "copySelectionHint" | "commitLinkHint" | "commitSelectionHint";
+export type LinkHint = "copiedCommit" | "copiedLink" | "copyLinkHint" | "copySelectionHint" | "commitLinkHint" | "commitSelectionHint";
 
 const dragThreshold = 4;
 
@@ -321,7 +321,7 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
       cell(selected.end.x, selected.end.y) <= cell(range.end.x, range.end.y - 1);
   };
   const describe = (hit: Hit, copied = false) => {
-    const hint = copied ? "copiedLink"
+    const hint = copied ? (hit.commit ? "copiedCommit" : "copiedLink")
       : hit.commit ? (copiesTarget(hit) ? "commitLinkHint" : "commitSelectionHint")
       : copiesTarget(hit) ? "copyLinkHint" : "copySelectionHint";
     show(hit.candidates[0]!.slice(0, maxLength), hint);

@@ -364,6 +364,7 @@
   "links": {
     "labels": {
       "refusedLink": "このリンクは開けません。ローカルの画像か HTTP・HTTPS のリンクを指定してください。",
+      "copiedCommit": "コミット ID をコピーしました",
       "copiedLink": "リンク先をコピーしました"
     },
     "templates": {
