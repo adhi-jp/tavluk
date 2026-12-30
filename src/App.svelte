@@ -19,6 +19,7 @@
   import AgentReview from "./components/AgentReview.svelte";
   import Settings from "./components/Settings.svelte";
   import Confirm from "./components/Confirm.svelte";
+  import IconEditor from "./components/IconEditor.svelte";
   import Icon from "./components/Icon.svelte";
 
   const ws = new Workspace();
@@ -161,4 +162,5 @@
 {#if ws.creating}<NewTab {ws} request={ws.creating}/>{/if}
 {#if ws.reviews.visible}<AgentReview {ws}/>{/if}
 {#if ws.configuring}<Settings {ws} request={ws.configuring}/>{/if}
+{#if ws.iconEditor}<IconEditor {ws} request={ws.iconEditor}/>{/if}
 {#if ws.confirm}<Confirm {ws}/>{/if}

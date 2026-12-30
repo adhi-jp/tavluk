@@ -35,7 +35,7 @@ const builtIns = [
   { name: agents.CODEX_DISPLAY_NAME, command: "codex" },
 ];
 type BuiltIn = typeof builtIns[number];
-const fields = ["name", "command", "shell", "directory"] as const;
+const fields = ["name", "command", "shell", "directory", "icon"] as const;
 export type ProfileField = typeof fields[number];
 // source: the profile in the file. A new one has none, nor has a built-in one that the user has not replaced.
 export type Row = Record<ProfileField, string> & { id: number; builtIn?: BuiltIn; source?: OwnProfile };
@@ -64,12 +64,12 @@ export function actionName(words: Messages, action: Action) {
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const text = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function content({ name, command, shell, directory }: OwnProfile) {
-  return { name, command, shell, directory };
+function content({ name, command, shell, directory, icon }: OwnProfile) {
+  return { name, command, shell, directory, icon };
 }
 
-function isOwn({ builtIn, source, name, command, shell, directory }: Row) {
-  return !builtIn || !!source || name !== builtIn.name || command !== builtIn.command || !!shell || !!directory;
+function isOwn({ builtIn, source, name, command, shell, directory, icon }: Row) {
+  return !builtIn || !!source || name !== builtIn.name || command !== builtIn.command || !!shell || !!directory || !!icon;
 }
 
 // A field that the user left alone keeps the form that it has in the file.
@@ -80,7 +80,7 @@ function written(row: Row): OwnProfile {
   };
   return {
     ...row.source && { from: row.source.from },
-    name: value("name") ?? "", command: value("command"), shell: value("shell"), directory: value("directory"),
+    name: value("name") ?? "", command: value("command"), shell: value("shell"), directory: value("directory"), icon: value("icon"),
   };
 }
 
@@ -301,7 +301,7 @@ export class SettingsForm {
   }
 
   keydown = (event: KeyboardEvent) => {
-    if (this.ws.confirm) return;
+    if (this.ws.confirm || this.ws.iconEditor) return;
     const swallow = () => {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -346,8 +346,8 @@ export class SettingsForm {
   ));
 
   private row(profile: OwnProfile, more?: Pick<Row, "builtIn" | "source">): Row {
-    const { name, command = "", shell = "", directory = "" } = profile;
-    return { id: this.nextRow++, name, command, shell, directory, ...more };
+    const { name, command = "", shell = "", directory = "", icon = "" } = profile;
+    return { id: this.nextRow++, name, command, shell, directory, icon, ...more };
   }
 
   isOwn(row: Row) { return isOwn(row); }
@@ -381,7 +381,7 @@ export class SettingsForm {
   }
 
   restoreProfile(row: Row) {
-    Object.assign(row, { ...row.builtIn, shell: "", directory: "", source: undefined });
+    Object.assign(row, { ...row.builtIn, shell: "", directory: "", icon: "", source: undefined });
     this.clear(fields.map(field => `profiles.${row.id}.${field}`));
   }
 

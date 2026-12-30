@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CustomIcon from "./CustomIcon.svelte";
   import { tick } from "svelte";
   import type { Workspace } from "../lib/workspace.svelte";
   import { moveGroup, moveTab, rename as renameItem, shellName, type Group, type Entry } from "../lib/model";
@@ -50,6 +51,10 @@
         : { get label() { return ws.words.newTab; }, run: () => ws.newTab(g) },
       { get label() { return ws.words.newGroup; }, run: () => ws.newGroup() },
       { get label() { return ws.withKey(ws.words.rename, "rename"); }, run: () => beginRename(g, t) },
+      { get label() { return ws.words.changeIcon; }, run: () => {
+        const item = t ?? g;
+        ws.iconEditor = { value: item.icon, apply: icon => item.icon = icon };
+      } },
       { get label() { return ws.words.moveUp; }, disabled: !i, run: () => move(i - 1) },
       { get label() { return ws.words.moveDown; }, disabled: i === (t ? g.tabs : groups).length - 1, run: () => move(i + 2) },
     ];
@@ -102,7 +107,7 @@
     const distros = ws.distributions?.map(name => home(`wsl:${name}`, ws.words.wslDistribution(name)));
     return [
       ...ws.settings.profiles.map(preset => ({
-        label: preset.name,
+        label: preset.name, icon: preset.icon,
         detail: ws.profileDescription(preset),
         run: () => ws.openProfile(preset),
       })),
@@ -261,10 +266,10 @@
           {@render rename(group)}
         {:else}
           <span class="group-heading">
-            <span class="name" title={group.name}>{group.name}</span>
+            <span class="name" title={group.name}><CustomIcon value={group.icon}/>{group.name}</span>
             {#if current}
               <span aria-hidden="true">/</span>
-              <bdi class="current-tab" title={current.name}>{current.name}</bdi>
+              <bdi class="current-tab" title={current.name}><CustomIcon value={current.icon}/>{current.name}</bdi>
             {/if}
           </span>
         {/if}
@@ -308,7 +313,7 @@
             {#if ws.editing === entry}
               {@render rename(entry)}
             {:else}
-              <span class="name" title={entry.name}>{entry.name}</span>
+              <span class="name" title={entry.name}><CustomIcon value={entry.icon}/>{entry.name}</span>
             {/if}
             {#if tab?.unread || ws.notices.has(entry.id)}<span class="unread" role="img" aria-label={ws.words.unread}></span>{/if}
             {@render mailBadge(ws.letters.unread(entry.id))}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CustomIcon from "./CustomIcon.svelte";
   import { tick } from "svelte";
   import type { Shell } from "../lib/ipc";
   import { shellName } from "../lib/model";
@@ -36,7 +37,7 @@
     {@const shell = `profiles.${row.id}.shell`}
     <li aria-label={row.name || undefined}>
       <div class="profile">
-        <span class="name" title={row.name}>{row.name}</span>
+        <span class="name" title={row.name}><CustomIcon value={row.icon}/>{row.name}</span>
         {#if !form.isOwn(row)}<span class="built-in">{ws.words.builtIn}</span>{/if}
         <span class="tools">
           <button type="button" aria-expanded={open} onclick={() => form.editing = open ? undefined : row.id}>{ws.words.edit}</button>
@@ -55,6 +56,9 @@
       {#if open}
         <div class="editor">
           {@render field(row, "name", ws.words.name)}
+          <div><button type="button" onclick={() => ws.iconEditor = {
+            value: row.icon, apply: icon => form.setProfile(row, "icon", icon ?? ""),
+          }}><CustomIcon value={row.icon}/>{ws.words.changeIcon}</button></div>
           {@render field(row, "command", ws.words.startupCommand, ws.words.noCommand)}
           <div class="field">
             <label for={shell}>{ws.words.state.shell}</label>

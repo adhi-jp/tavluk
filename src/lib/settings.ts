@@ -3,7 +3,15 @@ import type { DisplayText } from "./language";
 import type { Profile } from "./model";
 
 export type Font = { scrollback: number; font_size: number; line_height: number; font_families: string[] };
-export type Preset = Partial<Profile> & { name: string; command?: string };
+export type Preset = Partial<Profile> & { name: string; icon?: string; command?: string };
+
+export function selectedPreset(profiles: Preset[], preset?: Preset) {
+  if (!preset?.command) return;
+  if (profiles.includes(preset)) return preset;
+  // A settings reload replaces the objects. The dialog supplies the shell and folder separately.
+  return profiles.find(p => p.name === preset.name && p.command === preset.command && p.icon === preset.icon) ?? preset;
+}
+
 export const soundKinds = ["question", "blocked", "done", "error", "message"] as const;
 export type SoundKind = typeof soundKinds[number];
 export const defaultSoundVolume = 40;
@@ -30,7 +38,7 @@ export type SettingKey = `app.${"font_families"}` | `terminal.${keyof Font}` | `
   `notifications.${"enabled" | "agent_text" | "ai.url" | "ai.model" | "ai.timeout" | "sound_volume" | `sound_${SoundKind}`}`;
 export type SettingValue = string | number | boolean | string[] | string[][] | null;
 // from: the place in the list of the file.
-export type OwnProfile = { from?: number; name: string; command?: string; shell?: string; directory?: string };
+export type OwnProfile = { from?: number; name: string; icon?: string; command?: string; shell?: string; directory?: string };
 export type Form = {
   error?: string; values: Record<SettingKey, SettingValue>; defaults: Record<SettingKey, SettingValue>; set: SettingKey[]; invalid: SettingKey[];
   keys: Record<string, string[]>; stamps: Record<string, string>; profiles: OwnProfile[]; keySource: "entered" | "file"; hasKey: boolean; keyFits: boolean;

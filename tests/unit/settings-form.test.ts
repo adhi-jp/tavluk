@@ -579,6 +579,23 @@ test("the built-in profiles come first, one of the user takes their place, and t
   expect(t.sent()).toEqual({ values: {}, stamps: t.stamps, profiles: [own[2], own[1], own[0]] });
 });
 
+test("an icon alone can override a built-in and follows a custom profile when moved", async () => {
+  const icon = 'glyph:["A",""]';
+  const t = await open(settingsForm({ profiles: [{ ...own[0]!, icon }, ...own.slice(1)] }));
+  const [claude, , web] = t.form.profiles;
+  expect(web!.icon).toBe(icon);
+  t.form.setProfile(claude!, "icon", icon);
+  expect(t.form.isOwn(claude!)).toBe(true);
+  t.form.restoreProfile(claude!);
+  expect(t.form.unsaved).toBe(false);
+  t.form.setProfile(claude!, "icon", icon);
+  t.form.moveProfile(web!, 1);
+  t.answer();
+  await t.form.save();
+  expect(t.sent().profiles).toEqual([own[2], own[1], { ...own[0], icon },
+    { name: fixture.profiles.builtInClaude, command: "claude", icon }]);
+});
+
 test("moving a profile there and back changes nothing", async () => {
   const t = await open(settingsForm({ profiles: own }));
   t.form.moveProfile(t.form.profiles[2]!, 1);

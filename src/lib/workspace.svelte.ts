@@ -134,6 +134,7 @@ export class Workspace implements Actions {
   confirm = $state.raw<Confirmation>();
   creating = $state.raw<NewTab>();
   configuring = $state.raw<Configuring>();
+  iconEditor = $state.raw<{ value?: string; apply: (icon?: string) => void }>();
   private openingProfile = false;
   distributions = $state.raw<string[]>();
   distributionsFailed = $state(false);
@@ -1183,7 +1184,7 @@ export class Workspace implements Actions {
     if (!this.layout.groups.includes(group)) this.reportOperation({ key: "groupRemoved" });
     else if (this.quitting || this.confirm || this.creating) this.reportOperation({ key: "retryProfile" });
     else if (checked && !checked.undecided) {
-      this.open({ shell, directory, command: preset.command, name: preset.name }, checked, group);
+      this.open({ shell, directory, command: preset.command, name: preset.name, icon: preset.icon }, checked, group);
     } else if (this.canFocus()) this.creating = { group, preset, place, problem: refusal, checked };
     else if (refusal !== undefined) this.report(refusal);
     else this.reportOperation({ key: "retryProfile" });
@@ -1228,19 +1229,21 @@ export class Workspace implements Actions {
     this.select(id);
   }
 
-  repeat(group = this.current, source = this.active, at?: number) {
+  repeat(group = this.current, source = this.active, duplicate = false) {
     if (source?.kind === "notices") source = undefined;
     const { directory } = source ?? this.settings.new_tab;
     const live = source && this.sessions.get(source.id);
     const shell = live?.shell ?? source?.shell ?? this.settings.new_tab.shell;
     const cwd = live?.repeatDirectory;
-    return this.create({ shell, directory }, group, undefined, cwd === directory ? undefined : cwd, at);
+    const at = duplicate && source ? group.tabs.indexOf(source) + 1 : undefined;
+    const icon = duplicate ? source?.icon : undefined;
+    return this.create({ shell, directory, icon }, group, undefined, cwd === directory ? undefined : cwd, at);
   }
 
   duplicate(source = this.active) {
     if (!source || source.kind === "notices") return;
     const group = containing(this.layout, source.id);
-    if (group) return this.repeat(group, source, group.tabs.indexOf(source) + 1);
+    if (group) return this.repeat(group, source, true);
   }
 
   start(entry: Entry, selectTab = true) {

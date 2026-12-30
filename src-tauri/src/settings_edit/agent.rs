@@ -223,6 +223,7 @@ pub fn prepare(watcher: &Watcher, edit: Edit, shells: &Shells<'_>) -> Result<Pen
             profiles.push(Own {
                 from: None,
                 name,
+                icon: None,
                 command,
                 shell: Some(target),
                 directory,

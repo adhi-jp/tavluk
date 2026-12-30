@@ -708,6 +708,19 @@ fn profiles_follow_the_built_in_ones_and_can_replace_them() {
 }
 
 #[test]
+fn invalid_artwork_never_disables_a_profile() {
+    let settings = parse(
+        "profiles = [{ name = 'A', command = 'x', icon = 42 }, { name = 'B', icon = 'rgba:?' }]",
+    );
+    assert!(settings.errors.is_empty());
+    let profiles = &settings.profiles[2..];
+    assert_eq!(profiles.len(), 2);
+    assert_eq!(profiles[0].command.as_deref(), Some("x"));
+    assert_eq!(profiles[0].icon, None);
+    assert_eq!(profiles[1].icon.as_deref(), Some("rgba:?"));
+}
+
+#[test]
 fn a_faulty_profile_is_skipped_and_named_and_the_rest_stays() {
     let check = |profiles: &str, key: &str, names: &[&str]| {
         let settings = parse(&format!("{profiles}\n[terminal]\nfont_size = 19"));

@@ -62,6 +62,43 @@ fn replacement_preserves_order_commands_and_window() {
 }
 
 #[test]
+fn icons_survive_a_restart_and_clear_independently() {
+    let tmp = tempfile::tempdir_in("target").unwrap();
+    let mut store = Store::load(tmp.path());
+    let mut current = layout();
+    let group = &mut current.groups[0];
+    assert!(group.icon.is_none() && group.tabs[0].icon.is_none());
+    let glyph = r#"glyph:["A",""]"#;
+    group.icon = Some(glyph.into());
+    group.tabs[0].icon = Some("rgba:AA==".into());
+    store.update(current).unwrap();
+    store.flush(None).unwrap();
+
+    let mut current = Store::load(tmp.path()).current.unwrap();
+    let group = &mut current.groups[0];
+    assert_eq!(group.icon.as_deref(), Some(glyph));
+    assert_eq!(group.tabs[0].icon.as_deref(), Some("rgba:AA=="));
+    group.icon = None;
+    let saved = serde_json::to_value(current).unwrap();
+    let group = &saved["groups"][0];
+    assert!(group.get("icon").is_none());
+    assert_eq!(group["tabs"][0]["icon"], "rgba:AA==");
+    assert!(group["tabs"][1].get("icon").is_none());
+}
+
+#[test]
+fn unexpected_icon_types_do_not_invalidate_the_layout() {
+    let mut data = serde_json::to_value(layout()).unwrap();
+    data["groups"][0]["icon"] = json!({"unknown": true});
+    data["groups"][0]["tabs"][0]["icon"] = json!(42);
+    let current: Layout = serde_json::from_value(data).unwrap();
+    current.validate().unwrap();
+    assert!(current.groups[0].icon.is_none());
+    assert!(current.groups[0].tabs[0].icon.is_none());
+    assert_eq!(current.groups[0].tabs[0].command.as_deref(), Some("ls"));
+}
+
+#[test]
 fn name_marks_are_optional_and_survive_a_restart() {
     let tmp = tempfile::tempdir_in("target").unwrap();
     let path = tmp.path().join("layout.json");

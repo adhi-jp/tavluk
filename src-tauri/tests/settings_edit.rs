@@ -667,6 +667,12 @@ fn a_change_from_outside_stops_only_the_values_it_touched() {
         ),
         ("'A'", "'B'", "profiles", json!({"profiles": []})),
         (
+            "'A'",
+            "'A'\nicon = 'rgba:AA=='",
+            "profiles",
+            json!({"profiles": []}),
+        ),
+        (
             "name = 'A'",
             "name = 'A'\n[[profiles]]",
             "profiles",
@@ -1135,6 +1141,42 @@ fn a_list_of_profiles_in_one_line_stays_in_one_line() {
 }
 
 const PROFILES: &str = include_str!("fixtures/settings_edit/profiles_with_comments.toml");
+
+#[test]
+fn icons_follow_their_profiles_and_clear_without_rewriting_other_fields() {
+    let first = "[[profiles]]\nname = 'A' # a\ncommand = 'x'\n";
+    let second = "[[profiles]]\nname = 'A' # b\nicon = 'rgba:AA==' # b\n";
+    let mut screen = Screen::new(&format!("{first}{second}"));
+    let glyph = r#"glyph:["A",""]"#;
+    let outcome = screen.profiles(json!([
+        {"from": 1, "name": "A", "icon": "rgba:AA=="},
+        {"from": 0, "name": "A", "command": "x", "icon": glyph}
+    ]));
+    let saved = outcome.saved.unwrap();
+    assert_eq!(saved.profiles.last().unwrap().icon.as_deref(), Some(glyph));
+    assert!(screen.text().starts_with(&format!("{second}{first}")));
+    let mut profiles = screen.form().profiles;
+    assert_eq!(profiles[0].icon.as_deref(), Some("rgba:AA=="));
+    assert_eq!(profiles[1].icon.as_deref(), Some(glyph));
+    profiles[1].icon = None;
+    screen.profiles(json!(profiles));
+    assert_eq!(screen.text(), format!("{second}{first}"));
+}
+
+#[test]
+fn adding_and_removing_a_built_in_override_keeps_the_default_command() {
+    let mut screen = Screen::new("");
+    let name = STRINGS.get("codex_default_profile_name");
+    let glyph = r#"glyph:["A",""]"#;
+    let outcome = screen.profiles(json!([{"name": name, "command": "codex", "icon": glyph}]));
+    let saved = outcome.saved.unwrap();
+    assert_eq!(saved.profiles.len(), 2);
+    assert_eq!(saved.profiles[1].command.as_deref(), Some("codex"));
+    assert_eq!(saved.profiles[1].icon.as_deref(), Some(glyph));
+    let restored = screen.profiles(json!([])).saved.unwrap();
+    assert_eq!(restored.profiles[1].command.as_deref(), Some("codex"));
+    assert!(restored.profiles[1].icon.is_none());
+}
 
 #[test]
 fn profiles_are_changed_in_place_with_only_the_fields_that_differ() {

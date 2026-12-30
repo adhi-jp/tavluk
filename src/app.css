@@ -137,7 +137,11 @@ nav .language select {
   flex: 0 1 auto;
   min-width: min(2em, 33%);
 }
-.group-heading [aria-hidden] { color: var(--secondary); }
+.group-heading > [aria-hidden] { color: var(--secondary); }
+@container (width < 330px) {
+  .group-heading:has(.custom-icon) { flex-direction: column; gap: 0; }
+  .group-heading:has(.custom-icon) > [aria-hidden] { display: none; }
+}
 .current-tab { color: var(--working); }
 .group-counts { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 3px 4px; padding-left: 19px; }
 .group-count {

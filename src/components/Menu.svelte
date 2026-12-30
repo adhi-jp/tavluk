@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CustomIcon from "./CustomIcon.svelte";
   import { onMount } from "svelte";
   import type { Menu } from "../lib/drag";
   let { menu, dismiss, cancel }: { menu: Menu; dismiss: () => void; cancel: () => void } = $props();
@@ -40,7 +41,7 @@
         dialog.close();
         dismiss();
         item.run();
-      }}>{item.label}
+      }}><CustomIcon value={item.icon}/>{item.label}
         {#if item.detail}<small title={item.detail}><bdi>{item.detail}</bdi></small>{/if}
       </button>
     {/each}

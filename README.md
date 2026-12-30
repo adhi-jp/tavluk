@@ -40,6 +40,7 @@ The dialog starts with the shell and folder that are set under **New tab** in th
 | **Shell** | PowerShell (pwsh), Windows PowerShell, **WSL (default)**, or one of the WSL distributions. When you choose a suggested folder, its shell is selected too |
 | **Starting folder** | `~` (home), a path from home such as `~/dev`, an absolute Windows path, or for WSL a path that starts with `/`. Or type part of a name to search the suggestions |
 | **Run** | **Shell only**, a [profile](#profiles) such as **Claude Code** or **Codex**, or **Other command**. The command is entered at the first prompt of the shell. The shell stays open after the command ends |
+| **Change icon** | Preview or change the [icon](#custom-icons) for this tab |
 | **Tab name and group** | The name of the tab and the group that it goes into. If the name is empty, the tab gets the name of the profile or the shell |
 
 The suggestions are the folders of your tabs, followed by up to 100 recently opened folders. Choose one with `↑` `↓` or a click. If only one matches what you typed, it is chosen for you.
@@ -75,6 +76,16 @@ Only one Tavluk runs at a time. If you start it again, the open window comes to 
 ### Groups
 
 Every tab belongs to a group. Create a group with the button at the top right of the sidebar, and drag tabs to move them. When you collapse a group, its programs keep running. If the selected tab is in that group, its name appears next to the group name, as in `main / tavluk`. When you delete a group, its tabs move to the neighboring group. The last group cannot be deleted.
+
+### Custom icons
+
+Right-click a tab (including **Notifications**) or a group and choose **Change icon**. For a profile, go to **Settings** → **Profiles** → **Edit** → **Change icon**. This also works for the built-in Claude Code and Codex profiles.
+
+- **Image** → **Choose file** accepts images such as PNG, JPEG, WebP and SVG (up to 64 MiB and 100 million pixels). Tavluk fits a still copy into a 32 × 32 square and keeps transparency. You can move the original afterward.
+- **Character** accepts a single character or a code such as `U+EC82`. For an icon font, select or type its installed Windows font family. Check the preview because the same code can look different in other fonts.
+- **None** removes the icon. Choose **Apply**, then **Save** if you are editing a profile. **Cancel** leaves the previous icon in place.
+
+A new tab copies the icon of the profile you select. You can change it in **New tab** before opening. **Duplicate tab** copies the tab’s current icon. Editing a profile or a group leaves existing tabs unchanged. Tab and group icons are saved in `layout.json`, profile icons in `tavluk.toml`. These files can contain copies of your images.
 
 ### The next time you start Tavluk
 
@@ -930,8 +941,9 @@ In the settings file, each profile is one `[[profiles]]` block.
 | `command` | The startup command. Without it, only the shell starts |
 | `shell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>`. Without it, the shell of the selected tab is used, or with `directory` the shell of `[new_tab]` |
 | `directory` | The start folder, written as in `new_tab.directory`. Without it, the current folder of the selected tab is used |
+| `icon` | Optional. **Change icon** writes the image or character and font here. Before going back to a version without icon support, remove this key or that version will skip the profile |
 
-Under **Run** in the **New tab** dialog, you choose only the command of a profile. The shell and the folder are the ones in the dialog.
+Under **Run** in the **New tab** dialog, selecting a profile supplies its command and icon. The shell and the folder are the ones in the dialog.
 
 ### Performance measurements
 

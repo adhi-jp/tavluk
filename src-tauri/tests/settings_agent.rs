@@ -197,6 +197,23 @@ fn a_profile_review_shows_the_full_command_and_pins_the_shell() {
 }
 
 #[test]
+fn appending_a_profile_preserves_existing_icons_and_adds_none() {
+    let mut file = SettingsFile::new();
+    let line = "icon = 'rgba:AA==' # a";
+    let text = fixture("source").replacen("[[profiles]]", &format!("[[profiles]]\n{line}"), 1);
+    fs::write(&file.path, text).unwrap();
+    let shells = Shells::default();
+    let edit = profile(fixture("new_name"), None, None);
+    let pending = prepare(&file.watcher, edit, &shells).unwrap();
+    save(&mut file.watcher, pending, &shells, || true).unwrap();
+    assert!(file.contents().contains(line));
+    let restart = Watcher::new(file.path.parent().unwrap());
+    let settings = restart.settings();
+    assert_eq!(settings.profiles[2].icon.as_deref(), Some("rgba:AA=="));
+    assert!(settings.profiles.last().unwrap().icon.is_none());
+}
+
+#[test]
 fn collisions_and_unverified_paths_are_refused_without_changing_the_file() {
     let file = SettingsFile::new();
     let shells = Shells::default();

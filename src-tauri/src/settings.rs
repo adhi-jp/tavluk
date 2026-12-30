@@ -52,6 +52,8 @@ pub struct Terminal {
 pub struct Preset {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shell: Option<String>,
@@ -536,6 +538,8 @@ pub(crate) fn parse_preset(
         let text = value.as_str().filter(|s| !s.contains(char::is_control));
         match (name.as_str(), text) {
             ("name", Some(s)) if !s.trim().is_empty() => preset.name = s.trim().into(),
+            // The page decodes icons. A bad one never disables a launch.
+            ("icon", icon) => preset.icon = icon.map(String::from),
             ("command", Some(s)) if s.trim().is_empty() => (),
             ("command", Some(s)) => preset.command = Some(s.into()),
             ("shell", Some(s)) if shell::parse_shell(s).is_some() => preset.shell = Some(s.into()),

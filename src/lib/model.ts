@@ -3,10 +3,10 @@ import type { Shell } from "./ipc";
 import { messages, type Locale } from "./language";
 
 export type Profile = { shell: Shell; directory: string };
-export type Launch = Profile & { command?: string; name?: string };
+export type Launch = Profile & { icon?: string; command?: string; name?: string };
 // autoName: Tavluk gave the name, so it follows the display language.
 export type Entry = Launch & { id: number; name: string; kind?: "notices"; autoName?: boolean };
-export type Group = { id: number; name: string; autoName?: boolean; collapsed: boolean; tabs: Entry[] };
+export type Group = { id: number; name: string; icon?: string; autoName?: boolean; collapsed: boolean; tabs: Entry[] };
 export type Layout = { version: 1; groups: Group[]; active: number | null; sidebarWidth: number; previewWidth: number };
 
 export function initial(locale: Locale = "ja"): Layout {

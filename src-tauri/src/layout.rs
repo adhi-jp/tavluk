@@ -18,12 +18,26 @@ pub struct Bounds {
     pub maximized: bool,
 }
 
+// Bad artwork must not cost the user the whole layout.
+fn read_icon<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde_json::Value::deserialize(input)? {
+        serde_json::Value::String(icon) => Some(icon),
+        _ => None,
+    })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tab {
     pub id: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     pub name: String,
+    #[serde(
+        default,
+        deserialize_with = "read_icon",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<String>,
     #[serde(default, rename = "autoName", skip_serializing_if = "Option::is_none")]
     pub auto_name: Option<bool>,
     pub shell: String,
@@ -36,6 +50,12 @@ pub struct Tab {
 pub struct Group {
     pub id: u32,
     pub name: String,
+    #[serde(
+        default,
+        deserialize_with = "read_icon",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub icon: Option<String>,
     #[serde(default, rename = "autoName", skip_serializing_if = "Option::is_none")]
     pub auto_name: Option<bool>,
     pub collapsed: bool,

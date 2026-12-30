@@ -1,10 +1,11 @@
 <script lang="ts">
+  import CustomIcon from "./CustomIcon.svelte";
   import { onMount, tick, untrack } from "svelte";
   import { ipc, type Checked, type Shell } from "../lib/ipc";
   import { folder, shellName } from "../lib/model";
   import { OpenTabError, operationText, type OperationMessage } from "../lib/operation-message";
   import { candidates, environment, filter, isPath, type Place } from "../lib/places";
-  import type { Preset } from "../lib/settings";
+  import { selectedPreset, type Preset } from "../lib/settings";
   import type { Workspace } from "../lib/workspace.svelte";
   import Icon from "./Icon.svelte";
   import ShellOptions from "./ShellOptions.svelte";
@@ -18,7 +19,7 @@
     preset: request.preset,
   }));
   // The settings can also change while the folder is checked. What the user chose in the menu stays.
-  const picked = preset?.command ? profiles.find(p => p.name === preset.name && p.command === preset.command) ?? preset : undefined;
+  const picked = selectedPreset(profiles, preset);
   const presets = picked && !profiles.includes(picked) ? [...profiles, picked] : profiles;
   let shell = $state<Shell>(start.shell);
   let text = $state(start.directory);
@@ -27,6 +28,8 @@
   let chosen = $state.raw<Place | undefined>(untrack(() => request.place));
   let recent = $state.raw<Place[]>();
   let program = $state.raw<"shell" | "other" | Preset>(picked ?? "shell");
+  let icon = $derived(typeof program === "object" ? program.icon
+    : program === "shell" && !preset?.command ? preset?.icon : undefined);
   let other = $state("");
   let name = $state(preset && !preset.command && preset.name !== shellName(start.shell) ? preset.name : "");
   let target = $state(untrack(() => request.group.id));
@@ -164,7 +167,7 @@
       throw new OpenTabError("groupRemoved", ws.words);
     }
     const profile = typeof program === "object" ? program.name : undefined;
-    ws.open({ shell: shown, directory: checked.directory, name: name.trim() || profile, command }, checked, to, trusted);
+    ws.open({ shell: shown, directory: checked.directory, name: name.trim() || profile, command, icon }, checked, to, trusted);
     dialog.close();
     ws.creating = undefined;
     await tick();
@@ -252,6 +255,9 @@
           {#if program === "other"}
             <input bind:value={other} aria-label={ws.words.startupCommand} placeholder={ws.words.startupCommand} spellcheck="false"/>
           {/if}
+          <div><button type="button" onclick={() => ws.iconEditor = { value: icon, apply: value => icon = value }}>
+            <CustomIcon value={icon}/>{ws.words.changeIcon}
+          </button></div>
           <details bind:open={more}>
             <summary>{ws.words.nameAndGroup}</summary>
             <div class="pair">

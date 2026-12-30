@@ -67,7 +67,7 @@ const KEYS: [&str; 35] = [
     "notifications.ai.model",
     "notifications.ai.timeout",
 ];
-const FIELDS: [&str; 4] = ["name", "command", "shell", "directory"];
+const FIELDS: [&str; 5] = ["name", "command", "shell", "directory", "icon"];
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Own {
@@ -75,6 +75,8 @@ pub struct Own {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<usize>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,9 +89,11 @@ impl Own {
     fn field(&self, name: &str) -> Option<&str> {
         match name {
             "name" => Some(&self.name),
+            "icon" => self.icon.as_deref(),
             "command" => self.command.as_deref(),
             "shell" => self.shell.as_deref(),
-            _ => self.directory.as_deref(),
+            "directory" => self.directory.as_deref(),
+            _ => unreachable!(),
         }
     }
 }
@@ -318,6 +322,7 @@ fn own_profiles(table: &Table, settings: &Settings) -> Vec<Own> {
         .map(|(index, value)| Own {
             from: Some(index),
             name: field(value, "name").unwrap_or_default(),
+            icon: field(value, "icon"),
             command: field(value, "command"),
             shell: field(value, "shell"),
             directory: field(value, "directory"),

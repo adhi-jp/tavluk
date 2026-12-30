@@ -1099,6 +1099,22 @@ test("the profile dialog translates its current-folder warning when a pending la
   expect(dialog()).not.toContain(operationAlerts.en.folderUnknown);
 });
 
+test("opening a profile and duplicating its tab take independent copies of the icon", async () => {
+  const ws = profileTab("running");
+  const icon = 'glyph:["A",""]';
+  const preset = { ...claude, icon };
+  await ws.openProfile(preset);
+  const original = ws.active!;
+  preset.icon = "";
+  expect(original.icon).toBe(icon);
+  ws.duplicate(original);
+  original.icon = undefined;
+  expect(ws.active!.icon).toBe(icon);
+  expect(ws.active!.command).toBeUndefined();
+  ws.repeat();
+  expect(ws.active!.icon).toBeUndefined();
+});
+
 test("two quick clicks on a profile open one tab", async () => {
   const ws = profileTab("running");
   await Promise.all([ws.openProfile(claude), ws.openProfile(claude)]);
