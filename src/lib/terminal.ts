@@ -193,6 +193,56 @@ function fitGraphics(terminal: Terminal, images: ImageAddon) {
   };
 }
 
+// The addon leaves tiles behind to draw placeholders for evicted images.
+// Moving or deleting a thumbnail should reveal the underlying text.
+function clearPlacement(terminal: Terminal, storageId: number) {
+  type Line = { getExtended(x: number): { payload?: { imageId: number } } };
+  const buffer = terminal.buffer.active;
+  let first = terminal.rows;
+  let last = -1;
+  for (let row = 0; row < terminal.rows; row++) {
+    const line = buffer.getLine(buffer.baseY + row) as unknown as Line | undefined;
+    if (!line) continue;
+    for (let x = 0; x < terminal.cols; x++) {
+      const attrs = line.getExtended(x);
+      if (attrs?.payload?.imageId !== storageId) continue;
+      attrs.payload = undefined;
+      first = Math.min(first, row);
+      last = row;
+    }
+  }
+  if (last >= first) terminal.refresh(first, last);
+}
+
+// Codex moves a thumbnail with d=i followed by a=p. In addon-image beta.335
+// d=i also frees the encoded image, as if Codex had sent d=I. Let the addon
+// remove the placement and clean up pending chunks, then restore only the data.
+function preserveKittyImageData(terminal: Terminal, images: ImageAddon) {
+  type KittyHandler = {
+    _kittyStorage: {
+      kittyIdToStorageId: ReadonlyMap<number, number>;
+      getImage(id: number): unknown;
+      storeImage(id: number, image: unknown): number;
+    };
+    _handleDelete(command: { deleteSelector?: string; id?: number }): boolean;
+  };
+  const { _handlers } = images as unknown as { _handlers: Map<string, KittyHandler> };
+  const kitty = _handlers.get("kitty");
+  if (!kitty) return;
+  const storage = kitty._kittyStorage;
+  const remove = kitty._handleDelete.bind(kitty);
+  kitty._handleDelete = command => {
+    const { id, deleteSelector } = command;
+    if (id === undefined || (deleteSelector !== "i" && deleteSelector !== "I")) return remove(command);
+    const image = deleteSelector === "i" ? storage.getImage(id) : undefined;
+    const placement = storage.kittyIdToStorageId.get(id);
+    const result = remove(command);
+    if (image) storage.storeImage(id, image);
+    if (placement !== undefined) clearPlacement(terminal, placement);
+    return result;
+  };
+}
+
 export class Display {
   readonly terminal = createTerminal();
   // Codex sends PNG data in Kitty graphics commands. This works in WSL
@@ -217,6 +267,7 @@ export class Display {
     // Keep the image store with the terminal when switching renderers.
     this.terminal.loadAddon(this.images);
     fitGraphics(this.terminal, this.images);
+    preserveKittyImageData(this.terminal, this.images);
     if (getComputedStyle(host).visibility === "visible") this.loadRenderer();
     this.measure();
     this.terminal.onResize(resize);

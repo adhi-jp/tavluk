@@ -262,6 +262,8 @@ Copy an image and press one of the following keys in the input box of the agent.
 | Claude Code (WSL) | `Ctrl+V` or `Alt+V` | `Alt+V` |
 | Claude Code (Windows) | `Alt+V` | `Alt+V` |
 
+In full-screen Codex, the thumbnail above the input box stays visible when you press `Shift+Enter` to start a new line.
+
 When you copy Excel cells, for example, both text and an image go into the clipboard. If you press `Ctrl+V` then, the text is pasted, not the image.
 
 The table shows the default keys of the agents. If you have changed the key bindings in Claude Code, use your own key.

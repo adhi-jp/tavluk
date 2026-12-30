@@ -84,7 +84,7 @@ test("show measures with the selected renderer and never sends the temporary wid
   }
 });
 
-test("a split inline PNG in a hidden full-screen tab keeps the cursor and releases its storage", async () => {
+test("a split inline PNG in a hidden full-screen tab can move without a retransmission or cursor change", async () => {
   let display: Display | undefined;
   try {
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -107,7 +107,28 @@ test("a split inline PNG in a hidden full-screen tab keeps the cursor and releas
     expect(decode).toHaveBeenCalled();
     expect(images.storageUsage).toBeGreaterThan(0);
     expect(send.mock.calls.map(call => call[2])).toEqual(["\x1b[2;4R"]);
+    // Codex moves the thumbnail up when the composer grows, without resending the PNG.
+    const place = "\x1b_Ga=p,i=7,c=8,r=3,C=1,q=2;\x1b\\";
+    // A stale tile still draws a placeholder even when the bitmap is gone.
+    type Cell = { extended: { payload?: unknown } };
+    const tile = (x: number, y: number) => (terminal.buffer.active.getLine(y)?.getCell(x) as unknown as Cell).extended.payload;
+    expect(tile(3, 3)).toBeDefined();
+    expect(images.getImageAtBufferCell(3, 1)).toBeDefined();
+    await write("\x1b[1;4H\x1b_Ga=d,d=i,i=7,q=2;\x1b\\");
+    expect(images.storageUsage).toBe(0);
+    await write(place);
+    expect(images.getImageAtBufferCell(3, 0)).toBeDefined();
+    expect(images.getImageAtBufferCell(3, 3)).toBeUndefined();
+    expect(tile(3, 3)).toBeUndefined();
+    expect(terminal.buffer.active.cursorY).toBe(0);
+    // Removing one attachment must not leave a placeholder beside the other.
+    await write("\x1b[1;14H\x1b_Ga=T,t=d,f=100,c=8,r=3,q=2,i=9,C=1;" + png + "\x1b\\");
+    expect(images.getImageAtBufferCell(13, 0)).toBeDefined();
+    await write("\x1b_Ga=d,d=I,i=9,q=2;\x1b\\");
+    expect(tile(13, 0)).toBeUndefined();
+    expect(images.getImageAtBufferCell(3, 0)).toBeDefined();
     await write("\x1b_Ga=d,d=I,i=7,q=2;\x1b\\");
+    await write(place);
     expect(images.storageUsage).toBe(0);
     // At 125% scaling three rows round up to 53 pixels. Drawing them at
     // the bottom must not scroll the first line off the alternate screen.
