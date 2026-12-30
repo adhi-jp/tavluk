@@ -708,7 +708,7 @@ printf '\e]9;%s\a' "終わりました"
 
 伝言をオンにしたうえで、[設定](#設定)の「エージェント」で「作業中の Codex に重要・至急の伝言を知らせる」（`[agents]` の `early_messages = true`）をオンにします。既定はオフで、新しく開いたタブから使えます。Claude Code から重要・至急の伝言が届いていれば、Codex の作業中に Tavluk の配信チェック後に短い案内を出せます。案内で新しいターンは始まりません。
 
-Codex 0.180.0 を使います。PowerShell では `codex.exe` が直接起動する環境で `codex` を単独で入力します。WSL の bash でも `codex` を単独のコマンドとして入力します。Codex の `/hooks` を開き、**Session flags** の **PostToolUse** で Tavluk の `check_tab_delivery` だけを信頼してください。版を確認できない場合やフックが未信頼の場合は、次に説明する通常の伝言の配信を使えます。
+Codex 0.180.0 を使います。PowerShell では `codex.exe` が直接起動する環境で `codex` を単独で入力します。WSL の bash でも `codex` を単独のコマンドとして入力します。Codex の `/hooks` → **PostToolUse** で **Tavluk: Check for priority messages** を選びます。**Source** が **Session flags** で、`tavluk` の `check_tab_delivery` を呼び出すことを確認してから、このフックだけを信頼してください。名前が付く前に信頼済みだった場合も、再確認が必要です。版を確認できない場合やフックが未信頼の場合は、次に説明する通常の伝言の配信を使えます。
 
 ### 伝言が届くとき
 
@@ -842,8 +842,8 @@ bash や PowerShell で `codex` と入力すると、Tavluk が設定に応じ�
 ### Codex のリクエストを準備する
 
 1. Codex 0.180.0 を使います。新しいタブで、`codex.exe` が直接起動する PowerShell か、WSL の bash から `codex` を単独で入力します。既存の会話を続けるには、`codex resume` と入力して会話を選びます。
-2. Codex の `/hooks` を開き、**Session flags** の **UserPromptSubmit** を探します。`tavluk_requests` の `confirm_tavluk_turn` を呼び出し、`session` に `${session_id}`、`turn` に `${turn_id}` を渡すことを確認します。ターン確認には、このフックだけを信頼してください。
-3. Codex に依頼を入力します。このフックは、セッション ID とターン ID だけをこの PC 上の Tavluk に渡します。ファイルへのアクセスやコマンドの実行には、Codex の通常の権限設定が適用されます。
+2. Codex の `/hooks` → **UserPromptSubmit** で **Tavluk: Confirm current turn** を選びます。**Source** が **Session flags** で、`tavluk_requests` の `confirm_tavluk_turn` を呼び出すことを確認します。ターン確認には、このフックだけを信頼してください。名前が付く前に信頼済みだった場合も、再確認が必要です。
+3. Codex に依頼を入力します。このフックは、セッション ID（`session=${session_id}`）とターン ID（`turn=${turn_id}`）だけをこの PC 上の Tavluk に渡します。ファイルへのアクセスやコマンドの実行には、Codex の通常の権限設定が適用されます。
 
 設定リクエストや `ask_tavluk` を使う依頼は、Codex の接続が終わってから **Enter** で送ります。Tavluk は、信頼したフックでターンを確認できた場合に受け付けます。フックが見当たらない場合は、Codex の版と起動方法を確認してください。
 

@@ -592,7 +592,7 @@
         "all": "All tabs"
       },
       "messagesNote": "Turn this on for newly opened tabs. A message can automatically start work in the receiving tab and use your allowance or cost money.",
-      "earlyMessagesNote": "In new tabs with agent messages on, Codex can get a short alert after its Tavluk delivery check when an important or urgent message from Claude Code is waiting. Requires Codex 0.180.0, launched directly as codex.exe in PowerShell or on its own in WSL bash. In /hooks, open the PostToolUse entry under Session flags and trust only Tavluk’s check_tab_delivery hook. Without a verified version and trusted hook, delivery works as usual. Idle delivery and ordinary messages are unaffected. The alert creates no additional turn.",
+      "earlyMessagesNote": "In new tabs with agent messages on, Codex can get a short alert after its Tavluk delivery check when an important or urgent message from Claude Code is waiting. Requires Codex 0.180.0, launched directly as codex.exe in PowerShell or on its own in WSL bash. In /hooks → PostToolUse, select “Tavluk: Check for priority messages”. Verify Session flags and tavluk/check_tab_delivery before trusting it. Without a verified version and trusted hook, delivery works as usual. Idle delivery and ordinary messages are unaffected. The alert creates no additional turn.",
       "agentScrollSpeeds": {
         "0": "Use CLI settings (default)",
         "2": "2×",
@@ -601,9 +601,9 @@
       },
       "claudeScrollSpeedNote": "In new tabs, multiply the CLI’s default distance per wheel step. The CLAUDE_CODE_SCROLL_SPEED environment variable takes precedence.",
       "codexScrollSpeedNote": "In a new tab, start codex or codex resume directly in PowerShell (codex.exe) or WSL bash. Multipliers override the Codex configuration file for version 0.180.0. With a prompt, -m, an explicit speed or other unsupported arguments, Codex uses its own settings.",
-      "agentSettingsNote": "In new tabs, agents can ask to read selected settings or propose changes for review in Tavluk. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks under Session flags, verify and trust the UserPromptSubmit handler for tavluk_requests/confirm_tavluk_turn.",
+      "agentSettingsNote": "In new tabs, agents can ask to read selected settings or propose changes for review in Tavluk. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks → UserPromptSubmit, select “Tavluk: Confirm current turn”. Verify Session flags and tavluk_requests/confirm_tavluk_turn before trusting it.",
       "agentRepliesNote": "New Claude Code sessions can offer quick replies to single-choice questions. You can switch to the terminal at any time.",
-      "codexQuestionsNote": "In new tabs, reply to ask_tavluk with one choice or a line of text within 120 seconds. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks under Session flags, verify and trust the UserPromptSubmit handler for tavluk_requests/confirm_tavluk_turn. Answer standard questions with Shift+Left and handle CLI permissions in the terminal.",
+      "codexQuestionsNote": "In new tabs, reply to ask_tavluk with one choice or a line of text within 120 seconds. Use Codex 0.180.0 and type codex on its own in PowerShell (codex.exe) or WSL Bash. In /hooks → UserPromptSubmit, select “Tavluk: Confirm current turn”. Verify Session flags and tavluk_requests/confirm_tavluk_turn before trusting it. Answer standard questions with Shift+Left and handle CLI permissions in the terminal.",
       "autoSendNote": "In new tabs, turning this off asks agents to send only when you request it. Incoming messages can still start work.",
       "up": "Move up",
       "down": "Move down",

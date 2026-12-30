@@ -480,7 +480,7 @@ fn powershell_launch_preserves_tokens_and_statement_boundaries() {
     }
 }
 
-const REQUEST_HOOK: &str = "hooks.UserPromptSubmit=[{hooks=[{type='mcp_tool',server='tavluk_requests',tool='confirm_tavluk_turn',input={session='${session_id}',turn='${turn_id}'},timeout=2}]}]";
+const REQUEST_HOOK: &str = "hooks.UserPromptSubmit=[{hooks=[{type='mcp_tool',server='tavluk_requests',tool='confirm_tavluk_turn',statusMessage='Tavluk: Confirm current turn',input={session='${session_id}',turn='${turn_id}'},timeout=2}]}]";
 const PS_REQUEST_MCP: &str = "mcp_servers.tavluk_requests={command='tavluk-agent.exe',args=['requests','codex'],env_vars=['TAVLUK_REQUESTS','TAVLUK_LANGUAGE','CODEX_HOME'],tool_timeout_sec=135}";
 
 #[test]
@@ -500,7 +500,7 @@ fn powershell_requests_only_register_with_the_turn_hook_on_verified_launches() {
     }
 }
 
-const EARLY_HOOK: &str = "hooks.PostToolUse=[{matcher='^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$',hooks=[{type='mcp_tool',server='tavluk',tool='check_tab_delivery',input={session='${session_id}',turn='${turn_id}',name='${tool_name}'},timeout=2}]}]";
+const EARLY_HOOK: &str = "hooks.PostToolUse=[{matcher='^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$',hooks=[{type='mcp_tool',server='tavluk',tool='check_tab_delivery',statusMessage='Tavluk: Check for priority messages',input={session='${session_id}',turn='${turn_id}',name='${tool_name}'},timeout=2}]}]";
 
 #[test]
 fn wsl_early_messages_only_probe_eligible_interactive_codex_calls() {

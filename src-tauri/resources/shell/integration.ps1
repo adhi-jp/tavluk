@@ -248,11 +248,14 @@ if (Test-Path Function:PSConsoleHostReadLine) {
                             if ($scroll) { $options += " -c tui.mouse_scroll_speed=$scroll.0" }
                             if ($linkPaths) { $options += ' --disable tui_workspace' }
                             if ($early) {
-                                $options += ' -c ''hooks.PostToolUse=[{matcher=''''^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$'''',hooks=[{type=''''mcp_tool'''',server=''''tavluk'''',tool=''''check_tab_delivery'''',input={session=''''${session_id}'''',turn=''''${turn_id}'''',name=''''${tool_name}''''},timeout=2}]}]'''
+                                $hook = 'hooks.PostToolUse=[{matcher=''^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$'',hooks=[{type=''mcp_tool'',server=''tavluk'',tool=''check_tab_delivery'',statusMessage=''Tavluk: Check for priority messages'',input={session=''${session_id}'',turn=''${turn_id}'',name=''${tool_name}''},timeout=2}]}]'
+                                $options += " -c '" + $hook.Replace("'", "''") + "'"
                             }
                             if ($useRequests) {
                                 if (!$noDaemon) { $options = ' --no-daemon' + $options }
-                                $options += ' -c "mcp_servers.tavluk_requests={command=''tavluk-agent.exe'',args=[''requests'',''codex''],env_vars=[''TAVLUK_REQUESTS'',''TAVLUK_LANGUAGE'',''CODEX_HOME''],tool_timeout_sec=135}" -c ''hooks.UserPromptSubmit=[{hooks=[{type=''''mcp_tool'''',server=''''tavluk_requests'''',tool=''''confirm_tavluk_turn'''',input={session=''''${session_id}'''',turn=''''${turn_id}''''},timeout=2}]}]'''
+                                $options += ' -c "mcp_servers.tavluk_requests={command=''tavluk-agent.exe'',args=[''requests'',''codex''],env_vars=[''TAVLUK_REQUESTS'',''TAVLUK_LANGUAGE'',''CODEX_HOME''],tool_timeout_sec=135}"'
+                                $hook = 'hooks.UserPromptSubmit=[{hooks=[{type=''mcp_tool'',server=''tavluk_requests'',tool=''confirm_tavluk_turn'',statusMessage=''Tavluk: Confirm current turn'',input={session=''${session_id}'',turn=''${turn_id}''},timeout=2}]}]'
+                                $options += " -c '" + $hook.Replace("'", "''") + "'"
                             }
                         }
                     } catch {}

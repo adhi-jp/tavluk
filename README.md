@@ -708,7 +708,7 @@ To change a pending message's priority, ask its sender in the conversation that 
 
 With tab messages on, enable **Alert working Codex to important or urgent messages** under **Agents** in [settings](#settings) (`early_messages = true` in `[agents]`). It is off by default and works in new tabs. When an important or urgent message from Claude Code is waiting, Codex can get a short reminder after its Tavluk delivery check during the current turn. The reminder starts no new turn.
 
-Use Codex 0.180.0. Type `codex` as a standalone command in PowerShell where it resolves directly to `codex.exe`, or in WSL Bash. In Codex, open `/hooks`, then the **PostToolUse** entry under **Session flags**, and trust only Tavluk's `check_tab_delivery` hook. If the version cannot be verified or the hook is untrusted, use the usual tab-message delivery described below.
+Use Codex 0.180.0. Type `codex` as a standalone command in PowerShell where it resolves directly to `codex.exe`, or in WSL Bash. In Codex, open `/hooks` → **PostToolUse** and select **Tavluk: Check for priority messages**. Before trusting it, check that **Source** is **Session flags** and that it calls `check_tab_delivery` on `tavluk`. Review it again if you trusted it before it had a name. If the version cannot be verified or the hook is untrusted, use the usual tab-message delivery described below.
 
 ### When a tab message arrives
 
@@ -842,8 +842,8 @@ Turning the setting off revokes settings access in open tabs. To grant access ag
 ### Set up Codex requests
 
 1. Use Codex 0.180.0. In a new tab, type `codex` as a standalone command in PowerShell where it resolves directly to `codex.exe`, or in WSL Bash. To pick up an existing conversation, type `codex resume` and select it.
-2. In Codex, open `/hooks` and look for **UserPromptSubmit** under **Session flags**. Check that it calls the `confirm_tavluk_turn` tool on `tavluk_requests`, with `session` set to `${session_id}` and `turn` set to `${turn_id}`. Trust only this handler for turn confirmation.
-3. Submit your prompt in Codex. The hook sends only the session and turn IDs to Tavluk on this PC. File access and command execution still follow Codex's usual permissions.
+2. In Codex, open `/hooks` → **UserPromptSubmit** and select **Tavluk: Confirm current turn**. Check that **Source** is **Session flags** and that it calls `confirm_tavluk_turn` on `tavluk_requests`. Trust only this hook for turn confirmation. Review it again if you trusted it before it had a name.
+3. Submit your prompt in Codex. The hook sends only the session ID (`session=${session_id}`) and turn ID (`turn=${turn_id}`) to Tavluk on this PC. File access and command execution still follow Codex's usual permissions.
 
 Wait for Codex to finish connecting, then press **Enter** to submit a request for settings or `ask_tavluk`. Tavluk accepts it only when the trusted hook confirms the turn. If the hook is missing, check the version and launch command.
 

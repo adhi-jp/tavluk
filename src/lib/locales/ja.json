@@ -592,7 +592,7 @@
         "all": "すべてのタブ"
       },
       "messagesNote": "オンにすると、新しく開いたタブで使えます。伝言を受け取った側で自動的に作業が始まり、利用枠を消費したり料金が発生したりすることがあります。",
-      "earlyMessagesNote": "伝言をオンにした新しいタブで、Claude Code から重要・至急の伝言が届いていれば、Codex の Tavluk 配信チェック後に定型文で知らせます。対象は Codex 0.180.0 を PowerShell で codex.exe として直接起動するか、WSL の bash で単独起動した場合です。/hooks の Session flags で PostToolUse の対象行を開き、Tavluk の check_tab_delivery だけを信頼してください。版を確認できない場合やフックが未信頼の場合、伝言は通常どおり届きます。待機中の配信や通常の伝言は従来どおりで、新しいターンは始まりません。",
+      "earlyMessagesNote": "伝言をオンにした新しいタブで、Claude Code から重要・至急の伝言が届いていれば、Codex の Tavluk 配信チェック後に定型文で知らせます。対象は Codex 0.180.0 を PowerShell で codex.exe として直接起動するか、WSL の bash で単独起動した場合です。/hooks → PostToolUse で「Tavluk: Check for priority messages」を選び、提供元が Session flags、呼び出し先が tavluk/check_tab_delivery であることを確認してから信頼してください。版を確認できない場合やフックが未信頼の場合、伝言は通常どおり届きます。待機中の配信や通常の伝言は従来どおりで、新しいターンは始まりません。",
       "agentScrollSpeeds": {
         "0": "CLI の設定を使う（既定）",
         "2": "2 倍",
@@ -601,9 +601,9 @@
       },
       "claudeScrollSpeedNote": "新しいタブで、ホイールを 1 目盛り回したときの移動量を CLI の既定値の何倍にするかを選びます。環境変数 CLAUDE_CODE_SCROLL_SPEED が設定済みの場合は、その値を優先します。",
       "codexScrollSpeedNote": "新しいタブで、PowerShell（codex.exe 版）か WSL の bash から codex または codex resume を単独で起動します。倍率の指定は Codex 0.180.0 の設定ファイルより優先します。起動引数に依頼文、-m、速度指定などがある場合は適用しません。",
-      "agentSettingsNote": "新しいタブのエージェントが、一部の設定の読み取りや変更をリクエストできます。Tavluk で内容を確認します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks の Session flags で UserPromptSubmit の tavluk_requests/confirm_tavluk_turn を確認して信頼します。",
+      "agentSettingsNote": "新しいタブのエージェントが、一部の設定の読み取りや変更をリクエストできます。Tavluk で内容を確認します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks → UserPromptSubmit で「Tavluk: Confirm current turn」を選び、提供元が Session flags、呼び出し先が tavluk_requests/confirm_tavluk_turn であることを確認してから信頼してください。",
       "agentRepliesNote": "新しく開始した Claude Code の単一選択の質問にクイック回答できます。いつでも端末での回答に切り替えられます。",
-      "codexQuestionsNote": "新しいタブで、ask_tavluk の質問に 120 秒以内に選択肢か 1 行の入力で回答します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks の Session flags で UserPromptSubmit の tavluk_requests/confirm_tavluk_turn を確認して信頼します。標準の質問には端末で Shift+Left を使い、CLI の権限確認も端末で行います。",
+      "codexQuestionsNote": "新しいタブで、ask_tavluk の質問に 120 秒以内に選択肢か 1 行の入力で回答します。Codex 0.180.0 を使い、PowerShell（codex.exe）か WSL の bash で codex を単独で入力します。/hooks → UserPromptSubmit で「Tavluk: Confirm current turn」を選び、提供元が Session flags、呼び出し先が tavluk_requests/confirm_tavluk_turn であることを確認してから信頼してください。標準の質問には端末で Shift+Left を使い、CLI の権限確認も端末で行います。",
       "autoSendNote": "オフにすると、新しく開いたタブでは依頼されたときだけ送るようエージェントに伝えます。受信時の自動開始は止まりません。",
       "up": "上へ",
       "down": "下へ",

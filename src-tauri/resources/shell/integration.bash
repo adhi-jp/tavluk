@@ -165,10 +165,10 @@ if { [[ -n ${TAVLUK_AGENT_TEXT-}${TAVLUK_MESSAGES-}${TAVLUK_CODEX_SCROLL-}${TAVL
                 options+=(--disable tui_workspace)
             fi
             if [[ -n $early ]]; then
-                options+=(-c "hooks.PostToolUse=[{matcher='^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$',hooks=[{type='mcp_tool',server='tavluk',tool='check_tab_delivery',input={session='\${session_id}',turn='\${turn_id}',name='\${tool_name}'},timeout=2}]}]")
+                options+=(-c "hooks.PostToolUse=[{matcher='^(Bash|Edit|Write|exec_command|shell_command|apply_patch|mcp__.*)$',hooks=[{type='mcp_tool',server='tavluk',tool='check_tab_delivery',statusMessage='Tavluk: Check for priority messages',input={session='\${session_id}',turn='\${turn_id}',name='\${tool_name}'},timeout=2}]}]")
             fi
             if [[ -n $requests ]]; then
-                options+=(-c "$requests" -c "hooks.UserPromptSubmit=[{hooks=[{type='mcp_tool',server='tavluk_requests',tool='confirm_tavluk_turn',input={session='\${session_id}',turn='\${turn_id}'},timeout=2}]}]")
+                options+=(-c "$requests" -c "hooks.UserPromptSubmit=[{hooks=[{type='mcp_tool',server='tavluk_requests',tool='confirm_tavluk_turn',statusMessage='Tavluk: Confirm current turn',input={session='\${session_id}',turn='\${turn_id}'},timeout=2}]}]")
             fi
             command "$executable" "${options[@]}" "$@"
             return
