@@ -305,11 +305,10 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
                           report: (error: unknown) => void, keymap: () => Keymap,
                           images?: { available(): boolean; at(x: number, y: number): boolean; choose(): void }) {
   type Hit = { candidates: string[]; row: number; osc: boolean; range: IBufferRange; commit?: boolean };
-  let hovered: Hit | undefined;
-  let viewportY: number;
-  let bufferType: Terminal["buffer"]["active"]["type"];
+  type Hover = Hit & { viewportY: number; bufferType: Terminal["buffer"]["active"]["type"] };
+  let hovered: Hover | undefined;
   type Press = { x: number; y: number; canceled: boolean };
-  let pressed: { hit: Hit; guard?: Press } | { hit?: undefined; guard: Press; label: string } | undefined;
+  let pressed: { hit: Hover; guard?: Press } | { hit?: undefined; guard: Press; label: string } | undefined;
   // The key for copying keeps copying selected text, except a part of an OSC 8 link:
   // only there do the selected cells and the target certainly belong together.
   const copiesTarget = ({ osc, range }: Hit) => {
@@ -328,14 +327,15 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
     show(hit.candidates[0]!.slice(0, maxLength), hint);
   };
   const hover = (hit: Hit) => {
-    hovered = hit;
-    viewportY = terminal.buffer.active.viewportY;
-    bufferType = terminal.buffer.active.type;
+    const { viewportY, type } = terminal.buffer.active;
+    hovered = { ...hit, viewportY, bufferType: type };
     describe(hit);
   };
   const leave = () => { hovered = undefined; show(""); };
+  const currentScreen = (hit: Hover) => hit.viewportY === terminal.buffer.active.viewportY &&
+    hit.bufferType === terminal.buffer.active.type;
   const render = terminal.onRender(() => {
-    if (hovered && (viewportY !== terminal.buffer.active.viewportY || bufferType !== terminal.buffer.active.type)) leave();
+    if (hovered && !currentScreen(hovered)) leave();
   });
   const selection = terminal.onSelectionChange(() => { if (hovered) describe(hovered); });
   const handler: ILinkHandler = {
@@ -362,9 +362,9 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
   function plainClick(event: MouseEvent) {
     return !event.shiftKey && !event.altKey && !event.metaKey && !terminal.hasSelection();
   }
-  function canOpenCommit(hit: Hit, event: MouseEvent) {
+  function canOpenCommit(hit: Hover, event: MouseEvent) {
     return plainClick(event) &&
-      viewportY === terminal.buffer.active.viewportY && bufferType === terminal.buffer.active.type &&
+      currentScreen(hit) &&
       linksOnLine(terminal, hit.row).some(link =>
         link.kind === "commit" && link.text === hit.candidates[0] && sameRange(link.range, hit.range));
   }
@@ -431,7 +431,8 @@ export function bindLinks(terminal: Terminal, show: (target: string, hint?: Link
         start.commit === hit.commit && start.candidates.length === hit.candidates.length &&
         start.candidates.every((value, i) => value === hit.candidates[i])) {
       if (!hit.commit) open(hit.candidates, hit.row, hit.osc);
-      else if (start === hit && canOpenCommit(hit, event)) {
+      // xterm replaces the hover on a repaint, even when the ID stays put.
+      else if (currentScreen(start) && sameRange(start.range, hit.range) && canOpenCommit(hit, event)) {
         open(hit.candidates, hit.row, false, true);
       }
     }

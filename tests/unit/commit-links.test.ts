@@ -129,6 +129,27 @@ test("commit-links.control-click-in-normal-and-alternate-buffers", async () => {
   } finally { close(); }
 });
 
+test("commit-links.redraw-keeps-only-the-same-id-at-the-same-cells-in-the-same-buffer", async () => {
+  const { write, open, hover, emit, close } = boundCommitLinks();
+  const id = fixture.commit.id.slice(0, 12);
+  try {
+    await write(id);
+    hover();
+    const clickThrough = async (redraw: string) => {
+      expect(emit("mousedown")).toBe(false);
+      await write(redraw);
+      hover();
+      emit("mouseup");
+    };
+    await clickThrough("\x1b[?1049h\x1b[H" + id);
+    expect(open).not.toHaveBeenCalled();
+    await clickThrough("\r " + id);
+    expect(open).not.toHaveBeenCalled();
+    await clickThrough("\r " + id);
+    expect(open).toHaveBeenCalledExactlyOnceWith([id], 1, false, true);
+  } finally { close(); }
+});
+
 test("commit-links.drag-threshold-is-per-axis-and-sticky", async () => {
   const { write, open, hover, emit, passedUp, close } = boundCommitLinks();
   const id = fixture.commit.id.slice(0, 12);
