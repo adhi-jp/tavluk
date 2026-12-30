@@ -74,7 +74,7 @@ Only one Tavluk runs at a time. If you start it again, the open window comes to 
 
 ### Groups
 
-Every tab belongs to a group. Create a group with the button at the top right of the sidebar, and drag tabs to move them. When you collapse a group, its programs keep running. If the selected tab is in that group, its name stays visible below the group name. When you delete a group, its tabs move to the neighboring group. The last group cannot be deleted.
+Every tab belongs to a group. Create a group with the button at the top right of the sidebar, and drag tabs to move them. When you collapse a group, its programs keep running. If the selected tab is in that group, its name appears next to the group name, as in `main / tavluk`. When you delete a group, its tabs move to the neighboring group. The last group cannot be deleted.
 
 ### The next time you start Tavluk
 

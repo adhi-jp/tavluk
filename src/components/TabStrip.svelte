@@ -260,7 +260,13 @@
         {#if ws.editing === group}
           {@render rename(group)}
         {:else}
-          <span class="name" title={group.name}>{group.name}</span>
+          <span class="group-heading">
+            <span class="name" title={group.name}>{group.name}</span>
+            {#if current}
+              <span aria-hidden="true">/</span>
+              <bdi class="current-tab" title={current.name}>{current.name}</bdi>
+            {/if}
+          </span>
         {/if}
         {#if attention}<span class="count" aria-label={ws.words.attentionCount(attention)}>{attention}</span>{/if}
         {@render mailBadge(unread)}
@@ -268,9 +274,6 @@
           disabled={!ws.ready} tabindex="-1" onclick={() => ws.newTab(group)}><Icon name="plus"/></button>
         <button class="minor" aria-label={ws.words.namedGroupMenu(group.name)} title={ws.words.groupMenu} tabindex="-1"
           disabled={!ws.ready} onclick={e => context(e, group)}><Icon name="more"/></button>
-        {#if current}
-          <bdi class="current-tab" title={current.name}>{current.name}</bdi>
-        {/if}
         {#if detail || current}<span id={"group-status-" + group.id} hidden>{current?.name} {detail}</span>{/if}
         {#if counts.length}
           <span class="group-counts" aria-hidden="true">

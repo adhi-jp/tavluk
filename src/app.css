@@ -131,18 +131,14 @@ nav .language select {
 .group { padding: 4px 8px 4px 11px; gap: 5px; margin-top: 5px; min-height: 34px; }
 .group > svg, .minor, .directory, .mark, .state, .note { color: var(--secondary); }
 .group .name { font-weight: 600; }
-.group:has(.group-counts, .current-tab) { flex-wrap: wrap; }
-.current-tab {
-  flex: 1 0 100%;
-  min-width: 0;
-  padding: 3px 8px 3px 17px;
-  border-left: 2px solid var(--working);
-  background: var(--raised);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.group:has(.group-counts) { flex-wrap: wrap; }
+.group-heading { display: flex; flex: 1; min-width: 0; gap: 5px; }
+.group-heading .name, .group-heading .current-tab {
+  flex: 0 1 auto;
+  min-width: min(2em, 33%);
 }
-.group:has(.group-counts) .name { min-width: 3em; }
+.group-heading [aria-hidden] { color: var(--secondary); }
+.current-tab { color: var(--working); }
 .group-counts { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 3px 4px; padding-left: 19px; }
 .group-count {
   display: inline-flex;
@@ -157,7 +153,7 @@ nav .language select {
 .group-count:is([data-state="auth"], [data-state="question"]) .mark { color: var(--accent); }
 .group-count-name { display: none; }
 .group:focus-visible .group-count-name { display: inline; }
-.name, .directory, .note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.name, .current-tab, .directory, .note { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .name, .rename { flex: 1; }
 .count {
   border-radius: 10px;
