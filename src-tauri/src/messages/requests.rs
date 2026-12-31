@@ -67,6 +67,7 @@ struct Session {
     calls: HashSet<String>,
     uses: BTreeMap<String, String>,
     turn: Option<String>,
+    requested_this_turn: bool,
     // Reserve a Codex question at admission. A cancellation can swap the
     // questions generation before its worker sees that it must stop.
     unanswered: Option<String>,
@@ -83,6 +84,7 @@ impl Session {
             calls: HashSet::new(),
             uses: BTreeMap::new(),
             turn: None,
+            requested_this_turn: false,
             unanswered: None,
         }
     }
@@ -405,6 +407,7 @@ impl Tab {
 
     fn retire_turn(&mut self) {
         if let Some(s) = self.session.as_mut() {
+            s.requested_this_turn = false;
             s.unanswered = None;
             if let Some(turn) = s.turn.take() {
                 self.retire(&turn);
@@ -999,6 +1002,9 @@ impl Tab {
         if !session.claim(call) {
             return None;
         }
+        if agent == "codex" {
+            session.requested_this_turn = true;
+        }
         let origin = if tool == "ask_tavluk" {
             session.unanswered = Some(call.to_owned());
             session.question(key, agent, call)
@@ -1313,6 +1319,9 @@ impl Requests {
                 && matches!(&tab.switched, CodexSwitch::Owner(switched) if switched == owner)
             {
                 let key = tab.key;
+                // Ordinary input such as a paste can also mark a possible switch.
+                // Warn only if this turn used a tool, even if its UI isn't open yet.
+                let warn = tab.session.as_ref().is_some_and(|s| s.requested_this_turn);
                 if tab.blocked_owners.len() < MAX_BLOCKED_CODEX_OWNERS {
                     tab.blocked_owners.insert(owner.to_owned());
                 }
@@ -1324,7 +1333,9 @@ impl Requests {
                 tab.wakes.clear();
                 tab.reset();
                 drop(table);
-                self.event(Event::Ambiguous(key));
+                if warn {
+                    self.event(Event::Ambiguous(key));
+                }
                 self.event(Event::Reviews);
                 self.event(Event::Questions);
             }
@@ -2754,6 +2765,55 @@ mod tests {
                     assert_eq!(ready.join().unwrap(), !switch);
                 });
             }
+        }
+    }
+
+    #[test]
+    fn overlapping_codex_connections_warn_only_for_requests_in_the_current_turn() {
+        for (input, tool, next_turn) in [
+            (Paste, None, false),
+            (MaySwitch, Some("ask_tavluk"), false),
+            (MayQueue, Some("read_tavluk_settings"), false),
+            (Paste, Some("read_tavluk_settings"), true),
+        ] {
+            let requests = Arc::new(Requests::new(Path::new(".")));
+            let events = ambiguous_events(&requests);
+            requests.configure(true, false, true);
+            let address = requests.open(TAB, "pipe").unwrap();
+            let token = address.split_once(',').unwrap().0;
+            let owner = json!({"agent":"codex","owner":"owner"});
+            let (first, _first) = helper_pipe();
+            let (second, _second) = helper_pipe();
+            assert!(requests.register(token, 11, &owner, first));
+            requests.report(TAB, State::Idle);
+            requests.input(TAB, input);
+            requests.input(TAB, Enter);
+            requests.report(TAB, State::Working);
+            requests.confirm_turn(token, 11, &hook(A, X), Instant::now());
+            let pending = tool.map(|name| {
+                let mut call = request(A, X, "one");
+                call["tool"] = name.into();
+                requests.caller(token, 11, &call).unwrap().0
+            });
+            if next_turn {
+                requests.report(TAB, State::Done);
+                requests.input(TAB, Enter);
+                requests.report(TAB, State::Working);
+                requests.confirm_turn(token, 11, &hook(A, Y), Instant::now());
+            }
+            assert!(events.try_recv().is_err());
+            assert!(!requests.register(token, 12, &owner, second.clone()));
+            assert_eq!(
+                requests.link_mode(token, &owner, &second),
+                Some(LinkMode::HooksOnly)
+            );
+            if let Some(origin) = pending {
+                assert!(!origin.current.load(Ordering::Acquire));
+                if !next_turn {
+                    assert_eq!(events.try_recv().unwrap(), TAB);
+                }
+            }
+            assert!(events.try_recv().is_err());
         }
     }
 
