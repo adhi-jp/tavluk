@@ -256,18 +256,21 @@ pub(super) fn serve(mode: &str, linux: Option<&str>) -> ! {
     else {
         end(1)
     };
-    // Start accepting calls only once registration has succeeded. A closed
-    // registration or a lost parent must also end a blocked stdout writer.
+    // A closed pipe or a lost parent must also end a blocked stdout writer.
     thread::spawn(move || {
         while alive(&parent.handle) {
             thread::sleep(Duration::from_millis(100))
         }
         end(0);
     });
-    if line(&mut link).is_ok_and(|reply| reply == json!({"ready":true})) {
-        accept_stdin(agent, true);
-        let _ = line(&mut link);
-    }
+    let agent = match line(&mut link) {
+        Ok(reply) if reply == json!({"ready":true}) => agent,
+        // No tools or instructions. confirm_turn becomes a local no-op.
+        Ok(reply) if agent == "codex" && reply == json!({"hooksOnly":true}) => "none",
+        _ => end(0),
+    };
+    accept_stdin(agent, true);
+    let _ = line(&mut link);
     end(0)
 }
 

@@ -849,6 +849,8 @@ Wait for Codex to finish connecting, then press **Enter** to submit a request fo
 
 Tavluk can lose track of which turn made the request after `/new`, an interruption, or a second instruction sent before the hook confirms the first. This can also happen if a tab message starts work automatically just after you select a conversation, enter a line break before the tools connect, or press **Tab** to complete text.
 
+If connections overlap when you switch conversations with `/new` or `/resume`, the hook can run successfully even though Tavluk cannot tell which conversation is on screen. Trusting the hook again won't resolve this.
+
 If Tavluk cannot confirm the turn, it stops accepting settings requests and quick questions from that Codex process. Tab messages still work. Exit Codex, open a new Tavluk tab in the same folder and run `codex resume`. Select your conversation, check the hook in `/hooks` and ask again.
 
 ### Settings file

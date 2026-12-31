@@ -253,6 +253,9 @@ struct Tab {
     allowed: Allowed,
     state: State,
     link: Option<Link>,
+    // A single Codex can keep several MCP clients across /resume and /new.
+    // This owner keeps their hook transports alive, never authorizes a call.
+    codex_hook_owner: Option<String>,
     session: Option<Session>,
     // UserPromptSubmit may arrive on either side of Working. Both must
     // follow the same accepted Enter before a Codex tool can run.
@@ -292,6 +295,7 @@ impl Tab {
             allowed,
             state: State::Unknown,
             link: None,
+            codex_hook_owner: None,
             session: None,
             submission: Submission::None,
             wakes: Vec::new(),
@@ -371,6 +375,9 @@ impl Tab {
         if resolved {
             self.switched = CodexSwitch::None;
             self.may_have_queued = false;
+        }
+        if self.link.is_none() {
+            self.codex_hook_owner = None;
         }
         self.reset();
         self.state = State::Shell;
@@ -1342,6 +1349,7 @@ impl Requests {
                 tab.reset();
             }
         }
+        tab.codex_hook_owner = (agent == "codex").then(|| owner.to_owned());
         tab.link = Some(Link {
             pid,
             agent,
@@ -1363,6 +1371,22 @@ impl Requests {
             tab.bind_codex_queue(owner);
         }
         true
+    }
+
+    fn keep_connection(&self, token: &str, r: &Value, pipe: &Arc<File>) -> bool {
+        let table = self.tabs.lock().unwrap();
+        let Some(tab) = table.tabs.get(token) else {
+            return false;
+        };
+        tab.link
+            .as_ref()
+            .is_some_and(|l| Arc::ptr_eq(&l.file, pipe))
+            || r["agent"] == "codex"
+                && tab.allowed.server("codex")
+                && tab
+                    .codex_hook_owner
+                    .as_ref()
+                    .is_some_and(|owner| r["owner"] == *owner)
     }
 
     fn unregister(&self, token: &str, pid: u32, pipe: &Arc<File>) -> bool {
@@ -1420,23 +1444,21 @@ impl Service {
         }
         if op == "requests_link" {
             let pipe = Arc::new(pipe);
-            if !self.requests.register(token, pid, r, pipe.clone()) {
+            let registered = self.requests.register(token, pid, r, pipe.clone());
+            let reply = if registered {
+                json!({"ready":true})
+            } else if self.requests.keep_connection(token, r, &pipe) {
+                // Closing here fails MCP initialize and every later prompt hook.
+                // Never promote this connection, even if the first one closes.
+                json!({"hooksOnly":true})
+            } else {
                 return;
-            }
-            if write(&mut pipe.as_ref(), json!({"ready":true})) {
-                while !self.stopped() && available(&pipe) == Some(0) {
-                    let ok = self
-                        .requests
-                        .tabs
-                        .lock()
-                        .unwrap()
-                        .tabs
-                        .get(token)
-                        .and_then(|tab| tab.link.as_ref())
-                        .is_some_and(|l| Arc::ptr_eq(&l.file, &pipe));
-                    if !ok {
-                        break;
-                    }
+            };
+            if write(&mut pipe.as_ref(), reply) {
+                while !self.stopped()
+                    && available(&pipe) == Some(0)
+                    && self.requests.keep_connection(token, r, &pipe)
+                {
                     thread::sleep(Duration::from_millis(100));
                 }
             }
@@ -2651,6 +2673,47 @@ mod tests {
         let file = Arc::new(File::from(OwnedHandle::from(read)));
         assert!(!requests.register("a", 12, &json!({"agent":"codex","owner":"owner"}), file));
         assert!(requests.edit_allowed("a", 11, &old));
+    }
+
+    #[test]
+    fn overlapping_codex_connections_keep_only_the_hook_until_the_shell_returns() {
+        let requests = Requests::new(Path::new("."));
+        requests.configure(true, true, true);
+        let address = requests.open(TAB, "pipe").unwrap();
+        let token = address.split_once(',').unwrap().0;
+        let owner = json!({"agent":"codex","owner":"owner"});
+        let other = json!({"agent":"codex","owner":"other"});
+        let claude = json!({"agent":"claude","owner":"owner"});
+        let (first, _first) = helper_pipe();
+        let (second, _second) = helper_pipe();
+        assert!(requests.register(token, 11, &owner, first.clone()));
+        requests.report(TAB, State::Idle);
+        requests.input(TAB, MaySwitch);
+        assert!(!requests.register(token, 12, &owner, second.clone()));
+        assert!(requests.keep_connection(token, &owner, &first));
+        assert!(requests.keep_connection(token, &owner, &second));
+        assert!(!requests.keep_connection(token, &other, &second));
+        assert!(!requests.keep_connection(token, &claude, &second));
+        requests.input(TAB, Enter);
+        requests.report(TAB, State::Working);
+        for pid in [11, 12] {
+            requests.confirm_turn(token, pid, &hook(A, X), Instant::now());
+            assert!(
+                requests
+                    .caller(token, pid, &request(A, X, "read"))
+                    .is_none()
+            );
+        }
+        requests.prompt(TAB, true);
+        assert!(!requests.keep_connection(token, &owner, &first));
+        assert!(!requests.keep_connection(token, &owner, &second));
+        let (third, _third) = helper_pipe();
+        assert!(requests.register(token, 13, &other, third.clone()));
+        assert!(!requests.unregister(token, 12, &second));
+        assert!(requests.keep_connection(token, &other, &third));
+        assert!(!requests.keep_connection(token, &owner, &second));
+        requests.configure(false, true, false);
+        assert!(!requests.keep_connection(token, &other, &third));
     }
 
     #[test]

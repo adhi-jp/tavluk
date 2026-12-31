@@ -842,6 +842,44 @@ fn codex_turn_confirmation_cancels_on_the_registered_requests_mcp() {
 }
 
 #[test]
+fn codex_turn_confirmation_on_an_overlapping_connection_has_no_tools_or_authority() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut server = Server::new();
+    let mut client = requests_codex(dir.path(), &server, "sq");
+    let reply = client.replies();
+    let owner = codex_owner(Some(&client));
+    let mut link = server
+        .expect(json!({"channel":"requests","op":"requests_link","agent":"codex","owner":owner}));
+    client.request(1, "initialize", json!({"protocolVersion":"2025-11-25"}));
+    link.send(json!({"hooksOnly":true}));
+    let init = reply();
+    assert_eq!(init["result"]["serverInfo"]["name"], "tavluk_requests");
+    assert_eq!(init["result"]["instructions"], "");
+    client.request(2, "tools/list", json!({}));
+    assert_eq!(reply()["result"]["tools"], json!([]));
+    for id in [3, 4] {
+        client.request(id, "tools/call", turn_confirmation());
+        assert_eq!(reply(), inert_tool_reply(id));
+    }
+    for name in ["ask_tavluk", "read_tavluk_settings"] {
+        client.request(
+            5,
+            "tools/call",
+            json!({
+                "name":name,"arguments":{},
+                "_meta":{"callId":"call","threadId":HOOK_SESSION,"sessionId":HOOK_SESSION,
+                    "x-codex-turn-metadata":{"thread_id":HOOK_SESSION,"session_id":HOOK_SESSION,
+                        "turn_id":HOOK_TURN,"turn_trigger":"user"}}
+            }),
+        );
+        assert_eq!(reply()["result"]["isError"], true);
+    }
+    server.quiet();
+    drop(link);
+    client.exit(0, 2000);
+}
+
+#[test]
 fn codex_turn_confirmation_with_settings_only_returns_no_host_text() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let mut server = Server::new();
