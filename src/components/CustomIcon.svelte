@@ -3,6 +3,9 @@
 
   let { value, size = 16 }: { value?: string; size?: number } = $props();
   const art = $derived(readIcon(value));
+
+  // A CSS percentage would follow the glyph's advance width instead of the 1em box.
+  const shift = (percent: number) => percent / 100 + "em";
 </script>
 
 {#if art}
@@ -12,7 +15,10 @@
       <canvas width={iconSize} height={iconSize}
         {@attach node => node.getContext("2d")?.putImageData(new ImageData(pixels, iconSize), 0, 0)}></canvas>
     {:else}
-      <bdi style:font-family={art.font ? JSON.stringify(art.font) : undefined}>{art.symbol}</bdi>
+      {@const adjust = art.adjustment}
+      <bdi style:font-family={art.font ? JSON.stringify(art.font) : undefined}
+        style:translate={adjust ? `${shift(adjust.x)} ${shift(adjust.y)}` : undefined}
+        style:scale={adjust ? adjust.scale / 100 : undefined}>{art.symbol}</bdi>
     {/if}
   </span>
 {/if}

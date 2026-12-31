@@ -83,6 +83,7 @@ Right-click a tab (including **Notifications**) or a group and choose **Change i
 
 - **Image** → **Choose file** accepts images such as PNG, JPEG, WebP and SVG (up to 64 MiB and 100 million pixels). Tavluk fits a still copy into a 32 × 32 square and keeps transparency. You can move the original afterward.
 - **Character** accepts a single character or a code such as `U+EC82`. For an icon font, select or type its installed Windows font family. Check the preview because the same code can look different in other fonts.
+- If the character gets cut off, reduce **Size** and adjust **Horizontal** and **Vertical** while watching the preview. Positive values move the character right and down. **Reset position and size** keeps the character and font.
 - **None** removes the icon. Choose **Apply**, then **Save** if you are editing a profile. **Cancel** leaves the previous icon in place.
 
 A new tab copies the icon of the profile you select. You can change it in **New tab** before opening. **Duplicate tab** copies the tab’s current icon. Editing a profile or a group leaves existing tabs unchanged. Tab and group icons are saved in `layout.json`, profile icons in `tavluk.toml`. These files can contain copies of your images.
@@ -945,7 +946,7 @@ In the settings file, each profile is one `[[profiles]]` block.
 | `command` | The startup command. Without it, only the shell starts |
 | `shell` | `pwsh`, `powershell`, `wsl`, `wsl:<distribution>`. Without it, the shell of the selected tab is used, or with `directory` the shell of `[new_tab]` |
 | `directory` | The start folder, written as in `new_tab.directory`. Without it, the current folder of the selected tab is used |
-| `icon` | Optional. **Change icon** writes the image or character and font here. Before going back to a version without icon support, remove this key or that version will skip the profile |
+| `icon` | Optional. **Change icon** saves an image or a character with its font, position and size. Versions without these adjustments hide characters you moved or resized. Before going back to a version without icon support, remove this key or that version will skip the profile |
 
 Under **Run** in the **New tab** dialog, selecting a profile supplies its command and icon. The shell and the folder are the ones in the dialog.
 

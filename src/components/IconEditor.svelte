@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { glyphIcon, importIcon, readIcon, validIconFont } from "../lib/custom-icon";
+  import {
+    defaultGlyphAdjustment, glyphIcon, importIcon, maxGlyphOffset, minGlyphScale, readIcon, validIconFont,
+  } from "../lib/custom-icon";
   import { ipc } from "../lib/ipc";
   import type { InstalledFont } from "../lib/settings";
   import type { Workspace } from "../lib/workspace.svelte";
@@ -18,10 +20,11 @@
   let image = $state(initial && "pixels" in initial ? untrack(() => request.value) : undefined);
   let symbol = $state(glyph?.symbol ?? "");
   let family = $state(glyph?.font ?? "");
+  let adjustment = $state({ ...(glyph?.adjustment ?? defaultGlyphAdjustment) });
   let loading = $state(false);
   let failed = $state(false);
   const badFont = $derived(!validIconFont(family.trim()));
-  const value = $derived(mode === "image" ? image : mode === "glyph" ? glyphIcon(symbol, family) : undefined);
+  const value = $derived(mode === "image" ? image : mode === "glyph" ? glyphIcon(symbol, family, adjustment) : undefined);
 
   onMount(() => {
     dialog.showModal();
@@ -86,6 +89,24 @@
         </datalist>
         {#if badFont}<p class="problem" role="alert">{words.iconFontError}</p>
         {:else if symbol && !value}<p class="problem" role="alert">{words.iconGlyphError}</p>{/if}
+        <div class="position">
+          <label>{words.iconHorizontal}
+            <input type="range" min={-maxGlyphOffset} max={maxGlyphOffset}
+              bind:value={adjustment.x} aria-valuetext={adjustment.x + "%"}/>
+            <span aria-hidden="true">{adjustment.x}%</span>
+          </label>
+          <label>{words.iconVertical}
+            <input type="range" min={-maxGlyphOffset} max={maxGlyphOffset}
+              bind:value={adjustment.y} aria-valuetext={adjustment.y + "%"}/>
+            <span aria-hidden="true">{adjustment.y}%</span>
+          </label>
+          <label>{words.iconScale}
+            <input type="range" min={minGlyphScale} max="100"
+              bind:value={adjustment.scale} aria-valuetext={adjustment.scale + "%"}/>
+            <span aria-hidden="true">{adjustment.scale}%</span>
+          </label>
+          <button type="button" onclick={() => adjustment = { ...defaultGlyphAdjustment }}>{words.resetIconAdjustment}</button>
+        </div>
       {/if}
     </fieldset>
     <div class="buttons">
@@ -113,4 +134,9 @@
   .modes button, .choose { padding: 6px 10px; border: 1px solid var(--line); }
   [aria-pressed="true"] { border-color: var(--working); background: var(--raised); color: var(--working); }
   .note { white-space: normal; grid-column: auto; }
+  .position { display: grid; grid-template-columns: auto minmax(0, 1fr) 4ch; gap: 6px 12px; }
+  .position label { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+  .position input { margin: 0; padding: 0; accent-color: var(--working); }
+  .position span { text-align: right; font-variant-numeric: tabular-nums; }
+  .position button { grid-column: 1 / -1; justify-self: end; color: var(--secondary); }
 </style>
