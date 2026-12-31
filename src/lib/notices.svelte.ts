@@ -193,6 +193,10 @@ export class Notices {
     return this.list.find(n => n.tab === tab && !n.request);
   }
 
+  inCurrentTurn(entry: Notice) {
+    return entry.id > (this.turnStarts.get(entry.tab)?.through ?? this.restoredThrough);
+  }
+
   latestText(entry: Notice) {
     if (!entry.state || entry.generation === undefined || entry.request !== undefined) return;
     const start = this.turnStarts.get(entry.tab);

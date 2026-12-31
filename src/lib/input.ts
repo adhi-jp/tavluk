@@ -9,7 +9,10 @@ type Send = (epoch: number, key: Key, data: string | number[], reply: boolean, r
 // Gives xterm's output and its effective paste mode, or undefined to send nothing.
 type PastedText = { data: string; bracketed?: boolean };
 type Paste = () => Promise<PastedText | undefined>;
-type Item = { data: string | number[]; reply: boolean; paste?: Paste; bracketedPaste?: boolean; explicitEnter?: true };
+type Item = {
+  data: string | number[]; reply: boolean; paste?: Paste; bracketedPaste?: boolean; explicitEnter?: true;
+  accepted?: { end: number; run: () => void }[];
+};
 
 export class InputQueue {
   private items: Item[] = [];
@@ -43,19 +46,22 @@ export class InputQueue {
     this.wake();
   }
 
-  push(data: Item["data"], reply = false, explicitEnter = false) {
+  push(data: Item["data"], reply = false, explicitEnter = false, onAccepted?: () => void) {
     if (this.stopped) return;
     // The shell may ask for a cursor report before it prints its first prompt.
     const queue = !reply && this.held ? this.held : this.items;
-    const last = queue.at(-1);
+    let last = queue.at(-1);
     const enter = !reply && data === "\r" && explicitEnter ? true : undefined;
     if (last && !last.paste && last.bracketedPaste === undefined && last.reply === reply &&
         typeof last.data === "string" && typeof data === "string") {
       last.data += data;
       last.explicitEnter = enter;
     } else {
-      queue.push({ data, reply, explicitEnter: enter });
+      last = { data, reply, explicitEnter: enter };
+      queue.push(last);
     }
+    // Track the end of each observed key without changing packet boundaries or Enter marks.
+    if (onAccepted) (last.accepted ??= []).push({ end: last.data.length, run: onAccepted });
     this.wake();
   }
 
@@ -116,19 +122,24 @@ export class InputQueue {
     this.sending = true;
     for (let item; !this.stopped && (item = this.next());) {
       try {
-        const { data } = item;
+        const { data, accepted } = item;
         if (typeof data === "string" && data.length > CHUNK && !item.reply) {
           let remaining = encoder.encode(data).length;
+          let next = 0;
           for (let offset = 0; !this.stopped && offset < data.length;) {
             let end = Math.min(offset + CHUNK, data.length);
             if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1]!)) end--;
             const part = data.slice(offset, end);
             remaining -= encoder.encode(part).length;
             await this.transmit(part, false, remaining, item.bracketedPaste);
+            while (!this.stopped && accepted && next < accepted.length && accepted[next]!.end <= end) {
+              accepted[next++]!.run();
+            }
             offset = end;
           }
         } else if (data.length) {
           await this.transmit(data, item.reply, 0, item.bracketedPaste, item.explicitEnter);
+          if (!this.stopped && accepted) for (const action of accepted) action.run();
         }
       } catch (error) {
         if (!this.stopped) this.report(error);

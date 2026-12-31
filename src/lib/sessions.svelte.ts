@@ -22,7 +22,7 @@ export type NoticeReceipt = { sequence: number; allowed: boolean };
 
 export type Notification = {
   state: boolean; label: string; text?: string; agentText?: string; answer?: string;
-  seen?: boolean; dismissed?: boolean; focused?: boolean; receipt?: NoticeReceipt;
+  seen?: boolean; focused?: boolean; receipt?: NoticeReceipt;
   status?: Status; kind?: Details["kind"]; heading?: "question";
 };
 
@@ -50,7 +50,7 @@ export interface Actions {
   readonly keymap: Keymap;
   looking(id: number): boolean;
   notify(tab: Tab, notice: Notification): void;
-  dismissQuestion(key: Key): void;
+  questionPopup(tab: Tab): (() => void) | undefined;
   askPaste(tab: Tab, text: string, runs: boolean): Promise<boolean>;
   stateChanged(tab: Tab): void;
   commandStarted(id: number): void;
@@ -168,19 +168,16 @@ export class Tab implements Receiver {
     const reportCopy = (error: unknown) => {
       if (!this.closing) this.communicationError = String(error);
     };
+    // Codex opens a standard question without reporting when the user answers it.
+    const observeKey = (event: KeyboardEvent) => {
+      if (event.repeat || keyName(event) !== "Shift+Left" || this.closing || this.exited ||
+          !this.actions?.looking(this.key.id)) return;
+      return this.actions.questionPopup(this);
+    };
     const screen = new Display(host, this.input, size => this.resize(size), reportCopy,
       async (text, runs) => !this.closing && !this.exited && !!await this.actions?.askPaste(this, text, runs),
-      () => this.keymap, font);
+      () => this.keymap, font, observeKey);
     this.display = screen;
-    // Codex opens a standard question without reporting when the user answers it.
-    // Observe the key xterm forwards, leaving history and live waits alone.
-    screen.terminal.onKey(({ domEvent }) => {
-      if (domEvent.repeat || keyName(domEvent) !== "Shift+Left" || this.closing || this.exited ||
-          !this.actions?.looking(this.key.id) || (this.state === "blocked" && this.kind === "question")) return;
-      const pending = this.waiting?.questions.at(-1) ?? this.waiting?.notice;
-      if (pending?.heading === "question") pending.dismissed = true;
-      else this.actions.dismissQuestion(this.key);
-    });
     const trackDirectory = () => {
       this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
     };

@@ -35,18 +35,28 @@ type InputSource = {
 };
 
 export type AskPaste = (text: string, runs: boolean) => Promise<boolean>;
+type ObserveKey = (event: KeyboardEvent) => (() => void) | undefined;
 
 export function bindInput(terminal: Terminal, input: InputQueue, error: (reason: unknown) => void,
-                          ask: AskPaste, host: EventTarget, keymap: () => Keymap) {
+                          ask: AskPaste, host: EventTarget, keymap: () => Keymap, observeKey?: ObserveKey) {
   let user = false;
   let capture: string | undefined;
   const source = terminal as unknown as InputSource;
+  // xterm fires onKey immediately before the corresponding user data.
+  let observed: { key: string; accepted: () => void } | undefined;
+  if (observeKey) terminal.onKey(({ key, domEvent }) => {
+    const accepted = observeKey(domEvent);
+    observed = accepted && { key, accepted };
+    if (observed) queueMicrotask(() => { observed = undefined; });
+  });
   source._core.coreService.onUserInput(() => { user = true; });
   terminal.onData(data => {
     const reply = !user;
     user = false;
+    const accepted = !reply && observed?.key === data ? observed.accepted : undefined;
+    observed = undefined;
     if (capture !== undefined) capture += data;
-    else input.push(data, reply, !reply && data === "\r");
+    else input.push(data, reply, !reply && data === "\r", accepted);
   });
   terminal.onBinary(data => input.push(Array.from(data, c => c.charCodeAt(0))));
   let selection = 0;
@@ -259,11 +269,11 @@ export class Display {
 
   constructor(private readonly host: HTMLElement, input: InputQueue,
               resize: (size: Size) => void, error: (reason: unknown) => void, ask: AskPaste,
-              keymap: () => Keymap, font = defaults) {
+              keymap: () => Keymap, font = defaults, observeKey?: ObserveKey) {
     this.terminal.options = terminalOptions(font);
     this.terminal.loadAddon(this.fit);
     this.terminal.open(host);
-    bindInput(this.terminal, input, error, ask, host, keymap);
+    bindInput(this.terminal, input, error, ask, host, keymap, observeKey);
     // Keep the image store with the terminal when switching renderers.
     this.terminal.loadAddon(this.images);
     fitGraphics(this.terminal, this.images);

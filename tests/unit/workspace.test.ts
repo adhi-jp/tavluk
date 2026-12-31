@@ -11,6 +11,7 @@ import { ipc, type Checked, type GitReport, type Repository } from "../../src/li
 import { Saver } from "../../src/lib/layout";
 import { initial, type Profile } from "../../src/lib/model";
 import { defaults, type Settings } from "../../src/lib/settings";
+import { NoticeSound } from "../../src/lib/notice-sound";
 import { noticeLabel } from "../../src/lib/notices.svelte";
 import { operationTabName } from "../../src/lib/operation-message";
 import { deferred } from "./deferred";
@@ -1597,50 +1598,160 @@ test("removing a nonempty group waits for confirmation and does not end its sess
   expect(ws.sessions.get(tab.key.id)).toBe(tab);
 });
 
-test.each([0, 300])("opening a standard question in place dismisses only its popup after %i ms", async delay => {
+async function questionTab() {
   vi.useFakeTimers();
   stubDisplay();
   vi.spyOn(ipc, "start").mockResolvedValue(null);
   vi.spyOn(ipc, "keepNotices").mockResolvedValue();
+  const send = vi.spyOn(ipc, "input").mockResolvedValue(true);
   const ws = new Workspace();
   const other = ws.sessions.get(ws.repeat()!)!;
   const tab = ws.sessions.get(ws.repeat()!)!;
   const display = tab.mount(new EventTarget() as HTMLElement);
-  const press = (key: string, shiftKey = false, repeat = false) =>
-    Reflect.get(display.terminal, "_core")._onKey.fire({ domEvent: { key, shiftKey, repeat } });
-  const question = { notice: { text: notices.question } };
+  const { terminal } = display;
+  const press = (key = "ArrowLeft", repeat = false) => {
+    const data = key === "Enter" ? "\r" : "\x1b[1;2D";
+    const domEvent = { key, shiftKey: key === "ArrowLeft", repeat };
+    Reflect.get(terminal, "_core")._onKey.fire({ key: data, domEvent });
+    terminal.input(data, true);
+  };
+  ws.focused = true;
+  tab.event({ state: "working" });
+  await vi.advanceTimersByTimeAsync(0);
+  return { ws, tab, other, send, press, question: { notice: { text: notices.question } },
+    cards: () => ws.notices.cards.map(card => card.entry.id),
+    close() { ws.stop(); display.dispose(); } };
+}
+
+test("opening a standard question in place dismisses only its popup", async () => {
+  const { ws, tab, other, question, press, cards, close } = await questionTab();
   try {
-    ws.focused = true;
-    tab.event({ state: "working" });
     other.event(question);
     tab.event(question);
     await vi.advanceTimersByTimeAsync(300);
-    const previous = ws.notices.cards.map(card => card.entry.id);
+    const previous = cards();
     expect(previous).toHaveLength(2);
     tab.event(question);
-    await vi.advanceTimersByTimeAsync(delay);
-    press("Enter");
-    press("ArrowLeft", true, true);
-    expect(ws.notices.cards).toHaveLength(delay ? 3 : 2);
-    press("ArrowLeft", true);
-    press("Enter");
     await vi.advanceTimersByTimeAsync(300);
-    expect(ws.notices.cards.map(card => card.entry.id)).toEqual(previous);
+    press("Enter");
+    press("ArrowLeft", true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toHaveLength(3);
+    press();
+    press("Enter");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toEqual(previous);
     expect(ws.notices.questions).toHaveLength(3);
     expect(tab.state).toBe("working");
-    press("ArrowLeft", true);
-    expect(ws.notices.cards.map(card => card.entry.id)).toEqual(previous);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toEqual(previous);
 
     tab.event(question);
     await vi.advanceTimersByTimeAsync(300);
     tab.event({ state: "blocked", kind: "question", msg: notices.body });
-    press("ArrowLeft", true);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
     expect(ws.notices.cards[0]?.entry).toMatchObject({ status: "blocked", kind: "question" });
     tab.event({ state: "working" });
-    expect(ws.notices.cards.map(card => card.entry.id)).toEqual([ws.notices.questions[0]!.id, ...previous]);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toEqual([ws.notices.questions[0]!.id, ...previous]);
   } finally {
-    ws.stop();
-    display.dispose();
+    close();
+  }
+});
+
+test("a delayed key closes the popup visible at keydown and preserves pending questions and sound", async () => {
+  const { ws, tab, question, send, press, cards, close } = await questionTab();
+  try {
+    ws.settings.sounds.question = true;
+    const play = vi.spyOn(NoticeSound.prototype, "play").mockImplementation(() => {});
+    tab.event(question);
+    press();
+    await vi.advanceTimersByTimeAsync(300);
+    const first = ws.notices.questions[0]!.id;
+    expect(cards()).toEqual([first]);
+    const accepted = deferred<boolean>();
+    send.mockReturnValueOnce(accepted.promise);
+    tab.event(question);
+    press();
+    await vi.advanceTimersByTimeAsync(300);
+    const second = ws.notices.questions[0]!.id;
+    expect(cards()).toEqual([second, first]);
+    expect(play).toHaveBeenCalledTimes(2);
+    accepted.resolve(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toEqual([second]);
+    expect(ws.notices.questions).toHaveLength(2);
+  } finally {
+    close();
+  }
+});
+
+test("a dropped, rejected or retrying key leaves the question visible until accepted", async () => {
+  const { tab, question, send, press, cards, close } = await questionTab();
+  try {
+    tab.event(question);
+    await vi.advanceTimersByTimeAsync(300);
+    const paste = deferred<undefined>();
+    tab.input.paste(() => paste.promise);
+    press();
+    paste.resolve(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send).not.toHaveBeenCalled();
+    expect(cards()).toHaveLength(1);
+    send.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(false);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toHaveLength(1);
+    press();
+    await vi.advanceTimersByTimeAsync(7);
+    expect(cards()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(cards()).toEqual([]);
+  } finally {
+    close();
+  }
+});
+
+test.each(["shell", "working"])("a key retried after returning to %s leaves the previous question visible", async target => {
+  const { tab, question, send, press, cards, close } = await questionTab();
+  try {
+    tab.event(question);
+    await vi.advanceTimersByTimeAsync(300);
+    send.mockResolvedValueOnce(false);
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    if (target === "shell") tab.event({ prompt: "D" });
+    else {
+      tab.event({ state: "done" });
+      tab.event({ state: "working" });
+    }
+    await vi.advanceTimersByTimeAsync(8);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(cards()).toHaveLength(1);
+  } finally {
+    close();
+  }
+});
+
+test("selecting text at the shell prompt leaves a previous question visible", async () => {
+  const { tab, question, press, cards, close } = await questionTab();
+  try {
+    tab.event(question);
+    await vi.advanceTimersByTimeAsync(300);
+    tab.event({ prompt: "D" });
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toHaveLength(1);
+    tab.event({ prompt: "C" });
+    press();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cards()).toHaveLength(1);
+  } finally {
+    close();
   }
 });
 

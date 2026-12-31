@@ -1,6 +1,6 @@
 import { tick } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
-import { ipc, type Checked, type CommitReport, type FileReport, type Directory, type Key, type Location, type QuestionNotice, type QuestionReceived,
+import { ipc, type Checked, type CommitReport, type FileReport, type Directory, type Location, type QuestionNotice, type QuestionReceived,
   type Shell, type Status, type Toast, type ToastGroup, type ToastOwner as WindowsToastOwner, type Update } from "./ipc";
 import { QuestionReplies } from "./question-replies.svelte";
 import { AgentReviews } from "./agent-reviews.svelte";
@@ -828,11 +828,18 @@ export class Workspace implements Actions {
     if (!delivered.size) this.toasts.delete(id);
   }
 
-  dismissQuestion(key: Key) {
-    // Reopening the same question must not dismiss an older card.
-    const question = this.notices.list.find(entry => entry.tab === key.id && entry.generation === key.generation &&
-      entry.heading === "question" && !entry.request);
-    if (question) this.notices.dismissCard(question.id);
+  questionPopup(tab: Tab) {
+    const working = () => tab.state === "working" && tab.running !== false;
+    if (!working()) return;
+    // Check visibility after finding the latest question so a second press can't reach an older one.
+    const question = this.notices.list.find(n => n.tab === tab.key.id && n.generation === tab.key.generation &&
+      n.heading === "question" && !n.state && !n.request);
+    if (!question || !this.notices.inCurrentTurn(question) ||
+        !this.notices.cards.some(card => card.entry.id === question.id)) return;
+    // A paste or retry can outlast the turn. Never retarget the key to a newer popup.
+    return () => {
+      if (working() && this.notices.inCurrentTurn(question)) this.notices.dismissCard(question.id);
+    };
   }
 
   notify(tab: Tab, notice: Notification) {
@@ -852,7 +859,7 @@ export class Workspace implements Actions {
       if (tab.stateNotice !== "pending") return;
       tab.stateNotice = unread ? added.id : undefined;
     }
-    if (!unread || notice.dismissed || !this.settings.enabled || !this.acceptsNotifications ||
+    if (!unread || !this.settings.enabled || !this.acceptsNotifications ||
         (notice.receipt && (!notice.receipt.allowed || notice.receipt.sequence !== this.exitSequence))) return;
     // Preserve the original event in history. During pairing a live wait can
     // acquire a more specific kind without starting a second wait.

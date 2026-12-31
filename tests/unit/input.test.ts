@@ -28,14 +28,16 @@ test("merged keys keep the last Enter mark and retry as a single packet", async 
   try {
     const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
     const queue = new InputQueue(2, key, send, vi.fn(), false);
+    const accepted = vi.fn();
     queue.push("x");
-    queue.push("y");
+    queue.push("y", false, false, accepted);
     queue.push("\r", false, true);
     queue.push(fixture.queue.terminalReply, true);
     queue.push("\r", false, true);
     queue.push("z");
     queue.start();
     await vi.runAllTimersAsync();
+    expect(accepted).toHaveBeenCalledOnce();
     expect(send.mock.calls).toEqual([
       [2, key, "xy\r", false, 0, undefined, true],
       [2, key, "xy\r", false, 0, undefined, true],
@@ -45,6 +47,25 @@ test("merged keys keep the last Enter mark and retry as a single packet", async 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("merged keys are acknowledged through each accepted chunk, never after stop", async () => {
+  const tail = deferred<boolean>();
+  const send = vi.fn().mockResolvedValueOnce(true).mockReturnValueOnce(tail.promise);
+  const queue = new InputQueue(2, key, send, vi.fn(), false);
+  const first = vi.fn(), second = vi.fn();
+  queue.push("x".repeat(65534));
+  queue.push("a", false, false, first);
+  queue.push("\x1b[1;2D", false, false, second);
+  queue.start();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(first).toHaveBeenCalledOnce();
+  expect(second).not.toHaveBeenCalled();
+  queue.stop();
+  tail.resolve(true);
+  await tail.promise;
+  await Promise.resolve();
+  expect(second).not.toHaveBeenCalled();
 });
 
 test("stopping counts typing held for the prompt but ignores terminal replies", () => {
