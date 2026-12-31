@@ -13,7 +13,7 @@ import { bindLinks, linkAction, type LinkHint, type RepositoryLink } from "./lin
 import { messages, type DisplayText, type Locale } from "./language";
 import type { Profiling } from "./profiling.svelte";
 import type { Font, Settings } from "./settings";
-import { createKeymap, type Keymap } from "./keys";
+import { createKeymap, keyName, type Keymap } from "./keys";
 
 const standardKeys = createKeymap({});
 const noticePairMs = 300;
@@ -22,7 +22,7 @@ export type NoticeReceipt = { sequence: number; allowed: boolean };
 
 export type Notification = {
   state: boolean; label: string; text?: string; agentText?: string; answer?: string;
-  seen?: boolean; focused?: boolean; receipt?: NoticeReceipt;
+  seen?: boolean; dismissed?: boolean; focused?: boolean; receipt?: NoticeReceipt;
   status?: Status; kind?: Details["kind"]; heading?: "question";
 };
 
@@ -50,6 +50,7 @@ export interface Actions {
   readonly keymap: Keymap;
   looking(id: number): boolean;
   notify(tab: Tab, notice: Notification): void;
+  dismissQuestion(key: Key): void;
   askPaste(tab: Tab, text: string, runs: boolean): Promise<boolean>;
   stateChanged(tab: Tab): void;
   commandStarted(id: number): void;
@@ -171,6 +172,15 @@ export class Tab implements Receiver {
       async (text, runs) => !this.closing && !this.exited && !!await this.actions?.askPaste(this, text, runs),
       () => this.keymap, font);
     this.display = screen;
+    // Codex opens a standard question without reporting when the user answers it.
+    // Observe the key xterm forwards, leaving history and live waits alone.
+    screen.terminal.onKey(({ domEvent }) => {
+      if (domEvent.repeat || keyName(domEvent) !== "Shift+Left" || this.closing || this.exited ||
+          !this.actions?.looking(this.key.id) || (this.state === "blocked" && this.kind === "question")) return;
+      const pending = this.waiting?.questions.at(-1) ?? this.waiting?.notice;
+      if (pending?.heading === "question") pending.dismissed = true;
+      else this.actions.dismissQuestion(this.key);
+    });
     const trackDirectory = () => {
       this.history = new DirectoryHistory(screen.terminal, this.shell, this.git.directory);
     };

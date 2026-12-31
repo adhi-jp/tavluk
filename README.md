@@ -631,7 +631,7 @@ If you press a Windows notification while the app is recovering its screen, the 
 
 - For a supported single-choice Claude Code question, **Answer in terminal** lets you answer it there.
 - For Codex, ask it to use `ask_tavluk` for a single-choice question. **Close question and open terminal** closes that tool call without an answer. In the terminal, ask Codex to repeat the question if needed. When Tavluk says the tool returned an answer, Codex's receipt is still unconfirmed.
-- For a standard Codex question, open the terminal and use `Shift+Left`. Its notification lets you read the question and open its tab.
+- For a standard Codex question, open the terminal and use `Shift+Left`. If you're already in that tab, pressing `Shift+Left` closes its latest standard question popup. The question stays unread in notification history because Codex doesn't report whether you answered it.
 
 ### Send notifications from an agent
 

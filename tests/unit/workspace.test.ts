@@ -19,6 +19,7 @@ import fixture from "../fixtures/workspace.json";
 import gitFixture from "../fixtures/git.json";
 import settingsWarnings from "../fixtures/settings-warnings.json";
 import operationAlerts from "../fixtures/operation-alerts.json";
+import notices from "../fixtures/async-notices.json";
 
 function stubDisplay() {
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
@@ -1594,6 +1595,53 @@ test("removing a nonempty group waits for confirmation and does not end its sess
   expect(ws.layout.groups).toHaveLength(1);
   expect(ws.active?.id).toBe(tab.key.id);
   expect(ws.sessions.get(tab.key.id)).toBe(tab);
+});
+
+test.each([0, 300])("opening a standard question in place dismisses only its popup after %i ms", async delay => {
+  vi.useFakeTimers();
+  stubDisplay();
+  vi.spyOn(ipc, "start").mockResolvedValue(null);
+  vi.spyOn(ipc, "keepNotices").mockResolvedValue();
+  const ws = new Workspace();
+  const other = ws.sessions.get(ws.repeat()!)!;
+  const tab = ws.sessions.get(ws.repeat()!)!;
+  const display = tab.mount(new EventTarget() as HTMLElement);
+  const press = (key: string, shiftKey = false, repeat = false) =>
+    Reflect.get(display.terminal, "_core")._onKey.fire({ domEvent: { key, shiftKey, repeat } });
+  const question = { notice: { text: notices.question } };
+  try {
+    ws.focused = true;
+    tab.event({ state: "working" });
+    other.event(question);
+    tab.event(question);
+    await vi.advanceTimersByTimeAsync(300);
+    const previous = ws.notices.cards.map(card => card.entry.id);
+    expect(previous).toHaveLength(2);
+    tab.event(question);
+    await vi.advanceTimersByTimeAsync(delay);
+    press("Enter");
+    press("ArrowLeft", true, true);
+    expect(ws.notices.cards).toHaveLength(delay ? 3 : 2);
+    press("ArrowLeft", true);
+    press("Enter");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(ws.notices.cards.map(card => card.entry.id)).toEqual(previous);
+    expect(ws.notices.questions).toHaveLength(3);
+    expect(tab.state).toBe("working");
+    press("ArrowLeft", true);
+    expect(ws.notices.cards.map(card => card.entry.id)).toEqual(previous);
+
+    tab.event(question);
+    await vi.advanceTimersByTimeAsync(300);
+    tab.event({ state: "blocked", kind: "question", msg: notices.body });
+    press("ArrowLeft", true);
+    expect(ws.notices.cards[0]?.entry).toMatchObject({ status: "blocked", kind: "question" });
+    tab.event({ state: "working" });
+    expect(ws.notices.cards.map(card => card.entry.id)).toEqual([ws.notices.questions[0]!.id, ...previous]);
+  } finally {
+    ws.stop();
+    display.dispose();
+  }
 });
 
 function pasteTabs() {
