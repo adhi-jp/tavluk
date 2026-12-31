@@ -856,11 +856,13 @@ Tavluk can lose track of which turn made the request after `/new`, an interrupti
 
 If connections overlap when you switch conversations with `/new` or `/resume`, the hook can run successfully even though Tavluk cannot tell which conversation is on screen. Trusting the hook again won't resolve this.
 
-If Tavluk stops accepting requests because connections overlap, it warns you only if it accepted a settings request or quick question in the current turn. You can keep working in Codex. Follow the recovery steps below if you need either tool.
+If connections overlap, Tavluk warns you only when the current turn has used a settings request or quick question, or when a request arrives as the connection stops accepting them. Adding instructions in the same turn can cancel a pending request without suppressing the warning. You can keep working in Codex.
 
-Codex may still list tools from the previous connection. Tavluk refuses requests over that connection and withholds answers and settings values if the request expires while waiting to send them. A settings change already saved stays in effect.
+Codex may still list tools from the previous connection. If Codex tries to use one after the connection stops accepting requests, Tavluk refuses the call and gives Codex the recovery steps below. If the tools disappear, you can follow those steps yourself. Tavluk withholds answers and settings values if a request expires while waiting to send them. A settings change already saved stays in effect.
 
-If Tavluk cannot confirm the turn, it stops accepting settings requests and quick questions from that Codex process. Tab messages still work. Exit Codex, open a new Tavluk tab in the same folder and run `codex resume`. Select your conversation, check the hook in `/hooks` and ask again.
+If Tavluk cannot confirm the turn, it stops accepting settings requests and quick questions from that Codex process. Tab messages still work. If you turned off the feature in Tavluk, reconnecting won't turn it back on.
+
+If the feature is still enabled, exit Codex, open a new Tavluk tab in the same folder and run `codex resume`. Select your conversation, check the hook in `/hooks` and ask again.
 
 ### Settings file
 

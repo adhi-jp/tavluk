@@ -67,7 +67,6 @@ struct Session {
     calls: HashSet<String>,
     uses: BTreeMap<String, String>,
     turn: Option<String>,
-    requested_this_turn: bool,
     // Reserve a Codex question at admission. A cancellation can swap the
     // questions generation before its worker sees that it must stop.
     unanswered: Option<String>,
@@ -84,7 +83,6 @@ impl Session {
             calls: HashSet::new(),
             uses: BTreeMap::new(),
             turn: None,
-            requested_this_turn: false,
             unanswered: None,
         }
     }
@@ -160,6 +158,9 @@ struct Link {
     monitor: thread::Thread,
     saw_agent_state: bool,
     warned: bool,
+    // For overlap warnings only. Input can revoke a grant while Codex is
+    // still working on the same turn.
+    requested_turn: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -214,7 +215,11 @@ enum CodexSwitch {
     Owner(String),
     // Keep a known, blocked owner distinct from a conversation that has
     // yet to register. This marker lasts until the shell prompt or a new link.
-    BlockedOwner,
+    BlockedOwner {
+        // A call on the old pipe may have lost the race with registration.
+        // Its PID can trigger one warning, never authorize a request.
+        warn_pid: Option<u32>,
+    },
 }
 
 struct ObservedHook {
@@ -337,8 +342,12 @@ impl Tab {
         self.observed_since = Instant::now();
     }
 
+    fn current_hook(&self, at: Instant) -> bool {
+        at >= self.observed_since && self.observed.as_ref().is_none_or(|old| at >= old.at)
+    }
+
     fn observe_hook(&mut self, session: &str, turn: &str, at: Instant) {
-        if at >= self.observed_since && self.observed.as_ref().is_none_or(|old| at >= old.at) {
+        if self.current_hook(at) {
             self.observed = Some(ObservedHook {
                 session: session.to_owned(),
                 turn: turn.to_owned(),
@@ -370,7 +379,7 @@ impl Tab {
             link.is_some_and(|link| link.owner == *owner && !link.saw_agent_state && !link.warned)
         }) && (matches!(self.submission, Submission::Ambiguous)
             || !self.wakes.is_empty());
-        let resolved = owner.is_some() || matches!(self.switched, CodexSwitch::BlockedOwner);
+        let resolved = owner.is_some() || matches!(self.switched, CodexSwitch::BlockedOwner { .. });
         if let Some(owner) = owner {
             self.previous_codex_owner = Some(owner.clone());
             if self.blocked_owners.len() < MAX_BLOCKED_CODEX_OWNERS {
@@ -407,7 +416,6 @@ impl Tab {
 
     fn retire_turn(&mut self) {
         if let Some(s) = self.session.as_mut() {
-            s.requested_this_turn = false;
             s.unanswered = None;
             if let Some(turn) = s.turn.take() {
                 self.retire(&turn);
@@ -492,6 +500,9 @@ impl Tab {
         }
 
         if !matches!(state, State::Working | State::Blocked) {
+            if let Some(link) = &mut self.link {
+                link.requested_turn = None;
+            }
             if self.active() || !is_agent_state(state) {
                 self.forget_observed_hook();
             }
@@ -825,13 +836,13 @@ impl Tab {
     }
 
     fn confirm_turn(&mut self, pid: u32, r: &Value, started: Instant) {
-        let Some(link) = &self.link else { return };
+        let current = self.current_hook(started);
+        let Some(link) = &mut self.link else { return };
         if link.pid != pid
             || link.agent != "codex"
             || r["agent"] != "codex"
             || !self.allowed.server("codex")
             || self.unknown_wake_owner
-            || matches!(self.submission, Submission::Ambiguous)
         {
             return;
         }
@@ -850,6 +861,14 @@ impl Tab {
             return;
         }
         if self.retired.contains(turn) || self.retired.len() == MAX_RETIRED_TURNS {
+            return;
+        }
+        // A queued turn can start without Done, even if a wake has already
+        // stopped requests. Its hook can end the warning without granting access.
+        if current {
+            link.requested_turn.take_if(|old| old != turn);
+        }
+        if matches!(self.submission, Submission::Ambiguous) {
             return;
         }
         if !self.wakes.is_empty() {
@@ -937,13 +956,26 @@ impl Tab {
             return None;
         }
         let key = self.key;
-        let link = self.link.as_mut()?;
+        let call = identifier(&r["call"])?;
+        let tool = r["tool"].as_str()?;
+        let Some(link) = self.link.as_mut() else {
+            if let CodexSwitch::BlockedOwner { warn_pid } = &mut self.switched
+                && *warn_pid == Some(pid)
+                && r["agent"] == "codex"
+                && r["user_turn"] == true
+                && self.allowed.tool("codex", tool)
+                && codex_id(&r["session"]).is_some()
+                && codex_id(&r["turn"]).is_some()
+            {
+                *warn_pid = None;
+                *warn = Some(key);
+            }
+            return None;
+        };
         let agent = link.agent;
         if link.pid != pid || r["agent"] != agent || available(&link.file).is_none() {
             return None;
         }
-        let call = identifier(&r["call"])?;
-        let tool = r["tool"].as_str()?;
         if !self.allowed.tool(agent, tool) {
             return None;
         }
@@ -967,6 +999,7 @@ impl Tab {
                 {
                     if !link.warned {
                         link.warned = true;
+                        link.requested_turn = None;
                         *warn = Some(key);
                     }
                     return None;
@@ -1003,7 +1036,7 @@ impl Tab {
             return None;
         }
         if agent == "codex" {
-            session.requested_this_turn = true;
+            link.requested_turn.clone_from(&session.turn);
         }
         let origin = if tool == "ask_tavluk" {
             session.unanswered = Some(call.to_owned());
@@ -1321,12 +1354,14 @@ impl Requests {
                 let key = tab.key;
                 // Ordinary input such as a paste can also mark a possible switch.
                 // Warn only if this turn used a tool, even if its UI isn't open yet.
-                let warn = tab.session.as_ref().is_some_and(|s| s.requested_this_turn);
+                let warn = link.requested_turn.is_some();
                 if tab.blocked_owners.len() < MAX_BLOCKED_CODEX_OWNERS {
                     tab.blocked_owners.insert(owner.to_owned());
                 }
                 tab.previous_codex_owner = Some(link.owner.clone());
-                tab.switched = CodexSwitch::BlockedOwner;
+                tab.switched = CodexSwitch::BlockedOwner {
+                    warn_pid: (!warn && !link.warned).then_some(link.pid),
+                };
                 tab.may_have_queued = false;
                 link.monitor.unpark();
                 tab.link = None;
@@ -1377,6 +1412,7 @@ impl Requests {
             monitor: thread::current(),
             saw_agent_state: is_agent_state(tab.state),
             warned: false,
+            requested_turn: None,
         });
         match &tab.switched {
             CodexSwitch::BeforeLink if agent == "codex" => {
@@ -1826,6 +1862,7 @@ mod tests {
             monitor: thread::current(),
             saw_agent_state: false,
             warned: false,
+            requested_turn: None,
         });
         t.report(State::Idle);
         (t, writer)
@@ -2815,6 +2852,103 @@ mod tests {
             }
             assert!(events.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn overlap_remembers_tool_use_after_revocation_until_the_turn_changes() {
+        for (input, next, warn) in [
+            (Enter, None, true),
+            (Enter, Some(X), true),
+            (MaySwitch, None, true),
+            (Paste, None, true),
+            (MayQueue, None, true),
+            (Interrupt, None, true),
+            (MayQueue, Some(Y), false),
+            (Enter, Some(Y), false),
+        ] {
+            let requests = Arc::new(Requests::new(Path::new(".")));
+            let events = ambiguous_events(&requests);
+            let (mut t, _first) = tab("codex");
+            t.input(Paste);
+            t.input(Enter);
+            t.report(State::Working);
+            confirm(&mut t, 11, A, X);
+            let (old, _) = t.caller(11, &request(A, X, "one")).unwrap();
+            t.input(input);
+            if let Some(turn) = next {
+                confirm(&mut t, 11, A, turn);
+            }
+            assert!(!old.current.load(Ordering::Acquire));
+            assert!(t.caller(11, &request(A, X, "retry")).is_none());
+            requests.tabs.lock().unwrap().tabs.insert("a".into(), t);
+            let (second, _second) = helper_pipe();
+            let owner = json!({"agent":"codex","owner":"owner"});
+            assert!(!requests.register("a", 12, &owner, second));
+            assert_eq!(events.try_recv().ok(), warn.then_some(TAB));
+            assert!(events.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn a_wake_and_overlap_warn_only_once_for_the_same_question() {
+        for (retry, queued) in [(false, false), (true, false), (false, true)] {
+            let requests = Arc::new(Requests::new(Path::new(".")));
+            let events = ambiguous_events(&requests);
+            let (mut t, _first) = tab("codex");
+            t.input(Paste);
+            t.input(Enter);
+            t.report(State::Working);
+            confirm(&mut t, 11, A, X);
+            let mut ask = request(A, X, "ask");
+            ask["tool"] = "ask_tavluk".into();
+            let (old, _) = t.caller(11, &ask).unwrap();
+            requests.tabs.lock().unwrap().tabs.insert("a".into(), t);
+            requests.wake(TAB, Some("owner"), A);
+            assert!(!old.current.load(Ordering::Acquire));
+            let stale = Instant::now() - Duration::from_secs(1);
+            requests.confirm_turn("a", 11, &hook(A, Z), stale);
+            if queued {
+                requests.input(TAB, MayQueue);
+                requests.confirm_turn("a", 11, &hook(A, Y), Instant::now());
+                let table = requests.tabs.lock().unwrap();
+                let tab = &table.tabs["a"];
+                assert!(matches!(tab.submission, Submission::Ambiguous));
+                assert!(tab.session.is_none());
+            }
+            if retry {
+                assert!(requests.caller("a", 11, &request(A, X, "retry")).is_none());
+            }
+            let (second, _second) = helper_pipe();
+            let owner = json!({"agent":"codex","owner":"owner"});
+            assert!(!requests.register("a", 12, &owner, second));
+            assert_eq!(events.try_recv().ok(), (!queued).then_some(TAB));
+            assert!(events.try_recv().is_err());
+        }
+    }
+
+    #[test]
+    fn a_first_request_overtaken_by_overlap_warns_once_but_never_runs() {
+        let requests = Arc::new(Requests::new(Path::new(".")));
+        let events = ambiguous_events(&requests);
+        let (mut t, _first) = tab("codex");
+        t.input(Paste);
+        t.input(Enter);
+        t.report(State::Working);
+        confirm(&mut t, 11, A, X);
+        requests.tabs.lock().unwrap().tabs.insert("a".into(), t);
+        let (second, _second) = helper_pipe();
+        let owner = json!({"agent":"codex","owner":"owner"});
+        assert!(!requests.register("a", 12, &owner, second));
+        let call = request(A, X, "one");
+        assert!(requests.caller("a", 12, &call).is_none());
+        let mut automatic = call.clone();
+        automatic["user_turn"] = false.into();
+        assert!(requests.caller("a", 11, &automatic).is_none());
+        assert!(events.try_recv().is_err());
+        assert!(requests.caller("a", 11, &call).is_none());
+        assert_eq!(events.try_recv().ok(), Some(TAB));
+        assert!(requests.caller("a", 11, &request(A, X, "two")).is_none());
+        assert!(events.try_recv().is_err());
     }
 
     #[test]

@@ -821,6 +821,7 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
     let read = tool == Some("read_tab_messages");
     let sensitive = matches!(tool, Some("ask_tavluk" | "read_tavluk_settings"))
         && request.as_ref().is_ok_and(|r| r["agent"] == "codex");
+    let on_demotion = tool.filter(|_| sensitive).map(review::hooks_only_refusal);
     let confirm_turn = request.as_ref().is_ok_and(|r| r["op"] == "confirm_turn");
     let interrupted = match tool {
         Some("ask_tavluk") => review::NO_ANSWER.trim(),
@@ -893,8 +894,10 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
         if oversized {
             result = Err(wording::OVERSIZED_REPLY);
         }
-        if sensitive && review::hooks_only() {
-            result = Err(interrupted);
+        if let Some(reason) = on_demotion
+            && review::hooks_only()
+        {
+            result = Err(reason);
         }
         let acknowledge = !oversized && (!sensitive || result.is_ok());
         output(out, answer(&id, tool_result(result)), Some(&owner));

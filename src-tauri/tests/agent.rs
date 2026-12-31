@@ -815,7 +815,9 @@ fn codex_turn_confirmation_cancels_on_the_registered_requests_mcp() {
     let mut unproven_question = params.clone();
     unproven_question["name"] = "ask_tavluk".into();
     client.request(3, "tools/call", unproven_question);
-    assert_eq!(reply()["result"]["isError"], true);
+    let denied = reply();
+    assert_eq!(denied["result"]["isError"], true);
+    check_no_answer(denied["result"]["content"][0]["text"].as_str().unwrap());
     server.quiet();
 
     let expected = json!({
@@ -853,6 +855,20 @@ fn codex_demoted_registration_stops_listing_tools_but_keeps_the_hook() {
     link.send(json!({"ready":true}));
     client.request(1, "tools/list", json!({}));
     assert_eq!(reply()["result"]["tools"].as_array().unwrap().len(), 4);
+    let pending = ["ask_tavluk", "read_tavluk_settings"].map(|tool| {
+        client.request(tool, "tools/call", codex_review(tool));
+        let call = server.expect(json!({
+            "channel":"requests","op":"review","tool":tool,"args":{},"agent":"codex",
+            "session":HOOK_SESSION,"turn":HOOK_TURN,"call":"call","user_turn":true
+        }));
+        (tool, call)
+    });
+    let edit = "change_tavluk_setting";
+    client.request("edit", "tools/call", codex_review(edit));
+    let mut saved = server.expect(json!({
+        "channel":"requests","op":"review","tool":edit,"args":{},"agent":"codex",
+        "session":HOOK_SESSION,"turn":HOOK_TURN,"call":"call","user_turn":true
+    }));
     link.send(json!({"hooksOnly":true}));
     // Stdin and the registration pipe are read by separate threads.
     let start = Instant::now();
@@ -864,11 +880,21 @@ fn codex_demoted_registration_stops_listing_tools_but_keeps_the_hook() {
         assert!(start.elapsed() < TIMEOUT);
         thread::sleep(Duration::from_millis(10));
     }
+    for (tool, mut call) in pending {
+        // Even a result already on the wire must not survive demotion.
+        call.send(json!({"result":{"value":HOOK_TURN}}));
+        let denied = reply();
+        assert_eq!(denied["id"], tool);
+        check_hooks_only_error(tool, &denied);
+        call.closed();
+    }
+    saved.send(json!({"result":{"saved":true}}));
+    assert_eq!(reply()["result"]["content"][0]["text"], r#"{"saved":true}"#);
+    saved.got();
     client.request("hook", "tools/call", turn_confirmation());
     let hook = reply();
     assert_eq!(hook["result"], inert_tool_reply(1)["result"]);
-    client.request("read", "tools/call", codex_review("read_tavluk_settings"));
-    assert_eq!(reply()["result"]["isError"], true);
+    check_hooks_only_calls(&mut client, reply);
     server.quiet();
     drop(link);
     client.exit(0, 1000);
@@ -881,6 +907,65 @@ fn codex_review(tool: &str) -> Value {
           "x-codex-turn-metadata":{"thread_id":HOOK_SESSION,"session_id":HOOK_SESSION,
             "turn_id":HOOK_TURN,"turn_trigger":"user"}}
     })
+}
+
+fn check_no_answer(text: &str) {
+    let text = text.to_ascii_lowercase();
+    for key in [
+        "requests.noAnswer",
+        "requests.noConsent",
+        "requests.noRetry",
+    ] {
+        assert!(text.contains(STRINGS.get(key)), "{key}");
+    }
+}
+
+fn check_plain_refusal(denied: &Value) {
+    assert_eq!(denied["result"]["isError"], true);
+    let text = denied["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains(STRINGS.get("requests.refused")));
+    assert!(!text.contains("codex resume") && !text.contains("/hooks"));
+}
+
+fn check_hooks_only_error(tool: &str, denied: &Value) {
+    assert_eq!(denied["result"]["isError"], true);
+    let text = denied["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.to_ascii_lowercase()
+            .contains(STRINGS.get("requests.stillEnabled")),
+        "{tool}: requests.stillEnabled"
+    );
+    for step in [
+        STRINGS.get("requests.exit"),
+        STRINGS.get("requests.newTab"),
+        STRINGS.get("requests.sameFolder"),
+        "codex resume",
+        STRINGS.get("requests.select"),
+        "UserPromptSubmit",
+        "/hooks",
+    ] {
+        assert!(text.contains(step), "{tool}: {step}");
+    }
+    if tool == "ask_tavluk" {
+        check_no_answer(text);
+    }
+    assert!(!text.contains(HOOK_SESSION) && !text.contains(HOOK_TURN));
+}
+
+fn check_hooks_only_calls(client: &mut Client, reply: impl Fn() -> Value) {
+    for tool in [
+        "read_tavluk_settings",
+        "change_tavluk_setting",
+        "create_tavluk_profile",
+        "ask_tavluk",
+    ] {
+        client.request(format!("local-{tool}"), "tools/call", codex_review(tool));
+        let denied = reply();
+        assert_eq!(denied["id"], format!("local-{tool}"));
+        check_hooks_only_error(tool, &denied);
+    }
+    client.request("unknown", "tools/call", codex_review("unknown"));
+    check_plain_refusal(&reply());
 }
 
 #[test]
@@ -1008,13 +1093,30 @@ fn codex_turn_confirmation_on_an_overlapping_connection_has_no_tools_or_authorit
         client.request(id, "tools/call", turn_confirmation());
         assert_eq!(reply(), inert_tool_reply(id));
     }
-    for name in ["ask_tavluk", "read_tavluk_settings"] {
-        client.request(5, "tools/call", codex_review(name));
-        assert_eq!(reply()["result"]["isError"], true);
-    }
+    check_hooks_only_calls(&mut client, reply);
     server.quiet();
     drop(link);
     client.exit(0, 2000);
+}
+
+#[test]
+fn codex_hooks_only_recovery_skips_tools_disabled_at_launch() {
+    for (flags, disabled) in [("s", "ask_tavluk"), ("q", "read_tavluk_settings")] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let mut server = Server::new();
+        let mut client = requests_codex(dir.path(), &server, flags);
+        let reply = client.replies();
+        let owner = codex_owner(Some(&client));
+        let mut link = server.expect(
+            json!({"channel":"requests","op":"requests_link","agent":"codex","owner":owner}),
+        );
+        link.send(json!({"hooksOnly":true}));
+        client.request(1, "tools/call", codex_review(disabled));
+        check_plain_refusal(&reply());
+        server.quiet();
+        drop(link);
+        client.exit(0, 2000);
+    }
 }
 
 #[test]

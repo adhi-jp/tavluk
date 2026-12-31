@@ -1,0 +1,1 @@
+This connection no longer accepts Tavluk requests. Tell the user that reconnecting leaves disabled features off. If the feature is still enabled in Tavluk, they can exit Codex, open a new Tavluk tab in the same folder, run `codex resume`, select their conversation and check Tavluk's UserPromptSubmit hook in `/hooks`.

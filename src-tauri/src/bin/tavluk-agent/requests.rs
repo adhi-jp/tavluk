@@ -92,6 +92,18 @@ fn allowed(tool: &str) -> bool {
     )
 }
 
+pub(super) fn hooks_only_refusal(tool: &str) -> &'static str {
+    match tool {
+        "ask_tavluk" => concat!(
+            include_str!("../../../i18n/requests/hooks-only.txt"),
+            include_str!("../../../i18n/requests/no-answer.txt")
+        )
+        .trim(),
+        _ if allowed(tool) => include_str!("../../../i18n/requests/hooks-only.txt").trim(),
+        _ => REFUSED.trim(),
+    }
+}
+
 pub(super) fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
     let name = params["name"].as_str().ok_or(REFUSED.trim())?;
     if name == CONFIRM_TURN {
@@ -101,6 +113,11 @@ pub(super) fn tool_request(agent: &str, params: &Value) -> Result<Value, &'stati
         return Ok(confirm_turn(agent, params).unwrap_or_else(|| json!({"op":"skip"})));
     }
     if !Tools::current(agent).allows(name) {
+        if (agent == "none" || hooks_only())
+            && flags().is_some_and(|f| Tools::for_agent("codex", &f).allows(name))
+        {
+            return Err(hooks_only_refusal(name));
+        }
         return Err(REFUSED.trim());
     }
     make_request(agent, params).ok_or_else(|| {
