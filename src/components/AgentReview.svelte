@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { reviewValue, type AgentReview } from "../lib/agent-reviews.svelte";
+  import { canPreviewIcon, reviewValue, type AgentReview } from "../lib/agent-reviews.svelte";
+  import CustomIcon from "./CustomIcon.svelte";
+  import { defaultGlyphAdjustment, iconSize, readIcon } from "../lib/custom-icon";
   import { actions, type Action } from "../lib/keys";
   import { actionName, settingNames } from "../lib/settings-form.svelte";
   import type { Workspace } from "../lib/workspace.svelte";
@@ -10,6 +12,7 @@
   const words = $derived(ws.words);
   const names = $derived(settingNames(words));
   const request = $derived(reviews.request);
+  const previewable = $derived(!request || canPreviewIcon(request.preview));
   const locked = $derived(reviews.loading || reviews.deciding);
   let dialog: HTMLDialogElement;
   let title: HTMLHeadingElement;
@@ -69,6 +72,29 @@
 
 {#snippet value(data: unknown)}
   <code dir="ltr">{reviewValue(data)}</code>
+{/snippet}
+
+{#snippet artwork(icon: string | null)}
+  {@const art = readIcon(icon ?? undefined)}
+  {#if icon === null}
+    {words.noIcon}
+  {:else if !art}
+    {words.reviewIconInvalid}
+  {:else}
+    <div class="artwork">
+      <CustomIcon value={icon} size={iconSize}/>
+      {#if "pixels" in art}
+        <span>{words.image} · {iconSize} × {iconSize}</span>
+      {:else}
+        {@const adjust = art.adjustment ?? defaultGlyphAdjustment}
+        <div>
+          <bdi dir="ltr">{Array.from(art.symbol, c => "U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")).join(" ")}</bdi>
+          {#if art.font}{@render value(art.font)}{:else}{words.reviewDefault}{/if}
+          <div>{words.iconHorizontal} {adjust.x}% · {words.iconVertical} {adjust.y}% · {words.iconScale} {adjust.scale}%</div>
+        </div>
+      {/if}
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet field(name: string)}
@@ -145,11 +171,25 @@
               <dd>{@render value(change.after)}</dd>
             </dl>
           {/each}
+        {:else if preview.type === "icon"}
+          <p>{words.reviewOneChange}</p>
+          <dl>
+            <dt>{words.reviewIconTargets[preview.target]}</dt>
+            <dd>{@render value(preview.name)}</dd>
+            <dt>{words.reviewBefore}</dt>
+            <dd>{@render artwork(preview.before)}</dd>
+            <dt>{words.reviewAfter}</dt>
+            <dd>{@render artwork(preview.after)}</dd>
+          </dl>
         {:else}
           <p>{words.reviewProfileOnlySaves}</p>
           <dl>
             <dt>{words.name}</dt>
             <dd>{@render value(preview.name)}</dd>
+            {#if preview.icon}
+              <dt>{words.reviewAfter}</dt>
+              <dd>{@render artwork(preview.icon)}</dd>
+            {/if}
             <dt>{words.reviewShell}</dt>
             <dd>{@render value(preview.shell)}</dd>
             <dt>{words.startDirectory}</dt>
@@ -187,7 +227,8 @@
       <button type="button" aria-disabled={locked} onclick={event => void decide(request, false, event.currentTarget)}>
         {words.reviewDeny}
       </button>
-      <button type="button" class="primary" aria-disabled={locked} onclick={event => void decide(request, true, event.currentTarget)}>
+      <button type="button" class="primary" disabled={!previewable} aria-disabled={locked || !previewable}
+        onclick={event => void decide(request, true, event.currentTarget)}>
         {words.reviewActions[request.preview.type]}
       </button>
     {/if}
@@ -250,6 +291,13 @@
     overflow-wrap: anywhere;
     white-space: pre-wrap;
     background: var(--background);
+  }
+  .artwork {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr);
+    gap: 12px;
+    align-items: center;
+    overflow-wrap: anywhere;
   }
   .value-note {
     color: var(--secondary);

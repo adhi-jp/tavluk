@@ -884,6 +884,34 @@ fn codex_review(tool: &str) -> Value {
 }
 
 #[test]
+fn icon_pixels_travel_intact_to_local_review_and_only_a_receipt_returns() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut server = Server::new();
+    let mut client = requests_codex(dir.path(), &server, "s");
+    let reply = client.replies();
+    let owner = codex_owner(Some(&client));
+    let mut link = server
+        .expect(json!({"channel":"requests","op":"requests_link","agent":"codex","owner":owner}));
+    link.send(json!({"ready":true}));
+
+    let tool = "change_tavluk_setting";
+    let args = json!({"field":"tab.icon","value":{"rgba":STANDARD.encode([255;4096])}});
+    let mut params = codex_review(tool);
+    params["arguments"] = args.clone();
+    client.request(1, "tools/call", params);
+    let mut call = server.expect(json!({
+        "channel":"requests","op":"review","tool":tool,"args":args,"agent":"codex",
+        "session":HOOK_SESSION,"turn":HOOK_TURN,"call":"call","user_turn":true
+    }));
+    call.send(json!({"result":{"saved":true}}));
+    assert_eq!(reply()["result"]["content"][0]["text"], r#"{"saved":true}"#);
+    call.got();
+    drop(link);
+    client.exit(0, 1000);
+}
+
+#[test]
 fn codex_waits_for_stdout_before_collecting_a_private_result() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let mut server = Server::new();

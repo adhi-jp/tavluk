@@ -77,3 +77,53 @@ test("a late save cannot replace a newer arrangement, including on exit", async 
   expect(save).toHaveBeenLastCalledWith(1, layout, true);
   save.mockRestore();
 });
+
+test("periodic sync reconciles a late reviewed icon without touching a newer edit", async () => {
+  const layout = initial();
+  const group = layout.groups[0]!;
+  const next = 'glyph:["X","",-22,-6,88]';
+  group.tabs.push({ id: group.id, name: "A", shell: "powershell", directory: "~" });
+  const save = vi.spyOn(ipc, "save").mockResolvedValue([
+    { target: "tab", id: group.id, before: null, after: next },
+    { target: "group", id: group.id, before: next, after: null },
+  ]);
+  const saver = new Saver(1, vi.fn(), () => layout);
+  try {
+    group.icon = next;
+    await saver.flush();
+    expect(group.icon).toBeUndefined();
+    expect(group.tabs[0]!.icon).toBe(next);
+    group.tabs[0]!.icon = 'glyph:["B",""]';
+    await saver.flush();
+    expect(group.tabs[0]!.icon).toBe('glyph:["B",""]');
+  } finally { saver.stop(); save.mockRestore(); }
+});
+
+test("a failed disk flush can recover without editing the synchronized layout", async () => {
+  const layout = initial();
+  const save = vi.spyOn(ipc, "save").mockResolvedValue([]);
+  const saver = new Saver(1, vi.fn(), () => layout);
+  try {
+    saver.changed(layout);
+    await saver.syncForReview();
+    save.mockRejectedValueOnce(fixture.save.diskFull);
+    await expect(saver.flush()).rejects.toBe(fixture.save.diskFull);
+    await saver.flush();
+    await saver.syncForReview();
+    expect(save).toHaveBeenLastCalledWith(1, null, false);
+  } finally { saver.stop(); save.mockRestore(); }
+});
+
+test("approval cannot use the previous layout after a failed queued update", async () => {
+  const layout = initial();
+  const save = vi.spyOn(ipc, "save").mockRejectedValueOnce(fixture.save.diskFull).mockResolvedValue([]);
+  const saver = new Saver(1, vi.fn(), () => layout);
+  try {
+    saver.changed(layout);
+    await saver.flush();
+    await expect(saver.syncForReview()).rejects.toThrow();
+    saver.changed(layout);
+    await saver.syncForReview();
+    expect(save).toHaveBeenLastCalledWith(1, null, false);
+  } finally { saver.stop(); save.mockRestore(); }
+});

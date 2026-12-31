@@ -1,3 +1,5 @@
+import { readIcon } from "./custom-icon";
+
 type ValueChange = { field: string; before: unknown; after: unknown };
 type Place = { type: "home" } | {
   type: "active_tab_with_fallback";
@@ -13,8 +15,14 @@ export type AgentReview = {
   preview:
     | { type: "read"; values: Record<string, unknown>; granted: string[] }
     | { type: "setting"; changes: ValueChange[]; was_explicit: boolean; will_be_explicit: boolean }
-    | { type: "profile"; name: string; shell: string; place: Place; escaped_command: string | null };
+    | { type: "icon"; target: "tab" | "group" | "profile"; name: string; before: string | null; after: string | null }
+    | { type: "profile"; icon?: string; name: string; shell: string; place: Place; escaped_command: string | null };
 };
+
+export function canPreviewIcon(preview: AgentReview["preview"]) {
+  const next = preview.type === "icon" ? preview.after : preview.type === "profile" ? preview.icon : null;
+  return next == null || !!readIcon(next);
+}
 
 export type AgentReviewDecision = "stale" | "refused" | "allowed" | "saved" | "not_applied" | "unknown";
 type Decision = { approve: boolean; kind: AgentReview["preview"]["type"] };
@@ -54,6 +62,8 @@ export class AgentReviews {
   constructor(
     private readonly fetch: () => Promise<AgentReview[]>,
     private readonly submit: (id: string, approve: boolean) => Promise<unknown>,
+    private readonly syncLayout?: () => Promise<void>,
+    private readonly refreshProfiles?: (preview: AgentReview["preview"]) => Promise<void>,
   ) {}
 
   configure(enabled: boolean) {
@@ -137,11 +147,30 @@ export class AgentReviews {
 
   async decide(request: AgentReview, approve: boolean) {
     if (!this.visible || !this.canRefresh || request !== this.request) return;
+    if (approve && !canPreviewIcon(request.preview)) return;
+    const layout = approve && request.preview.type === "icon" && request.preview.target !== "profile";
     const decision = { approve, kind: request.preview.type };
     this.decision = decision;
     let result: unknown;
     try {
-      result = await this.submit(request.id, approve);
+      // Publish edits queued while the dialog was waiting before Rust
+      // compares the target. Pull back the approved change before closing.
+      if (layout) {
+        try { await this.syncLayout?.(); }
+        catch {
+          // Release the pending review even if the page could not sync.
+          await this.submit(request.id, false);
+          result = "not_applied";
+        }
+        if (this.decision !== decision) return;
+        if (request.id !== this.request?.id) result = "stale";
+      }
+      if (result === undefined) result = await this.submit(request.id, approve);
+      if (layout && result === "saved") await this.syncLayout?.();
+      if (approve && result === "saved" && (request.preview.type === "profile" ||
+          (request.preview.type === "icon" && request.preview.target === "profile"))) {
+        await this.refreshProfiles?.(request.preview);
+      }
     } catch {
       // The request may have reached Tavluk even if the IPC failed.
     }

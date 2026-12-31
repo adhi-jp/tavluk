@@ -25,14 +25,26 @@ export class Saver {
   private writing = Promise.resolve();
   private timer?: ReturnType<typeof setTimeout>;
 
-  constructor(private epoch: number, private report: (error: DisplayText) => void) {}
+  constructor(private epoch: number, private report: (error: DisplayText) => void, private live?: () => Layout) {}
 
   private send(layout: Layout | null, flush: boolean) {
     const request = this.writing.then(() => ipc.save(this.epoch, layout, flush));
-    this.writing = request.then(() => {
+    this.writing = request.then(changes => {
+      if (changes?.length && this.live) {
+        const layout = this.live();
+        for (const change of changes) {
+          const items = change.target === "group" ? layout.groups : entries(layout);
+          const item = items.find(item => item.id === change.id);
+          if (item && (item.icon ?? null) === change.before) {
+            if (change.after === null) delete item.icon;
+            else item.icon = change.after;
+          }
+        }
+      }
       if (flush) this.lastError = undefined;
     }, error => {
-      this.last = "";
+      // A flush without a snapshot cannot invalidate the in-memory layout.
+      if (layout) this.last = "";
       const message = isLocalizedText(error) ? error : String(error);
       const id = textIdentity(message);
       if (id !== this.lastError) this.report(message);
@@ -50,9 +62,17 @@ export class Saver {
     this.timer = setTimeout(() => { void this.send(null, true); }, 300);
   }
 
-  flush(layout?: Layout) {
+  async syncForReview() {
+    // A failed queued update clears last. Never approve against a stale copy
+    // of the page, even if a later flush of the old store would succeed.
+    await this.writing;
+    if (!this.live || this.last !== JSON.stringify(this.live())) throw new Error();
+    await this.send(null, false);
+  }
+
+  async flush(layout?: Layout) {
     clearTimeout(this.timer);
-    return this.send(layout ? JSON.parse(JSON.stringify(layout)) : null, true);
+    await this.send(layout ? JSON.parse(JSON.stringify(layout)) : null, true);
   }
 
   stop() { clearTimeout(this.timer); }

@@ -599,6 +599,36 @@ function warningWorkspace(settings: (base: Settings) => Settings) {
   return { ws, read, check: () => vi.advanceTimersByTimeAsync(1000) };
 }
 
+test.each(["success", "error", "newer"])("new tabs use the current profile icon after review and a settings poll: %s", async result => {
+  const icon = 'glyph:["X",""]';
+  const newer = 'glyph:["Z",""]';
+  const preset = { name: "A", command: "a" };
+  vi.spyOn(ipc, "agentReviews").mockResolvedValue([{
+    id: "1", agent: "codex", conversation: "a", tab: 1, generation: 1,
+    preview: { type: "icon", target: "profile", name: preset.name, before: null, after: icon },
+  }]);
+  vi.spyOn(ipc, "reviewAgentRequest").mockResolvedValue("saved");
+  const { ws, read, check } = warningWorkspace(base => ({ ...base, profiles: [preset], agent_settings: true }));
+  try {
+    await ws.attach();
+    const prior = deferred<Settings>();
+    read.mockReturnValueOnce(prior.promise);
+    if (result !== "success") read.mockRejectedValueOnce(new Error());
+    else read.mockResolvedValueOnce({ ...ws.settings, profiles: [{ ...preset, icon }] });
+    await check();
+    expect(read).toHaveBeenCalledOnce();
+    await ws.reviews.configure(true);
+    ws.reviews.open();
+    const deciding = ws.reviews.decide(ws.reviews.request!, true);
+    await vi.advanceTimersByTimeAsync(0);
+    prior.resolve(result === "newer" ? { ...ws.settings, profiles: [{ ...preset, icon: newer }] } : ws.settings);
+    await deciding;
+    expect(ws.reviews.outcome).toBe("saved");
+    ws.reviews.close();
+    expect(ws.settings.profiles[0]?.icon).toBe(result === "newer" ? newer : icon);
+  } finally { ws.stop(); }
+});
+
 test("live settings and shortcut warnings translate in place and return only after repair", async () => {
   const { input, expected } = settingsWarnings;
   const withWarnings = (base: Settings): Settings => ({

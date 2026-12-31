@@ -45,6 +45,7 @@ fn setting(name: &str, value: Value) -> Edit {
 
 fn profile(name: &str, shell: Option<&str>, directory: Option<&str>) -> Edit {
     Edit::CreateProfile {
+        icon: None,
         name: name.into(),
         command: Some(fixture("command").into()),
         shell: shell.map(String::from),
@@ -410,4 +411,73 @@ fn disabling_access_takes_effect_before_the_next_watcher_poll() {
     assert!(prepare(&file.watcher, edit(), &shells).is_err());
     assert!(save(&mut file.watcher, pending, &shells, || true).is_err());
     assert_eq!(file.contents(), disabled);
+}
+
+#[test]
+fn profile_icons_preserve_commands_comments_and_unrelated_rows() {
+    let mut file = SettingsFile::new();
+    let target = "Example";
+    let icon = r#"glyph:["A","NF",-12,5,75]"#;
+    for row in [
+        format!("[[profiles]]\nname = '{target}'\ncommand = 'cmd'\nicon = '{icon}' # xyz\n"),
+        format!("profiles = [{{name='{target}', icon='{icon}', command='cmd'}}]\n"),
+    ] {
+        let source = format!("{row}[agents]\nsettings=true\n");
+        fs::write(&file.path, &source).unwrap();
+        for value in [json!({"y":-6}), json!({"clear":true})] {
+            let pending = prepare(
+                &file.watcher,
+                Edit::ProfileIcon {
+                    name: target.into(),
+                    value,
+                },
+                &Shells::default(),
+            )
+            .unwrap();
+            let preview = serde_json::to_value(pending.preview()).unwrap();
+            assert_eq!(preview["target"], "profile");
+            assert_eq!(preview["name"], target);
+            assert!(preview.get("command").is_none());
+            save(&mut file.watcher, pending, &Shells::default(), || true).unwrap();
+            let saved = file.contents();
+            assert_eq!(saved.contains("# xyz"), source.contains("# xyz"));
+            let profile = &tavluk_lib::settings::parse(&saved).profiles[2];
+            assert_eq!(profile.command.as_deref(), Some("cmd"));
+            assert_eq!(json!(profile.icon), preview["after"]);
+        }
+        assert!(!file.contents().contains("icon"));
+    }
+}
+
+#[test]
+fn profile_icon_rejects_ambiguous_names_and_can_override_a_builtin() {
+    let mut file = SettingsFile::new();
+    let edit = |name: &str| Edit::ProfileIcon {
+        name: name.into(),
+        value: json!({"character":"A"}),
+    };
+    let shells = Shells::default();
+    for source in [
+        "profiles = [{name='A'},{name='a'}]",
+        "profiles = [{name='A',icon=2}]",
+        r#"profiles = [{name='A',icon="glyph:[\"A\",\t\"\"]"}]"#,
+        "profiles = [{name='A',command=true}]",
+        "profiles = [{name='B'}]",
+    ] {
+        fs::write(&file.path, format!("{source}\n[agents]\nsettings=true\n")).unwrap();
+        assert!(prepare(&file.watcher, edit("A"), &shells).is_err());
+    }
+    fs::write(&file.path, fixture("source")).unwrap();
+    let pending = prepare(&file.watcher, edit("Codex"), &shells).unwrap();
+    save(&mut file.watcher, pending, &shells, || true).unwrap();
+    let saved = file.contents();
+    let profiles = tavluk_lib::settings::parse(&saved).profiles;
+    assert_eq!(profiles[1].command.as_deref(), Some("codex"));
+    assert_eq!(profiles[1].icon.as_deref(), Some(r#"glyph:["A",""]"#));
+    assert!(profiles[1].shell.is_none());
+    let pending = prepare(&file.watcher, edit(&profiles[0].name), &shells).unwrap();
+    let changed = format!("{saved}\n# x\n");
+    fs::write(&file.path, &changed).unwrap();
+    assert!(save(&mut file.watcher, pending, &shells, || true).is_err());
+    assert_eq!(file.contents(), changed);
 }

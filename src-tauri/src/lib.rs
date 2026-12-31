@@ -37,7 +37,7 @@ use tauri::{Emitter, Manager, WebviewWindowBuilder, webview::NewWindowResponse};
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, ProcessFailedEventHandler};
 
 struct Desktop {
-    layout: Mutex<layout::Store>,
+    layout: Arc<Mutex<layout::Store>>,
     language: Mutex<language::Store>,
     settings: Mutex<settings::Watcher>,
     ai: ai::Service,
@@ -119,7 +119,7 @@ impl Desktop {
         Self {
             settings: Mutex::new(settings::Watcher::new(dir)),
             ai: ai::Service::new(dir),
-            layout: Mutex::new(layout::Store::load(dir)),
+            layout: Arc::new(Mutex::new(layout::Store::load(dir))),
             language: Mutex::new(language),
             toasts: Mutex::new(notify::Notifications::new(dir, test, identifier)),
             notices: Mutex::default(),
@@ -541,6 +541,7 @@ pub fn run() {
             let desktop = Arc::new(desktop);
             app.manage(desktop.clone());
             let handle = app.handle().clone();
+            let layout = desktop.layout.clone();
             let messages = messages::Messages::start(
                 &dir,
                 move || desktop.places(),
@@ -552,7 +553,7 @@ pub fn run() {
             let mut sessions = Sessions::new(app.path().resource_dir()?.join("resources"));
             if let Some(messages) = &messages {
                 let handle = app.handle().clone();
-                messages.start_requests(move |event| request_event(&handle, event));
+                messages.start_requests(layout, move |event| request_event(&handle, event));
                 sessions = sessions.with_messages(messages.clone());
             }
             app.manage(messages);

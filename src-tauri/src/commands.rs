@@ -399,7 +399,7 @@ pub async fn save_layout(
     epoch: u32,
     layout: Option<Layout>,
     flush: bool,
-) -> Result<(), InvokeError> {
+) -> Result<Vec<crate::layout::IconChange>, InvokeError> {
     let data = data.inner().clone();
     let transport = app.transport.clone();
     let messages = messages.inner().clone();
@@ -419,7 +419,7 @@ pub async fn save_layout(
         if flush {
             data.flush(&window)?;
         }
-        Ok::<_, LocalizedText>(())
+        Ok::<_, LocalizedText>(data.layout.lock().unwrap().pending_icons.clone())
     })
     .await
     .map_err(InvokeError::from_error)?

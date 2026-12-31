@@ -124,12 +124,69 @@ impl Layout {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IconTarget {
+    Tab,
+    Group,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(crate) struct IconChange {
+    pub target: IconTarget,
+    pub id: u32,
+    pub name: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
+impl Layout {
+    pub(crate) fn icon_target(&self, source: u32, target: IconTarget) -> Option<IconChange> {
+        let (group, tab) = self.groups.iter().find_map(|group| {
+            let tab = group
+                .tabs
+                .iter()
+                .find(|tab| tab.id == source && tab.kind.is_none())?;
+            Some((group, tab))
+        })?;
+        let (id, name, icon) = match target {
+            IconTarget::Tab => (tab.id, &tab.name, &tab.icon),
+            IconTarget::Group => (group.id, &group.name, &group.icon),
+        };
+        Some(IconChange {
+            target,
+            id,
+            name: name.clone(),
+            before: icon.clone(),
+            after: None,
+        })
+    }
+
+    fn icon_mut(&mut self, change: &IconChange) -> Option<&mut Option<String>> {
+        match change.target {
+            IconTarget::Tab => self
+                .groups
+                .iter_mut()
+                .flat_map(|g| &mut g.tabs)
+                .find(|t| t.id == change.id && t.kind.is_none())
+                .map(|t| &mut t.icon),
+            IconTarget::Group => self
+                .groups
+                .iter_mut()
+                .find(|g| g.id == change.id)
+                .map(|g| &mut g.icon),
+        }
+    }
+}
+
 pub struct Store {
     path: PathBuf,
     pub current: Option<Layout>,
     pub warning: Option<LocalizedText>,
     blocked: bool,
     dirty: bool,
+    saved: Option<(std::time::SystemTime, u64)>,
+    pub(crate) pending_icons: Vec<IconChange>,
 }
 
 impl Store {
@@ -141,6 +198,8 @@ impl Store {
             warning: None,
             blocked: false,
             dirty: false,
+            saved: None,
+            pending_icons: vec![],
         };
         let result = match fs::read(&store.path) {
             Err(e) if e.kind() == ErrorKind::NotFound => return store,
@@ -153,7 +212,10 @@ impl Store {
                 }),
         };
         match result {
-            Ok(layout) => store.current = Some(layout),
+            Ok(layout) => {
+                store.saved = store.file_stamp().ok().flatten();
+                store.current = Some(layout);
+            }
             Err(e) => match files::preserve(&store.path, |locale| e.in_locale(locale)) {
                 Ok(w) => store.warning = Some(w),
                 Err(w) => {
@@ -171,6 +233,18 @@ impl Store {
 
     pub(crate) fn update_text(&mut self, mut layout: Layout) -> Result<(), Text> {
         layout.validate_text()?;
+        // Saver sends snapshots in order. Until the page echoes a change, a
+        // snapshot copied before approval can still carry the old artwork.
+        self.pending_icons.retain(|change| {
+            let Some(icon) = layout.icon_mut(change) else {
+                return false;
+            };
+            if *icon != change.before {
+                return false;
+            }
+            *icon = change.after.clone();
+            true
+        });
         layout.window = self
             .current
             .as_ref()
@@ -179,6 +253,50 @@ impl Store {
         self.current = Some(layout);
         self.dirty = true;
         Ok(())
+    }
+
+    fn file_stamp(&self) -> std::io::Result<Option<(std::time::SystemTime, u64)>> {
+        match fs::metadata(&self.path) {
+            Ok(meta) => Ok(Some((meta.modified()?, meta.len()))),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub(crate) fn save_icon(
+        &mut self,
+        source: u32,
+        change: IconChange,
+        authorized: impl FnOnce() -> bool,
+    ) -> Option<()> {
+        if self.blocked
+            || change.before == change.after
+            || self
+                .pending_icons
+                .iter()
+                .any(|p| p.target == change.target && p.id == change.id)
+        {
+            return None;
+        }
+        let mut candidate = self.current.clone()?;
+        let mut actual = candidate.icon_target(source, change.target.clone())?;
+        actual.after.clone_from(&change.after);
+        if actual != change {
+            return None;
+        }
+        *candidate.icon_mut(&change)? = change.after.clone();
+        let data = serde_json::to_vec_pretty(&candidate).ok()?;
+        let staged = files::Staged::write(&self.path, &data, None).ok()?;
+        // Authorization rereads settings. Check the layout after that I/O too.
+        if !authorized() || self.file_stamp().ok()? != self.saved {
+            return None;
+        }
+        staged.commit().ok()?;
+        self.saved = self.file_stamp().ok().flatten();
+        self.current = Some(candidate);
+        self.dirty = false;
+        self.pending_icons.push(change);
+        Some(())
     }
 
     pub fn flush(&mut self, bounds: Option<Bounds>) -> Result<(), String> {
@@ -204,6 +322,7 @@ impl Store {
             serde_json::to_vec_pretty(layout).map_err(|e| LocalizedText::new(|_| e.to_string()))?;
         files::replace(&self.path, &data)
             .map_err(|e| LocalizedText::new(|locale| text::layout_save_failed(locale, &e)))?;
+        self.saved = self.file_stamp().ok().flatten();
         self.dirty = false;
         Ok(())
     }

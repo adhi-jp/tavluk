@@ -60,7 +60,7 @@
   },
   {
     "name": "change_tavluk_setting",
-    "description": "Propose exactly one change to a setting the user asked you to edit. Each change needs a new review in Tavluk. Font families and keys use a string array, font size uses an integer and line height uses a number.",
+    "description": "Propose exactly one change to a setting the user asked you to edit. Each change needs a new review in Tavluk. Font families and keys use a string array, font size uses an integer and line height uses a number. For icons, use tab.icon for your tab, group.icon for its group, or profile.icon with profile in value for an existing profile. Supply character and optional font/position/size, rgba alone, or clear=true alone. Omit character to adjust only the specified fields of an existing character icon.",
     "annotations": {
       "readOnlyHint": false,
       "destructiveHint": false,
@@ -101,7 +101,10 @@
             "keys.paste_text",
             "keys.line_break",
             "keys.rename",
-            "keys.delete"
+            "keys.delete",
+            "tab.icon",
+            "group.icon",
+            "profile.icon"
           ]
         },
         "value": {
@@ -115,6 +118,55 @@
             },
             {
               "type": "number"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "character": {
+                  "type": "string",
+                  "description": "One character or Unicode code point such as U+EC82. Starts with default font, x=0, y=0, scale=100."
+                },
+                "font": {
+                  "type": "string",
+                  "description": "Font family, or empty for default."
+                },
+                "x": {
+                  "type": "integer",
+                  "minimum": -50,
+                  "maximum": 50,
+                  "description": "Horizontal offset in percent of the box. Positive moves right."
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": -50,
+                  "maximum": 50,
+                  "description": "Vertical offset in percent of the box. Positive moves down."
+                },
+                "scale": {
+                  "type": "integer",
+                  "minimum": 50,
+                  "maximum": 100,
+                  "description": "Size in percent."
+                },
+                "rgba": {
+                  "type": "string",
+                  "minLength": 5464,
+                  "maxLength": 5464,
+                  "description": "Standard padded base64 of exactly 4096 raw bytes, 32 by 32 RGBA pixels in row order from the top left. No files or URLs."
+                },
+                "clear": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                "profile": {
+                  "type": "string",
+                  "description": "Exact profile name. Required only for profile.icon."
+                }
+              }
             }
           ]
         }
@@ -154,6 +206,46 @@
           "enum": [
             "~"
           ]
+        },
+        "icon": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "character": {
+              "type": "string",
+              "description": "One character or Unicode code point such as U+EC82. Starts with default font, x=0, y=0, scale=100."
+            },
+            "font": {
+              "type": "string",
+              "description": "Font family, or empty for default."
+            },
+            "x": {
+              "type": "integer",
+              "minimum": -50,
+              "maximum": 50,
+              "description": "Horizontal offset in percent of the box. Positive moves right."
+            },
+            "y": {
+              "type": "integer",
+              "minimum": -50,
+              "maximum": 50,
+              "description": "Vertical offset in percent of the box. Positive moves down."
+            },
+            "scale": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 100,
+              "description": "Size in percent."
+            },
+            "rgba": {
+              "type": "string",
+              "minLength": 5464,
+              "maxLength": 5464,
+              "description": "Standard padded base64 of exactly 4096 raw bytes, 32 by 32 RGBA pixels in row order from the top left. No files or URLs."
+            }
+          },
+          "description": "Optional icon. Provide character with optional font, x, y and scale, or rgba alone."
         }
       },
       "required": [

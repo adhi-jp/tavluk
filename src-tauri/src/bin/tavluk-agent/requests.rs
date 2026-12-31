@@ -357,6 +357,32 @@ mod tests {
     }
 
     #[test]
+    fn artwork_is_write_only_for_both_agents() {
+        for agent in ["claude", "codex"] {
+            let tools = Tools::for_agent(agent, "s").list();
+            let read = &tools[0]["inputSchema"]["properties"]["fields"]["items"]["enum"];
+            let write = &tools[1]["inputSchema"]["properties"];
+            for field in ["tab.icon", "group.icon", "profile.icon"] {
+                assert!(!read.as_array().unwrap().contains(&json!(field)));
+                assert!(
+                    write["field"]["enum"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(field))
+                );
+            }
+            let icon = &tools[2]["inputSchema"]["properties"]["icon"];
+            for key in ["character", "font", "x", "y", "scale", "rgba"] {
+                assert_eq!(
+                    icon["properties"][key],
+                    write["value"]["anyOf"][2]["properties"][key]
+                );
+                assert!(icon["properties"][key].is_object());
+            }
+        }
+    }
+
+    #[test]
     fn each_flag_only_exposes_its_own_tools_and_hooks() {
         for flags in ["", "q", "s", "r", "sq", "rq", "sr", "srq"] {
             let s = flags.contains('s');

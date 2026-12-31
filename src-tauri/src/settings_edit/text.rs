@@ -250,6 +250,35 @@ pub fn take(text: &str, path: &[&str]) -> Result<String, String> {
     let host = place.host.0;
     let entries = host.entries();
     let index = entries.iter().position(|e| e.value == value).unwrap();
+    // Clearing artwork leaves the user's comments in place, including those
+    // between inline entries. Remove only the key/value and one separator.
+    if matches!(path, ["profiles", _, "icon"])
+        && (matches!(host, Node::Inline(_))
+            || is_comment(&text[value.end..line_end(text, value.end)]))
+    {
+        let start = entries[index].key();
+        let mut result = text.to_owned();
+        let separator = if let Node::Inline(table) = host {
+            let end = entries
+                .get(index + 1)
+                .map_or_else(|| table.span().unwrap().end, Entry::key);
+            comma(text, value.end, end).or_else(|| {
+                index
+                    .checked_sub(1)
+                    .and_then(|i| comma(text, entries[i].value.end, start))
+            })
+        } else {
+            None
+        };
+        if let Some(at) = separator.filter(|at| *at >= value.end) {
+            result.remove(at);
+        }
+        result.replace_range(start..value.end, "");
+        if let Some(at) = separator.filter(|at| *at < start) {
+            result.remove(at);
+        }
+        return Ok(result);
+    }
     if let Node::Inline(table) = host {
         let order: Vec<_> = (0..entries.len())
             .filter(|&i| i != index)

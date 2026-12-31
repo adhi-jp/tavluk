@@ -8,6 +8,7 @@ import type { Notice } from "./notices.svelte";
 import type { Change as SettingsChange, Form, InstalledFont, Outcome, Settings } from "./settings";
 import { invoke } from "@tauri-apps/api/core";
 
+export type LayoutIcon = { target: "tab" | "group"; id: number; before: string | null; after: string | null };
 export type Shell = "pwsh" | "powershell" | "wsl" | `wsl:${string}`;
 export type Status = "unknown" | "shell" | "idle" | "done" | "error" | "working" | "blocked";
 export type Key = Readonly<{ id: number; generation: number }>;
@@ -99,7 +100,7 @@ export const ipc = {
   setLanguage: (preference: LanguagePreference) => invoke<Language>("set_language", { preference }),
   restartToUpdate: () => invoke<void>("restart_to_update"),
   save: (epoch: number, layout: Layout | null, flush: boolean) =>
-    invoke<void>("save_layout", { epoch, layout, flush }),
+    invoke<LayoutIcon[] | void>("save_layout", { epoch, layout, flush }),
   settings: () => invoke<Settings | null>("refresh_settings"),
   edit: () => invoke<void>("open_settings"),
   settingsForm: () => invoke<Form>("settings_form"),

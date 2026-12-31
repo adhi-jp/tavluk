@@ -1,5 +1,7 @@
 //! Filtered settings and single-use edit reviews for a verified agent conversation.
 
+pub(crate) mod icon;
+
 use super::{
     ApprovedFile, Change, Own, Reading, Watcher, group, list, lookup, own_profiles, stamp,
 };
@@ -109,7 +111,12 @@ pub enum Edit {
         field: Field,
         value: Value,
     },
+    ProfileIcon {
+        name: String,
+        value: Value,
+    },
     CreateProfile {
+        icon: Option<Value>,
         name: String,
         command: Option<String>,
         shell: Option<String>,
@@ -134,7 +141,15 @@ pub enum Preview {
         was_explicit: bool,
         will_be_explicit: bool,
     },
+    Icon {
+        target: &'static str,
+        name: String,
+        before: Option<String>,
+        after: Option<String>,
+    },
     Profile {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        icon: Option<String>,
         name: String,
         shell: String,
         place: Place,
@@ -196,6 +211,7 @@ pub fn prepare(watcher: &Watcher, edit: Edit, shells: &Shells<'_>) -> Result<Pen
     let mut change = Change::default();
     let mut requested_shell = None;
     let mut used_shell = None;
+    let mut icon_edit = None;
 
     let touched: BTreeSet<_> = match edit {
         Edit::Setting { field, value } => {
@@ -205,7 +221,17 @@ pub fn prepare(watcher: &Watcher, edit: Edit, shells: &Shells<'_>) -> Result<Pen
             change.values.insert(field.0.into(), value);
             [group(field.0)].into()
         }
+        Edit::ProfileIcon { name, value } => {
+            let mut profiles = own_profiles(&old.table, &old.settings);
+            let target = icon_target(&old, &mut profiles, &name)?;
+            let before = target.icon.clone();
+            target.icon = icon::resolve(&value, before.as_deref())?;
+            icon_edit = Some((target.clone(), before));
+            change.profiles = Some(profiles);
+            ["profiles"].into()
+        }
         Edit::CreateProfile {
+            icon,
             name,
             command,
             shell,
@@ -223,7 +249,7 @@ pub fn prepare(watcher: &Watcher, edit: Edit, shells: &Shells<'_>) -> Result<Pen
             profiles.push(Own {
                 from: None,
                 name,
-                icon: None,
+                icon: icon.map(|v| icon::resolve(&v, None)).transpose()?.flatten(),
                 command,
                 shell: Some(target),
                 directory,
@@ -243,11 +269,16 @@ pub fn prepare(watcher: &Watcher, edit: Edit, shells: &Shells<'_>) -> Result<Pen
     let new = &rendered.reading;
     let preview = if let Some(profiles) = &change.profiles {
         if other_values(Some(&old.table), "profiles") != other_values(Some(&new.table), "profiles")
-            || !preserves_text(&before, &after)
+            || (icon_edit.as_ref().is_none_or(|(p, _)| p.from.is_none())
+                && !preserves_text(&before, &after))
         {
             return Err(Denied);
         }
-        profile_preview(profiles.last().ok_or(Denied)?, &old, new)?
+        if let Some((target, before)) = icon_edit {
+            icon_preview(&target, before, &old, new)?
+        } else {
+            profile_preview(profiles.last().ok_or(Denied)?, &old, new)?
+        }
     } else {
         let (name, value) = change.values.first_key_value().ok_or(Denied)?;
         let (section, key) = name.split_once('.').ok_or(Denied)?;
@@ -313,6 +344,10 @@ pub fn save(
         .map_err(|_| Denied)?
         .ok_or(Denied)?;
     if step.saved { Ok(()) } else { Err(Denied) }
+}
+
+pub(crate) fn settings_allowed(watcher: &Watcher) -> Result<(), Refused> {
+    reading(watcher, &read_local(&local_path(watcher)?)?).map(|_| ())
 }
 
 fn local_path(watcher: &Watcher) -> Result<PathBuf, Refused> {
@@ -709,6 +744,108 @@ fn validate_profile(
     Ok(())
 }
 
+// Match the effective name, but count collisions even in rows skipped by the
+// settings reader. An implicit built-in needs an override with its usual command.
+fn icon_target<'a>(
+    old: &Reading,
+    profiles: &'a mut Vec<Own>,
+    name: &str,
+) -> Result<&'a mut Own, Refused> {
+    let key = profile_name_key(name)?;
+    if key.is_empty() || name.trim() != name || name.chars().any(invisible) {
+        return Err(Denied);
+    }
+    let mut found = None;
+    for (index, row) in list(&old.table).iter().enumerate() {
+        let Some(raw) = row.get("name").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        if profile_name_key(raw)? == key {
+            if found.is_some()
+                || !raw.trim().eq_ignore_ascii_case(name)
+                || row
+                    .get("icon")
+                    .is_some_and(|v| v.as_str().is_none_or(|s| s.contains(char::is_control)))
+            {
+                return Err(Denied);
+            }
+            found = Some(index);
+        }
+    }
+    for (builtin, command) in BUILT_IN_PROFILES {
+        if profile_name_key(builtin)? == key {
+            if !builtin.eq_ignore_ascii_case(name) {
+                return Err(Denied);
+            }
+            if found.is_none() {
+                profiles.push(Own {
+                    from: None,
+                    name: builtin.into(),
+                    command: Some(command.into()),
+                    shell: None,
+                    directory: None,
+                    icon: None,
+                });
+                return profiles.last_mut().ok_or(Denied);
+            }
+        }
+    }
+    let index = found.ok_or(Denied)?;
+    profiles
+        .iter_mut()
+        .find(|p| p.from == Some(index))
+        .ok_or(Denied)
+}
+
+fn icon_preview(
+    target: &Own,
+    before: Option<String>,
+    old: &Reading,
+    new: &Reading,
+) -> Result<Preview, Refused> {
+    let was = list(&old.table);
+    let now = list(&new.table);
+    let index = target.from.unwrap_or(was.len());
+    if now.len() != was.len() + usize::from(target.from.is_none())
+        || was
+            .iter()
+            .zip(now)
+            .enumerate()
+            .any(|(i, (a, b))| i != index && a.to_string() != b.to_string())
+    {
+        return Err(Denied);
+    }
+    let saved = now
+        .get(index)
+        .and_then(toml::Value::as_table)
+        .ok_or(Denied)?;
+    let mut expected = if let Some(from) = target.from {
+        was[from].as_table().ok_or(Denied)?.clone()
+    } else {
+        toml::Table::from_iter([
+            ("name".into(), toml::Value::from(target.name.clone())),
+            (
+                "command".into(),
+                toml::Value::from(target.command.clone().ok_or(Denied)?),
+            ),
+        ])
+    };
+    if let Some(icon) = &target.icon {
+        expected.insert("icon".into(), icon.clone().into());
+    } else {
+        expected.remove("icon");
+    }
+    if saved != &expected {
+        return Err(Denied);
+    }
+    Ok(Preview::Icon {
+        target: "profile",
+        name: target.name.trim().into(),
+        before,
+        after: target.icon.clone(),
+    })
+}
+
 fn profile_preview(profile: &Own, old: &Reading, new: &Reading) -> Result<Preview, Refused> {
     let was = list(&old.table);
     let now = list(&new.table);
@@ -722,6 +859,7 @@ fn profile_preview(profile: &Own, old: &Reading, new: &Reading) -> Result<Previe
     }
     let saved = new.settings.profiles.last().ok_or(Denied)?;
     if saved.name != profile.name
+        || saved.icon != profile.icon
         || saved.command != profile.command
         || saved.shell != profile.shell
         || saved.directory != profile.directory
@@ -748,6 +886,7 @@ fn profile_preview(profile: &Own, old: &Reading, new: &Reading) -> Result<Previe
         Place::ActiveTabWithFallback { fallback }
     };
     Ok(Preview::Profile {
+        icon: profile.icon.clone(),
         name: profile.name.clone(),
         shell: shell.into(),
         place,

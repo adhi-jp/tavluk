@@ -343,7 +343,12 @@ impl Messages {
         }
     }
 
-    pub(crate) fn start_requests(&self, notify: impl Fn(RequestEvent) + Send + Sync + 'static) {
+    pub(crate) fn start_requests(
+        &self,
+        layout: Arc<Mutex<crate::layout::Store>>,
+        notify: impl Fn(RequestEvent) + Send + Sync + 'static,
+    ) {
+        let _ = self.service.requests.reviews.layout.set(layout);
         let _ = self.service.requests.notify.set(Box::new(notify));
     }
 

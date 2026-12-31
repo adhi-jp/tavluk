@@ -678,12 +678,20 @@
       "reviewClose": "確認画面を閉じる",
       "reviewRetry": "リクエストを再取得",
       "reviewDeny": "リクエストを拒否",
+      "reviewIconTargets": {
+        "tab": "タブ",
+        "group": "グループ",
+        "profile": "プロファイル"
+      },
+      "reviewIconInvalid": "アイコンを表示できません。",
       "reviewKinds": {
+        "icon": "アイコンの変更",
         "read": "設定の読み取り",
         "setting": "設定の変更",
         "profile": "プロファイルの追加"
       },
       "reviewActions": {
+        "icon": "アイコンを保存",
         "read": "値を共有",
         "setting": "変更を保存",
         "profile": "プロファイルを保存"

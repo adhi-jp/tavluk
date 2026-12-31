@@ -834,6 +834,10 @@ The screen writes to the [settings file](#settings-file). What you wrote there b
 
 **Allow agents to request settings access** under **Agents** (`settings = true` in `[agents]`) is off by default. This setting is independent of quick replies. Open a new tab and start the agent after enabling it. For Codex, follow [Set up Codex requests](#set-up-codex-requests). Ask the agent to request access when you want it to read or propose a change to supported font, text size, line height or shortcut settings. It can also propose adding a profile.
 
+You can also ask the agent to change the icon of its own tab, the group that contains it, or a profile you name. For example, “Set this tab’s icon to U+EC82 in UDEV Local NF. Move it 22% left and 6% up and set its size to 88%.” You can adjust just the position or size of a character, remove an icon, or include one when creating a profile. A profile change applies to tabs you open from it later.
+
+Check the target and the icon preview before choosing **Save icon** or **Save profile**. For images, the agent supplies 32 × 32 RGBA pixels. Tavluk opens no file or URL supplied by the agent. The icon request shares no existing icon, tab list or profile list with the agent.
+
 When **Review settings requests** appears in the sidebar, check the requesting conversation and the values or proposed change. **Share values** allows that conversation to read the approved fields again. Sharing more fields requires another approval. Shared values go to the agent and may reach its provider. **Save change** and **Save profile** each approve one change. A saved profile can run its command when you open it later. Use **Deny request** to refuse.
 
 Check the result in the review window. **Read access granted for this conversation** means Tavluk authorized the read. **Settings saved** confirms a write. If the approval expired or a change failed, ask the agent for a new request. If the result is uncertain, check with the agent about a read or inspect your settings for a change before trying again.

@@ -6,6 +6,7 @@
   "protected_fields": ["new_tab.directory", "notifications.ai.api_key_env", "profiles", "keys.unknown"],
   "private_marker": "TAVLUK_PRIVATE_REVIEW_FIXTURE",
   "external_edit": "\n# concurrent editor fixture\n",
+  "icon_font": "UDEV Local NF",
   "profile_name": "開発シェル",
   "command": "  Write-Output '日本語'  ",
   "escaped_command": "\"\\x20\\x20Write-Output\\x20\\'\\u{65e5}\\u{672c}\\u{8a9e}\\'\\x20\\x20\"",

@@ -678,12 +678,20 @@
       "reviewClose": "Close review",
       "reviewRetry": "Refresh requests",
       "reviewDeny": "Deny request",
+      "reviewIconTargets": {
+        "tab": "Tab",
+        "group": "Group",
+        "profile": "Profile"
+      },
+      "reviewIconInvalid": "Cannot display this icon.",
       "reviewKinds": {
+        "icon": "Change icon",
         "read": "Read settings",
         "setting": "Change settings",
         "profile": "Add a profile"
       },
       "reviewActions": {
+        "icon": "Save icon",
         "read": "Share values",
         "setting": "Save change",
         "profile": "Save profile"

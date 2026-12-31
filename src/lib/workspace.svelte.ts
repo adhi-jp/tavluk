@@ -3,7 +3,7 @@ import { SvelteSet } from "svelte/reactivity";
 import { ipc, type Checked, type CommitReport, type FileReport, type Directory, type Location, type QuestionNotice, type QuestionReceived,
   type Shell, type Status, type Toast, type ToastGroup, type ToastOwner as WindowsToastOwner, type Update } from "./ipc";
 import { QuestionReplies } from "./question-replies.svelte";
-import { AgentReviews } from "./agent-reviews.svelte";
+import { AgentReviews, type AgentReview } from "./agent-reviews.svelte";
 import { Letters, type Letter, type LetterSide, type LetterSurface } from "./letters.svelte";
 import { noticeLabel, Notices, type Notice } from "./notices.svelte";
 import { NoticeSound } from "./notice-sound";
@@ -182,7 +182,11 @@ export class Workspace implements Actions {
 
   letters = new Letters();
   questionReplies = new QuestionReplies(ipc.liveQuestions, ipc.replyQuestion);
-  reviews = new AgentReviews(ipc.agentReviews, ipc.reviewAgentRequest);
+  reviews = new AgentReviews(ipc.agentReviews, ipc.reviewAgentRequest, async () => {
+    await tick();
+    if (!this.saver) throw new Error();
+    await this.saver.syncForReview();
+  }, preview => this.refreshSettings(preview));
   alerts = $derived.by(() => {
     const reason = this.letters.error;
     if (reason === undefined) return this.messageAlerts;
@@ -518,7 +522,7 @@ export class Workspace implements Actions {
       }
       this.restoreToastOwners(toastOwners);
       for (const n of this.notices.list) this.nextId = Math.max(this.nextId, n.tab + 1);
-      this.saver = new Saver(attached.epoch, error => this.reportWarning(error, "layout"));
+      this.saver = new Saver(attached.epoch, error => this.reportWarning(error, "layout"), () => this.layout);
       this.seen();
       await this.sessions.connect(this.poll);
       this.ready = true;
@@ -538,12 +542,34 @@ export class Workspace implements Actions {
     void this.readQuestions();
     try {
       await this.saver?.flush().catch(() => {});
-      const updated = await ipc.settings();
-      if (updated) this.apply(updated, null);
-      else if (this.readError !== null) this.replaceWarnings(this.settings.errors, null);
-    } catch (e) {
-      this.replaceWarnings(this.settings.errors, isLocalizedText(e) ? e : String(e));
+      await this.refreshSettings();
     } finally { this.checking = false; }
+  }
+
+  // New tab snapshots the profile list. Finish any earlier poll before reading
+  // a reviewed change so a delayed reply cannot restore the old list.
+  private settingsReads = Promise.resolve();
+  private refreshSettings(saved?: AgentReview["preview"]) {
+    this.settingsReads = this.settingsReads.then(async () => {
+      try {
+        const updated = await ipc.settings();
+        if (updated) this.apply(updated, null);
+        else if (this.readError !== null) this.replaceWarnings(this.settings.errors, null);
+      } catch (e) {
+        this.replaceWarnings(this.settings.errors, isLocalizedText(e) ? e : String(e));
+        // A confirmed save can outlive a read error. Only update the exact
+        // previous icon, leaving commands and any newer profile data alone.
+        if (saved?.type === "icon" && saved.target === "profile") {
+          const matches = this.settings.profiles.filter(p => p.name === saved.name);
+          const profile = matches[0];
+          if (matches.length === 1 && profile && (profile.icon ?? null) === saved.before) {
+            if (saved.after === null) delete profile.icon;
+            else profile.icon = saved.after;
+          }
+        }
+      }
+    });
+    return this.settingsReads;
   }
 
   stop() {

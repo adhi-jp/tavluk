@@ -1,4 +1,5 @@
 use crate::{
+    layout::{IconTarget, Store},
     pty::transport::Key,
     settings::Watcher,
     settings_edit::agent::{self, Edit, Field, Shells},
@@ -9,7 +10,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
-        Mutex,
+        Arc, Mutex, OnceLock,
         mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender},
     },
     time::{Duration, Instant},
@@ -63,6 +64,7 @@ pub(super) struct Request<'a> {
 
 #[derive(Default)]
 pub(super) struct Reviews {
+    pub(super) layout: OnceLock<Arc<Mutex<Store>>>,
     pending: Mutex<BTreeMap<String, Pending>>,
 }
 
@@ -211,6 +213,32 @@ impl Reviews {
                     None => apply(),
                 }
             }
+            Operation::LayoutIcon(target, value) => {
+                agent::settings_allowed(watcher).ok()?;
+                let store = self.layout.get()?;
+                let mut change = store
+                    .lock()
+                    .ok()?
+                    .current
+                    .as_ref()?
+                    .icon_target(request.key.id, target)?;
+                change.after = agent::icon::resolve(&value, change.before.as_deref()).ok()?;
+                if change.after == change.before {
+                    return None;
+                }
+                let mut preview = serde_json::to_value(&change).ok()?;
+                preview["type"] = json!("icon");
+                let approval = self.prompt(&request, preview, &mut valid, &changed)?;
+                approval.apply(ReviewOutcome::Saved, || {
+                    if !valid() {
+                        return None;
+                    }
+                    store.lock().ok()?.save_icon(request.key.id, change, || {
+                        agent::settings_allowed(watcher).is_ok() && valid()
+                    })?;
+                    Some(json!({"saved":true}))
+                })
+            }
             Operation::Edit(edit) => {
                 let wsl = Wsl::for_edit(&edit, watcher)?;
                 let shells = wsl.distributions(&mut valid)?;
@@ -291,6 +319,7 @@ fn await_decision(
 }
 
 enum Operation {
+    LayoutIcon(IconTarget, Value),
     Read(Vec<Field>),
     Edit(Edit),
 }
@@ -312,13 +341,31 @@ impl Operation {
                 }
                 Some(Self::Read(seen.into_iter().collect()))
             }
-            "change_tavluk_setting" if args.len() == 2 => Some(Self::Edit(Edit::Setting {
-                field: Field::parse(args.get("field")?.as_str()?).ok()?,
-                value: args.get("value")?.clone(),
-            })),
+            "change_tavluk_setting" if args.len() == 2 => {
+                let mut value = args.get("value")?.clone();
+                Some(match args.get("field")?.as_str()? {
+                    "tab.icon" => Self::LayoutIcon(IconTarget::Tab, value),
+                    "group.icon" => Self::LayoutIcon(IconTarget::Group, value),
+                    "profile.icon" => {
+                        let name = value
+                            .as_object_mut()?
+                            .remove("profile")?
+                            .as_str()?
+                            .to_owned();
+                        Self::Edit(Edit::ProfileIcon { name, value })
+                    }
+                    key => Self::Edit(Edit::Setting {
+                        field: Field::parse(key).ok()?,
+                        value,
+                    }),
+                })
+            }
             "create_tavluk_profile"
                 if args.keys().all(|key| {
-                    matches!(key.as_str(), "name" | "command" | "shell" | "directory")
+                    matches!(
+                        key.as_str(),
+                        "name" | "command" | "shell" | "directory" | "icon"
+                    )
                 }) =>
             {
                 let optional_text = |name| {
@@ -328,6 +375,7 @@ impl Operation {
                         .ok()
                 };
                 Some(Self::Edit(Edit::CreateProfile {
+                    icon: args.get("icon").cloned(),
                     name: args.get("name")?.as_str()?.into(),
                     command: optional_text("command")?,
                     shell: optional_text("shell")?,
@@ -945,6 +993,151 @@ mod tests {
         );
     }
 
+    fn layout_reviews(dir: &std::path::Path) -> Reviews {
+        let reviews = Reviews::default();
+        let mut store = Store::load(dir);
+        store.update(serde_json::from_value(json!({
+            "version":1,"active":8,"sidebarWidth":280,
+            "groups":[{"id":2,"name":"G","collapsed":false,"tabs":[
+                {"id":12,"name":"A","shell":"powershell","directory":"~","icon":"glyph:[\"A\",\"\"]"},
+                {"id":8,"name":"B","shell":"powershell","directory":"~"}
+            ]},{"id":3,"name":"H","collapsed":false,"tabs":[]}]
+        })).unwrap()).unwrap();
+        store.flush(None).unwrap();
+        assert!(reviews.layout.set(Arc::new(Mutex::new(store))).is_ok());
+        reviews
+    }
+
+    #[test]
+    fn layout_review_targets_the_caller_and_survives_a_queued_snapshot() {
+        let (dir, mut watcher) = file();
+        let reviews = layout_reviews(dir.path());
+        let consent = Consent::default();
+        let args = json!({"field":"tab.icon","value":{"character":"U+EC82","font":FIXTURE["icon_font"],"x":-22,"y":-6,"scale":88}});
+        let after = format!(
+            "glyph:{}",
+            json!(["\u{ec82}", FIXTURE["icon_font"], -22, -6, 88])
+        );
+        let mut queued = Store::load(dir.path()).current.unwrap();
+        for approve in [false, true] {
+            let result = interact(
+                &reviews,
+                request(&consent, "change_tavluk_setting", &args),
+                &mut watcher,
+                |item, _| {
+                    assert_eq!(
+                        item["preview"],
+                        json!({"type":"icon","target":"tab","name":"A","id":12,"before":"glyph:[\"A\",\"\"]","after":after})
+                    );
+                    assert_eq!(
+                        reviews.decide(review_id(item), approve),
+                        if approve {
+                            ReviewOutcome::Saved
+                        } else {
+                            ReviewOutcome::Refused
+                        }
+                    );
+                },
+            );
+            assert_eq!(result, approve.then(|| json!({"saved":true})));
+        }
+        let mut store = reviews.layout.get().unwrap().lock().unwrap();
+        queued.sidebar_width = 300;
+        store.update(queued.clone()).unwrap();
+        store.flush(None).unwrap();
+        let saved = Store::load(dir.path()).current.unwrap();
+        assert_eq!(saved.sidebar_width, 300);
+        assert_eq!(saved.groups[0].tabs[0].icon.as_ref(), Some(&after));
+        assert!(saved.groups[0].tabs[1].icon.is_none());
+        assert_eq!(store.pending_icons.len(), 1);
+        store.update(saved).unwrap();
+        assert!(store.pending_icons.is_empty());
+        store.update(queued).unwrap();
+        assert_ne!(
+            store.current.as_ref().unwrap().groups[0].tabs[0]
+                .icon
+                .as_ref(),
+            Some(&after)
+        );
+    }
+
+    #[test]
+    fn layout_review_preserves_a_change_during_final_authorization() {
+        let dir = tempfile::tempdir().unwrap();
+        let reviews = layout_reviews(dir.path());
+        let mut store = reviews.layout.get().unwrap().lock().unwrap();
+        let mut change = store
+            .current
+            .as_ref()
+            .unwrap()
+            .icon_target(12, IconTarget::Tab)
+            .unwrap();
+        change.after = None;
+        let path = dir.path().join("layout.json");
+        let external = fs::read_to_string(&path).unwrap() + "\n";
+        let result = store.save_icon(12, change, || {
+            fs::write(&path, &external).unwrap();
+            true
+        });
+        assert!(result.is_none());
+        assert_eq!(fs::read_to_string(path).unwrap(), external);
+        assert!(store.pending_icons.is_empty());
+    }
+
+    #[test]
+    fn group_review_checks_membership_access_and_storage_before_publishing() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let pixels = STANDARD.encode([127; 4096]);
+        let args = json!({"field":"group.icon","value":{"rgba":pixels}});
+        for case in ["move", "disable", "disk", "external", "save"] {
+            let (dir, mut watcher) = file();
+            let path = watcher.path.clone();
+            let reviews = layout_reviews(dir.path());
+            let store = reviews.layout.get().unwrap();
+            let result = interact(
+                &reviews,
+                request(&Consent::default(), "change_tavluk_setting", &args),
+                &mut watcher,
+                |item, _| {
+                    assert_eq!(item["preview"]["name"], "G");
+                    assert_eq!(item["preview"]["after"], format!("rgba:{pixels}"));
+                    match case {
+                        "move" => {
+                            let mut current = store.lock().unwrap();
+                            let groups = &mut current.current.as_mut().unwrap().groups;
+                            let tab = groups[0].tabs.remove(0);
+                            groups[1].tabs.push(tab);
+                        }
+                        "disable" => fs::write(&path, "").unwrap(),
+                        "external" => fs::write(dir.path().join("layout.json"), "{}").unwrap(),
+                        "disk" => {
+                            let file = dir.path().join("layout.json");
+                            fs::remove_file(&file).unwrap();
+                            fs::create_dir(file).unwrap();
+                        }
+                        _ => {}
+                    }
+                    assert_eq!(
+                        reviews.decide(review_id(item), true),
+                        if case == "save" {
+                            ReviewOutcome::Saved
+                        } else {
+                            ReviewOutcome::NotApplied
+                        }
+                    );
+                },
+            );
+            assert_eq!(result, (case == "save").then(|| json!({"saved":true})));
+            let store = store.lock().unwrap();
+            assert_eq!(
+                store.current.as_ref().unwrap().groups[0].icon.is_some(),
+                case == "save"
+            );
+            assert!(store.current.as_ref().unwrap().groups[1].icon.is_none());
+            assert_eq!(store.pending_icons.is_empty(), case != "save");
+        }
+    }
+
     #[test]
     fn a_profile_preview_binds_the_default_shell_and_fallback() {
         let (_dir, mut watcher) = file();
@@ -985,12 +1178,14 @@ mod tests {
             "command": FIXTURE["command"],
             "shell": "powershell",
             "directory": "~",
+            "icon": {"character":"A","scale":80},
         });
         let result = interact(
             &reviews,
             request(&consent, tool, &fixed),
             &mut watcher,
             |item, _| {
+                assert_eq!(item["preview"]["icon"], r#"glyph:["A","",0,0,80]"#);
                 assert_eq!(item["preview"]["place"], json!({ "type": "home" }));
                 assert_eq!(
                     item["preview"]["escaped_command"],
@@ -1003,10 +1198,39 @@ mod tests {
         let written = fs::read_to_string(&path).unwrap();
         let parsed = crate::settings::parse(&written);
         let profile = parsed.profiles.last().unwrap();
+        assert_eq!(profile.icon.as_deref(), Some(r#"glyph:["A","",0,0,80]"#));
         assert_eq!(profile.name, text("profile_name"));
         assert_eq!(profile.shell.as_deref(), Some("powershell"));
         assert_eq!(profile.directory.as_deref(), Some("~"));
         assert_eq!(profile.command.as_deref(), Some(text("command")));
         assert!(written.contains(text("private_marker")));
+
+        // The next proposal must use a fresh review, and it can change
+        // position without knowing the original character, scale or command.
+        let adjust = json!({
+            "field": "profile.icon",
+            "value": {"profile": FIXTURE["profile_name"], "x": -22},
+        });
+        let result = interact(
+            &reviews,
+            request(&consent, "change_tavluk_setting", &adjust),
+            &mut watcher,
+            |item, _| {
+                assert_eq!(
+                    item["preview"],
+                    json!({
+                        "type":"icon", "target":"profile", "name": FIXTURE["profile_name"],
+                        "before": r#"glyph:["A","",0,0,80]"#,
+                        "after": r#"glyph:["A","",-22,0,80]"#,
+                    })
+                );
+                assert_eq!(reviews.decide(review_id(item), true), ReviewOutcome::Saved);
+            },
+        );
+        assert_eq!(result, Some(json!({"saved":true})));
+        let updated = crate::settings::parse(&fs::read_to_string(&path).unwrap());
+        let saved = updated.profiles.last().unwrap();
+        assert_eq!(saved.icon.as_deref(), Some(r#"glyph:["A","",-22,0,80]"#));
+        assert_eq!(saved.command, profile.command);
     }
 }

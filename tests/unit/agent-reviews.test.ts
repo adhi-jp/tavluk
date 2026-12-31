@@ -304,3 +304,39 @@ test.each([
   expect(reviews.outcome).toBeUndefined();
   expect(submit).toHaveBeenCalledExactlyOnceWith(request.id, approve);
 });
+
+const icon: AgentReview = {
+  ...read,
+  preview: { type: "icon", name: "X", target: "group", before: null, after: 'glyph:["X","NF",-22,-6,88]' },
+};
+
+test("layout approval waits for pending edits and pulls the saved icon back", async () => {
+  const sync = vi.fn<() => Promise<void>>().mockResolvedValue();
+  const submit = vi.fn().mockResolvedValue("saved");
+  const reviews = new AgentReviews(async () => [icon], submit, sync);
+  await reviews.configure(true);
+  reviews.open();
+  await reviews.decide(reviews.request!, true);
+  expect(sync).toHaveBeenCalledTimes(2);
+  expect(sync.mock.invocationCallOrder[0]).toBeLessThan(submit.mock.invocationCallOrder[0]!);
+  expect(sync.mock.invocationCallOrder[1]).toBeGreaterThan(submit.mock.invocationCallOrder[0]!);
+  expect(reviews.outcome).toBe("saved");
+
+  reviews.select(icon.id);
+  sync.mockRejectedValueOnce(new Error());
+  await reviews.decide(reviews.request!, true);
+  expect(submit).toHaveBeenLastCalledWith(icon.id, false);
+  expect(reviews.outcome).toBe("not_applied");
+});
+
+test("a proposal the renderer cannot display can only be denied", async () => {
+  const { reviews, submit } = setup({
+    ...icon, preview: { type: "icon", name: "X", target: "tab", before: null, after: "rgba:AA==" },
+  });
+  await reviews.configure(true);
+  reviews.open();
+  await reviews.decide(reviews.request!, true);
+  expect(submit).not.toHaveBeenCalled();
+  await reviews.decide(reviews.request!, false);
+  expect(submit).toHaveBeenCalledExactlyOnceWith(icon.id, false);
+});
