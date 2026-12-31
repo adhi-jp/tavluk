@@ -851,6 +851,8 @@ Tavluk can lose track of which turn made the request after `/new`, an interrupti
 
 If connections overlap when you switch conversations with `/new` or `/resume`, the hook can run successfully even though Tavluk cannot tell which conversation is on screen. Trusting the hook again won't resolve this.
 
+Codex may still list tools from the previous connection. Tavluk refuses requests over that connection and withholds answers and settings values if the request expires while waiting to send them. A settings change already saved stays in effect.
+
 If Tavluk cannot confirm the turn, it stops accepting settings requests and quick questions from that Codex process. Tab messages still work. Exit Codex, open a new Tavluk tab in the same folder and run `codex resume`. Select your conversation, check the hook in `/hooks` and ask again.
 
 ### Settings file

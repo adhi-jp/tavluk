@@ -155,8 +155,15 @@ struct Link {
     agent: &'static str,
     owner: String,
     file: Arc<File>,
+    monitor: thread::Thread,
     saw_agent_state: bool,
     warned: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkMode {
+    Registered,
+    HooksOnly,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1312,6 +1319,7 @@ impl Requests {
                 tab.previous_codex_owner = Some(link.owner.clone());
                 tab.switched = CodexSwitch::BlockedOwner;
                 tab.may_have_queued = false;
+                link.monitor.unpark();
                 tab.link = None;
                 tab.wakes.clear();
                 tab.reset();
@@ -1355,6 +1363,7 @@ impl Requests {
             agent,
             owner: owner.to_owned(),
             file: pipe,
+            monitor: thread::current(),
             saw_agent_state: is_agent_state(tab.state),
             warned: false,
         });
@@ -1373,20 +1382,23 @@ impl Requests {
         true
     }
 
-    fn keep_connection(&self, token: &str, r: &Value, pipe: &Arc<File>) -> bool {
+    fn link_mode(&self, token: &str, r: &Value, pipe: &Arc<File>) -> Option<LinkMode> {
         let table = self.tabs.lock().unwrap();
-        let Some(tab) = table.tabs.get(token) else {
-            return false;
-        };
-        tab.link
+        let tab = table.tabs.get(token)?;
+        if tab
+            .link
             .as_ref()
             .is_some_and(|l| Arc::ptr_eq(&l.file, pipe))
-            || r["agent"] == "codex"
-                && tab.allowed.server("codex")
-                && tab
-                    .codex_hook_owner
-                    .as_ref()
-                    .is_some_and(|owner| r["owner"] == *owner)
+        {
+            return Some(LinkMode::Registered);
+        }
+        (r["agent"] == "codex"
+            && tab.allowed.server("codex")
+            && tab
+                .codex_hook_owner
+                .as_ref()
+                .is_some_and(|owner| r["owner"] == *owner))
+        .then_some(LinkMode::HooksOnly)
     }
 
     fn unregister(&self, token: &str, pid: u32, pipe: &Arc<File>) -> bool {
@@ -1444,23 +1456,25 @@ impl Service {
         }
         if op == "requests_link" {
             let pipe = Arc::new(pipe);
-            let registered = self.requests.register(token, pid, r, pipe.clone());
-            let reply = if registered {
-                json!({"ready":true})
-            } else if self.requests.keep_connection(token, r, &pipe) {
-                // Closing here fails MCP initialize and every later prompt hook.
-                // Never promote this connection, even if the first one closes.
-                json!({"hooksOnly":true})
-            } else {
-                return;
-            };
-            if write(&mut pipe.as_ref(), reply) {
-                while !self.stopped()
-                    && available(&pipe) == Some(0)
-                    && self.requests.keep_connection(token, r, &pipe)
-                {
-                    thread::sleep(Duration::from_millis(100));
+            self.requests.register(token, pid, r, pipe.clone());
+            // Only this thread writes the handshake and any later demotion.
+            // A duplicate cannot become the registered pipe when its peer exits.
+            let mut sent = None;
+            while !self.stopped() && available(&pipe) == Some(0) {
+                let Some(mode) = self.requests.link_mode(token, r, &pipe) else {
+                    break;
+                };
+                if sent != Some(mode) {
+                    let reply = match mode {
+                        LinkMode::Registered => json!({"ready":true}),
+                        LinkMode::HooksOnly => json!({"hooksOnly":true}),
+                    };
+                    if !write(&mut pipe.as_ref(), reply) {
+                        break;
+                    }
+                    sent = Some(mode);
                 }
+                thread::park_timeout(Duration::from_millis(100));
             }
             self.requests.unregister(token, pid, &pipe);
             return;
@@ -1478,7 +1492,7 @@ impl Service {
                 return;
             }
             "review" => {
-                let result = self.review_call(&pipe, token, pid, r);
+                let result = self.review_call(&mut pipe, token, pid, r);
                 match result {
                     Some(value) => json!({"result":value}),
                     None => json!({"error":"refused"}),
@@ -1548,7 +1562,7 @@ impl Service {
         tab.start_claude(id, owner, source)
     }
 
-    fn review_call(&self, pipe: &File, token: &str, pid: u32, r: &Value) -> Option<Value> {
+    fn review_call(&self, pipe: &mut File, token: &str, pid: u32, r: &Value) -> Option<Value> {
         let (origin, consent) = self.requests.caller(token, pid, r)?;
         let mut watcher = Watcher::reader(&self.requests.dir);
         let valid = || {
@@ -1569,7 +1583,19 @@ impl Service {
             valid,
             || self.requests.event(Event::Reviews),
         )?;
-        (value["saved"] == true || valid()).then_some(value)
+        if value["saved"] == true {
+            return Some(value);
+        }
+        if origin.agent == "codex" {
+            if !self.ready_to_return(pipe, &origin, Instant::now() + Duration::from_secs(10)) {
+                return None;
+            }
+            return self
+                .requests
+                .edit_allowed(token, pid, &origin)
+                .then_some(value);
+        }
+        valid().then_some(value)
     }
 
     fn question_origin(&self, token: &str, r: &Value, new: bool) -> Option<Origin> {
@@ -1612,11 +1638,10 @@ impl Service {
                 Answer::Terminal {} => unreachable!(),
             };
             let reply = json!({"result":{"status":"answered","answer":value}});
-            let sent = origin.current.load(Ordering::Acquire)
-                && available(pipe) == Some(0)
-                && !self.stopped()
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let sent = self.ready_to_return(pipe, &origin, deadline)
                 && write(pipe, reply)
-                && self.return_receipt(pipe);
+                && self.wait_for_reply(pipe, json!({"got":true}), deadline);
             if self.requests.questions.returned(&id, sent, Instant::now()) {
                 if sent {
                     let mut table = self.requests.tabs.lock().unwrap();
@@ -1644,8 +1669,18 @@ impl Service {
         }
     }
 
-    fn return_receipt(&self, pipe: &mut File) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(10);
+    // Keep the answer or settings here until the helper owns stdout. A switch
+    // can revoke this exact call even if Codex reuses its registered helper.
+    fn ready_to_return(&self, pipe: &mut File, origin: &Origin, deadline: Instant) -> bool {
+        origin.current.load(Ordering::Acquire)
+            && available(pipe) == Some(0)
+            && !self.stopped()
+            && write(pipe, json!({"pending":true}))
+            && self.wait_for_reply(pipe, json!({"ready":true}), deadline)
+            && origin.current.load(Ordering::Acquire)
+    }
+
+    fn wait_for_reply(&self, pipe: &mut File, expected: Value, deadline: Instant) -> bool {
         while !self.stopped() && Instant::now() < deadline {
             match available(pipe) {
                 None => break,
@@ -1653,7 +1688,7 @@ impl Service {
                 Some(_) => {
                     return self
                         .line(pipe, Some(deadline))
-                        .is_some_and(|(receipt, _)| receipt == json!({"got":true}));
+                        .is_some_and(|(reply, _)| reply == expected);
                 }
             }
         }
@@ -1777,6 +1812,7 @@ mod tests {
             agent,
             owner: "owner".into(),
             file,
+            monitor: thread::current(),
             saw_agent_state: false,
             warned: false,
         });
@@ -2676,6 +2712,52 @@ mod tests {
     }
 
     #[test]
+    fn codex_results_require_the_original_grant_when_stdout_becomes_ready() {
+        use super::super::{Desk, instance};
+        use std::io::BufRead;
+        use windows::core::HSTRING;
+
+        let service = Service::new(Path::new("."), BTreeMap::new, Desk::default());
+        for question in [false, true] {
+            for switch in [false, true] {
+                let (mut tab, _writer) = tab("codex");
+                tab.input(Enter);
+                tab.report(State::Working);
+                confirm(&mut tab, 11, A, X);
+                let mut call = request(A, X, "call");
+                if question {
+                    call["tool"] = "ask_tavluk".into();
+                }
+                let (origin, _) = tab.caller(11, &call).unwrap();
+                let name = format!(r"\\.\pipe\tavluk-review-{:?}", GUID::new().unwrap());
+                let mut server = instance(&HSTRING::from(&name), true).unwrap();
+                let mut client = File::options().read(true).write(true).open(name).unwrap();
+                let until = Instant::now() + Duration::from_secs(3);
+                thread::scope(|scope| {
+                    let ready =
+                        scope.spawn(|| service.ready_to_return(&mut server, &origin, until));
+                    while available(&client) == Some(0) {
+                        assert!(Instant::now() < until);
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    let mut line = String::new();
+                    io::BufReader::new(&client).read_line(&mut line).unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&line).unwrap(),
+                        json!({"pending":true})
+                    );
+                    if switch {
+                        tab.input(MaySwitch);
+                        assert!(tab.link.is_some());
+                    }
+                    assert!(write(&mut client, json!({"ready":true})));
+                    assert_eq!(ready.join().unwrap(), !switch);
+                });
+            }
+        }
+    }
+
+    #[test]
     fn overlapping_codex_connections_keep_only_the_hook_until_the_shell_returns() {
         let requests = Requests::new(Path::new("."));
         requests.configure(true, true, true);
@@ -2690,10 +2772,16 @@ mod tests {
         requests.report(TAB, State::Idle);
         requests.input(TAB, MaySwitch);
         assert!(!requests.register(token, 12, &owner, second.clone()));
-        assert!(requests.keep_connection(token, &owner, &first));
-        assert!(requests.keep_connection(token, &owner, &second));
-        assert!(!requests.keep_connection(token, &other, &second));
-        assert!(!requests.keep_connection(token, &claude, &second));
+        assert_eq!(
+            requests.link_mode(token, &owner, &first),
+            Some(LinkMode::HooksOnly)
+        );
+        assert_eq!(
+            requests.link_mode(token, &owner, &second),
+            Some(LinkMode::HooksOnly)
+        );
+        assert_eq!(requests.link_mode(token, &other, &second), None);
+        assert_eq!(requests.link_mode(token, &claude, &second), None);
         requests.input(TAB, Enter);
         requests.report(TAB, State::Working);
         for pid in [11, 12] {
@@ -2705,15 +2793,18 @@ mod tests {
             );
         }
         requests.prompt(TAB, true);
-        assert!(!requests.keep_connection(token, &owner, &first));
-        assert!(!requests.keep_connection(token, &owner, &second));
+        assert_eq!(requests.link_mode(token, &owner, &first), None);
+        assert_eq!(requests.link_mode(token, &owner, &second), None);
         let (third, _third) = helper_pipe();
         assert!(requests.register(token, 13, &other, third.clone()));
         assert!(!requests.unregister(token, 12, &second));
-        assert!(requests.keep_connection(token, &other, &third));
-        assert!(!requests.keep_connection(token, &owner, &second));
+        assert_eq!(
+            requests.link_mode(token, &other, &third),
+            Some(LinkMode::Registered)
+        );
+        assert_eq!(requests.link_mode(token, &owner, &second), None);
         requests.configure(false, true, false);
-        assert!(!requests.keep_connection(token, &other, &third));
+        assert_eq!(requests.link_mode(token, &other, &third), None);
     }
 
     #[test]

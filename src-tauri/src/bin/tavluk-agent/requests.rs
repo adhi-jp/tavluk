@@ -6,9 +6,18 @@ use super::{
 };
 use serde_json::{Value, json};
 use std::{
-    env, thread,
+    env,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
     time::{Duration, Instant},
 };
+
+// One registration per helper process. Only the link reader can retire it.
+static HOOKS_ONLY: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn hooks_only() -> bool {
+    HOOKS_ONLY.load(Ordering::Acquire)
+}
 
 pub(super) const REFUSED: &str = include_str!("../../../i18n/requests/refused.txt");
 pub(super) const NO_ANSWER: &str = include_str!("../../../i18n/requests/no-answer.txt");
@@ -32,6 +41,9 @@ impl Tools {
     }
 
     fn current(agent: &str) -> Self {
+        if hooks_only() {
+            return Self::default();
+        }
         flags()
             .map(|f| Self::for_agent(agent, &f))
             .unwrap_or_default()
@@ -83,7 +95,9 @@ fn allowed(tool: &str) -> bool {
 pub(super) fn tool_request(agent: &str, params: &Value) -> Result<Value, &'static str> {
     let name = params["name"].as_str().ok_or(REFUSED.trim())?;
     if name == CONFIRM_TURN {
-        // The dedicated server accepts calls only after the host registers it.
+        if hooks_only() {
+            return Ok(json!({"op":"skip"}));
+        }
         return Ok(confirm_turn(agent, params).unwrap_or_else(|| json!({"op":"skip"})));
     }
     if !Tools::current(agent).allows(name) {
@@ -265,12 +279,14 @@ pub(super) fn serve(mode: &str, linux: Option<&str>) -> ! {
     });
     let agent = match line(&mut link) {
         Ok(reply) if reply == json!({"ready":true}) => agent,
-        // No tools or instructions. confirm_turn becomes a local no-op.
         Ok(reply) if agent == "codex" && reply == json!({"hooksOnly":true}) => "none",
         _ => end(0),
     };
     accept_stdin(agent, true);
-    let _ = line(&mut link);
+    if line(&mut link).is_ok_and(|r| r == json!({"hooksOnly":true})) && agent == "codex" {
+        HOOKS_ONLY.store(true, Ordering::Release);
+        let _ = line(&mut link);
+    }
     end(0)
 }
 

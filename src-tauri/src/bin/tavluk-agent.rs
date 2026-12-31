@@ -181,13 +181,21 @@ fn exchange(request: Value) -> Option<Value> {
 fn exchange_until(
     request: Value,
     until: Instant,
+    interrupted: impl FnMut() -> bool,
+) -> Option<Value> {
+    reply_until(until, interrupted, move || {
+        line(&mut connect(request).ok()?).ok()
+    })
+}
+
+fn reply_until(
+    until: Instant,
     mut interrupted: impl FnMut() -> bool,
+    read: impl FnOnce() -> Option<Value> + Send + 'static,
 ) -> Option<Value> {
     let (send, receive) = mpsc::channel();
     let worker = thread::spawn(move || {
-        if let Ok(mut pipe) = connect(request) {
-            let _ = send.send(line(&mut pipe).ok());
-        }
+        let _ = send.send(read());
     });
     loop {
         let remaining = until.saturating_duration_since(Instant::now());
@@ -647,8 +655,7 @@ fn tools() -> Value {
     ])
 }
 
-fn output(reply: Value, cancelled: Option<&AtomicBool>) {
-    let mut out = io::stdout().lock();
+fn output(mut out: io::StdoutLock<'_>, reply: Value, cancelled: Option<&AtomicBool>) {
     // A cancellation can arrive while waiting for stdout. MCP 2025 requires
     // unique request IDs per session. Even on reuse, finish any line we start.
     if cancelled.is_some_and(|flag| flag.load(Ordering::Acquire)) {
@@ -700,6 +707,31 @@ fn finish_call(calls: &Calls, id: &Value, owner: &Arc<AtomicBool>) -> Option<Pha
         return None;
     }
     Some(pending.remove(id)?.phase)
+}
+
+// Called only with stdout reserved. Leave the original pipe with the call so
+// cancellation during the wait for stdout still releases it immediately.
+fn collect_review(calls: &Calls, id: &Value, owner: &Arc<AtomicBool>) -> Option<Value> {
+    let mut pipe = {
+        let pending = calls.lock().unwrap();
+        let call = pending.get(id)?;
+        if !Arc::ptr_eq(&call.cancelled, owner) {
+            return None;
+        }
+        let Phase::Writing(Some(pipe)) = &call.phase else {
+            return None;
+        };
+        pipe.try_clone().ok()?
+    };
+    // The host has already completed the review. Bound just the final handoff.
+    reply_until(
+        Instant::now() + Duration::from_secs(1),
+        || owner.load(Ordering::Acquire) || review::hooks_only(),
+        move || {
+            pipe.write_all(b"{\"ready\":true}\n").ok()?;
+            line(&mut BufReader::new(pipe)).ok()
+        },
+    )
 }
 
 fn tool_use_id(request: &mut Value, id: &Value) {
@@ -787,6 +819,8 @@ fn delivery_check(agent: &str, params: &Value) -> Option<Value> {
 fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
     let tool = request.as_ref().ok().and_then(|r| r["tool"].as_str());
     let read = tool == Some("read_tab_messages");
+    let sensitive = matches!(tool, Some("ask_tavluk" | "read_tavluk_settings"))
+        && request.as_ref().is_ok_and(|r| r["agent"] == "codex");
     let confirm_turn = request.as_ref().is_ok_and(|r| r["op"] == "confirm_turn");
     let interrupted = match tool {
         Some("ask_tavluk") => review::NO_ANSWER.trim(),
@@ -812,7 +846,7 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
         let mut pipe = None;
         // Local refusals skip the pipe but can still be cancelled before output.
         let no_signal = request.as_ref().is_ok_and(|r| r["op"] == "skip");
-        let reply = if no_signal {
+        let mut reply = if no_signal {
             Ok(json!({"result":{}}))
         } else {
             request
@@ -835,6 +869,10 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
             }
             call.phase = Phase::Writing(pipe);
         }
+        let out = io::stdout().lock();
+        if sensitive && reply.as_ref().is_ok_and(|v| v["pending"] == true) {
+            reply = collect_review(&calls, &id, &owner).ok_or(interrupted);
+        }
         let mut result = if confirm_turn {
             // The hook only records the turn. Its result must be inert even
             // if the host is unavailable or sends a different response.
@@ -855,9 +893,13 @@ fn call(calls: &Calls, id: Value, request: Result<Value, &'static str>) {
         if oversized {
             result = Err(wording::OVERSIZED_REPLY);
         }
-        output(answer(&id, tool_result(result)), Some(&owner));
+        if sensitive && review::hooks_only() {
+            result = Err(interrupted);
+        }
+        let acknowledge = !oversized && (!sensitive || result.is_ok());
+        output(out, answer(&id, tool_result(result)), Some(&owner));
         if let Some(Phase::Writing(Some(mut pipe))) = finish_call(&calls, &id, &owner)
-            && !oversized
+            && acknowledge
         {
             let _ = pipe.write_all(b"{\"got\":true}\n");
         }
@@ -882,6 +924,8 @@ type QueuedControl = (Value, Control, Option<Arc<AtomicBool>>);
 
 fn controls(agent: &str, review: bool, calls: Calls, input: mpsc::Receiver<QueuedControl>) {
     for (id, control, owner) in input {
+        // Demotion may arrive while a previous reply is blocking stdout.
+        let out = io::stdout().lock();
         if owner
             .as_ref()
             .is_some_and(|flag| flag.load(Ordering::Acquire))
@@ -921,7 +965,7 @@ fn controls(agent: &str, review: bool, calls: Calls, input: mpsc::Receiver<Queue
                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":wording::METHOD_NOT_FOUND}})
             }
         };
-        output(reply, owner.as_deref());
+        output(out, reply, owner.as_deref());
         if let Some(owner) = owner {
             let _ = finish_call(&calls, &id, &owner);
         }
